@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.quarkus.test.common.http.TestHTTPResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpClient;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpServer;
+import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.RequestOptions;
+import io.vertx.core.net.SocketAddress;
+import jakarta.inject.Inject;
+import java.net.URI;
+import java.net.URL;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** Runs the public listener against in-process Vert.x stubs on the ports of the test configuration. */
+@QuarkusTest
+class RoutingTest {
+
+    private static final int OLD_PORT = 18081;
+    private static final int NEW_PORT = 18082;
+    private static final int CHUNK = 64 * 1024;
+    private static final long LARGE = 96L * 1024 * 1024;
+
+    record Seen(String cluster, String method, String uri, Map<String, List<String>> headers, String body) {
+        String header(String name) {
+            return headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(name))
+                    .map(e -> String.join(",", e.getValue())).findFirst().orElse(null);
+        }
+    }
+
+    private static final List<Seen> seen = new CopyOnWriteArrayList<>();
+    private static final Map<String, Promise<Void>> gates = new ConcurrentHashMap<>();
+    private static Vertx vertx;
+    private static HttpServer oldStub;
+    private static HttpServer newStub;
+    private static HttpClient client;
+
+    @Inject
+    ModeStore modes;
+
+    @TestHTTPResource
+    URL publicUrl;
+
+    private final java.net.http.HttpClient http = java.net.http.HttpClient.newHttpClient();
+
+    @BeforeAll
+    static void startStubs() throws Exception {
+        vertx = Vertx.vertx();
+        oldStub = listen(OLD_PORT, "old");
+        newStub = listen(NEW_PORT, "new");
+        client = vertx.createHttpClient();
+    }
+
+    @AfterAll
+    static void stopStubs() throws Exception {
+        client.close();
+        await(CompletableFuture.allOf(oldStub.close().toCompletionStage().toCompletableFuture(),
+                newStub.close().toCompletionStage().toCompletableFuture()));
+        await(vertx.close().toCompletionStage().toCompletableFuture());
+    }
+
+    @BeforeEach
+    @AfterEach
+    void resetMode() {
+        for (Mode mode : Mode.values()) {
+            modes.compareAndSet(mode, Mode.OLD);
+        }
+        seen.clear();
+        gates.clear();
+    }
+
+    private static HttpServer listen(int port, String cluster) throws Exception {
+        return await(vertx.createHttpServer().requestHandler(req -> handle(cluster, req)).listen(port)
+                .toCompletionStage().toCompletableFuture());
+    }
+
+    private static <T> T await(CompletableFuture<T> future) throws Exception {
+        return future.get(20, TimeUnit.SECONDS);
+    }
+
+    private static Promise<Void> gate(String name) {
+        return gates.computeIfAbsent(name, n -> Promise.promise());
+    }
+
+    private static void handle(String cluster, HttpServerRequest req) {
+        String path = req.path();
+        if (path.equals("/upload")) {
+            var received = new AtomicLong();
+            req.handler(chunk -> {
+                if (received.getAndAdd(chunk.length()) == 0) {
+                    gate("upload-first").tryComplete();
+                }
+            });
+            req.endHandler(v -> req.response().end(Long.toString(received.get())));
+        } else if (path.equals("/download")) {
+            var sent = new AtomicLong();
+            req.response().setChunked(true);
+            pump(req, sent, CHUNK, LARGE);
+        } else if (path.equals("/download-open")) {
+            req.response().setChunked(true).write(Buffer.buffer("first"));
+            gate("download-first-sent").tryComplete();
+            gate("download-release").future().onSuccess(v -> req.response().end("second"));
+        } else if (path.equals("/slow")) {
+            req.response().setChunked(true).write(Buffer.buffer(cluster + "-"));
+            gate("slow-started").tryComplete();
+            gate("slow-release").future().onSuccess(v -> req.response().end("done"));
+        } else {
+            req.body().onSuccess(body -> {
+                seen.add(new Seen(cluster, req.method().name(), req.uri(),
+                        req.headers().entries().stream().collect(java.util.stream.Collectors.groupingBy(
+                                Map.Entry::getKey, java.util.stream.Collectors.mapping(Map.Entry::getValue,
+                                        java.util.stream.Collectors.toList()))),
+                        body.toString()));
+                req.response().putHeader("X-Cluster", cluster).end(cluster);
+            });
+        }
+    }
+
+    private static void pump(HttpServerRequest req, AtomicLong sent, int chunk, long total) {
+        var response = req.response();
+        while (sent.get() < total) {
+            if (response.writeQueueFull()) {
+                response.drainHandler(v -> pump(req, sent, chunk, total));
+                return;
+            }
+            response.write(Buffer.buffer(new byte[chunk]));
+            sent.addAndGet(chunk);
+        }
+        response.end();
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, String... headers) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + path))
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        for (int i = 0; i < headers.length; i += 2) {
+            builder.header(headers[i], headers[i + 1]);
+        }
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void switchTo(Mode target) {
+        assertTrue(modes.compareAndSet(Mode.OLD, target));
+    }
+
+    @Test
+    void routesByModeAndDrainingDefaultsToTheDrainedToCluster() throws Exception {
+        assertEquals("old", send("GET", "/realms/master/account", null).body());
+        switchTo(Mode.DRAINING_TO_NEW);
+        assertEquals("new", send("GET", "/", null).body());
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_NEW, Mode.NEW));
+        assertEquals("new", send("GET", "/", null).body());
+        assertTrue(modes.compareAndSet(Mode.NEW, Mode.DRAINING_TO_OLD));
+        assertEquals("old", send("GET", "/", null).body());
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_OLD, Mode.OLD));
+        assertEquals("old", send("GET", "/", null).body());
+    }
+
+    @Test
+    void preservesMethodPathQueryBodyHostAndCookies() throws Exception {
+        var status = new CompletableFuture<Integer>();
+        client.request(new RequestOptions().setMethod(HttpMethod.PUT)
+                        .setServer(SocketAddress.inetSocketAddress(publicUrl.getPort(), "localhost"))
+                        .setHost("idp.example.org").setPort(8443).setURI("/realms/master/a%20b/c?x=1&y=%2F&x=2"))
+                .compose(request -> {
+                    request.putHeader("Cookie", "AUTH_SESSION_ID=abc; KEYCLOAK_SESSION=def");
+                    return request.send("payload");
+                })
+                .onSuccess(response -> status.complete(response.statusCode())).onFailure(status::completeExceptionally);
+        assertEquals(200, await(status));
+        Seen request = seen.get(0);
+        assertEquals("PUT", request.method());
+        assertEquals("/realms/master/a%20b/c?x=1&y=%2F&x=2", request.uri());
+        assertEquals("payload", request.body());
+        assertEquals("AUTH_SESSION_ID=abc; KEYCLOAK_SESSION=def", request.header("Cookie"));
+        assertEquals("idp.example.org:8443", request.header("Host"));
+        assertNull(request.header("X-Forwarded-Host"));
+    }
+
+    @Test
+    void replacesForwardedAndRemovesXForwardedHeaders() throws Exception {
+        send("GET", "/", null, "Forwarded", "for=6.6.6.6;proto=https;host=evil.example", "X-Forwarded-For", "6.6.6.6",
+                "X-Forwarded-Proto", "https", "X-Forwarded-Host", "evil.example", "X-Forwarded-Port", "1");
+        Seen request = seen.get(0);
+        assertEquals("for=127.0.0.1;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"", request.header("Forwarded"));
+        assertEquals(1, request.headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase("Forwarded")).count());
+        assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+    }
+
+    @Test
+    void answers404ForSwitchyardPathsWithoutContactingAnUpstream() throws Exception {
+        for (String path : List.of("/realms/master/switchyard/apply", "/realms/master/switchyard/", "/realms/master/switchyard",
+                "/realms/a%2Db/switchyard/apply?x=1", "/realms/master/./switchyard/apply", "//realms/master/switchyard/apply")) {
+            for (String method : List.of("POST", "GET")) {
+                assertEquals(404, send(method, path, method.equals("POST") ? "{}" : null).statusCode(), method + " " + path);
+            }
+        }
+        switchTo(Mode.DRAINING_TO_NEW);
+        assertEquals(404, send("POST", "/realms/master/switchyard/apply", "{}").statusCode());
+        assertTrue(seen.isEmpty(), "no upstream was contacted");
+        assertEquals(200, send("GET", "/realms/master/switchyardx", null).statusCode());
+        assertEquals(1, seen.size());
+    }
+
+    @Test
+    void answers502WhenTheUpstreamIsDown() throws Exception {
+        await(oldStub.close().toCompletionStage().toCompletableFuture());
+        try {
+            assertEquals(502, send("GET", "/", null).statusCode());
+        } finally {
+            oldStub = listen(OLD_PORT, "old");
+        }
+    }
+
+    @Test
+    void requestInProgressFinishesOnItsOriginalUpstream() throws Exception {
+        CompletableFuture<HttpResponse<String>> inFlight = CompletableFuture.supplyAsync(() -> {
+            try {
+                return send("GET", "/slow", null);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        await(gate("slow-started").future().toCompletionStage().toCompletableFuture());
+        switchTo(Mode.DRAINING_TO_NEW);
+        assertEquals("new", send("GET", "/", null).body());
+        assertFalse(inFlight.isDone());
+        gate("slow-release").complete();
+        assertEquals("old-done", await(inFlight).body());
+    }
+
+    @Test
+    void streamsLargeBodiesInBothDirections() throws Exception {
+        var uploaded = new CompletableFuture<String>();
+        var uploadFirstChunkSent = new CompletableFuture<Void>();
+        client.request(new RequestOptions().setMethod(HttpMethod.POST).setHost("localhost").setPort(publicUrl.getPort())
+                .setURI("/upload")).onSuccess(request -> {
+                    request.setChunked(true);
+                    request.response().compose(r -> r.body()).onSuccess(b -> uploaded.complete(b.toString()))
+                            .onFailure(uploaded::completeExceptionally);
+                    request.write(Buffer.buffer(new byte[CHUNK]));
+                    // The upstream sees the first chunk while the request is still open, so nothing is buffered until its end.
+                    gate("upload-first").future().onSuccess(v -> {
+                        uploadFirstChunkSent.complete(null);
+                        uploadRest(request, new AtomicLong(CHUNK));
+                    });
+                }).onFailure(uploaded::completeExceptionally);
+        await(uploadFirstChunkSent);
+        assertEquals(Long.toString(LARGE), await(uploaded));
+
+        var downloaded = new AtomicLong();
+        var done = new CompletableFuture<Integer>();
+        client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setURI("/download"))
+                .compose(request -> request.send())
+                .onSuccess(response -> {
+                    response.handler(chunk -> downloaded.addAndGet(chunk.length()));
+                    response.endHandler(v -> done.complete(response.statusCode()));
+                }).onFailure(done::completeExceptionally);
+        assertEquals(200, await(done));
+        assertEquals(LARGE, downloaded.get());
+    }
+
+    private static void uploadRest(io.vertx.core.http.HttpClientRequest request, AtomicLong sent) {
+        while (sent.get() < LARGE) {
+            if (request.writeQueueFull()) {
+                request.drainHandler(v -> uploadRest(request, sent));
+                return;
+            }
+            request.write(Buffer.buffer(new byte[CHUNK]));
+            sent.addAndGet(CHUNK);
+        }
+        request.end();
+    }
+
+    @Test
+    void relaysResponseChunksBeforeTheUpstreamResponseEnds() throws Exception {
+        var firstChunk = new CompletableFuture<String>();
+        var body = new CompletableFuture<String>();
+        client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setURI("/download-open"))
+                .compose(request -> request.send())
+                .onSuccess(response -> {
+                    var received = new StringBuilder();
+                    response.handler(chunk -> {
+                        received.append(chunk);
+                        firstChunk.complete(received.toString());
+                    });
+                    response.endHandler(v -> body.complete(received.toString()));
+                }).onFailure(body::completeExceptionally);
+        assertEquals("first", await(firstChunk));
+        assertFalse(body.isDone());
+        gate("download-release").complete();
+        assertEquals("firstsecond", await(body));
+    }
+}

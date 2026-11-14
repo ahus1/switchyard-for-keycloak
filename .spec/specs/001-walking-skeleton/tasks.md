@@ -75,7 +75,7 @@ Every task:
   `GET /q/switchyard/status` (`R-STA-1` … `R-STA-3`).
   Done when: `StatusTest` covers the counts, the failed list without item contents, and `401`.
 
-- [ ] **T-13 Reverse proxy.**
+- [x] **T-13 Reverse proxy.**
   Starts with a minimal proof that `vertx-http-proxy` 4.5.35 supports the needed `originRequestProvider` and header interception; if it does not, stop and report.
   Then the public route: mode-based upstream, `Forwarded` replacement, the `404` for `/realms/*/switchyard/*`, streaming bodies, and the mode read once per request (`R-PRX-1`, `R-PRX-2`, `R-PRX-8`, `R-PRX-14`, `R-PRX-16`).
   Done when: `RoutingTest` covers these against stub upstreams, including a large streamed body.
