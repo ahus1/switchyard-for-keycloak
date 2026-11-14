@@ -35,7 +35,7 @@ Every task:
 
 ## Phase B: wire contract and SPI
 
-- [ ] **T-4 Wire contract.**
+- [x] **T-4 Wire contract.**
   Records and Jackson annotations of the plan in `switchyard-common`, including `IngestResponse` and `DeliveryOutcome` (`R-WIRE-1` … `R-WIRE-4`).
   Done when: `WireContractTest` covers a round trip of each item type, unknown fields ignored, and an unknown `type` failing with `InvalidTypeIdException`.
 
