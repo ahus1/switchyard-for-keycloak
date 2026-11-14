@@ -28,6 +28,7 @@ Out of scope (Milestone 2):
   These follow the mode's default routing in Milestone 1.
 - A per-request check that holds a request while batches it depends on are still queued.
 - More than one proxy instance.
+- An option to trust the `Forwarded` header from an upstream proxy or load balancer (see `R-PRX-1`).
 - Mirroring of stored Keycloak events (the login and admin event history kept when event persistence is enabled).
 
 Out of scope (not scheduled):
@@ -118,7 +119,8 @@ Requirements use EARS.
 ### Routing and cutover (proxy public listener)
 
 - **R-PRX-1** THE PROXY SHALL reverse-proxy every public request to exactly one cluster chosen by the current mode, and preserve the request's method, path, query, body, `Host` header and cookies, and send a `Forwarded` header (RFC 7239) with the `for`, `proto` and `host` parameters of the client connection.
-  The proxy replaces any `Forwarded` and `X-Forwarded-*` headers it receives, because in Milestone 1 it is the trust boundary; trusting an upstream load balancer is out of scope.
+  The proxy replaces any `Forwarded` and `X-Forwarded-*` headers it receives, because in Milestone 1 it is the trust boundary.
+  Running behind an upstream proxy or load balancer is a valid deployment; a later milestone adds an option to trust its `Forwarded` header.
 - **R-PRX-2** WHILE the mode is `OLD`, THE PROXY SHALL route all public requests to `OLD`; WHILE the mode is `NEW`, to `NEW`.
 - **R-PRX-3** WHEN an upstream response sets the `AUTH_SESSION_ID` cookie, THE PROXY SHALL append a marker that names that upstream to the cookie value and leave all cookie attributes unchanged, so the marker shares the cookie's lifecycle.
   The marker follows a separator that is neither part of the base64url alphabet nor `.`, which Keycloak uses for its own route suffix.
