@@ -65,8 +65,9 @@ Don't implement anything from a later milestone while working on an earlier one.
 ## Build and verify
 
 - JDK 25 runs the build; all modules compile with `--release 21`: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
-- Full verify, once the build exists: `mvn -B verify` from the repository root.
+- Full verify, once the build exists: `./mvnw -B verify` from the repository root.
   It includes the Testcontainers end-to-end tests, which need a running Docker or Podman socket.
+- The Maven wrapper (script only, no JAR) pins the Maven version in `.mvn/wrapper/maven-wrapper.properties`, so no local Maven installation is needed.
 - Tests either verify behaviour or explore, for example a spike or a first proof of an environment.
   Remove a test, or fold it into another one, when it no longer serves a purpose, such as when a later test covers the same behaviour, so developer iterations stay fast.
 - Don't keep working files in `/tmp`.

@@ -185,7 +185,7 @@ A missing secret fails startup through config validation.
 - `SandboxMain` in `switchyard-e2e` starts `SwitchyardEnvironment` in sandbox mode, writes `dev/.generated/sandbox.env` (shell `KEY=value` format), prints URLs and the file path, and waits for `Enter` or a signal.
   A second command in the same console clones the database and starts `NEW` (`R-SBX-4`).
 - A JVM shutdown hook stops all containers; Testcontainers' Ryuk removes them if the JVM dies (`R-SBX-6`).
-- Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` through `mvn -q exec:java`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env` (`R-SBX-5`).
+- Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` through `./mvnw -q exec:java`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env` (`R-SBX-5`).
 - `SandboxIT` runs `SandboxMain` non-interactively: start, check the file and the status endpoint, stop (`R-SBX-9`).
 
 ## Requirement → test mapping
@@ -195,7 +195,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | Requirements | Test |
 |---|---|
 | `R-WIRE-1` … `R-WIRE-4` | `WireContractTest` (common, unit) |
-| `R-WIRE-5` | Enforcer rule, checked by `mvn verify` |
+| `R-WIRE-5` | Enforcer rule, checked by `./mvnw verify` |
 | `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (stub ingestion) |
 | `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `EndToEndIT` steps 7, 9, 11 |
 | `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (rollback via a failing login) and `EndToEndIT` step 9 |

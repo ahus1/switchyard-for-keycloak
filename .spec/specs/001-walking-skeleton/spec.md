@@ -213,7 +213,7 @@ It is built on the end-to-end test environment so that what a developer explores
 - **R-SBX-5** THE SYSTEM SHALL provide scripts under `dev/` that start the sandbox and, using `curl` and the generated file, show the proxy status and request a cutover mode.
 - **R-SBX-6** WHEN the sandbox process stops, THE SYSTEM SHALL remove every container and network it started.
 - **R-SBX-7** THE SYSTEM SHALL serve the sandbox's public URL at a configurable address, `http://localhost:8080` by default, which is also the `--hostname` of both clusters (`A-4`), so a browser on the developer's machine can use it.
-- **R-SBX-8** THE SYSTEM SHALL provide `docs/sandbox.md` with prerequisites (JDK, Maven, a Docker or Podman socket), how to start and stop the sandbox, and a walkthrough that follows the end-to-end scenario by hand.
+- **R-SBX-8** THE SYSTEM SHALL provide `docs/sandbox.md` with prerequisites (a JDK and a Docker or Podman socket; the Maven wrapper provides Maven), how to start and stop the sandbox, and a walkthrough that follows the end-to-end scenario by hand.
 - **R-SBX-9** THE SYSTEM SHALL let the build run the sandbox without interaction (start, wait until ready, check the generated file and the status endpoint, stop), so a test covers it (`C-15`).
 
 ## Assumptions
@@ -239,7 +239,7 @@ It is built on the end-to-end test environment so that what a developer explores
   A dispatch that times out on the SPI side during delivery therefore already has its `seqId`, and releasing the user locks on timeout does not reorder that user's batches.
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
   The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
-- **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman, a JDK and Maven, which the build needs anyway; the scripts hide the Maven invocation.
+- **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman and a JDK, which the build needs anyway; the scripts hide the Maven wrapper invocation.
 
 ## Known limitations
 

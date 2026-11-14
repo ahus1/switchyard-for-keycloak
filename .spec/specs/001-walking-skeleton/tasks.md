@@ -3,14 +3,14 @@
 Status: draft, awaiting review.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
-A task is done when its "Done when" items hold and `mvn -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
+A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
 The coordinator then ticks the box and commits.
 
 Every task:
 
 - adds SPDX headers to new source files (`D-2`);
 - adds only the tests the plan maps to the requirements it covers, and no tests for later tasks;
-- removes tests that no longer serve a purpose, as named in the task, so `mvn -B verify` stays fast;
+- removes tests that no longer serve a purpose, as named in the task, so `./mvnw -B verify` stays fast;
 - stops and reports if the spec, the plan or a verified fact turns out to be wrong, instead of working around it.
 
 ## Phase A: build and risk
@@ -18,7 +18,7 @@ Every task:
 - [ ] **T-1 Build skeleton.**
   Parent `pom.xml` with the versions of the plan, `--release 21`, the Quarkus BOM for test dependencies, and the modules `switchyard-common`, `switchyard-spi`, `switchyard-proxy` and `switchyard-e2e` (`D-2`, `D-3`).
   Enforcer rule in `switchyard-common` (`D-4`, `R-WIRE-5`); SPI shading of `switchyard-common` without relocation (`C-1`); Quarkus build of `switchyard-proxy` to `target/quarkus-app`; Failsafe for `*IT` in `switchyard-e2e`.
-  Done when: `mvn -B verify` builds all modules with no tests, and adding a forbidden dependency to `switchyard-common` fails the build (checked once by hand, not committed).
+  Done when: `./mvnw -B verify` builds all modules with no tests, and adding a forbidden dependency to `switchyard-common` fails the build (checked once by hand, not committed).
 
 - [ ] **T-2 Container environment without the proxy.**
   `SwitchyardEnvironment` in `switchyard-e2e` `src/main`: private network, PostgreSQL for `OLD`, `OLD` Keycloak 26.6.4 with the SPI JAR and the options of the plan, `cloneOldDatabase()` with `pg_dump -Fc` and `pg_restore`, `startNew()` with Keycloak 26.8.2 on the clone, generated secrets and admin passwords, and `realm-test.json` (`R-SBX-1` groundwork).
@@ -102,5 +102,5 @@ Every task:
   Done when: `SandboxIT` starts the sandbox non-interactively, checks the generated file and the status endpoint, and stops it with no containers left; and a manual walkthrough of `docs/sandbox.md` with a browser works.
 
 - [ ] **T-19 Close the milestone.**
-  Check that every requirement in the plan's mapping has its test, remove tests that only repeat what another test covers, and report the duration of `mvn -B verify`; set the spec, plan and tasks status to implemented, and update `docs/prfaq.md` and `AGENTS.md` where the result differs from what they describe.
+  Check that every requirement in the plan's mapping has its test, remove tests that only repeat what another test covers, and report the duration of `./mvnw -B verify`; set the spec, plan and tasks status to implemented, and update `docs/prfaq.md` and `AGENTS.md` where the result differs from what they describe.
   Done when: the user has reviewed the milestone.
