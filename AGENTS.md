@@ -1,32 +1,67 @@
 # Agent instructions
 
-This repository is developed spec-driven.
+keycloak-switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x with bidirectional rollback.
+Two independent clusters, `OLD` and `NEW`, stay synchronized for users and sessions through a Keycloak SPI and a Quarkus proxy.
+The proxy also switches public traffic between them.
+
+This repository is developed spec-driven, following the GitHub Spec Kit flow: constitution → specification → technical plan → tasks → implementation.
 The specifications are the source of truth, and the code follows them.
 
 ## Read first
 
 - `.spec/constitution.md`: non-negotiable rules (`C-*`).
-- `.spec/architecture/routing-matrix.md`: endpoint truth table (`EP-*`).
-- `.spec/components/`: SPI, proxy configuration, dev environment.
-- `.spec/testing/test-matrix.md`: tests (`T-*`) and which endpoints they cover.
-- `IMPLEMENTATION_PLAN.md`: phases, tasks, decision log (`D-*`), deviations (`DV-*`), assumptions (`A-*`).
+- `.spec/specs/NNN-<feature>/spec.md`: EARS requirements (`R-*`), scope, assumptions (`A-*`) and open questions for one feature.
+- `.spec/specs/NNN-<feature>/plan.md`: technical plan, design decisions (`D-*`) and the requirement → test mapping.
+  Created after the spec is approved.
+- `.spec/specs/NNN-<feature>/tasks.md`: ordered, atomic tasks (`T-*`) with their checkboxes.
+  Created after the plan is approved.
+- `.spec/decisions.md`: cross-feature decision log (`D-*`), deviations (`DV-*`) and constitution amendments.
+  Created with the first plan.
+
+Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1).
+
+## Milestones
+
+- Milestone 1, walking skeleton: in-memory queue, cutover routing, minimal user and session sync, one end-to-end Testcontainers test.
+- Milestone 2, hardening: JDBC queue, full user fidelity, multi-node race guards.
+- Phase 2, future: differential token and HTTP analysis.
+  Leave room for it, but do not implement it.
+
+Don't implement anything from a later milestone while working on an earlier one.
+
+## Module layout
+
+- `switchyard-common`: pure Java wire contracts, no Keycloak, Quarkus or Vert.x dependencies.
+- `switchyard-spi`: Keycloak provider JAR; Keycloak dependencies are `provided`, and only `switchyard-common` is shaded.
+- `switchyard-proxy`: Quarkus 3.40 LTS reverse proxy, event queue and management interface.
 
 ## Ignore
 
 - `attic/` is history only: do not read, search, update or rely on anything in it, and exclude it from greps and reviews, unless the user explicitly asks for a file in it.
+  Everything relevant from it has been carried into `.spec/`.
 
 ## Rules of engagement
 
-- Work on one plan task at a time, in plan order. Don't start a task whose phase prerequisites are open.
-- If code and spec disagree, stop and report it. Do not silently change behaviour, and do not edit `.spec/` or tick plan boxes unless the task says so.
-- Commit after each accepted implementation run (a plan task or batch) once the full verify is green. Agents prepare the change and report; the coordinator commits.
-- No secrets, keys or certificates in the repository; the dev environment generates them into the git-ignored `dev/.generated/`.
+- Follow the phase gates: don't write the plan before the spec is approved, the tasks before the plan is approved, or code before the tasks are approved.
+  Stop for review at each gate.
+- Work on one task at a time, in task order.
+  Don't start a task whose prerequisites are open.
+- If code and spec disagree, stop and report it.
+  Do not silently change behaviour, and do not edit `.spec/` or tick task boxes unless the task says so.
+- Commit regularly and automatically, without waiting to be asked, at each meaningful step: a spec, plan or task list draft or revision, each completed task once the full verify is green, and each fix.
+  Keep each commit focused on one logical change with a message that explains why.
+  When sub-agents do the work, they prepare the change and report; the coordinator commits.
+- Commits are signed off (`git commit -s`).
+- Never commit `attic/` additions or IDE files (`.idea/`).
+- No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).
 - Never use bash `/dev/tcp` sockets (for example `exec 3<>/dev/tcp/host/port`), not in scripts and not in ad hoc probes: endpoint security flags them as a reverse shell and quarantines the machine.
-  Use `curl`, or the Java programs in `dev/probe/` inside containers without `curl`.
+  Use `curl`, or small Java programs run inside containers that have no `curl`.
 
 ## Build and verify
 
-- JDK 25: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
+- JDK 25 runs the build; all modules compile with `--release 21`: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
+- Full verify, once the build exists: `mvn -B verify` from the repository root.
+  It includes the Testcontainers end-to-end tests, which need a running Docker or Podman socket.
 - Don't keep working files in `/tmp`.
 
 ## Style
