@@ -18,7 +18,8 @@ Differential analysis (token claim diffing, HTTP shadow diffing) is a future ext
 - **Source cluster**: the cluster where a change originated.
 - **Target cluster**: the other cluster, which receives the change.
 - **Batch**: all synchronization items produced by one committed Keycloak transaction in one realm.
-- **Item**: one `SwitchyardPayload` inside a batch, for example `USER_UPSERT`, `SESSION_SYNC` or `SESSION_LOGOUT`.
+- **Item**: one `SwitchyardPayload` inside a batch, for example `USER_UPSERT`, `USER_DELETE`, `SESSION_SYNC` or `SESSION_LOGOUT`.
+  Each feature specification lists the item types it introduces.
 - **Active cluster**: the cluster that the proxy currently routes new traffic to.
 
 ## C-1 Module boundaries
