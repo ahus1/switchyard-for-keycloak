@@ -76,8 +76,10 @@ Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycl
   On rollback, release the locks and drop the bytes (`R-SPI-11`).
 - Every failure path logs one `WARN` with batch ID, realm and item identifiers and increments a counter (`R-SPI-12`).
   Counters are plain `AtomicLong`s logged at `DEBUG`; exposing them as metrics is left for a later milestone.
-- **D-5** Spike: Keycloak commits the request's transaction before it writes the HTTP response, so the post-commit dispatch happens before the client sees the response (`R-SPI-10`, end-to-end step 9).
-  If the spike disproves this, implementation stops and the spec is revisited.
+- **D-5** Keycloak commits the request's transaction before it writes the HTTP response, so the post-commit dispatch happens before the client sees the response (`R-SPI-10`, end-to-end step 9).
+  Verified in 26.6.9 and 26.8.2: the response filter `CloseSessionFilter` closes the `KeycloakSession`, which commits and runs the after-completion work, before a regular response entity is written.
+  Only `Stream` and `StreamingOutput` entities close the session after writing; login, token and logout responses are regular entities.
+  This makes requests slower during the migration window, which is acceptable for a switchover.
 
 ### User locks
 
@@ -214,6 +216,5 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 
 - **Session start time (D-7)** is the core risk: if the persister path does not keep the start time on both versions, refresh after cutover fails, and there is no fallback without a deprecated API.
   The first task is a spike that proves it on 26.6.4 and 26.8.2.
-- **Commit before response (D-5)**: if Keycloak writes the response before after-completion runs, synchronous replication cannot remove the race of step 9; the spike checks it.
 - **`vertx-http-proxy` API**: header and body interception is used as documented for 4.5; the routing task starts with a minimal proof.
 - **Test duration**: two Keycloak versions with full start take minutes; Testcontainers reuse is not used for correctness-relevant containers.

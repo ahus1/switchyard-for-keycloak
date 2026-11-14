@@ -11,7 +11,7 @@ Each entry names its source; details stay in the source document.
 | `D-2` | Group ID and base package `org.keycloak.switchyard`; Apache-2.0 with SPDX headers. | [001 plan](specs/001-walking-skeleton/plan.md#coordinates-and-layout) |
 | `D-3` | A non-production module `switchyard-e2e` holds the shared test environment, container tests and the sandbox launcher. | [001 plan](specs/001-walking-skeleton/plan.md#coordinates-and-layout) |
 | `D-4` | The Maven Enforcer guards the dependency boundary of `switchyard-common`. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-common) |
-| `D-5` | Spike: Keycloak commits before it writes the response. | [001 plan](specs/001-walking-skeleton/plan.md#capture) |
+| `D-5` | Keycloak commits before it writes the response (verified in `CloseSessionFilter`). | [001 plan](specs/001-walking-skeleton/plan.md#capture) |
 | `D-6` | User locks are 1024 single-permit semaphores, acquired in index order. | [001 plan](specs/001-walking-skeleton/plan.md#user-locks) |
 | `D-7` | Spike: replicated user sessions are written through `UserSessionPersisterProvider` to keep their start time. | [001 plan](specs/001-walking-skeleton/plan.md#apply) |
 | `D-8` | The in-memory store schedules per user by blocking the users of in-flight and skipped entries. | [001 plan](specs/001-walking-skeleton/plan.md#state-seams-c-12-r-cfg-5) |
