@@ -100,7 +100,8 @@ Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycl
 - `SESSION_SYNC` for a new session (`R-APL-4`):
   - **D-7** Spike: write the user session through `UserSessionPersisterProvider.createUserSession(model, false)` with a detached `UserSessionModel` that reports the item's ID, start time, last refresh time and notes, then load it with `session.sessions().getUserSession(realm, id)`.
     The JPA persister stores `createdOn = model.getStarted()` (verified in 26.8.2), and the session provider loads sessions that are not cached from the database.
-    The fallback, if the spike fails, is the deprecated `importUserSessions`.
+    The SPI uses no deprecated Keycloak APIs, so the deprecated `importUserSessions` is not a fallback.
+    If the spike fails, work stops and the gap is reported, as it then needs a supported API in Keycloak.
   - Create each client session with `createClientSession` on the loaded session, then set its timestamp, redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
     `AuthenticatedClientSessionModel.getStarted()` reads the `startedAt` note (verified), so no persister call is needed for client sessions.
 - `SESSION_SYNC` for an existing session (`R-APL-5`): raise the last refresh time if the item's is later, create missing client sessions as above, update existing ones.
@@ -209,7 +210,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 
 ## Risks
 
-- **Session start time (D-7)** is the core risk: if neither the persister nor the import path keeps the start time on both versions, refresh after cutover fails.
+- **Session start time (D-7)** is the core risk: if the persister path does not keep the start time on both versions, refresh after cutover fails, and there is no fallback without a deprecated API.
   The first task is a spike that proves it on 26.6.4 and 26.8.2.
 - **Commit before response (D-5)**: if Keycloak writes the response before after-completion runs, synchronous replication cannot remove the race of step 9; the spike checks it.
 - **`vertx-http-proxy` API**: header and body interception is used as documented for 4.5; the routing task starts with a minimal proof.
