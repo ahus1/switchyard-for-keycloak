@@ -41,6 +41,7 @@ Out of scope (not scheduled):
   A second environment definition would drift from the one the tests use.
 - Switchover per realm, and possibly per user, instead of for the whole deployment, so the target can be tried with a subset of the traffic first.
   Switchover per client is not planned, because one user session spans several clients and would be split between the clusters.
+- A phase-out mode that takes the proxy out of the loop gracefully after the final cutover: it stops adding cookie and code markers (`D-9`) but keeps stripping them, until no marked cookies remain and a regular load balancer can replace the proxy.
 
 Out of scope (Milestone 3):
 
