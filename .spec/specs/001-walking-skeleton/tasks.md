@@ -63,7 +63,7 @@ Every task:
   `SwitchyardEventStore`, `Sequencer` and `ModeStore` with in-memory implementations and per-user scheduling (`D-8`, `R-CFG-5`, `R-ING-2`).
   Done when: `InMemoryEventStoreTest` covers strictly increasing `seqId`s, per-user order with a skipped and a backed-off entry, concurrency across disjoint users, independence of the two targets, and compare-and-set of the mode.
 
-- [ ] **T-10 Ingestion.**
+- [x] **T-10 Ingestion.**
   `POST /q/switchyard/events` storing for the peer and answering with `seqId` and outcome (`R-ING-1` … `R-ING-5`).
   Done when: `IngestionTest` covers acceptance in every mode, `401`, `400` for malformed envelopes and unknown clusters, and nothing stored on rejection.
 

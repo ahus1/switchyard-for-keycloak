@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.UUID;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.IngestResponse;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+
+@QuarkusTest
+class IngestionTest {
+
+    private static final String SECRET = "Bearer test-secret";
+
+    @ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
+    @Inject
+    SwitchyardEventStore store;
+
+    @Inject
+    ModeStore modes;
+
+    @Inject
+    ObjectMapper mapper;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    private HttpResponse<String> post(String authorization, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String envelope(ClusterName source) throws Exception {
+        return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source,
+                "master", 1L, List.of("u1"), List.of(new SessionLogout("s1", "u1"))));
+    }
+
+    private long pending(ClusterName target) {
+        return store.stats(target).pending();
+    }
+
+    @Test
+    void acceptsBatchesFromBothClustersInEveryMode() throws Exception {
+        long last = 0;
+        for (Mode mode : Mode.values()) {
+            for (ClusterName source : ClusterName.values()) {
+                Mode before = modes.current();
+                assertTrue(modes.compareAndSet(before, mode));
+                long pendingBefore = pending(source.peer());
+                long othersBefore = pending(source);
+
+                var response = post(SECRET, envelope(source));
+
+                assertEquals(202, response.statusCode(), mode + " " + source);
+                IngestResponse body = mapper.readValue(response.body(), IngestResponse.class);
+                assertTrue(body.seqId() > last, "seqId must strictly increase");
+                last = body.seqId();
+                assertEquals(DeliveryOutcome.QUEUED, body.outcome());
+                assertEquals(pendingBefore + 1, pending(source.peer()));
+                assertEquals(othersBefore, pending(source));
+            }
+        }
+        modes.compareAndSet(modes.current(), Mode.OLD);
+    }
+
+    @Test
+    void rejectsMissingOrWrongSecretAndStoresNothing() throws Exception {
+        long old = pending(ClusterName.OLD);
+        long neu = pending(ClusterName.NEW);
+        for (String authorization : new String[] {null, "", "Bearer wrong", "test-secret", "Basic dGVzdC1zZWNyZXQ="}) {
+            assertEquals(401, post(authorization, envelope(ClusterName.OLD)).statusCode(), String.valueOf(authorization));
+        }
+        assertEquals(old, pending(ClusterName.OLD));
+        assertEquals(neu, pending(ClusterName.NEW));
+    }
+
+    @Test
+    void rejectsMalformedEnvelopesAndUnknownClustersAndStoresNothing() throws Exception {
+        long old = pending(ClusterName.OLD);
+        long neu = pending(ClusterName.NEW);
+        String valid = envelope(ClusterName.OLD);
+        String[] bodies = {
+                "",
+                "not json",
+                "[]",
+                "{}",
+                valid.replace("\"OLD\"", "\"OTHER\""),
+                valid.replace("\"OLD\"", "null"),
+                valid.replace("\"schemaVersion\":1", "\"schemaVersion\":2"),
+                valid.replaceAll("\"batchId\":\"[^\"]*\"", "\"batchId\":\"nope\""),
+                valid.replaceAll("\"batchId\":\"[^\"]*\",", ""),
+                valid.replace("\"realm\":\"master\"", "\"realm\":\"\""),
+                valid.replace("\"userIds\":[\"u1\"],", ""),
+                valid.replaceAll("\"items\":.*\\}\\]", "\"items\":null"),
+                valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[{\"type\":\"UNKNOWN\"}]"),
+                valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[null]"),
+        };
+        for (String body : bodies) {
+            assertEquals(400, post(SECRET, body).statusCode(), body);
+        }
+        assertEquals(old, pending(ClusterName.OLD));
+        assertEquals(neu, pending(ClusterName.NEW));
+    }
+}
