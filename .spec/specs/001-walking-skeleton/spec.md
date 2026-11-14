@@ -30,6 +30,8 @@ Out of scope (Milestone 2):
 - A per-request check that holds a request while batches it depends on are still queued.
 - An option to trust the `Forwarded` header from an upstream proxy or load balancer (see `R-PRX-1`).
 - Mirroring of stored Keycloak events (the login and admin event history kept when event persistence is enabled).
+- OpenTelemetry tracing of every step, from capture in the SPI through ingestion, queueing and delivery in the proxy to the user and session upserts on the target, so the full replication latency shows in one trace.
+  Trace context propagates with W3C Trace Context and is stored with queued batches; the wire contract leaves room for it (`C-6`).
 
 Out of scope (not scheduled):
 

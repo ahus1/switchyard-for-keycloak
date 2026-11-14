@@ -93,7 +93,7 @@ Changes that happen while the proxy is unreachable.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 
 **What are we deliberately not doing yet?**
-A persistent queue, full user fidelity and multi-node race guards come in Milestone 2.
+A persistent queue, full user fidelity, multi-node race guards and end-to-end OpenTelemetry tracing come in Milestone 2.
 Rolling updates of the proxy and running several proxy instances come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
