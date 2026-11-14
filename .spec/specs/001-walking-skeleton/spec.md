@@ -28,6 +28,7 @@ Out of scope (Milestone 2):
   These follow the mode's default routing in Milestone 1.
 - A per-request check that holds a request while batches it depends on are still queued.
 - More than one proxy instance.
+- Mirroring of stored Keycloak events (the login and admin event history kept when event persistence is enabled).
 
 Out of scope (not scheduled):
 
@@ -111,6 +112,7 @@ Requirements use EARS.
 - **R-APL-7** IF an item references a user, realm role, client or realm that does not exist on the target, or a `USER_UPSERT` username belongs to a different user ID, THEN THE SPI SHALL roll back the whole batch and respond with a not-applicable rejection that names the item and the missing reference.
 - **R-APL-8** WHEN the same batch is applied twice, THE SPI SHALL end in the same state as after one application (`C-6`).
 - **R-APL-9** WHILE applying a batch, THE SPI SHALL emit no batch of its own (`C-7`).
+- **R-APL-10** WHILE applying a batch, THE SPI SHALL write no entries to the target's event store; each cluster's stored event history contains only events that happened on that cluster.
 
 ### Routing and cutover (proxy public listener)
 
@@ -230,6 +232,8 @@ It is built on the end-to-end test environment so that what a developer explores
 - **L-2** A request routed to a cluster before a queued batch it depends on was delivered fails as if the session did not exist.
   This happens only after a batch exceeded the forward timeout or found its target unavailable.
   `R-PRX-12` keeps a mode switch from routing traffic into such a backlog; the per-request check that would cover the remaining cases is out of scope.
+- **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
+  After a cutover or rollback, the history of the migration window is split between both clusters.
 
 ## Traceability
 
@@ -240,7 +244,7 @@ It is built on the end-to-end test environment so that what a developer explores
 | `C-4` | `R-SPI-9`, `R-SPI-10`, `R-ING-2` |
 | `C-5` | `R-SPI-12`, `R-SPI-15` |
 | `C-6` | `R-WIRE-1` … `R-WIRE-4`, `R-APL-1`, `R-APL-3` … `R-APL-8` |
-| `C-7` | `R-SPI-4`, `R-SPI-5`, `R-APL-4`, `R-APL-9` |
+| `C-7` | `R-SPI-4`, `R-SPI-5`, `R-APL-4`, `R-APL-9`, `R-APL-10` |
 | `C-8` | `R-DLV-1` … `R-DLV-8` |
 | `C-9` | `R-ING-1`, `R-ING-5`, end-to-end steps 9–12 |
 | `C-10` | `R-PRX-2` … `R-PRX-7`, `R-PRX-10` … `R-PRX-15` |
