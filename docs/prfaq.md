@@ -61,8 +61,11 @@ In the first version: users with their core profile fields, password and realm r
 Later versions add other credential types, federation and identity provider links, client roles, groups, required actions, user deletion and the stored event history.
 
 **What happens if the switchyard proxy is down?**
-Keycloak keeps serving logins normally; switchyard never blocks or fails an end-user request.
+All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure until Milestone 3.
+Both clusters keep running, and the switchyard extension never blocks or fails a Keycloak request because the proxy is unreachable.
 Changes made while the proxy couldn't record them aren't replicated and are logged so they can be reconciled.
+In an emergency, the load balancer can send traffic straight to the active cluster.
+Existing single sign-on sessions keep working, but logins in progress have to start over, because their cookies and codes still carry the proxy's cluster markers.
 
 **Is it safe to expose?**
 Only the reverse proxy faces the public.
