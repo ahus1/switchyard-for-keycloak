@@ -37,7 +37,7 @@ Out of scope (Phase 2):
 In addition to the constitution terms:
 
 - **Peer**: for a cluster, the other cluster.
-- **Flow request**: a public request that belongs to an authentication flow started on a specific cluster, as defined in `R-PRX-6`.
+- **Flow request**: a public request that belongs to an authentication flow started on a specific cluster, as defined in `R-PRX-7`.
 - **Drained-from cluster** and **drained-to cluster**: in `DRAINING_TO_NEW`, `OLD` and `NEW`; in `DRAINING_TO_OLD`, `NEW` and `OLD`.
 - **Not-applicable rejection**: an apply response with HTTP status `422` and a JSON body whose `error` is `not_applicable`.
   Any other non-success response, including `404`, is a transient failure.
@@ -50,7 +50,7 @@ Requirements use EARS.
 
 ### Wire contract (`switchyard-common`)
 
-- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`OLD` or `NEW`), `realm` (realm name), `createdAt` (epoch milliseconds) and an ordered list `items`.
+- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`OLD` or `NEW`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items touch) and an ordered list `items`.
 - **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `SESSION_SYNC` or `SESSION_LOGOUT` and a type-specific body.
 - **R-WIRE-3** WHEN a reader deserializes an envelope or item that contains unknown fields, THE SYSTEM SHALL ignore those fields.
 - **R-WIRE-4** WHEN a reader deserializes an item whose `type` is unknown, THE SYSTEM SHALL reject the whole batch as not applicable.
@@ -60,7 +60,7 @@ Requirements use EARS.
 
 - **R-SPI-1** WHEN a `LOGIN` or `CODE_TO_TOKEN` event succeeds in a realm that has the switchyard event listener enabled, THE SPI SHALL add a `USER_UPSERT` for the event's user and a `SESSION_SYNC` for the event's user session to the current transaction's batch.
 - **R-SPI-2** WHEN a `REFRESH_TOKEN` event succeeds in such a realm, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
-- **R-SPI-3** WHEN a `LOGOUT` event succeeds in such a realm, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID to the current transaction's batch.
+- **R-SPI-3** WHEN a `LOGOUT` event succeeds in such a realm, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID and user ID to the current transaction's batch.
 - **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
 - **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
 - **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, the password credential (ID, type, created date, `secretData`, `credentialData`, priority) if one exists, and the names of the directly assigned realm roles.
@@ -83,10 +83,10 @@ Requirements use EARS.
 ### Delivery (proxy drain worker)
 
 - **R-DLV-1** WHILE a target cluster's `/health/ready` does not return `200`, THE PROXY SHALL not send batches to that cluster and SHALL keep them queued.
-- **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm in increasing `seqId` order, with at most one batch in flight per target.
+- **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm such that batches sharing a user ID are delivered one at a time in increasing `seqId` order, while batches with disjoint user IDs are delivered concurrently up to the configured concurrency limit (`C-8`).
 - **R-DLV-3** WHEN the target responds with success, THE PROXY SHALL mark the batch delivered and continue with the next one.
 - **R-DLV-4** WHEN the target responds with a not-applicable rejection, THE PROXY SHALL mark the batch failed with the rejection reason, keep it visible in the status, and continue with the next one.
-- **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch at the head of the queue and retry it with bounded exponential backoff before sending any later batch to that target.
+- **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch queued and retry it with bounded exponential backoff before sending any later batch that shares a user ID with it.
 - **R-DLV-6** WHILE delivery to one target is blocked, THE PROXY SHALL continue delivery to the other target.
 - **R-DLV-7** WHEN a cluster that was not ready at startup becomes ready, THE PROXY SHALL deliver every batch queued for it while it was not ready, without operator action.
 - **R-DLV-8** WHEN the proxy accepts a batch whose target is ready, THE PROXY SHALL deliver it under `R-DLV-2` … `R-DLV-5` before responding to the ingestion request, and respond with outcome `queued` once the forward timeout (default `200ms`) expires (`C-8`).
@@ -107,32 +107,34 @@ Requirements use EARS.
 
 - **R-PRX-1** THE PROXY SHALL reverse-proxy every public request to exactly one cluster chosen by the current mode, and preserve the request's method, path, query, body, `Host` header and cookies, and add `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`.
 - **R-PRX-2** WHILE the mode is `OLD`, THE PROXY SHALL route all public requests to `OLD`; WHILE the mode is `NEW`, to `NEW`.
-- **R-PRX-3** WHEN an upstream response sets the `AUTH_SESSION_ID` cookie, THE PROXY SHALL add a `SWITCHYARD_ROUTE` cookie that names that upstream, with the same path, `Secure` and `SameSite` attributes and no longer lifetime.
+- **R-PRX-3** WHEN an upstream response sets the `AUTH_SESSION_ID` cookie, THE PROXY SHALL append a marker that names that upstream to the cookie value and leave all cookie attributes unchanged, so the marker shares the cookie's lifecycle.
+  The marker follows a separator that is neither part of the base64url alphabet nor `.`, which Keycloak uses for its own route suffix.
   Browser authentication flow steps always run in the browser, so this works for every client type.
-- **R-PRX-4** WHEN an upstream redirect response carries an authorization `code` in the `Location` query or fragment, and carries neither an `id_token` nor a `response` (JARM) parameter, THE PROXY SHALL prefix the code with a marker that names the upstream.
+- **R-PRX-4** WHEN a public request carries an `AUTH_SESSION_ID` cookie with a known marker, THE PROXY SHALL remove the marker before forwarding, in every mode.
+- **R-PRX-5** WHEN an upstream redirect response carries an authorization `code` in the `Location` query or fragment, and carries neither an `id_token` nor a `response` (JARM) parameter, THE PROXY SHALL prefix the code with a marker that names the upstream.
   Hybrid flows bind the original code through `c_hash`, and JARM responses are signed, so these and `form_post` responses stay unchanged and fall back to the mode's default routing.
-- **R-PRX-5** WHEN a token request with `grant_type=authorization_code` carries a code that starts with a known marker, THE PROXY SHALL remove the marker before forwarding, in every mode.
-- **R-PRX-6** WHILE the mode is draining, THE PROXY SHALL route a request to the drained-from cluster when it carries a `SWITCHYARD_ROUTE` cookie naming that cluster together with an `AUTH_SESSION_ID` cookie, or when it is a token request whose code marker names that cluster, and route every other request to the drained-to cluster.
-- **R-PRX-7** WHEN a public request targets a path under `/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream (`C-11`).
-- **R-PRX-8** THE PROXY SHALL expose no switchyard endpoint on the public listener.
-- **R-PRX-9** WHEN the proxy receives `POST /q/switchyard/cutover?mode=<mode>` on the management interface with a valid secret and an allowed transition, THE PROXY SHALL switch to that mode for requests arriving afterwards and respond `200` with the new mode.
-- **R-PRX-10** THE PROXY SHALL allow only these transitions: `OLD`→`DRAINING_TO_NEW`, `DRAINING_TO_NEW`→`NEW`, `DRAINING_TO_NEW`→`OLD`, `NEW`→`DRAINING_TO_OLD`, `DRAINING_TO_OLD`→`OLD`, `DRAINING_TO_OLD`→`NEW`.
-- **R-PRX-11** IF a cutover request names a disallowed transition, or would route regular traffic to a cluster that is not ready or has a backlog, THEN THE PROXY SHALL respond `409` with the reason and keep the current mode.
+- **R-PRX-6** WHEN a token request with `grant_type=authorization_code` carries a code that starts with a known marker, THE PROXY SHALL remove the marker before forwarding, in every mode.
+- **R-PRX-7** WHILE the mode is draining, THE PROXY SHALL route a request to the drained-from cluster when its `AUTH_SESSION_ID` cookie marker names that cluster, or when it is a token request whose code marker names that cluster, and route every other request to the drained-to cluster.
+- **R-PRX-8** WHEN a public request targets a path under `/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream (`C-11`).
+- **R-PRX-9** THE PROXY SHALL expose no switchyard endpoint on the public listener.
+- **R-PRX-10** WHEN the proxy receives `POST /q/switchyard/cutover?mode=<mode>` on the management interface with a valid secret and an allowed transition, THE PROXY SHALL switch to that mode for requests arriving afterwards and respond `200` with the new mode.
+- **R-PRX-11** THE PROXY SHALL allow only these transitions: `OLD`→`DRAINING_TO_NEW`, `DRAINING_TO_NEW`→`NEW`, `DRAINING_TO_NEW`→`OLD`, `NEW`→`DRAINING_TO_OLD`, `DRAINING_TO_OLD`→`OLD`, `DRAINING_TO_OLD`→`NEW`.
+- **R-PRX-12** IF a cutover request names a disallowed transition, or would route regular traffic to a cluster that is not ready or has a backlog, THEN THE PROXY SHALL respond `409` with the reason and keep the current mode.
   A backlog is any queued batch for that cluster other than one that is being delivered under `R-DLV-8`.
   Such a batch's source request has not answered its client yet, so no request can depend on it.
-- **R-PRX-12** IF a cutover request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and keep the current mode.
-- **R-PRX-13** WHEN the mode changes, THE PROXY SHALL let requests already in progress finish on their original upstream (`C-10`).
-- **R-PRX-14** WHEN the proxy starts, THE PROXY SHALL start in the configured initial mode, `OLD` by default.
+- **R-PRX-13** IF a cutover request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and keep the current mode.
+- **R-PRX-14** WHEN the mode changes, THE PROXY SHALL let requests already in progress finish on their original upstream (`C-10`).
+- **R-PRX-15** WHEN the proxy starts, THE PROXY SHALL start in the configured initial mode, `OLD` by default.
 
 ### Status (proxy management interface)
 
-- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode and, for each target cluster, its readiness, pending, delivered and failed counts, the `seqId` at the head of its queue, and the last delivery error.
+- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode and, for each target cluster, its readiness, pending, delivered and failed counts, the oldest pending `seqId`, the number of batches in flight, and the last delivery error.
 - **R-STA-2** THE PROXY SHALL list failed batches in the status with `seqId`, `batchId`, realm, source cluster and rejection reason, without item contents.
 - **R-STA-3** IF a status request has a missing or wrong secret, THEN THE PROXY SHALL respond `401`.
 
 ### Configuration and security
 
-- **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, the forward timeout, and the initial mode.
+- **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, and the initial mode.
 - **R-CFG-2** IF the proxy has no shared secret configured, THEN THE PROXY SHALL refuse to start.
 - **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`OLD` or `NEW`), the proxy ingestion URL, the shared secret and the dispatch timeout.
 - **R-CFG-6** THE SPI SHALL register both its event listener, which administrators enable per realm, and its apply endpoint under the provider ID `switchyard`.
@@ -169,7 +171,7 @@ Every step waits for an observable condition with a bounded timeout.
 13. The status shows no failed batches and no pending batches.
 
 A second, smaller test (`R-E2E-2`) covers the draining split.
-While in `DRAINING_TO_NEW`, an authentication flow started on `OLD` before the switch completes on `OLD`.
+While in `DRAINING_TO_NEW`, an authentication flow started on `OLD` before the switch completes on `OLD`, routed by its marked `AUTH_SESSION_ID` cookie.
 The confidential client then redeems the marked code on the back channel, without cookies, and the request reaches `OLD` with the marker removed.
 A request without flow cookies reaches `NEW`.
 
@@ -186,19 +188,19 @@ A request without flow cookies reaches `NEW`.
   `R-SPI-1` … `R-SPI-3` capture only success events.
 - **A-4** Both clusters are configured with the same full `--hostname` and with `--proxy-headers=xforwarded`, so `iss` and cookie attributes do not depend on which upstream served a request.
 - **A-5** One proxy instance serves all traffic, because the in-memory event store lives in that instance.
-  Routing itself keeps no per-flow state (`R-PRX-3` … `R-PRX-6`).
-- **A-6** Keycloak treats authorization codes as opaque strings, and clients pass them back unchanged, so a marker that the proxy adds and removes is invisible to both.
+  Routing itself keeps no per-flow state (`R-PRX-3` … `R-PRX-7`).
+- **A-6** Clients treat authorization codes as opaque strings, and browsers return cookie values unchanged, so markers that the proxy adds and removes are invisible to clients, browsers and Keycloak.
+  In Keycloak 26.8.2 the `AUTH_SESSION_ID` value is `base64url(id.signature)` with an optional `.route` suffix, and the companion cookie `KC_AUTH_SESSION_HASH` is computed on the server from the decoded ID, so it does not see the marker.
 - **A-7** The project's Maven coordinates use a group ID other than plain `switchyard`, to avoid confusion with the legacy JBoss SwitchYard project (`org.switchyard`).
   The plan proposes the group ID.
 
 ## Known limitations
 
-- **L-1** Synchronous delivery (`R-DLV-8`) applies batches to one target one at a time, so peak capture throughput is bounded by the target's apply latency.
+- **L-1** Synchronous delivery (`R-DLV-8`) applies one user's batches one at a time, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
   Batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies.
-  A later milestone may apply batches for unrelated users in parallel.
 - **L-2** A request routed to a cluster before a queued batch it depends on was delivered fails as if the session did not exist.
   This happens only after a batch exceeded the forward timeout or found its target unavailable.
-  `R-PRX-11` keeps a mode switch from routing traffic into such a backlog; the per-request check that would cover the remaining cases is out of scope.
+  `R-PRX-12` keeps a mode switch from routing traffic into such a backlog; the per-request check that would cover the remaining cases is out of scope.
 
 ## Traceability
 
@@ -212,7 +214,7 @@ A request without flow cookies reaches `NEW`.
 | `C-7` | `R-SPI-4`, `R-SPI-5`, `R-APL-4`, `R-APL-9` |
 | `C-8` | `R-DLV-1` … `R-DLV-8` |
 | `C-9` | `R-ING-1`, `R-ING-5`, end-to-end steps 9–12 |
-| `C-10` | `R-PRX-2` … `R-PRX-6`, `R-PRX-9` … `R-PRX-14` |
-| `C-11` | `R-SPI-13`, `R-ING-3`, `R-APL-2`, `R-PRX-7`, `R-PRX-8`, `R-PRX-12`, `R-STA-3`, `R-CFG-2`, `R-CFG-4` |
+| `C-10` | `R-PRX-2` … `R-PRX-7`, `R-PRX-10` … `R-PRX-15` |
+| `C-11` | `R-SPI-13`, `R-ING-3`, `R-APL-2`, `R-PRX-8`, `R-PRX-9`, `R-PRX-13`, `R-STA-3`, `R-CFG-2`, `R-CFG-4` |
 | `C-12` | `R-CFG-5` |
 | `C-15` | `R-E2E-1`, `R-E2E-2` |

@@ -98,18 +98,22 @@ Neither module duplicates its contracts.
   Events that genuine client traffic produces on a replicated session are captured like any other.
   Otherwise, refreshes after cutover would not reach the standby cluster, and its session copies would expire before a rollback.
 
-## C-8 Readiness-gated FIFO delivery
+## C-8 Readiness-gated, per-user ordered delivery
 
 - The proxy keeps one logical queue per target cluster.
-  It delivers each queue in strictly increasing `seqId` order, with at most one batch in flight per target.
+- Every batch declares the user IDs it touches, so the proxy can order batches without reading their items.
+  Batches that share a user ID are delivered in strictly increasing `seqId` order, one at a time.
+  Batches with disjoint user IDs may be delivered concurrently.
+  Items never depend on another user's state, because realm-level objects are frozen during a migration window (`C-14`).
+  Ordering per user therefore preserves every causal dependency that `C-4` establishes.
 - The proxy delivers to a target only while that target's `/health/ready` returns `200 OK`.
   While the target is not ready, batches stay queued.
 - A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
-  Delivery then continues with the next batch.
-- Any other failure (network error, timeout, other non-success status) leaves the batch at the head of the queue.
-  The proxy retries it with backoff before any later batch.
+  Delivery then continues with the batches behind it.
+- Any other failure (network error, timeout, other non-success status) leaves the batch queued.
+  The proxy retries it with backoff before any later batch that shares a user ID with it.
 - Delivery to `OLD` and delivery to `NEW` are independent of each other.
-- When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the queue order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
+- When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the per-user order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
   So in the normal case a change is applied on the peer before the source cluster answers the client.
   If the forward timeout expires, the batch stays queued and the proxy answers anyway.
 
