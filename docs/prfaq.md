@@ -90,10 +90,11 @@ The queue remains the fallback when the peer is slow or down.
 Ignoring the operational preconditions, especially key rotation, refresh token rotation and structural edits.
 Same-user races across nodes of one cluster before Milestone 2.
 Changes that happen while the proxy is unreachable.
-The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window.
+The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 
 **What are we deliberately not doing yet?**
 A persistent queue, full user fidelity and multi-node race guards come in Milestone 2.
+Rolling updates of the proxy and running several proxy instances come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **How do we know we are done with Milestone 1?**

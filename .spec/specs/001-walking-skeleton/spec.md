@@ -34,7 +34,11 @@ Out of scope (not scheduled):
 
 - A Docker Compose (or Podman Compose) definition of the sandbox.
   A second environment definition would drift from the one the tests use.
-- More than one proxy instance (see `L-4`).
+
+Out of scope (Milestone 3):
+
+- Proxy high availability: rolling updates of the proxy and several proxy instances, with shared implementations of the `C-12` seams (see `L-4`).
+  It requires the PostgreSQL event store of Milestone 2.
 
 Out of scope (Phase 2):
 
@@ -158,7 +162,7 @@ Requirements use EARS.
 - **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`OLD` or `NEW`), the proxy ingestion URL, the shared secret and the dispatch timeout.
 - **R-CFG-6** THE SPI SHALL register both its event listener, which administrators enable per realm, and its apply endpoint under the provider ID `switchyard`.
 - **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData` or `credentialData` to logs, status output or error responses (`C-11`).
-- **R-CFG-5** THE PROXY SHALL keep queued batches behind a `SwitchyardEventStore` interface with an in-memory implementation (`C-12`).
+- **R-CFG-5** THE PROXY SHALL keep queued batches behind a `SwitchyardEventStore` interface, `seqId` assignment behind a sequencer interface, and the cutover mode behind a mode store interface that changes the mode only by compare-and-set, each with an in-memory implementation (`C-12`).
 
 ## End-to-end scenario
 
@@ -245,7 +249,8 @@ It is built on the end-to-end test environment so that what a developer explores
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
-  The JDBC queue in Milestone 2 keeps the queue across restarts; running several proxy instances also needs a shared sequencer and mode, and is not designed yet.
+  The JDBC queue in Milestone 2 keeps the queue across restarts.
+  Running several proxy instances, which a rolling update of the proxy also needs, requires shared implementations of the sequencer and mode store and per-user delivery claims; `C-12` keeps these behind interfaces, and Milestone 3 adds them.
 
 ## Traceability
 

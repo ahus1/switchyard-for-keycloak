@@ -159,11 +159,20 @@ Neither module duplicates its contracts.
 - No secrets, keys or certificates are committed to the repository.
 - Logs, status output and error messages never contain the shared secret or credential material (`secretData`, `credentialData`).
 
-## C-12 Storage seam
+## C-12 State seams
 
-- The proxy depends only on a `SwitchyardEventStore` abstraction for queueing, acknowledgement and statistics.
-- Milestone 1 provides the in-memory implementation.
-  Milestone 2 adds a JDBC implementation, selected with `switchyard.queue.mode`, without changes to the ingestion, delivery or management code.
+- The proxy keeps all state that would have to be shared between proxy instances behind abstractions:
+  - `SwitchyardEventStore` for queueing, claiming batches for delivery, acknowledgement and statistics;
+  - a sequencer that hands out `seqId` values (`C-4`);
+  - a mode store that holds the cutover mode and changes it only by compare-and-set from an expected mode (`C-10`).
+- Ingestion, delivery, routing and management code use only these abstractions, never their in-memory state.
+- Milestone 1 provides in-memory implementations.
+  Milestone 2 adds a JDBC event store, selected with `switchyard.queue.mode`, without changes to the ingestion, delivery or management code.
+  Milestone 3 adds shared implementations of all three, which make the proxy rolling-update capable and clusterable without structural rework.
+- Every implementation keeps the ordering of `C-4` and `C-8`, even when consecutive requests of one user reach different proxy instances:
+  - the proxy acknowledges a batch only after its `seqId` is assigned and the batch is stored where every instance sees it;
+  - a `seqId` assigned after another one was acknowledged is higher, on any instance (for example a database sequence without per-session caching);
+  - the store, not an instance's memory, decides which batch of a user is next: an instance delivers a batch, including synchronous delivery, only while it holds that user's claim and no lower `seqId` of that user is still pending.
 
 ## C-13 Extension seams, not features
 

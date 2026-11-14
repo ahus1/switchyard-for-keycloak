@@ -26,6 +26,7 @@ Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1).
 
 - Milestone 1, walking skeleton: in-memory queue, cutover routing, minimal user and session sync, an end-to-end Testcontainers test, and a developer sandbox built on the same Testcontainers environment.
 - Milestone 2, hardening: JDBC queue, full user fidelity, multi-node race guards.
+- Milestone 3, proxy high availability: rolling updates and several proxy instances on shared state.
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 
