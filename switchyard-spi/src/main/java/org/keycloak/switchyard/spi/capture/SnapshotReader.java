@@ -35,10 +35,9 @@ final class SnapshotReader {
                 user.isEnabled(), user.getCreatedTimestamp(), password, roles);
     }
 
-    // The model has no accessor for the credential priority, so it is not sent.
     private static PasswordCredential password(CredentialModel credential) {
         return new PasswordCredential(credential.getId(), credential.getType(), credential.getCreatedDate(), credential.getSecretData(),
-                credential.getCredentialData(), null);
+                credential.getCredentialData());
     }
 
     static SessionSync session(UserSessionModel userSession) {

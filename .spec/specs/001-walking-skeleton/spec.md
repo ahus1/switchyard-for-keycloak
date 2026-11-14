@@ -22,6 +22,10 @@ Out of scope (Milestone 2):
 - JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart in Milestone 1.
   It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts and is ready for several instances (`C-12`).
 - User fields beyond those in `R-SPI-6`: OTP and WebAuthn credentials, federation links, identity provider links, client roles, groups, required actions, custom attributes.
+  With several credentials, the item lists them in the user's order, and apply restores that order with `moveStoredCredentialTo`.
+  Keycloak's model has no numeric credential priority, only this order, which users change in the admin console or through the admin API.
+- Apply compares the item with the target's current state and writes only what differs, so unchanged items cause no cache invalidations or session updates.
+  In Keycloak 26.8 the cached user adapter already skips unchanged user fields and role mappings, but the credential manager always invalidates the user, and the client session setters (redirect URI, action, notes) always queue an update.
 - `USER_DELETE`, admin events, user self-service events (profile, password or credential updates) and invalidation-based dirty tracking.
 - Multi-node race guards: cluster sequence or hybrid logical clock stamps, stale-write rejection, logout tombstones.
 - Offline sessions, transient (non-persistent) sessions, service-account (`CLIENT_LOGIN`) sessions.
@@ -80,7 +84,7 @@ Requirements use EARS.
 - **R-SPI-3** WHEN a `LOGOUT` event succeeds in such a realm, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID and user ID to the current transaction's batch.
 - **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
 - **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
-- **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, the password credential (ID, type, created date, `secretData`, `credentialData`, priority) if one exists, and the names of the directly assigned realm roles.
+- **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, the password credential (ID, type, created date, `secretData`, `credentialData`) if one exists, and the names of the directly assigned realm roles.
 - **R-SPI-7** WHEN the SPI builds a `SESSION_SYNC`, THE SPI SHALL include the session ID, user ID, login username, IP address, auth method, remember-me flag, user session start time, last refresh time, user session notes, and for each client session the client ID (not UUID), redirect URI, action, start time, timestamp and notes.
 - **R-SPI-8** THE SPI SHALL only record capture targets during `onEvent`, and read all model data and serialize the batch in an `enlistPrepare` hook while the triggering transaction is active (`C-3`).
 - **R-SPI-9** WHEN the same entity is captured more than once within one transaction, THE SPI SHALL keep one item with the latest state at the position of its first capture, and keep each `USER_UPSERT` ahead of any `SESSION_SYNC` for the same user (`C-4`).

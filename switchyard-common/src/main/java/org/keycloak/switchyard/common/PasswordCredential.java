@@ -14,8 +14,7 @@ public record PasswordCredential(
         String type,
         Long createdDate,
         String secretData,
-        String credentialData,
-        Integer priority) {
+        String credentialData) {
 
     @Override
     public String toString() {

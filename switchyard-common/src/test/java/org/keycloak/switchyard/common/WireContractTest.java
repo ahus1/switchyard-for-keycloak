@@ -23,7 +23,7 @@ class WireContractTest {
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.OLD, "switchyard",
                 1_700_000_000_000L, List.of("u1"), List.of(
                         new UserUpsert("u1", "alice", "alice@example.org", true, "Alice", "Example", true, 1_600_000_000_000L,
-                                new PasswordCredential("c1", "password", 1_600_000_000_000L, "{\"value\":\"h\"}", "{\"hashIterations\":5}", 10),
+                                new PasswordCredential("c1", "password", 1_600_000_000_000L, "{\"value\":\"h\"}", "{\"hashIterations\":5}"),
                                 List.of("switchyard-user")),
                         new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1_700_000_000, 1_700_000_010,
                                 Map.of("n", "v"), List.of(new ClientSessionSnapshot("switchyard-app", "https://app.example/callback", null,
@@ -80,7 +80,7 @@ class WireContractTest {
 
     @Test
     void passwordSecretIsNotInToString() {
-        PasswordCredential credential = new PasswordCredential("c1", "password", 1L, "{\"value\":\"secret-hash\"}", "{}", 10);
+        PasswordCredential credential = new PasswordCredential("c1", "password", 1L, "{\"value\":\"secret-hash\"}", "{}");
 
         assertFalse(credential.toString().contains("secret-hash"));
     }
