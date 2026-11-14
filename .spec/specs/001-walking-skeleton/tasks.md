@@ -59,7 +59,7 @@ Every task:
   Quarkus application, `@ConfigMapping` of the plan with startup failure on a missing secret, management interface on port 9000, constant-time bearer check (`R-CFG-1`, `R-CFG-2`, `R-CFG-4`, `R-PRX-9`).
   Done when: `ConfigTest` and `SecretTest` pass, and the main router has no switchyard route.
 
-- [ ] **T-9 State seams.**
+- [x] **T-9 State seams.**
   `SwitchyardEventStore`, `Sequencer` and `ModeStore` with in-memory implementations and per-user scheduling (`D-8`, `R-CFG-5`, `R-ING-2`).
   Done when: `InMemoryEventStoreTest` covers strictly increasing `seqId`s, per-user order with a skipped and a backed-off entry, concurrency across disjoint users, independence of the two targets, and compare-and-set of the mode.
 

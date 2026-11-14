@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListMap;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+
+/**
+ * Single-instance {@link SwitchyardEventStore} with per-user scheduling (D-8).
+ * All state changes happen under one lock, so scheduling decisions are consistent; the work under it is linear in the queue length.
+ */
+public final class InMemoryEventStore implements SwitchyardEventStore {
+
+    private static final class Entry {
+        final long seqId;
+        final SwitchyardBatch batch;
+        boolean claimed;
+        Instant notBefore = Instant.MIN;
+
+        Entry(long seqId, SwitchyardBatch batch) {
+            this.seqId = seqId;
+            this.batch = batch;
+        }
+
+        QueuedBatch view() {
+            return new QueuedBatch(seqId, batch);
+        }
+    }
+
+    private static final class Queue {
+        final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
+        final ConcurrentSkipListMap<Long, FailedBatch> failed = new ConcurrentSkipListMap<>();
+        long delivered;
+        String lastError;
+    }
+
+    private final Object lock = new Object();
+    private final Sequencer sequencer;
+    private final Clock clock;
+    private final Map<ClusterName, Queue> queues = new EnumMap<>(ClusterName.class);
+
+    public InMemoryEventStore(Sequencer sequencer, Clock clock) {
+        this.sequencer = Objects.requireNonNull(sequencer);
+        this.clock = Objects.requireNonNull(clock);
+        for (ClusterName name : ClusterName.values()) {
+            queues.put(name, new Queue());
+        }
+    }
+
+    @Override
+    public long store(SwitchyardBatch batch) {
+        Objects.requireNonNull(batch);
+        synchronized (lock) {
+            long seqId = sequencer.next();
+            queues.get(batch.sourceCluster().peer()).open.put(seqId, new Entry(seqId, batch));
+            return seqId;
+        }
+    }
+
+    @Override
+    public List<QueuedBatch> claimNext(ClusterName target, int limit) {
+        List<QueuedBatch> claimed = new ArrayList<>();
+        synchronized (lock) {
+            Instant now = clock.instant();
+            Set<String> blocked = new HashSet<>();
+            for (Entry entry : queues.get(target).open.values()) {
+                if (entry.claimed) {
+                    blocked.addAll(entry.batch.userIds());
+                }
+            }
+            for (Entry entry : queues.get(target).open.values()) {
+                if (claimed.size() >= limit) {
+                    break;
+                }
+                if (entry.claimed) {
+                    continue;
+                }
+                List<String> users = entry.batch.userIds();
+                if (!entry.notBefore.isAfter(now) && users.stream().noneMatch(blocked::contains)) {
+                    entry.claimed = true;
+                    claimed.add(entry.view());
+                }
+                blocked.addAll(users);
+            }
+        }
+        return claimed;
+    }
+
+    @Override
+    public Optional<QueuedBatch> claim(ClusterName target, long seqId) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Entry wanted = queue.open.get(seqId);
+            if (wanted == null || wanted.claimed || wanted.notBefore.isAfter(clock.instant())) {
+                return Optional.empty();
+            }
+            Set<String> users = new HashSet<>(wanted.batch.userIds());
+            for (Entry other : queue.open.headMap(seqId, true).values()) {
+                if (other != wanted && other.batch.userIds().stream().anyMatch(users::contains)) {
+                    return Optional.empty();
+                }
+            }
+            for (Entry other : queue.open.tailMap(seqId, false).values()) {
+                if (other.claimed && other.batch.userIds().stream().anyMatch(users::contains)) {
+                    return Optional.empty();
+                }
+            }
+            wanted.claimed = true;
+            return Optional.of(wanted.view());
+        }
+    }
+
+    @Override
+    public void complete(long seqId, DeliveryOutcome outcome, String reason) {
+        if (outcome != DeliveryOutcome.APPLIED && outcome != DeliveryOutcome.FAILED) {
+            throw new IllegalArgumentException("Cannot complete with outcome " + outcome);
+        }
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            Entry entry = queue.open.remove(seqId);
+            if (outcome == DeliveryOutcome.APPLIED) {
+                queue.delivered++;
+            } else {
+                queue.failed.put(seqId, new FailedBatch(
+                        seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason));
+                queue.lastError = reason;
+            }
+        }
+    }
+
+    @Override
+    public void release(long seqId, Duration backoff, String error) {
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            Entry entry = queue.open.get(seqId);
+            entry.claimed = false;
+            entry.notBefore = clock.instant().plus(backoff);
+            queue.lastError = error;
+        }
+    }
+
+    @Override
+    public TargetStats stats(ClusterName target) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            long inFlight = queue.open.values().stream().filter(e -> e.claimed).count();
+            OptionalLong oldest = queue.open.isEmpty() ? OptionalLong.empty() : OptionalLong.of(queue.open.firstKey());
+            return new TargetStats(queue.open.size() - inFlight, inFlight, queue.delivered, queue.failed.size(),
+                    oldest, queue.lastError);
+        }
+    }
+
+    @Override
+    public List<FailedBatch> failed(ClusterName target) {
+        synchronized (lock) {
+            return List.copyOf(queues.get(target).failed.values());
+        }
+    }
+
+    private Queue queueOfClaimed(long seqId) {
+        for (Queue queue : queues.values()) {
+            Entry entry = queue.open.get(seqId);
+            if (entry != null) {
+                if (!entry.claimed) {
+                    throw new IllegalStateException("Batch " + seqId + " is not claimed");
+                }
+                return queue;
+            }
+        }
+        throw new IllegalStateException("Batch " + seqId + " is not open");
+    }
+}

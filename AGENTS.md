@@ -73,6 +73,9 @@ Don't implement anything from a later milestone while working on an earlier one.
 - The Maven wrapper (script only, no JAR) pins the Maven version in `.mvn/wrapper/maven-wrapper.properties`, so no local Maven installation is needed.
 - Tests either verify behaviour or explore, for example a spike or a first proof of an environment.
   Remove a test, or fold it into another one, when it no longer serves a purpose, such as when a later test covers the same behaviour, so developer iterations stay fast.
+- Watch the test runtime and report it after each full verify.
+  Raise it with the user when the full verify exceeds 5 minutes, or a single test class runs longer than a minute beyond its environment startup.
+  Most of the runtime is starting the environment (about 50 seconds per container test class), so prefer adding test methods to an existing class over adding classes.
 - Don't keep working files in `/tmp`.
 
 ## Style

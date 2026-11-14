@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+
+/**
+ * Queue of batches per target cluster (C-8, C-12).
+ * An entry is pending, in flight (claimed) or finished.
+ * A claim is granted only if none of the entry's users has an in-flight entry or a lower pending entry,
+ * so batches that share a user are delivered one at a time in increasing {@code seqId} order.
+ */
+public interface SwitchyardEventStore {
+
+    /** Assigns the next {@code seqId} and queues the batch for the peer of its source cluster; the {@code seqId} order is the call order. */
+    long store(SwitchyardBatch batch);
+
+    /** Claims up to {@code limit} eligible batches of the target, lowest {@code seqId} first. */
+    List<QueuedBatch> claimNext(ClusterName target, int limit);
+
+    /** Claims one specific batch under the same rules as {@link #claimNext}; empty if it is not eligible. */
+    Optional<QueuedBatch> claim(ClusterName target, long seqId);
+
+    /**
+     * Finishes a claimed batch: {@link DeliveryOutcome#APPLIED} counts it delivered,
+     * {@link DeliveryOutcome#FAILED} keeps it visible in {@link #failed} with {@code reason}.
+     *
+     * @throws IllegalStateException    if the batch is not claimed
+     * @throws IllegalArgumentException for any other outcome
+     */
+    void complete(long seqId, DeliveryOutcome outcome, String reason);
+
+    /**
+     * Returns a claimed batch to pending after a failed attempt.
+     * It is not eligible for {@code backoff}, and until it is, later batches of its users wait.
+     *
+     * @throws IllegalStateException if the batch is not claimed
+     */
+    void release(long seqId, Duration backoff, String error);
+
+    TargetStats stats(ClusterName target);
+
+    /** Failed batches of the target in {@code seqId} order. */
+    List<FailedBatch> failed(ClusterName target);
+}
