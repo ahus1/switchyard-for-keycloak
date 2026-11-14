@@ -113,6 +113,7 @@ Requirements use EARS.
 - **R-APL-8** WHEN the same batch is applied twice, THE SPI SHALL end in the same state as after one application (`C-6`).
 - **R-APL-9** WHILE applying a batch, THE SPI SHALL emit no batch of its own (`C-7`).
 - **R-APL-10** WHILE applying a batch, THE SPI SHALL write no entries to the target's event store; each cluster's stored event history contains only events that happened on that cluster.
+  This requirement is specific to Milestone 1 and may change when a later milestone mirrors the stored event history.
 
 ### Routing and cutover (proxy public listener)
 
