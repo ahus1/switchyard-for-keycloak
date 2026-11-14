@@ -1,0 +1,206 @@
+# 001 Walking skeleton (Milestone 1)
+
+Status: draft, awaiting review.
+
+## Goal
+
+Prove end to end, with the thinnest implementation across all three modules, that a user who logged in on `OLD` keeps the session when traffic switches to `NEW`, and keeps it again after a rollback to `OLD`.
+Every later milestone extends this slice without structural rework (constitution `C-1` … `C-15`).
+
+## Scope
+
+In scope:
+
+- `switchyard-common`: batch envelope and the item types `USER_UPSERT`, `SESSION_SYNC` and `SESSION_LOGOUT`.
+- `switchyard-spi`: an event listener that captures and dispatches batches, and an inbound apply endpoint.
+- `switchyard-proxy`: public reverse proxy with cutover modes, management endpoints, an in-memory event store and a readiness-gated delivery worker.
+- One Testcontainers end-to-end test that runs the scenario in [End-to-end scenario](#end-to-end-scenario).
+
+Out of scope (Milestone 2):
+
+- JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart in Milestone 1.
+- User fields beyond those in `R-SPI-6`: OTP and WebAuthn credentials, federation links, identity provider links, client roles, groups, required actions, custom attributes.
+- `USER_DELETE`, admin events, user self-service events (profile, password or credential updates) and invalidation-based dirty tracking.
+- Multi-node race guards: cluster sequence or hybrid logical clock stamps, stale-write rejection, logout tombstones.
+- Offline sessions, transient (non-persistent) sessions, service-account (`CLIENT_LOGIN`) sessions.
+- More than one proxy instance.
+
+Out of scope (Phase 2):
+
+- Token claim diffing and HTTP shadow response diffing (`C-13`).
+
+## Terms
+
+In addition to the constitution terms:
+
+- **Peer**: for a cluster, the other cluster.
+- **Flow request**: a public request that belongs to an authentication flow started on a specific cluster, as defined in `R-PRX-5`.
+- **Drained-from cluster** and **drained-to cluster**: in `DRAINING_TO_NEW`, `OLD` and `NEW`; in `DRAINING_TO_OLD`, `NEW` and `OLD`.
+- **Not-applicable rejection**: an apply response with HTTP status `422` and a JSON body whose `error` is `not_applicable`.
+  Any other non-success response, including `404`, is a transient failure.
+  A missing SPI on the target must not look like a rejected batch.
+
+## Requirements
+
+Requirements use EARS.
+"The SPI" is `switchyard-spi` running inside a Keycloak node; "the proxy" is `switchyard-proxy`.
+
+### Wire contract (`switchyard-common`)
+
+- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`OLD` or `NEW`), `realm` (realm name), `createdAt` (epoch milliseconds) and an ordered list `items`.
+- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `SESSION_SYNC` or `SESSION_LOGOUT` and a type-specific body.
+- **R-WIRE-3** WHEN a reader deserializes an envelope or item that contains unknown fields, THE SYSTEM SHALL ignore those fields.
+- **R-WIRE-4** WHEN a reader deserializes an item whose `type` is unknown, THE SYSTEM SHALL reject the whole batch as not applicable.
+- **R-WIRE-5** THE SYSTEM SHALL keep `switchyard-common` free of runtime dependencies other than the JDK (`C-1`), verified by the build.
+
+### Capture and dispatch (SPI on the source cluster)
+
+- **R-SPI-1** WHEN a `LOGIN` or `CODE_TO_TOKEN` event succeeds in a realm that has the switchyard event listener enabled, THE SPI SHALL add a `USER_UPSERT` for the event's user and a `SESSION_SYNC` for the event's user session to the current transaction's batch.
+- **R-SPI-2** WHEN a `REFRESH_TOKEN` event succeeds in such a realm, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
+- **R-SPI-3** WHEN a `LOGOUT` event succeeds in such a realm, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID to the current transaction's batch.
+- **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
+- **R-SPI-5** WHEN a user session that carries the note `mirrored_from_peer` produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
+- **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, the password credential (ID, type, created date, `secretData`, `credentialData`, priority) if one exists, and the names of the directly assigned realm roles.
+- **R-SPI-7** WHEN the SPI builds a `SESSION_SYNC`, THE SPI SHALL include the session ID, user ID, login username, IP address, auth method, remember-me flag, user session start time, last refresh time, user session notes, and for each client session the client ID (not UUID), redirect URI, action, start time, timestamp and notes.
+- **R-SPI-8** THE SPI SHALL read all model data and serialize the batch while the triggering transaction is active (`C-3`).
+- **R-SPI-9** WHEN the same entity is captured more than once within one transaction, THE SPI SHALL keep one item with the latest state at the position of its first capture, and keep each `USER_UPSERT` ahead of any `SESSION_SYNC` for the same user (`C-4`).
+- **R-SPI-10** WHEN the triggering transaction commits and the batch is not empty, THE SPI SHALL send the batch as one HTTP `POST` to the proxy's ingestion endpoint synchronously, before the client receives the response, with the configured dispatch timeout (default `300ms`).
+- **R-SPI-11** WHEN the triggering transaction rolls back, THE SPI SHALL discard the batch without sending it.
+- **R-SPI-12** IF the dispatch fails, times out or is rejected, THEN THE SPI SHALL let the end-user request complete normally, log one `WARN` line with batch ID, realm and item identifiers (no credential material), and increment a failure counter (`C-5`).
+- **R-SPI-13** IF the SPI has no shared secret, no cluster name or no ingestion URL configured, THEN THE SPI SHALL capture nothing and log one `WARN` at startup (`C-11`).
+
+### Ingestion (proxy management interface)
+
+- **R-ING-1** WHEN the proxy receives `POST /q/switchyard/events` on the management interface with a valid secret and a well-formed envelope, THE PROXY SHALL assign the next `seqId`, store the batch for the peer of `sourceCluster`, and respond `202` with the assigned `seqId`.
+- **R-ING-2** THE PROXY SHALL assign `seqId` values that strictly increase across all accepted batches, in the order the proxy accepts them (`C-4`).
+- **R-ING-3** IF the request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and store nothing.
+- **R-ING-4** IF the envelope is malformed or names an unknown source cluster, THEN THE PROXY SHALL respond `400` and store nothing.
+- **R-ING-5** THE PROXY SHALL accept batches from both clusters in every cutover mode.
+
+### Delivery (proxy drain worker)
+
+- **R-DLV-1** WHILE a target cluster's `/health/ready` does not return `200`, THE PROXY SHALL not send batches to that cluster and SHALL keep them queued.
+- **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm in increasing `seqId` order, with at most one batch in flight per target.
+- **R-DLV-3** WHEN the target responds with success, THE PROXY SHALL mark the batch delivered and continue with the next one.
+- **R-DLV-4** WHEN the target responds with a not-applicable rejection, THE PROXY SHALL mark the batch failed with the rejection reason, keep it visible in the status, and continue with the next one.
+- **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch at the head of the queue and retry it with bounded exponential backoff before sending any later batch to that target.
+- **R-DLV-6** WHILE delivery to one target is blocked, THE PROXY SHALL continue delivery to the other target.
+- **R-DLV-7** WHEN a cluster that was not ready at startup becomes ready, THE PROXY SHALL deliver every batch queued for it while it was not ready, without operator action.
+
+### Apply (SPI on the target cluster)
+
+- **R-APL-1** WHEN the SPI receives `POST /realms/{realm}/switchyard/apply` with a valid secret, THE SPI SHALL apply all items of the batch in order within one transaction, with `MIRROR_INBOUND_APPLY` set on the `KeycloakSession`, and respond `204`.
+- **R-APL-2** IF the secret is missing or wrong, or the SPI has no secret configured, THEN THE SPI SHALL respond `401` and change nothing.
+- **R-APL-3** WHEN applying a `USER_UPSERT`, THE SPI SHALL create the user with the given ID if absent, otherwise update it, set every field present in the item, create or replace the password credential with the given credential ID and stored hash, and set the direct realm role mappings to exactly the listed roles.
+- **R-APL-4** WHEN applying a `SESSION_SYNC` for a session ID that does not exist on the target, THE SPI SHALL create a persistent user session with that ID, and client sessions for the listed clients, preserving the start times, last refresh time and notes of the item (`C-6`), and add the note `mirrored_from_peer=true`.
+- **R-APL-5** WHEN applying a `SESSION_SYNC` for an existing session, THE SPI SHALL advance the last refresh time if the item's is later, create missing client sessions, update existing client sessions' timestamp and notes, and leave the user session's start time unchanged.
+- **R-APL-6** WHEN applying a `SESSION_LOGOUT`, THE SPI SHALL remove the user session with that ID if it exists, and treat an absent session as success.
+- **R-APL-7** IF an item references a user, realm role, client or realm that does not exist on the target, or a `USER_UPSERT` username belongs to a different user ID, THEN THE SPI SHALL roll back the whole batch and respond with a not-applicable rejection that names the item and the missing reference.
+- **R-APL-8** WHEN the same batch is applied twice, THE SPI SHALL end in the same state as after one application (`C-6`).
+- **R-APL-9** WHILE applying a batch, THE SPI SHALL emit no batch of its own (`C-7`).
+
+### Routing and cutover (proxy public listener)
+
+- **R-PRX-1** THE PROXY SHALL reverse-proxy every public request to exactly one cluster chosen by the current mode, and preserve the request's method, path, query, body, `Host` header and cookies, and add `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`.
+- **R-PRX-2** WHILE the mode is `OLD`, THE PROXY SHALL route all public requests to `OLD`; WHILE the mode is `NEW`, to `NEW`.
+- **R-PRX-3** WHEN an upstream response sets the `AUTH_SESSION_ID` cookie, THE PROXY SHALL add a `SWITCHYARD_ROUTE` cookie that names that upstream, with the same path, `Secure` and `SameSite` attributes and no longer lifetime.
+- **R-PRX-4** WHEN an upstream redirect response carries an authorization `code` in the `Location` query or fragment, THE PROXY SHALL remember which upstream issued that code for the realm's authorization code lifespan.
+- **R-PRX-5** WHILE the mode is draining, THE PROXY SHALL route a request to the drained-from cluster when it carries a `SWITCHYARD_ROUTE` cookie naming that cluster together with an `AUTH_SESSION_ID` cookie, or when it is a token request with `grant_type=authorization_code` whose code the drained-from cluster issued, and route every other request to the drained-to cluster.
+- **R-PRX-6** WHEN a public request targets a path under `/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream (`C-11`).
+- **R-PRX-7** THE PROXY SHALL expose no switchyard endpoint on the public listener.
+- **R-PRX-8** WHEN the proxy receives `POST /q/switchyard/cutover?mode=<mode>` on the management interface with a valid secret and an allowed transition, THE PROXY SHALL switch to that mode for requests arriving afterwards and respond `200` with the new mode.
+- **R-PRX-9** THE PROXY SHALL allow only these transitions: `OLD`→`DRAINING_TO_NEW`, `DRAINING_TO_NEW`→`NEW`, `DRAINING_TO_NEW`→`OLD`, `NEW`→`DRAINING_TO_OLD`, `DRAINING_TO_OLD`→`OLD`, `DRAINING_TO_OLD`→`NEW`.
+- **R-PRX-10** IF a cutover request names a disallowed transition, or would route regular traffic to a cluster that is not ready or still has pending batches, THEN THE PROXY SHALL respond `409` with the reason and keep the current mode.
+- **R-PRX-11** IF a cutover request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and keep the current mode.
+- **R-PRX-12** WHEN the mode changes, THE PROXY SHALL let requests already in progress finish on their original upstream (`C-10`).
+- **R-PRX-13** WHEN the proxy starts, THE PROXY SHALL start in the configured initial mode, `OLD` by default.
+
+### Status (proxy management interface)
+
+- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode and, for each target cluster, its readiness, pending, delivered and failed counts, the `seqId` at the head of its queue, and the last delivery error.
+- **R-STA-2** THE PROXY SHALL list failed batches in the status with `seqId`, `batchId`, realm, source cluster and rejection reason, without item contents.
+- **R-STA-3** IF a status request has a missing or wrong secret, THEN THE PROXY SHALL respond `401`.
+
+### Configuration and security
+
+- **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, and the initial mode.
+- **R-CFG-2** IF the proxy has no shared secret configured, THEN THE PROXY SHALL refuse to start.
+- **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`OLD` or `NEW`), the proxy ingestion URL, the shared secret and the dispatch timeout.
+- **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData` or `credentialData` to logs, status output or error responses (`C-11`).
+- **R-CFG-5** THE PROXY SHALL keep queued batches behind a `SwitchyardEventStore` interface with an in-memory implementation (`C-12`).
+
+## End-to-end scenario
+
+One Testcontainers test (`R-E2E-1`) runs on a private network with generated secrets and no fixed sleeps (`C-15`).
+Every step waits for an observable condition with a bounded timeout.
+
+1. Start a PostgreSQL database and `OLD` (the older Keycloak version) with the SPI, `--hostname` set to the proxy's public URL, and a realm that has the switchyard event listener enabled, one user with a password and a realm role, and one client using the authorization code flow, with refresh token rotation off.
+2. Start the proxy in mode `OLD`, with `NEW` not running.
+3. Clone the `OLD` database into a second PostgreSQL database.
+4. Through the proxy, log the user in on `OLD` with the authorization code flow, and keep the refresh token and the SSO cookies.
+   The status shows a pending batch for `NEW` that is not delivered, because `NEW` is not ready.
+5. Start `NEW` (the newer Keycloak version) with the SPI on the cloned database.
+   It migrates the database, becomes ready, and the proxy delivers the pending batch without operator action.
+   `NEW`'s admin API shows the user session with the original session ID.
+6. Switch to `DRAINING_TO_NEW`, then to `NEW`.
+   Both transitions succeed.
+7. Through the proxy, now served by `NEW`, refresh the token from step 4.
+   It succeeds, and the new tokens have the same `sid`.
+8. Through the proxy, start a second authorization request for the same client with the SSO cookies from step 4.
+   `NEW` issues a code without showing a login form.
+9. The refresh on `NEW` produces a batch for `OLD`, which the proxy delivers.
+10. Switch to `DRAINING_TO_OLD`, then to `OLD`.
+    Both transitions succeed.
+11. Through the proxy, now served by `OLD`, refresh the latest refresh token.
+    It succeeds with the same `sid`.
+12. Log out through the proxy on `OLD`.
+    After delivery, `NEW`'s admin API no longer shows the session.
+13. The status shows no failed batches and no pending batches.
+
+A second, smaller test (`R-E2E-2`) covers the draining split.
+While in `DRAINING_TO_NEW`, an authentication flow started on `OLD` before the switch completes on `OLD`, including code redemption, while a request without flow cookies reaches `NEW`.
+
+## Assumptions
+
+- **A-1** The test uses Keycloak 26.7.x as `OLD` and 26.8.x as `NEW`, so the versions differ in their minor version (`C-2`).
+  The exact patch versions are pinned in the plan.
+- **A-2** Persistent user sessions (the default in Keycloak 26) are enabled on both clusters.
+  The Keycloak 26.8.2 source shows that `UserSessionProvider.createUserSession` always sets the start time to the current time, and that `TokenManager` rejects a refresh token whose `iat + 1` is earlier than the user or client session's start time.
+  `R-APL-4` therefore cannot use `createUserSession` alone.
+  The plan must choose a mechanism that keeps the start time, for example writing the session through `UserSessionPersisterProvider` with a model that reports the original start time.
+  Client session start times are stored in the notes `startedAt` and `userSessionStartedAt` and can be copied.
+- **A-3** Success events reach event listeners inline, in the request's transaction; only error events run in a separate transaction by default (`EventBuilder` in 26.8.2).
+  `R-SPI-1` … `R-SPI-3` capture only success events.
+- **A-4** Both clusters are configured with the same full `--hostname` and with `--proxy-headers=xforwarded`, so `iss` and cookie attributes do not depend on which upstream served a request.
+- **A-5** One proxy instance serves all traffic.
+  The code issuer memory of `R-PRX-4` lives in that instance only.
+- **A-6** Authorization responses use the `query` or `fragment` response mode.
+  `form_post` responses are not inspected in Milestone 1.
+- **A-7** The project's Maven coordinates use a group ID other than plain `switchyard`, to avoid confusion with the legacy JBoss SwitchYard project (`org.switchyard`).
+  The plan proposes the group ID.
+
+## Open questions
+
+- **Q-1** Freshness gap while draining: a session created on the drained-from cluster can be used on the drained-to cluster before its batch is delivered, for example a refresh right after code redemption.
+  Should the proxy hold non-flow requests to the drained-to cluster for a bounded time while that cluster's queue has pending batches, or is the gap acceptable for Milestone 1?
+- **Q-2** `R-PRX-10` blocks switching into a mode while the drained-to cluster has pending batches.
+  Under live load the queue is rarely empty; is a lag threshold (pending count or oldest age) needed, and should a `force` flag exist?
+- **Q-3** Should the test clone the database with `pg_dump`/`pg_restore` between two PostgreSQL containers (proposed), or with a database template on one server?
+- **Q-4** Should the event listener ID and the apply path segment both be `switchyard`, as proposed here?
+
+## Traceability
+
+| Constitution | Requirements |
+|---|---|
+| `C-1` | `R-WIRE-5` |
+| `C-3` | `R-SPI-8`, `R-SPI-10`, `R-SPI-11` |
+| `C-4` | `R-SPI-9`, `R-SPI-10`, `R-ING-2` |
+| `C-5` | `R-SPI-12` |
+| `C-6` | `R-WIRE-1` … `R-WIRE-4`, `R-APL-1`, `R-APL-3` … `R-APL-8` |
+| `C-7` | `R-SPI-4`, `R-SPI-5`, `R-APL-4`, `R-APL-9` |
+| `C-8` | `R-DLV-1` … `R-DLV-7` |
+| `C-9` | `R-ING-1`, `R-ING-5`, end-to-end steps 9–12 |
+| `C-10` | `R-PRX-2` … `R-PRX-5`, `R-PRX-8` … `R-PRX-13` |
+| `C-11` | `R-SPI-13`, `R-ING-3`, `R-APL-2`, `R-PRX-6`, `R-PRX-7`, `R-PRX-11`, `R-STA-3`, `R-CFG-2`, `R-CFG-4` |
+| `C-12` | `R-CFG-5` |
+| `C-15` | `R-E2E-1`, `R-E2E-2` |
