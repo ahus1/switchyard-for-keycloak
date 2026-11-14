@@ -117,7 +117,8 @@ Requirements use EARS.
 
 ### Routing and cutover (proxy public listener)
 
-- **R-PRX-1** THE PROXY SHALL reverse-proxy every public request to exactly one cluster chosen by the current mode, and preserve the request's method, path, query, body, `Host` header and cookies, and add `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`.
+- **R-PRX-1** THE PROXY SHALL reverse-proxy every public request to exactly one cluster chosen by the current mode, and preserve the request's method, path, query, body, `Host` header and cookies, and send a `Forwarded` header (RFC 7239) with the `for`, `proto` and `host` parameters of the client connection.
+  The proxy replaces any `Forwarded` and `X-Forwarded-*` headers it receives, because in Milestone 1 it is the trust boundary; trusting an upstream load balancer is out of scope.
 - **R-PRX-2** WHILE the mode is `OLD`, THE PROXY SHALL route all public requests to `OLD`; WHILE the mode is `NEW`, to `NEW`.
 - **R-PRX-3** WHEN an upstream response sets the `AUTH_SESSION_ID` cookie, THE PROXY SHALL append a marker that names that upstream to the cookie value and leave all cookie attributes unchanged, so the marker shares the cookie's lifecycle.
   The marker follows a separator that is neither part of the base64url alphabet nor `.`, which Keycloak uses for its own route suffix.
@@ -213,7 +214,7 @@ It is built on the end-to-end test environment so that what a developer explores
   Client session start times are stored in the notes `startedAt` and `userSessionStartedAt` and can be copied.
 - **A-3** Success events reach event listeners inline, in the request's transaction; only error events run in a separate transaction by default (`EventBuilder` in 26.8.2).
   `R-SPI-1` … `R-SPI-3` capture only success events.
-- **A-4** Both clusters are configured with the same full `--hostname` and with `--proxy-headers=xforwarded`, so `iss` and cookie attributes do not depend on which upstream served a request.
+- **A-4** Both clusters are configured with the same full `--hostname` and with `--proxy-headers=forwarded`, so `iss` and cookie attributes do not depend on which upstream served a request.
 - **A-5** One proxy instance serves all traffic, because the in-memory event store lives in that instance.
   Routing itself keeps no per-flow state (`R-PRX-3` … `R-PRX-7`).
 - **A-6** Clients treat authorization codes as opaque strings, and browsers return cookie values unchanged, so markers that the proxy adds and removes are invisible to clients, browsers and Keycloak.
