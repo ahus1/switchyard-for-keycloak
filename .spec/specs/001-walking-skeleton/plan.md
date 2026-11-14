@@ -140,7 +140,7 @@ It has no REST framework; all endpoints are Vert.x routes.
 - **D-8** Per-user scheduling in the in-memory store: `claimNext` walks pending entries in `seqId` order, keeps a set of blocked user IDs (users of in-flight entries and of every pending entry it skipped), and claims an entry only if none of its users is blocked (`R-DLV-2`, `R-DLV-5`).
   This is linear in the queue length, which is fine for the skeleton.
   Why: one ordered queue with a blocked-user set is simple to get right, keeps the store interface independent of the scheduling, and maps directly to a database query later.
-  Revisit with the JDBC store of Milestone 2, or if long queues make the drain slow.
+  Revisit with the JDBC store of Milestone 3, or if long queues make the drain slow.
 - Ingestion stores the batch and assigns its `seqId` in one synchronized step, so `seqId` order equals acceptance order (`R-ING-2`, `A-8`).
 
 ### Delivery

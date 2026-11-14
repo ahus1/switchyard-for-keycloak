@@ -27,4 +27,6 @@ Each entry names its source; details stay in the source document.
 
 ## Constitution amendments
 
-None.
+| ID | Amendment | Source |
+|---|---|---|
+| `CA-1` | The JDBC event store (`C-12`) moves from Milestone 2 to Milestone 3. Why: only a proxy restart loses the in-memory queue, which matters with the rolling updates of Milestone 3, and users can try the concepts without it. Revisit if Milestone 2 starts to depend on the proxy's `seqId` surviving a restart. Affects `C-12`, the 001 spec (out of scope lists, `L-4`) and plan (`D-8`), and the PRFAQ. | User decision during T-12 |

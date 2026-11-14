@@ -19,8 +19,6 @@ In scope:
 
 Out of scope (Milestone 2):
 
-- JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart in Milestone 1.
-  It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts and is ready for several instances (`C-12`).
 - User fields beyond those in `R-SPI-6`: OTP and WebAuthn credentials, federation links, identity provider links, client roles, groups, required actions, custom attributes.
   With several credentials, the item lists them in the user's order, and apply restores that order with `moveStoredCredentialTo`.
   Keycloak's model has no numeric credential priority, only this order, which users change in the admin console or through the admin API.
@@ -47,7 +45,10 @@ Out of scope (not scheduled):
 Out of scope (Milestone 3):
 
 - Proxy high availability: rolling updates of the proxy and several proxy instances, with shared implementations of the `C-12` seams (see `L-4`).
-  It requires the PostgreSQL event store of Milestone 2.
+  It builds on the JDBC event store below.
+- JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart until then.
+  It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts and is ready for several instances (`C-12`).
+  Milestone 2 doesn't need it, because only a proxy restart loses the queue, and its race guards stamp batches on the source cluster rather than with the proxy's `seqId`.
 
 Out of scope (Phase 2):
 
@@ -259,7 +260,7 @@ It is built on the end-to-end test environment so that what a developer explores
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
-  The JDBC queue in Milestone 2 keeps the queue across restarts.
+  The JDBC queue in Milestone 3 keeps the queue across restarts.
   Running several proxy instances, which a rolling update of the proxy also needs, requires shared implementations of the sequencer and mode store and per-user delivery claims; `C-12` keeps these behind interfaces, and Milestone 3 adds them.
 
 ## Traceability
