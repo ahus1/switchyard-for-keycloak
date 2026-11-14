@@ -100,14 +100,14 @@ Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycl
   - Password: find the stored credential by ID; update it if present, otherwise `createStoredCredential` with the given ID, then remove other `password` credentials.
   - Realm roles: grant the listed roles and revoke all other direct realm role mappings; a missing role is not applicable.
 - `SESSION_SYNC` for a new session (`R-APL-4`):
-  - **D-7** Spike: write the user session through `UserSessionPersisterProvider.createUserSession(model, false)` with a detached `UserSessionModel` that reports the item's ID, start time, last refresh time and notes, then load it with `session.sessions().getUserSession(realm, id)`.
+  - **D-7** Verified by `SessionStartSpikeIT` on 26.6.4 → 26.8.2 and 26.8.2 → 26.6.4: write the user session through `UserSessionPersisterProvider.createUserSession(model, false)` with a detached `UserSessionModel` that reports the item's ID, start time, last refresh time and notes, then load it with `session.sessions().getUserSession(realm, id)`.
     The JPA persister stores `createdOn = model.getStarted()` (verified in 26.8.2), and the session provider loads sessions that are not cached from the database.
     This matters for every replicated session, not only for old ones: times have second precision, so a session replicated within milliseconds can still start one second later on the peer, and its tokens would then fail `isIssuedBeforeSessionStart` at random.
     Keeping the origin's start time also compares the token's `iat` with a time from the same clock, so clock skew between the clusters does not matter.
     The SPI uses no deprecated Keycloak APIs, so the deprecated `importUserSessions` is not a fallback.
-    If the spike fails, work stops and the gap is reported, as it then needs a supported API in Keycloak.
-  - Create each client session with `createClientSession` on the loaded session, then set its timestamp, redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
+  - Create each client session with `createClientSession` on the loaded session, then set its redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
     `AuthenticatedClientSessionModel.getStarted()` reads the `startedAt` note (verified), so no persister call is needed for client sessions.
+    The client session timestamp is not copied (`DV-1`).
 - `SESSION_SYNC` for an existing session (`R-APL-5`): raise the last refresh time if the item's is later, create missing client sessions as above, update existing ones.
 - `SESSION_LOGOUT`: `removeUserSession` if present (`R-APL-6`).
 - Idempotency (`R-APL-8`) follows from upserts by ID and from "raise only if later".
@@ -214,7 +214,6 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 
 ## Risks
 
-- **Session start time (D-7)** is the core risk: if the persister path does not keep the start time on both versions, refresh after cutover fails, and there is no fallback without a deprecated API.
-  The first task is a spike that proves it on 26.6.4 and 26.8.2.
+- **Session start time (D-7)**: the persister path is verified on 26.6.4 and 26.8.2 but uses no API documented for this purpose, so later Keycloak versions may change it; `ApplyIT` keeps checking it.
 - **`vertx-http-proxy` API**: header and body interception is used as documented for 4.5; the routing task starts with a minimal proof.
 - **Test duration**: two Keycloak versions with full start take minutes; Testcontainers reuse is not used for correctness-relevant containers.

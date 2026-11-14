@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.e2e;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+
+/**
+ * A simulated browser and confidential client for the authorization code flow.
+ * <p>
+ * It does not follow redirects, so tests see every {@code Location} and {@code Set-Cookie}. URLs below the public URL are
+ * sent to {@code targetUrl}, which lets tests talk to one node directly while Keycloak renders the public URL.
+ * Cookies are kept by name only, ignoring domain, path and the secure flag, because the public host never resolves.
+ */
+final class Browser {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final String publicUrl;
+    private final String targetUrl;
+    private final HttpClient http;
+    private final Map<String, String> cookies = new LinkedHashMap<>();
+
+    Browser(String publicUrl, String targetUrl) {
+        this.publicUrl = publicUrl;
+        this.targetUrl = targetUrl;
+        this.http = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    /** Logs in with the authorization code flow and returns the token response. */
+    JsonNode login(String username, String password, String clientSecret) {
+        String authorize = publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?"
+                + form(Map.of("client_id", SwitchyardEnvironment.CLIENT_ID, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
+                        "response_type", "code", "scope", "openid", "state", "s1"));
+        HttpResponse<String> page = send(HttpRequest.newBuilder(uri(authorize)).GET());
+        if (page.statusCode() != 200) {
+            throw new IllegalStateException("Login page returned " + page.statusCode() + ": " + page.body());
+        }
+        Document document = Jsoup.parse(page.body());
+        Element loginForm = document.selectFirst("form#kc-form-login");
+        if (loginForm == null) {
+            throw new IllegalStateException("No login form: " + page.body());
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (Element input : loginForm.select("input[name]")) {
+            fields.put(input.attr("name"), input.attr("value"));
+        }
+        fields.put("username", username);
+        fields.put("password", password);
+        HttpResponse<String> submitted = send(HttpRequest.newBuilder(uri(loginForm.attr("action")))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form(fields))));
+        String location = submitted.headers().firstValue("Location")
+                .orElseThrow(() -> new IllegalStateException("Login returned " + submitted.statusCode() + ": " + submitted.body()));
+        String code = query(URI.create(location)).get("code");
+        if (code == null) {
+            throw new IllegalStateException("No code in " + location);
+        }
+        return token(Map.of("grant_type", "authorization_code", "code", code, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI), clientSecret);
+    }
+
+    JsonNode refresh(String refreshToken, String clientSecret) {
+        return token(Map.of("grant_type", "refresh_token", "refresh_token", refreshToken), clientSecret);
+    }
+
+    private JsonNode token(Map<String, String> parameters, String clientSecret) {
+        String basic = Base64.getEncoder().encodeToString((SwitchyardEnvironment.CLIENT_ID + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/token"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Authorization", "Basic " + basic)
+                .POST(HttpRequest.BodyPublishers.ofString(form(parameters))));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Token request returned " + response.statusCode() + ": " + response.body());
+        }
+        return json(response.body());
+    }
+
+    /** Decodes the claims of a JWT without verifying it. */
+    static JsonNode claims(String jwt) {
+        return json(new String(Base64.getUrlDecoder().decode(jwt.split("\\.")[1]), StandardCharsets.UTF_8));
+    }
+
+    private URI uri(String url) {
+        return URI.create(url.startsWith(publicUrl) ? targetUrl + url.substring(publicUrl.length()) : url);
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request) {
+        if (!cookies.isEmpty()) {
+            request.header("Cookie", cookies.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("; ")));
+        }
+        try {
+            HttpResponse<String> response = http.send(request.timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofString());
+            for (String header : response.headers().allValues("Set-Cookie")) {
+                String[] pair = header.split(";", 2)[0].split("=", 2);
+                String value = pair.length > 1 ? pair[1] : "";
+                if (value.isEmpty() || header.toLowerCase().contains("max-age=0")) {
+                    cookies.remove(pair[0].trim());
+                } else {
+                    cookies.put(pair[0].trim(), value);
+                }
+            }
+            return response;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String form(Map<String, String> fields) {
+        return fields.entrySet().stream()
+                .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
+                .collect(Collectors.joining("&"));
+    }
+
+    private static Map<String, String> query(URI uri) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (uri.getRawQuery() != null) {
+            for (String pair : uri.getRawQuery().split("&")) {
+                String[] parts = pair.split("=", 2);
+                result.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8), parts.length > 1 ? URLDecoder.decode(parts[1], StandardCharsets.UTF_8) : "");
+            }
+        }
+        return result;
+    }
+
+    private static JsonNode json(String body) {
+        try {
+            return MAPPER.readTree(body);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

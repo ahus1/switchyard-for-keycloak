@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.spi.apply;
+
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+
+import org.keycloak.models.AuthenticatedClientSessionModel;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
+import org.keycloak.models.UserSessionModel;
+
+/**
+ * A read-only view of {@link SessionData} that the session persister copies from, so the stored session keeps its original start time.
+ */
+final class DetachedUserSession implements UserSessionModel {
+
+    private final RealmModel realm;
+    private final UserModel user;
+    private final SessionData data;
+    private final Map<String, String> notes;
+
+    DetachedUserSession(RealmModel realm, UserModel user, SessionData data) {
+        this.realm = realm;
+        this.user = user;
+        this.data = data;
+        this.notes = data.notes() == null ? Map.of() : Map.copyOf(data.notes());
+    }
+
+    @Override
+    public String getId() {
+        return data.id();
+    }
+
+    @Override
+    public RealmModel getRealm() {
+        return realm;
+    }
+
+    @Override
+    public String getBrokerSessionId() {
+        return null;
+    }
+
+    @Override
+    public String getBrokerUserId() {
+        return null;
+    }
+
+    @Override
+    public UserModel getUser() {
+        return user;
+    }
+
+    @Override
+    public String getLoginUsername() {
+        return data.loginUsername();
+    }
+
+    @Override
+    public String getIpAddress() {
+        return data.ipAddress();
+    }
+
+    @Override
+    public String getAuthMethod() {
+        return data.authMethod();
+    }
+
+    @Override
+    public boolean isRememberMe() {
+        return data.rememberMe();
+    }
+
+    @Override
+    public int getStarted() {
+        return data.started();
+    }
+
+    @Override
+    public int getLastSessionRefresh() {
+        return data.lastSessionRefresh();
+    }
+
+    @Override
+    public void setLastSessionRefresh(int seconds) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean isOffline() {
+        return false;
+    }
+
+    @Override
+    public Map<String, AuthenticatedClientSessionModel> getAuthenticatedClientSessions() {
+        return new HashMap<>();
+    }
+
+    @Override
+    public void removeAuthenticatedClientSessions(Collection<String> removedClientUUIDS) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public String getNote(String name) {
+        return notes.get(name);
+    }
+
+    @Override
+    public void setNote(String name, String value) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void removeNote(String name) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Map<String, String> getNotes() {
+        return notes;
+    }
+
+    @Override
+    public State getState() {
+        return State.LOGGED_IN;
+    }
+
+    @Override
+    public void setState(State state) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void restartSession(RealmModel realm, UserModel user, String loginUsername, String ipAddress, String authMethod,
+            boolean rememberMe, String brokerSessionId, String brokerUserId) {
+        throw new UnsupportedOperationException();
+    }
+}

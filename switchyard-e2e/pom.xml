@@ -63,6 +63,11 @@
             <artifactId>jackson-databind</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <version>${slf4j.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.jsoup</groupId>
             <artifactId>jsoup</artifactId>
         </dependency>
@@ -74,6 +79,22 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>switchyard-e2e.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>switchyard-e2e.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -86,15 +107,6 @@
                         </goals>
                     </execution>
                 </executions>
-                <configuration>
-                    <systemPropertyVariables>
-                        <switchyard.spi.jar>${project.basedir}/../switchyard-spi/target/switchyard-spi-${project.version}.jar</switchyard.spi.jar>
-                        <switchyard.proxy.app>${project.basedir}/../switchyard-proxy/target/quarkus-app</switchyard.proxy.app>
-                        <keycloak.old.version>${keycloak.old.version}</keycloak.old.version>
-                        <keycloak.new.version>${keycloak.new.version}</keycloak.new.version>
-                        <postgres.image>${postgres.image}</postgres.image>
-                    </systemPropertyVariables>
-                </configuration>
             </plugin>
         </plugins>
     </build>

@@ -1,0 +1,37 @@
+{
+  "realm": "switchyard",
+  "enabled": true,
+  "revokeRefreshToken": false,
+  "eventsListeners": ["jboss-logging"],
+  "roles": {
+    "realm": [
+      { "name": "switchyard-user" }
+    ]
+  },
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Example",
+      "credentials": [
+        { "type": "password", "value": "@USER_PASSWORD@", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-switchyard", "switchyard-user"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "switchyard-app",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@CLIENT_SECRET@",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://app.example/callback"],
+      "protocol": "openid-connect"
+    }
+  ]
+}

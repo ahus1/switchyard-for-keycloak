@@ -20,13 +20,13 @@ Every task:
   Enforcer rule in `switchyard-common` (`D-4`, `R-WIRE-5`); SPI shading of `switchyard-common` without relocation (`C-1`); Quarkus build of `switchyard-proxy` to `target/quarkus-app`; Failsafe for `*IT` in `switchyard-e2e`.
   Done when: `./mvnw -B verify` builds all modules with no tests, and adding a forbidden dependency to `switchyard-common` fails the build (checked once by hand, not committed).
 
-- [ ] **T-2 Container environment without the proxy.**
+- [x] **T-2 Container environment without the proxy.**
   `SwitchyardEnvironment` in `switchyard-e2e` `src/main`: private network, PostgreSQL for `OLD`, `OLD` Keycloak 26.6.4 with the SPI JAR and the options of the plan, `cloneOldDatabase()` with `pg_dump -Fc` and `pg_restore`, `startNew()` with Keycloak 26.8.2 on the clone, generated secrets and admin passwords, and `realm-test.json` (`R-SBX-1` groundwork).
   `--hostname` points to a placeholder URL until T-16 adds the proxy.
   Done when: an `EnvironmentIT` starts `OLD`, clones its database, starts `NEW`, and both report `/health/ready` and the test realm through the admin API.
   `EnvironmentIT` is an exploration test; T-16 removes it.
 
-- [ ] **T-3 Spike: session start time (D-7).**
+- [x] **T-3 Spike: session start time (D-7).**
   In `switchyard-spi`, a `SessionWriter` that creates a user session through `UserSessionPersisterProvider.createUserSession(model, false)` from a detached model with a given ID, start time, last refresh time and notes, loads it with `session.sessions().getUserSession(realm, id)`, and adds client sessions with `startedAt` and `userSessionStartedAt` notes.
   A temporary test-only realm resource drives it; it is removed in T-6, which reuses `SessionWriter`.
   Done when: a `SessionStartSpikeIT` logs in on `OLD` directly (no proxy), copies that session to `NEW` through `SessionWriter` several seconds later, reads it back on `NEW` with its original start times, and refreshes the `OLD`-issued refresh token on `NEW` successfully, with `NEW` on 26.8.2 and, in a second run, `OLD` and `NEW` swapped so 26.6.4 is the target.
