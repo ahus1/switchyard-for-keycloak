@@ -7,35 +7,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.PasswordCredential;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserUpsert;
-import org.testcontainers.Testcontainers;
 
 /**
  * The apply endpoint on the new version (T-6), fed with batches built by the test; capture is covered by {@code CaptureIT}.
@@ -45,24 +39,15 @@ class ApplyIT {
     private static final String PUBLIC_URL = "http://switchyard.test:8080";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
-    private static final List<String> INGESTED = Collections.synchronizedList(new ArrayList<>());
 
-    private static HttpServer ingestion;
+    private static IngestionStub ingestion;
     private static SwitchyardEnvironment environment;
     private static KeycloakNode target;
 
     @BeforeAll
-    static void start() throws IOException {
-        ingestion = HttpServer.create(new InetSocketAddress(0), 0);
-        ingestion.createContext("/", exchange -> {
-            INGESTED.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            exchange.sendResponseHeaders(503, -1);
-            exchange.close();
-        });
-        ingestion.start();
-        int port = ingestion.getAddress().getPort();
-        Testcontainers.exposeHostPorts(port);
-        environment = SwitchyardEnvironment.start(PUBLIC_URL, "http://host.testcontainers.internal:" + port + "/ingest");
+    static void start() {
+        ingestion = IngestionStub.start();
+        environment = SwitchyardEnvironment.start(PUBLIC_URL, ingestion.url());
         environment.cloneOldDatabase();
         target = environment.startNew();
     }
@@ -73,7 +58,7 @@ class ApplyIT {
             environment.close();
         }
         if (ingestion != null) {
-            ingestion.stop(0);
+            ingestion.close();
         }
     }
 
@@ -98,7 +83,7 @@ class ApplyIT {
                         "AUTHENTICATE", started, lastAccess, clientNotes)));
         // The target's clock runs a minute ahead, so a start time set by the target would differ from the original (D-11).
         target.setTimeOffset(60);
-        int ingestedBefore = INGESTED.size();
+        long fromNewBefore = batchesFromNew();
 
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode(), "applying twice");
@@ -106,7 +91,7 @@ class ApplyIT {
         JsonNode copied = session(target, userId, sid);
         assertEquals(source.get("start").asLong(), copied.get("start").asLong(), "user session start time");
         assertEquals(source.get("clients"), copied.get("clients"), "client sessions");
-        assertEquals(ingestedBefore, INGESTED.size(), "an applied batch produces no batch");
+        assertEquals(fromNewBefore, batchesFromNew(), "an applied batch produces no batch");
         assertTrue(events(target, userId).isEmpty(), "no events on the target");
 
         JsonNode refreshed = new Browser(PUBLIC_URL, target.baseUrl()).refresh(tokens.get("refresh_token").asText(), secrets.clientSecret());
@@ -114,15 +99,11 @@ class ApplyIT {
     }
 
     @Test
-    void userUpsertCreatesAUserThatCanLogIn() {
+    void userUpsertCreatesAndUpdatesAUser() {
         Secrets secrets = environment.secrets();
-        String password = "pw-" + UUID.randomUUID();
-        // OLD hashes the password with its default algorithm; the admin API never returns the hash, so the test reads it from the database.
-        String userId = environment.oldNode().admin().create("/" + SwitchyardEnvironment.REALM + "/users", Map.of("username", "bob", "enabled", true,
-                "credentials", List.of(Map.of("type", "password", "value", password, "temporary", false))));
-        UserUpsert upsert = new UserUpsert(userId, "bob", "bob@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L,
-                storedPassword(userId), List.of("switchyard-user"));
-        assertTrue(upsert.password().credentialData().contains("argon2"), "OLD's default hash: " + upsert.password().credentialData());
+        String userId = UUID.randomUUID().toString();
+        UserUpsert upsert = new UserUpsert(userId, "bob", "bob@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L, null,
+                List.of("switchyard-user"));
 
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode(), "applying twice");
@@ -131,10 +112,7 @@ class ApplyIT {
         assertEquals("bob@example.org", user.get("email").asText());
         assertEquals(1_700_000_000_000L, user.get("createdTimestamp").asLong());
         assertEquals(List.of("switchyard-user"), roleNames(userId));
-        assertEquals(1, target.admin().get("/" + SwitchyardEnvironment.REALM + "/users/" + userId + "/credentials").size(), "one password");
         assertTrue(events(target, userId).isEmpty(), "no events on the target");
-
-        new Browser(PUBLIC_URL, target.baseUrl()).login("bob", password, secrets.clientSecret());
 
         UserUpsert withoutRoles = new UserUpsert(userId, null, null, null, null, null, null, null, null, List.of());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
@@ -269,13 +247,7 @@ class ApplyIT {
         }
     }
 
-    /** The password credential of a user on {@code OLD}, as its database stores it. */
-    private static PasswordCredential storedPassword(String userId) {
-        List<String> rows = environment.queryOldDatabase(
-                "select row_to_json(c) from credential c where c.user_id = '" + userId + "' and c.type = 'password'");
-        assertEquals(1, rows.size(), "password credentials of " + userId + " on OLD");
-        JsonNode row = read(rows.get(0));
-        return new PasswordCredential(row.get("id").asText(), row.get("type").asText(), row.get("created_date").asLong(),
-                row.get("secret_data").asText(), row.get("credential_data").asText(), row.get("priority").asInt());
+    private static long batchesFromNew() {
+        return ingestion.received().stream().filter(r -> r.batch().sourceCluster() == ClusterName.NEW).count();
     }
 }

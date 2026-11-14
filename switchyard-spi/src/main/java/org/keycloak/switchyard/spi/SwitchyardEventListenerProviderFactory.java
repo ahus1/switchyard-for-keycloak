@@ -10,6 +10,8 @@ import org.keycloak.events.EventListenerProviderFactory;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.switchyard.spi.capture.CaptureContext;
+import org.keycloak.switchyard.spi.capture.Dispatcher;
 
 /**
  * The {@code switchyard} event listener; it also holds the configuration that the apply endpoint uses (R-CFG-3, R-CFG-6).
@@ -17,10 +19,12 @@ import org.keycloak.models.KeycloakSessionFactory;
 public final class SwitchyardEventListenerProviderFactory implements EventListenerProviderFactory {
 
     private Optional<SwitchyardConfig> config = Optional.empty();
+    private Dispatcher dispatcher;
 
     @Override
     public void init(Config.Scope scope) {
         config = SwitchyardConfig.read(scope);
+        dispatcher = config.map(Dispatcher::new).orElse(null);
     }
 
     public Optional<SwitchyardConfig> config() {
@@ -32,6 +36,10 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         return new EventListenerProvider() {
             @Override
             public void onEvent(Event event) {
+                // Without a complete configuration, capture nothing (R-SPI-16).
+                if (dispatcher != null) {
+                    CaptureContext.record(session, dispatcher, event);
+                }
             }
 
             @Override

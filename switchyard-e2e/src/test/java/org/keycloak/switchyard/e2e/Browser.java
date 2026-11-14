@@ -83,12 +83,24 @@ final class Browser {
         return token(Map.of("grant_type", "refresh_token", "refresh_token", refreshToken), clientSecret);
     }
 
-    private JsonNode token(Map<String, String> parameters, String clientSecret) {
+    /** Logs out with the refresh token, as a confidential client does on the back channel. */
+    void logout(String refreshToken, String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("logout", clientSecret)
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of("refresh_token", refreshToken)))));
+        if (response.statusCode() != 204) {
+            throw new IllegalStateException("Logout returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    private HttpRequest.Builder clientRequest(String endpoint, String clientSecret) {
         String basic = Base64.getEncoder().encodeToString((SwitchyardEnvironment.CLIENT_ID + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
-        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/token"))
+        return HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/" + endpoint))
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Authorization", "Basic " + basic)
-                .POST(HttpRequest.BodyPublishers.ofString(form(parameters))));
+                .header("Authorization", "Basic " + basic);
+    }
+
+    private JsonNode token(Map<String, String> parameters, String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("token", clientSecret).POST(HttpRequest.BodyPublishers.ofString(form(parameters))));
         if (response.statusCode() != 200) {
             throw new IllegalStateException("Token request returned " + response.statusCode() + ": " + response.body());
         }

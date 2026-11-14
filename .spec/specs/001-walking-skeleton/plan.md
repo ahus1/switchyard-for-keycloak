@@ -226,12 +226,14 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-WIRE-5` | Enforcer rule, checked by `./mvnw verify` |
 | `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (stub ingestion) |
 | `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `EndToEndIT` steps 7, 9, 11 |
-| `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (rollback via a failing login) and `EndToEndIT` step 9 |
-| `R-SPI-12`, `R-SPI-15`, `R-SPI-16` | `CaptureIT` (stub that stalls or rejects; container log assertions) |
+| `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (a batch has arrived when the request returns), `CaptureContextTest` (spi, unit: a batch that prepare serialized is dropped when the transaction then rolls back; a failed login emits `LOGIN_ERROR` and rolls back nothing that was captured, and Keycloak offers no way to roll back a successful login from outside) and `EndToEndIT` step 9 |
+| `R-SPI-12` | `CaptureIT` (stub that stalls or rejects; container log assertions) |
+| `R-SPI-15` | `UserLocksTest` (spi, unit) |
+| `R-SPI-16` | `SwitchyardConfigTest` (spi, unit) |
 | `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (concurrent refreshes of one user keep order at the stub) |
 | `R-ING-1` … `R-ING-5` | `IngestionTest` |
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
-| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; for `R-APL-3` it applies a password credential that `OLD` hashed with its default algorithm (argon2), read from the `OLD` database because the admin API never returns hashes, and logs in on `NEW`; once capture exists, `CaptureIT` and `EndToEndIT` carry the password without reading the database, and this part of `ApplyIT` can go |
+| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; `CaptureIT` checks that a password `OLD` hashed with its default algorithm (argon2) and capture sent logs the user in on `NEW` |
 | `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
 | `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
 | `R-STA-1` … `R-STA-3` | `StatusTest` |

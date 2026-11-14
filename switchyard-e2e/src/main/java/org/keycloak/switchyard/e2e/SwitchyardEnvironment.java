@@ -104,14 +104,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * Runs a query on the {@code OLD} database and returns its rows without headers, one per line.
-     * Tests use it for data that the admin API does not return, such as stored password hashes.
-     */
-    public List<String> queryOldDatabase(String sql) {
-        return exec(oldDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-At", "-c", sql).lines().toList();
-    }
-
-    /**
      * Starts {@code NEW} on the cloned database; it migrates the database on startup.
      */
     public KeycloakNode startNew() {
@@ -172,13 +164,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return new KeycloakNode(name, version, container, secrets.adminPassword());
     }
 
-    private static String exec(GenericContainer<?> container, String... command) {
+    private static void exec(GenericContainer<?> container, String... command) {
         try {
             Container.ExecResult result = container.execInContainer(command);
             if (result.getExitCode() != 0) {
                 throw new IllegalStateException(String.join(" ", command) + " failed with " + result.getExitCode() + ": " + result.getStderr());
             }
-            return result.getStdout();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
