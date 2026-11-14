@@ -218,7 +218,7 @@ It is built on the end-to-end test environment so that what a developer explores
 
 ## Assumptions
 
-- **A-1** The test uses Keycloak 26.7.x as `OLD` and 26.8.x as `NEW`, so the versions differ in their minor version (`C-2`).
+- **A-1** The test uses Keycloak 26.6.x as `OLD` and 26.8.x as `NEW`, so the versions differ in their minor version and cover the supported range (`C-2`).
   The exact patch versions are pinned in the plan.
 - **A-2** Persistent user sessions (the default in Keycloak 26) are enabled on both clusters.
   The Keycloak 26.8.2 source shows that `UserSessionProvider.createUserSession` always sets the start time to the current time, and that `TokenManager` rejects a refresh token whose `iat + 1` is earlier than the user or client session's start time.

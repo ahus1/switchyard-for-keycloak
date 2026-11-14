@@ -1,0 +1,216 @@
+# 001 Walking skeleton: technical plan
+
+Status: draft, awaiting review.
+
+This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
+Decisions are numbered `D-*` here and collected in [decisions.md](../../decisions.md).
+Facts marked "verified" were checked in the Keycloak source of the named versions; facts marked "spike" are proven by the first task before anything depends on them.
+
+## Versions
+
+| Item | Version | Reason |
+|---|---|---|
+| `OLD` in tests and sandbox | Keycloak 26.6.4 | Newest 26.6 release with a community image on `quay.io` (26.6.5 and later have git tags but no community image). |
+| `NEW` in tests and sandbox | Keycloak 26.8.2 | Newest release; two minor versions apart from `OLD` (`C-2`, `A-1`). |
+| SPI compile baseline | Keycloak 26.6.4 | `C-2`: the oldest supported version. |
+| Proxy | Quarkus platform 3.40.1.2 | Quarkus 3.40 LTS; ships Vert.x 4.5.35. |
+| Reverse proxy library | `io.vertx:vertx-http-proxy` 4.5.35 | Same Vert.x version as Quarkus. |
+| Tests | Testcontainers 2.0.5, JUnit 5 from the Quarkus BOM, jsoup 1.24.1 | jsoup reads the Keycloak login form. |
+| Databases | PostgreSQL 17 image | Same image for both clusters, so `pg_dump` and `pg_restore` match. |
+| Build | Maven, JDK 25, `--release 21` | `C-2`. |
+
+- **D-1** The supported range of Milestone 1 is Keycloak 26.6.x to 26.8.x, tested as 26.6.4 → 26.8.2 and back.
+  Verified differences across this range that touch switchyard:
+  - `KC_AUTH_SESSION_HASH` changed from SHA-256 to SHA-384 in 26.7; it is computed on the server from the decoded ID, so the cookie marker is unaffected.
+  - 26.8 additionally checks that an authorization code belongs to the session's user; codes are redeemed on the issuing cluster (`R-PRX-7`), so this is unaffected.
+  - `TokenManager` was refactored, but the refresh token checks against the user and client session start times are the same in all three versions.
+  - `UserSessionPersisterProvider.createUserSession(model, offline)` and `createClientSession(model, offline)` exist in all three versions.
+  A second pair (26.7.5 → 26.8.2) can be added to the test matrix later without code changes.
+
+## Coordinates and layout
+
+- **D-2** Group ID and base package `org.keycloak.switchyard` (`A-7`), version `0.1.0-SNAPSHOT`, license Apache-2.0 with SPDX headers (`// SPDX-License-Identifier: Apache-2.0`) instead of full license headers.
+
+```
+pom.xml                          parent: versions, plugins, enforcer, modules
+switchyard-common/               org.keycloak.switchyard.common
+switchyard-spi/                  org.keycloak.switchyard.spi
+switchyard-proxy/                org.keycloak.switchyard.proxy
+switchyard-e2e/                  org.keycloak.switchyard.e2e   (not a production module)
+dev/                             sandbox scripts; dev/.generated/ is git-ignored
+docs/sandbox.md
+```
+
+- **D-3** A fourth module, `switchyard-e2e`, holds the shared test environment in `src/main` and the end-to-end and SPI container tests in `src/test`.
+  It is never deployed, so `C-1`'s three production modules stay unchanged.
+  The sandbox launcher lives in its `src/main` too, so tests and sandbox share one environment definition (`R-SBX-1`).
+
+## switchyard-common
+
+- Java records, Jackson annotations only, as a `provided` dependency.
+- `SwitchyardBatch` (envelope, `R-WIRE-1`), `ClusterName` (`OLD`, `NEW`), sealed interface `SwitchyardPayload` with `UserUpsert`, `SessionSync`, `SessionLogout`.
+- Snapshots: `PasswordCredential`, `ClientSessionSnapshot`.
+- Polymorphism through `@JsonTypeInfo(use = NAME, property = "type")` and `@JsonSubTypes`; every record has `@JsonIgnoreProperties(ignoreUnknown = true)` (`R-WIRE-3`).
+- An unknown `type` makes Jackson throw `InvalidTypeIdException`, which the apply endpoint maps to a not-applicable rejection (`R-WIRE-4`).
+- Ingestion and status responses (`IngestResponse`, `DeliveryOutcome`) live here too, because both the SPI and the proxy use them.
+- **D-4** `R-WIRE-5` is enforced by the Maven Enforcer `bannedDependencies` rule in `switchyard-common`: everything is banned except `com.fasterxml.jackson.core:jackson-annotations` in `provided` scope and test-scoped dependencies.
+
+## switchyard-spi
+
+Packaged as one JAR with `switchyard-common` shaded in, without relocation (`C-1`).
+Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycloak-services`, `keycloak-model-storage-private`) are `provided` at 26.6.4.
+
+### Configuration
+
+- `SwitchyardConfig` reads the SPI options `--spi-events-listener--switchyard--cluster`, `--…--ingestion-url`, `--…--secret` and `--…--dispatch-timeout` (`R-CFG-3`).
+  The apply endpoint reads the same values from the event listener factory, so they are configured once.
+- Missing values disable capture with one `WARN` at startup (`R-SPI-16`) and make the apply endpoint answer `401` (`R-APL-2`).
+
+### Capture
+
+- `SwitchyardEventListenerProviderFactory`, provider ID `switchyard` (`R-CFG-6`).
+- `onEvent(Event)` returns immediately when the session has `MIRROR_INBOUND_APPLY` (`R-SPI-4`), and otherwise records a capture target (event type, realm ID, user ID, session ID) in a per-`KeycloakSession` `CaptureContext` (`R-SPI-8`).
+- On the first capture in a `KeycloakSession`, the `CaptureContext` registers itself with `enlistPrepare` and `enlistAfterCompletion` (`C-3`).
+- Prepare: take the user locks, read the user, credentials, role mappings and sessions through the normal model APIs, build the items with the de-duplication rules of `R-SPI-9`, and serialize the envelope to bytes.
+- After completion: on commit, `POST` the bytes with the JDK `HttpClient` and `Authorization: Bearer <secret>` (RFC 6750), wait at most the dispatch timeout, then release the locks (`R-SPI-10`, `R-SPI-13`).
+  On rollback, release the locks and drop the bytes (`R-SPI-11`).
+- Every failure path logs one `WARN` with batch ID, realm and item identifiers and increments a counter (`R-SPI-12`).
+  Counters are plain `AtomicLong`s logged at `DEBUG`; exposing them as metrics is left for a later milestone.
+- **D-5** Spike: Keycloak commits the request's transaction before it writes the HTTP response, so the post-commit dispatch happens before the client sees the response (`R-SPI-10`, end-to-end step 9).
+  If the spike disproves this, implementation stops and the spec is revisited.
+
+### User locks
+
+- **D-6** `UserLocks` holds 1024 `java.util.concurrent.Semaphore`s with one permit each, selected by `userId.hashCode()` spread with a mask (`A-9`).
+  A batch acquires the distinct stripe indices of its user IDs in increasing order with `tryAcquire(remaining timeout)` (`R-SPI-13`, `R-SPI-15`).
+  Semaphores are not thread-owned, so the after-completion step may release them on another thread.
+  On timeout, the batch proceeds with the stripes it already has, logs one `WARN` and counts it.
+
+### Apply
+
+- `SwitchyardRealmResourceProviderFactory`, provider ID `switchyard`, serves `POST /realms/{realm}/switchyard/apply` (`R-APL-1`).
+- It checks the bearer secret in constant time with `MessageDigest.isEqual` (`R-CFG-4`), sets `MIRROR_INBOUND_APPLY`, applies the items in order and returns `204`.
+- A not-applicable condition calls `setRollbackOnly()` and returns `422` with `{"error":"not_applicable","item":n,"reason":"…"}` (`R-APL-7`).
+- Apply uses the model APIs directly and never an `EventBuilder`, so no events reach the target's event store (`R-APL-10`).
+- `USER_UPSERT` (`R-APL-3`):
+  - `addUser(realm, id, username, false, false)` if absent; a username owned by another ID is not applicable.
+  - Set the present fields and `setCreatedTimestamp`.
+  - Password: find the stored credential by ID; update it if present, otherwise `createStoredCredential` with the given ID, then remove other `password` credentials.
+  - Realm roles: grant the listed roles and revoke all other direct realm role mappings; a missing role is not applicable.
+- `SESSION_SYNC` for a new session (`R-APL-4`):
+  - **D-7** Spike: write the user session through `UserSessionPersisterProvider.createUserSession(model, false)` with a detached `UserSessionModel` that reports the item's ID, start time, last refresh time and notes, then load it with `session.sessions().getUserSession(realm, id)`.
+    The JPA persister stores `createdOn = model.getStarted()` (verified in 26.8.2), and the session provider loads sessions that are not cached from the database.
+    The fallback, if the spike fails, is the deprecated `importUserSessions`.
+  - Create each client session with `createClientSession` on the loaded session, then set its timestamp, redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
+    `AuthenticatedClientSessionModel.getStarted()` reads the `startedAt` note (verified), so no persister call is needed for client sessions.
+- `SESSION_SYNC` for an existing session (`R-APL-5`): raise the last refresh time if the item's is later, create missing client sessions as above, update existing ones.
+- `SESSION_LOGOUT`: `removeUserSession` if present (`R-APL-6`).
+- Idempotency (`R-APL-8`) follows from upserts by ID and from "raise only if later".
+
+## switchyard-proxy
+
+A Quarkus application with `quarkus-vertx-http`, `quarkus-jackson`, `quarkus-scheduler` and `vertx-http-proxy`.
+It has no REST framework; all endpoints are Vert.x routes.
+
+### Listeners
+
+- Public listener: the main Quarkus HTTP server, port 8080; one catch-all route with the routing handler.
+- Management interface: `quarkus.management.enabled=true`, port 9000; the switchyard routes are added to `ManagementInterface.router()` under `/q/switchyard/` (`C-11`).
+- `R-PRX-9` follows from registering no switchyard route on the main router; `R-PRX-8` is a public route for `/realms/*/switchyard/*` that answers `404`.
+
+### State seams (`C-12`, `R-CFG-5`)
+
+- `SwitchyardEventStore`: `store(batch)` → `seqId`, `claimNext(target, limit)`, `claim(target, seqId)`, `complete(seqId, outcome)`, `release(seqId)`, `stats(target)`, `failed(target)`.
+- `Sequencer`: `next()`.
+- `ModeStore`: `current()`, `compareAndSet(expected, next)`.
+- In-memory implementations: `AtomicLong` sequencer, `AtomicReference` mode store, and an event store with one `ConcurrentSkipListMap<Long, Entry>` per target.
+- **D-8** Per-user scheduling in the in-memory store: `claimNext` walks pending entries in `seqId` order, keeps a set of blocked user IDs (users of in-flight entries and of every pending entry it skipped), and claims an entry only if none of its users is blocked (`R-DLV-2`, `R-DLV-5`).
+  This is linear in the queue length, which is fine for the skeleton.
+- Ingestion stores the batch and assigns its `seqId` in one synchronized step, so `seqId` order equals acceptance order (`R-ING-2`, `A-8`).
+
+### Delivery
+
+- `ReadinessMonitor` polls each cluster's `/health/ready` every second with the Vert.x web client and keeps a ready flag (`R-DLV-1`, `R-DLV-7`).
+- `DeliveryWorker` runs per target on a periodic Vert.x timer and on wake-ups after ingestion, completion and readiness changes; it claims up to the concurrency limit and sends each batch with the Vert.x web client (`R-DLV-2` … `R-DLV-6`).
+- Retries use exponential backoff from 100 ms to 10 s; a backed-off entry stays claimed-blocked for its users, so later batches of those users wait (`R-DLV-5`).
+- Synchronous delivery (`R-DLV-8`): after storing, ingestion tries `claim(target, seqId)`; when it succeeds and the target is ready, it sends the batch and answers when the outcome is known or the forward timeout (200 ms) fires.
+  On timeout it answers `queued`, and the in-flight send completes on its own.
+- All of this is asynchronous on the Vert.x event loop; nothing blocks a thread (`R-PRX-16`).
+
+### Routing
+
+- `HttpProxy.reverseProxy(client)` with an `originRequestProvider` that picks the upstream per request, and a `ProxyInterceptor` for header rewriting.
+- **D-9** Marker formats: cookie suffix `~sy-old` or `~sy-new` on the `AUTH_SESSION_ID` value, code prefix `sy-old~` or `sy-new~` on the authorization code.
+  `~` is a valid cookie octet (RFC 6265), unreserved in URIs (RFC 3986), outside base64url and different from Keycloak's `.` route separator.
+  Only exact known markers are recognized and stripped; any other value passes unchanged.
+- Request path:
+  1. Block `/realms/*/switchyard/*` (`R-PRX-8`).
+  2. Read the `AUTH_SESSION_ID` marker from the `Cookie` header and strip it (`R-PRX-4`).
+  3. For `POST /realms/*/protocol/openid-connect/token` with `application/x-www-form-urlencoded` and a `Content-Length` up to the body limit (64 KiB), buffer the body, read `grant_type` and `code`, strip a code marker and fix `Content-Length` (`R-PRX-6`); otherwise stream the body.
+  4. Pick the upstream from the mode store and the markers (`R-PRX-2`, `R-PRX-7`).
+  5. Replace `Forwarded` and remove `X-Forwarded-*` (`R-PRX-1`).
+- Response path: append the cookie marker to `Set-Cookie: AUTH_SESSION_ID=…` (`R-PRX-3`) and prefix the code in a `Location` header whose query or fragment has `code` and neither `id_token` nor `response` (`R-PRX-5`).
+- The mode is read once when a request arrives, so a mode change only affects later requests (`R-PRX-14`).
+
+### Management endpoints
+
+- `POST /q/switchyard/events`, `GET /q/switchyard/status`, `POST /q/switchyard/cutover?mode=…`, all with `Authorization: Bearer <secret>` compared in constant time.
+- Cutover checks the transition table (`R-PRX-11`), the target's readiness and backlog (`R-PRX-12`), then `compareAndSet`.
+
+### Configuration (`R-CFG-1`, `R-CFG-2`)
+
+`@ConfigMapping(prefix = "switchyard")` with `switchyard.secret` (required, no default), `switchyard.initial-mode`, `switchyard.forward-timeout`, `switchyard.delivery.concurrency`, `switchyard.token-body-limit`, and per cluster `switchyard.clusters.old.url`, `…old.management-url` and the same for `new`.
+A missing secret fails startup through config validation.
+
+## switchyard-e2e
+
+- `SwitchyardEnvironment` builds the private network, two PostgreSQL containers, `OLD`, `NEW` and the proxy, with generated secrets and admin passwords, and exposes typed handles (URLs, admin clients, `cloneOldDatabase()`, `startNew()`).
+- Keycloak runs from `quay.io/keycloak/keycloak:<version>` with the SPI JAR copied into `/opt/keycloak/providers/` and `start --db=postgres --hostname=<public URL> --proxy-headers=forwarded --http-enabled=true --health-enabled=true --spi-events-listener--switchyard--…`.
+- The realm is imported from `src/main/resources/realm-test.json`: event listener `switchyard` enabled, refresh token rotation off, one user with password and realm role, one confidential client.
+- **D-10** The proxy runs as a container built with `ImageFromDockerfile` from `switchyard-proxy/target/quarkus-app` on `registry.access.redhat.com/ubi9/openjdk-21-runtime`, so all components share the private network (`C-15`).
+  The proxy starts first, so the Keycloak `--hostname` can use its mapped port; the sandbox binds port 8080 instead (`R-SBX-7`).
+- The database clone runs `pg_dump -Fc` in the `OLD` database container and `pg_restore` in the `NEW` one, with the dump file copied between them.
+- The browser is simulated with the JDK `HttpClient`, a `CookieManager` and jsoup, without following redirects, so tests see every `Location` and `Set-Cookie`.
+- SPI tests (capture) point the SPI at a stub ingestion endpoint in the test JVM, reached through `Testcontainers.exposeHostPorts`.
+- SPI tests (apply) post batches straight to a Keycloak container's apply endpoint and check the result with the admin REST API.
+- Waiting uses polling with bounded timeouts, never fixed sleeps (`C-15`).
+
+## Developer sandbox
+
+- `SandboxMain` in `switchyard-e2e` starts `SwitchyardEnvironment` in sandbox mode, writes `dev/.generated/sandbox.env` (shell `KEY=value` format), prints URLs and the file path, and waits for `Enter` or a signal.
+  A second command in the same console clones the database and starts `NEW` (`R-SBX-4`).
+- A JVM shutdown hook stops all containers; Testcontainers' Ryuk removes them if the JVM dies (`R-SBX-6`).
+- Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` through `mvn -q exec:java`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env` (`R-SBX-5`).
+- `SandboxIT` runs `SandboxMain` non-interactively: start, check the file and the status endpoint, stop (`R-SBX-9`).
+
+## Requirement → test mapping
+
+Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub upstreams, `*IT` classes run against containers in `switchyard-e2e`.
+
+| Requirements | Test |
+|---|---|
+| `R-WIRE-1` … `R-WIRE-4` | `WireContractTest` (common, unit) |
+| `R-WIRE-5` | Enforcer rule, checked by `mvn verify` |
+| `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (stub ingestion) |
+| `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `EndToEndIT` steps 7, 9, 11 |
+| `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (rollback via a failing login) and `EndToEndIT` step 9 |
+| `R-SPI-12`, `R-SPI-15`, `R-SPI-16` | `CaptureIT` (stub that stalls or rejects; container log assertions) |
+| `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (concurrent refreshes of one user keep order at the stub) |
+| `R-ING-1` … `R-ING-5` | `IngestionTest` |
+| `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
+| `R-APL-1` … `R-APL-10` | `ApplyIT` |
+| `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
+| `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
+| `R-STA-1` … `R-STA-3` | `StatusTest` |
+| `R-CFG-1`, `R-CFG-2`, `R-CFG-4`, `R-CFG-5` | `ConfigTest`, `SecretTest`, and the store tests |
+| `R-CFG-3`, `R-CFG-6` | `CaptureIT`, `ApplyIT` |
+| `R-E2E-1`, `R-E2E-2` | `EndToEndIT`, `DrainingIT` |
+| `R-SBX-1` … `R-SBX-9` | `SandboxIT`; `R-SBX-8` by review of `docs/sandbox.md` |
+
+## Risks
+
+- **Session start time (D-7)** is the core risk: if neither the persister nor the import path keeps the start time on both versions, refresh after cutover fails.
+  The first task is a spike that proves it on 26.6.4 and 26.8.2.
+- **Commit before response (D-5)**: if Keycloak writes the response before after-completion runs, synchronous replication cannot remove the race of step 9; the spike checks it.
+- **`vertx-http-proxy` API**: header and body interception is used as documented for 4.5; the routing task starts with a minimal proof.
+- **Test duration**: two Keycloak versions with full start take minutes; Testcontainers reuse is not used for correctness-relevant containers.
