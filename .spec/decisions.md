@@ -17,6 +17,7 @@ Each entry names its source; details stay in the source document.
 | `D-8` | The in-memory store schedules per user by blocking the users of in-flight and skipped entries. | [001 plan](specs/001-walking-skeleton/plan.md#state-seams-c-12-r-cfg-5) |
 | `D-9` | Markers: cookie suffix `~sy-old`/`~sy-new`, code prefix `sy-old~`/`sy-new~`. | [001 plan](specs/001-walking-skeleton/plan.md#routing) |
 | `D-10` | Tests and sandbox run the proxy as a container on the private network. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
+| `D-11` | Tests shift the Keycloak clock with the test framework's time offset provider instead of waiting; the rest of the framework is not used. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
 
 ## Deviations
 

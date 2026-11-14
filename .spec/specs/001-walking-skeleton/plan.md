@@ -175,10 +175,14 @@ A missing secret fails startup through config validation.
 - **D-10** The proxy runs as a container built with `ImageFromDockerfile` from `switchyard-proxy/target/quarkus-app` on `registry.access.redhat.com/ubi9/openjdk-21-runtime`, so all components share the private network (`C-15`).
   The proxy starts first, so the Keycloak `--hostname` can use its mapped port; the sandbox binds port 8080 instead (`R-SBX-7`).
 - The database clone runs `pg_dump -Fc` in the `OLD` database container and `pg_restore` in the `NEW` one, with the dump file copied between them.
-- The browser is simulated with the JDK `HttpClient`, a `CookieManager` and jsoup, without following redirects, so tests see every `Location` and `Set-Cookie`.
+- The browser is simulated with the JDK `HttpClient`, a cookie jar by name and jsoup, without following redirects, so tests see every `Location` and `Set-Cookie`.
+  The jar ignores domain, path and the secure flag, because the public host name never resolves on the host.
 - SPI tests (capture) point the SPI at a stub ingestion endpoint in the test JVM, reached through `Testcontainers.exposeHostPorts`.
 - SPI tests (apply) post batches straight to a Keycloak container's apply endpoint and check the result with the admin REST API.
 - Waiting uses polling with bounded timeouts, never fixed sleeps (`C-15`).
+- **D-11** Tests that need time to pass shift the Keycloak clock instead of waiting.
+  The test containers, never the SPI JAR, also get `org.keycloak.testframework:keycloak-test-framework-remote-providers` of the container's version, whose `testing-timeoffset` realm resource sets Keycloak's `Time` offset.
+  The rest of the Keycloak test framework is not used: it manages one server per test, while these tests need two Keycloak versions, two databases and the proxy on one network.
 
 ## Developer sandbox
 
@@ -203,7 +207,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (concurrent refreshes of one user keep order at the stub) |
 | `R-ING-1` … `R-ING-5` | `IngestionTest` |
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
-| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it applies a session that started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky |
+| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky |
 | `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
 | `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
 | `R-STA-1` … `R-STA-3` | `StatusTest` |
