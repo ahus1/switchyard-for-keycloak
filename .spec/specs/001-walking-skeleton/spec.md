@@ -27,7 +27,6 @@ Out of scope (Milestone 2):
 - Cluster stickiness for protocol steps other than browser authentication flows and authorization code redemption, for example the device flow, CIBA, SAML artifact resolution and action tokens.
   These follow the mode's default routing in Milestone 1.
 - A per-request check that holds a request while batches it depends on are still queued.
-- More than one proxy instance.
 - An option to trust the `Forwarded` header from an upstream proxy or load balancer (see `R-PRX-1`).
 - Mirroring of stored Keycloak events (the login and admin event history kept when event persistence is enabled).
 
@@ -35,6 +34,7 @@ Out of scope (not scheduled):
 
 - A Docker Compose (or Podman Compose) definition of the sandbox.
   A second environment definition would drift from the one the tests use.
+- More than one proxy instance (see `L-4`).
 
 Out of scope (Phase 2):
 
@@ -242,6 +242,10 @@ It is built on the end-to-end test environment so that what a developer explores
   `R-PRX-12` keeps a mode switch from routing traffic into such a backlog; the per-request check that would cover the remaining cases is out of scope.
 - **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
   After a cutover or rollback, the history of the migration window is split between both clusters.
+- **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
+  It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
+  A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
+  The JDBC queue in Milestone 2 keeps the queue across restarts; running several proxy instances also needs a shared sequencer and mode, and is not designed yet.
 
 ## Traceability
 
