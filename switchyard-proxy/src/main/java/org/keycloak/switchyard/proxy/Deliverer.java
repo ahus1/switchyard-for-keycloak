@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.vertx.core.Future;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.ext.web.client.HttpResponse;
+import io.vertx.ext.web.client.WebClient;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+
+/**
+ * Sends one claimed batch to the target's apply endpoint and records the result in the store (R-DLV-3 … R-DLV-5).
+ * Both the {@link DeliveryWorker} and the synchronous path of {@link Ingestion} use it, and they share the per-target concurrency limit (C-8).
+ */
+@ApplicationScoped
+public class Deliverer {
+
+    private static final Logger LOG = Logger.getLogger(Deliverer.class);
+
+    private final Vertx vertx;
+    private final SwitchyardConfig config;
+    private final SwitchyardEventStore store;
+    private final ObjectMapper mapper;
+    private final WebClient client;
+    private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
+    private final Map<Long, Integer> attempts = new ConcurrentHashMap<>();
+    private final Object claimLock = new Object();
+    private final List<Consumer<ClusterName>> finishedListeners = new CopyOnWriteArrayList<>();
+
+    @Inject
+    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper) {
+        this.vertx = vertx;
+        this.config = config;
+        this.store = store;
+        this.mapper = mapper;
+        this.client = WebClient.create(vertx);
+        for (ClusterName name : ClusterName.values()) {
+            slots.put(name, new AtomicInteger());
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        client.close();
+    }
+
+    /**
+     * Held while claiming batches, so that the worker cannot claim a batch between the moment ingestion stores it and claims it for synchronous delivery.
+     * Nothing under it blocks.
+     */
+    Object claimLock() {
+        return claimLock;
+    }
+
+    /** Takes up to {@code max} of the target's free delivery slots and returns how many it took. */
+    int acquireSlots(ClusterName target, int max) {
+        AtomicInteger used = slots.get(target);
+        int limit = config.delivery().concurrency();
+        while (true) {
+            int current = used.get();
+            int taken = Math.min(max, limit - current);
+            if (taken <= 0) {
+                return 0;
+            }
+            if (used.compareAndSet(current, current + taken)) {
+                return taken;
+            }
+        }
+    }
+
+    void releaseSlots(ClusterName target, int count) {
+        if (count > 0) {
+            slots.get(target).addAndGet(-count);
+        }
+    }
+
+    /** Runs the listener after every finished attempt, whatever its outcome. */
+    void onFinished(Consumer<ClusterName> listener) {
+        finishedListeners.add(listener);
+    }
+
+    /**
+     * Sends a batch the caller holds the claim and one delivery slot for; the slot is released when the attempt ends.
+     * The future completes after the store is updated with {@code APPLIED}, {@code FAILED}, or {@code QUEUED} for a retry, and never fails.
+     */
+    Future<DeliveryOutcome> send(ClusterName target, QueuedBatch queued) {
+        Future<HttpResponse<Buffer>> response;
+        try {
+            response = client.postAbs(applyUrl(target, queued))
+                    .putHeader("Authorization", "Bearer " + config.secret())
+                    .putHeader("Content-Type", "application/json")
+                    .timeout(config.delivery().requestTimeout().toMillis())
+                    .sendBuffer(Buffer.buffer(mapper.writeValueAsBytes(queued.batch())));
+        } catch (Exception e) {
+            response = Future.failedFuture(e);
+        }
+        return response.transform(result -> Future.succeededFuture(finish(target, queued, result.succeeded() ? result.result() : null,
+                result.cause())));
+    }
+
+    private String applyUrl(ClusterName target, QueuedBatch queued) {
+        String realm = URLEncoder.encode(queued.batch().realm(), StandardCharsets.UTF_8).replace("+", "%20");
+        return config.clusters().of(target).url().toString().replaceAll("/+$", "") + "/realms/" + realm + "/switchyard/apply";
+    }
+
+    private DeliveryOutcome finish(ClusterName target, QueuedBatch queued, HttpResponse<Buffer> response, Throwable cause) {
+        long seqId = queued.seqId();
+        DeliveryOutcome outcome;
+        try {
+            if (response != null && response.statusCode() == 204) {
+                store.complete(seqId, DeliveryOutcome.APPLIED, null);
+                attempts.remove(seqId);
+                outcome = DeliveryOutcome.APPLIED;
+            } else if (response != null && response.statusCode() == 422) {
+                String reason = rejectionReason(response);
+                LOG.warnf("Cluster %s rejected batch %s (seqId %d): %s", target, queued.batch().batchId(), seqId, reason);
+                store.complete(seqId, DeliveryOutcome.FAILED, reason);
+                attempts.remove(seqId);
+                outcome = DeliveryOutcome.FAILED;
+            } else {
+                String error = response != null ? "HTTP " + response.statusCode() : String.valueOf(cause);
+                Duration backoff = backoff(attempts.merge(seqId, 1, Integer::sum));
+                LOG.debugf("Delivery of seqId %d to %s failed, retrying in %s: %s", seqId, target, backoff, error);
+                store.release(seqId, backoff, error);
+                vertx.setTimer(backoff.toMillis() + 5, id -> notifyFinished(target));
+                outcome = DeliveryOutcome.QUEUED;
+            }
+        } catch (RuntimeException e) {
+            LOG.errorf(e, "Cannot record the delivery result of seqId %d", seqId);
+            outcome = DeliveryOutcome.QUEUED;
+        } finally {
+            releaseSlots(target, 1);
+        }
+        notifyFinished(target);
+        return outcome;
+    }
+
+    private Duration backoff(int attempt) {
+        Duration max = config.delivery().maxBackoff();
+        Duration delay = config.delivery().initialBackoff();
+        for (int i = 1; i < attempt && delay.compareTo(max) < 0; i++) {
+            delay = delay.multipliedBy(2);
+        }
+        return delay.compareTo(max) > 0 ? max : delay;
+    }
+
+    private String rejectionReason(HttpResponse<Buffer> response) {
+        try {
+            JsonNode body = mapper.readTree(response.bodyAsBuffer().getBytes());
+            String reason = body.path("reason").asText("not applicable");
+            return body.hasNonNull("item") ? "item " + body.get("item").asInt() + ": " + reason : reason;
+        } catch (Exception e) {
+            return "not applicable";
+        }
+    }
+
+    private void notifyFinished(ClusterName target) {
+        finishedListeners.forEach(listener -> listener.accept(target));
+    }
+}

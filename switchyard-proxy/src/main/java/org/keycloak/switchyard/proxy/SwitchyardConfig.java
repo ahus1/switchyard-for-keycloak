@@ -7,6 +7,7 @@ import io.smallrye.config.WithDefault;
 import io.smallrye.config.WithName;
 import java.net.URI;
 import java.time.Duration;
+import org.keycloak.switchyard.common.ClusterName;
 
 /** Proxy configuration (R-CFG-1). The public and management ports are {@code quarkus.http.port} and {@code quarkus.management.port}. */
 @ConfigMapping(prefix = "switchyard")
@@ -23,6 +24,8 @@ public interface SwitchyardConfig {
 
     Delivery delivery();
 
+    Readiness readiness();
+
     @WithDefault("64K")
     MemorySize tokenBodyLimit();
 
@@ -32,6 +35,30 @@ public interface SwitchyardConfig {
         /** Maximum concurrent deliveries per target. */
         @WithDefault("8")
         int concurrency();
+
+        /** First retry delay after a failed attempt; it doubles per attempt up to {@link #maxBackoff()} (R-DLV-5). */
+        @WithDefault("100ms")
+        Duration initialBackoff();
+
+        @WithDefault("10s")
+        Duration maxBackoff();
+
+        /** Safety-net period of the delivery worker; it also runs on wake-ups. */
+        @WithDefault("1s")
+        Duration pollInterval();
+
+        /** Time limit of one apply request. */
+        @WithDefault("30s")
+        Duration requestTimeout();
+    }
+
+    interface Readiness {
+        /** Pause between two {@code /health/ready} probes of a cluster (R-DLV-1). */
+        @WithDefault("1s")
+        Duration interval();
+
+        @WithDefault("2s")
+        Duration timeout();
     }
 
     interface Clusters {
@@ -40,6 +67,10 @@ public interface SwitchyardConfig {
 
         @WithName("new")
         Cluster newCluster();
+
+        default Cluster of(ClusterName name) {
+            return name == ClusterName.OLD ? oldCluster() : newCluster();
+        }
     }
 
     interface Cluster {

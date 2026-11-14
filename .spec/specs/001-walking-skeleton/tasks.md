@@ -67,7 +67,7 @@ Every task:
   `POST /q/switchyard/events` storing for the peer and answering with `seqId` and outcome (`R-ING-1` … `R-ING-5`).
   Done when: `IngestionTest` covers acceptance in every mode, `401`, `400` for malformed envelopes and unknown clusters, and nothing stored on rejection.
 
-- [ ] **T-11 Readiness and delivery.**
+- [x] **T-11 Readiness and delivery.**
   `ReadinessMonitor`, `DeliveryWorker`, backoff and synchronous delivery with the forward timeout (`R-DLV-1` … `R-DLV-8`, `R-PRX-16`).
   Done when: `DeliveryTest`, with Vert.x stub upstreams, covers holding while not ready, catch-up when ready, per-user order with concurrency across users, rejection marked failed, retry with backoff that blocks only that user, one blocked target not blocking the other, and `queued` after the forward timeout.
 
