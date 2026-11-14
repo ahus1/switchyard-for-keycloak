@@ -2,7 +2,8 @@
   "realm": "switchyard",
   "enabled": true,
   "revokeRefreshToken": false,
-  "eventsListeners": ["jboss-logging"],
+  "eventsEnabled": true,
+  "eventsListeners": ["jboss-logging", "switchyard"],
   "roles": {
     "realm": [
       { "name": "switchyard-user" }

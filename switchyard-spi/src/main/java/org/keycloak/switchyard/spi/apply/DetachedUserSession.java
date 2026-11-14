@@ -9,18 +9,19 @@ import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.switchyard.common.SessionSync;
 
 /**
- * A read-only view of {@link SessionData} that the session persister copies from, so the stored session keeps its original start time.
+ * A read-only view of a {@link SessionSync} that the session persister copies from, so the stored session keeps its original start time.
  */
 final class DetachedUserSession implements UserSessionModel {
 
     private final RealmModel realm;
     private final UserModel user;
-    private final SessionData data;
+    private final SessionSync data;
     private final Map<String, String> notes;
 
-    DetachedUserSession(RealmModel realm, UserModel user, SessionData data) {
+    DetachedUserSession(RealmModel realm, UserModel user, SessionSync data) {
         this.realm = realm;
         this.user = user;
         this.data = data;
@@ -29,7 +30,7 @@ final class DetachedUserSession implements UserSessionModel {
 
     @Override
     public String getId() {
-        return data.id();
+        return data.sessionId();
     }
 
     @Override
@@ -69,7 +70,7 @@ final class DetachedUserSession implements UserSessionModel {
 
     @Override
     public boolean isRememberMe() {
-        return data.rememberMe();
+        return Boolean.TRUE.equals(data.rememberMe());
     }
 
     @Override
@@ -79,7 +80,7 @@ final class DetachedUserSession implements UserSessionModel {
 
     @Override
     public int getLastSessionRefresh() {
-        return data.lastSessionRefresh();
+        return data.lastSessionRefresh() == null ? data.started() : data.lastSessionRefresh();
     }
 
     @Override

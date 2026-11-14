@@ -1,1 +1,1 @@
-org.keycloak.switchyard.spi.spike.SpikeResourceProviderFactory
+org.keycloak.switchyard.spi.apply.SwitchyardRealmResourceProviderFactory

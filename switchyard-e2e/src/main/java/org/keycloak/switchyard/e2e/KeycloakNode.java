@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.e2e;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
 import org.testcontainers.containers.GenericContainer;
 
 /**
@@ -40,6 +47,28 @@ public final class KeycloakNode {
 
     public AdminClient admin() {
         return admin;
+    }
+
+    /**
+     * Shifts the node's Keycloak clock by the given seconds; tests reset it to 0 when done (D-11).
+     */
+    public void setTimeOffset(int seconds) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl() + "/realms/master/testing-timeoffset"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(10))
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"offset\":" + seconds + "}"))
+                .build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException("Setting the time offset on " + name + " returned " + response.statusCode());
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     public String logs() {

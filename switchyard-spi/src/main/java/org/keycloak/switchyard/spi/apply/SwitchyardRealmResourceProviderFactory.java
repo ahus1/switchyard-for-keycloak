@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.spi.apply;
+
+import java.util.Optional;
+
+import org.keycloak.Config;
+import org.keycloak.events.EventListenerProvider;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.services.resource.RealmResourceProvider;
+import org.keycloak.services.resource.RealmResourceProviderFactory;
+import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.SwitchyardEventListenerProviderFactory;
+
+/**
+ * Registers the apply endpoint under {@code /realms/{realm}/switchyard} (R-CFG-6).
+ * It reads the configuration of the event listener, so the options are set once.
+ */
+public final class SwitchyardRealmResourceProviderFactory implements RealmResourceProviderFactory {
+
+    private Optional<SwitchyardConfig> config = Optional.empty();
+
+    @Override
+    public RealmResourceProvider create(KeycloakSession session) {
+        return new ApplyResource(session, config);
+    }
+
+    @Override
+    public void init(Config.Scope scope) {
+    }
+
+    @Override
+    public void postInit(KeycloakSessionFactory factory) {
+        if (factory.getProviderFactory(EventListenerProvider.class, Switchyard.PROVIDER_ID) instanceof SwitchyardEventListenerProviderFactory listener) {
+            config = listener.config();
+        }
+    }
+
+    @Override
+    public void close() {
+    }
+
+    @Override
+    public String getId() {
+        return Switchyard.PROVIDER_ID;
+    }
+}

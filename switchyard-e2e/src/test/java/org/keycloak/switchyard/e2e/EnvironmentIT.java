@@ -13,7 +13,7 @@ class EnvironmentIT {
 
     @Test
     void startsOldClonesTheDatabaseAndStartsNew() {
-        try (SwitchyardEnvironment environment = SwitchyardEnvironment.start("http://switchyard.test:8080")) {
+        try (SwitchyardEnvironment environment = SwitchyardEnvironment.start("http://switchyard.test:8080", "http://host.testcontainers.internal:1/ingest")) {
             environment.cloneOldDatabase();
             environment.startNew();
             for (KeycloakNode node : new KeycloakNode[] {environment.oldNode(), environment.newNode()}) {

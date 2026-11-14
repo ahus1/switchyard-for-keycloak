@@ -8,32 +8,75 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.session.UserSessionPersisterProvider;
+import org.keycloak.switchyard.common.ClientSessionSnapshot;
+import org.keycloak.switchyard.common.SessionSync;
 
 /**
- * Creates a replicated user session that keeps the start time of the source cluster (D-7, R-APL-4).
+ * Creates and updates replicated user sessions that keep the start times of the source cluster (D-7, R-APL-4, R-APL-5).
  * <p>
  * {@code UserSessionProvider.createUserSession} always starts a session now, which would make tokens issued on the source look
  * older than the session. Writing through the persister stores the original start time, and the session provider then loads
  * the session from the database.
  */
-public final class SessionWriter {
+final class SessionWriter {
 
-    public UserSessionModel create(KeycloakSession session, RealmModel realm, SessionData data) {
+    UserSessionModel create(KeycloakSession session, RealmModel realm, SessionSync data) {
         UserModel user = session.users().getUserById(realm, data.userId());
         if (user == null) {
             throw new NotApplicableException("user " + data.userId() + " does not exist");
         }
-        session.getProvider(UserSessionPersisterProvider.class).createUserSession(new DetachedUserSession(realm, user, data), false);
-        UserSessionModel userSession = session.sessions().getUserSession(realm, data.id());
-        if (userSession == null) {
-            throw new IllegalStateException("user session " + data.id() + " was written but cannot be loaded");
+        if (data.started() == null) {
+            throw new NotApplicableException("session " + data.sessionId() + " does not exist and the item has no start time");
         }
-        if (data.clientSessions() != null) {
-            for (SessionData.ClientSessionData clientSession : data.clientSessions()) {
-                upsertClientSession(session, realm, userSession, clientSession);
+        session.getProvider(UserSessionPersisterProvider.class).createUserSession(new DetachedUserSession(realm, user, data), false);
+        UserSessionModel userSession = session.sessions().getUserSession(realm, data.sessionId());
+        if (userSession == null) {
+            throw new IllegalStateException("user session " + data.sessionId() + " was written but cannot be loaded");
+        }
+        upsertClientSessions(session, realm, userSession, data);
+        return userSession;
+    }
+
+    void update(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data) {
+        if (!userSession.getUser().getId().equals(data.userId())) {
+            throw new NotApplicableException("session " + data.sessionId() + " belongs to another user");
+        }
+        if (data.lastSessionRefresh() != null && data.lastSessionRefresh() > userSession.getLastSessionRefresh()) {
+            userSession.setLastSessionRefresh(data.lastSessionRefresh());
+        }
+        upsertClientSessions(session, realm, userSession, data);
+    }
+
+    private void upsertClientSessions(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data) {
+        if (data.clientSessions() == null) {
+            return;
+        }
+        for (ClientSessionSnapshot snapshot : data.clientSessions()) {
+            ClientModel client = realm.getClientByClientId(snapshot.clientId());
+            if (client == null) {
+                throw new NotApplicableException("client " + snapshot.clientId() + " does not exist");
+            }
+            AuthenticatedClientSessionModel clientSession = userSession.getAuthenticatedClientSessionByClient(client.getId());
+            if (clientSession == null) {
+                clientSession = session.sessions().createClientSession(realm, client, userSession);
+            }
+            if (snapshot.redirectUri() != null) {
+                clientSession.setRedirectUri(snapshot.redirectUri());
+            }
+            if (snapshot.action() != null) {
+                clientSession.setAction(snapshot.action());
+            }
+            if (snapshot.notes() != null) {
+                snapshot.notes().forEach(clientSession::setNote);
+            }
+            // getStarted() reads this note
+            if (snapshot.started() != null) {
+                clientSession.setNote(AuthenticatedClientSessionModel.STARTED_AT_NOTE, String.valueOf(snapshot.started()));
+            }
+            if (snapshot.timestamp() != null) {
+                setTimestamp(clientSession, snapshot.timestamp());
             }
         }
-        return userSession;
     }
 
     // DV-1: deprecated for removal without replacement; approved exception
@@ -42,23 +85,5 @@ public final class SessionWriter {
         if (timestamp > clientSession.getTimestamp()) {
             clientSession.setTimestamp(timestamp);
         }
-    }
-
-    public void upsertClientSession(KeycloakSession session, RealmModel realm, UserSessionModel userSession,
-            SessionData.ClientSessionData data) {
-        ClientModel client = realm.getClientByClientId(data.clientId());
-        if (client == null) {
-            throw new NotApplicableException("client " + data.clientId() + " does not exist");
-        }
-        AuthenticatedClientSessionModel clientSession = userSession.getAuthenticatedClientSessionByClient(client.getId());
-        if (clientSession == null) {
-            clientSession = session.sessions().createClientSession(realm, client, userSession);
-        }
-        clientSession.setRedirectUri(data.redirectUri());
-        clientSession.setAction(data.action());
-        if (data.notes() != null) {
-            data.notes().forEach(clientSession::setNote);
-        }
-        setTimestamp(clientSession, data.timestamp());
     }
 }

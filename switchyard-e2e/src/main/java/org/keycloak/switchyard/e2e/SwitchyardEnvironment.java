@@ -39,6 +39,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private final E2eSettings settings;
     private final Secrets secrets;
     private final String publicUrl;
+    private final String ingestionUrl;
     private final Network network = Network.newNetwork();
     private final List<GenericContainer<?>> containers = new ArrayList<>();
 
@@ -47,19 +48,21 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private KeycloakNode oldNode;
     private KeycloakNode newNode;
 
-    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, String publicUrl) {
+    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, String publicUrl, String ingestionUrl) {
         this.settings = settings;
         this.secrets = secrets;
         this.publicUrl = publicUrl;
+        this.ingestionUrl = ingestionUrl;
     }
 
     /**
      * Starts the database for {@code OLD} and {@code OLD} with the test realm.
      *
-     * @param publicUrl the URL users see, used as {@code --hostname} of both clusters (A-4)
+     * @param publicUrl    the URL users see, used as {@code --hostname} of both clusters (A-4)
+     * @param ingestionUrl where the SPI of both clusters sends its batches, as seen from the containers
      */
-    public static SwitchyardEnvironment start(String publicUrl) {
-        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), publicUrl);
+    public static SwitchyardEnvironment start(String publicUrl, String ingestionUrl) {
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), publicUrl, ingestionUrl);
         try {
             environment.oldDatabase = environment.startDatabase("db-old");
             environment.oldNode = environment.startKeycloak("OLD", environment.settings.keycloakOldVersion(), "db-old", true);
@@ -101,6 +104,14 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
+     * Runs a query on the {@code OLD} database and returns its rows without headers, one per line.
+     * Tests use it for data that the admin API does not return, such as stored password hashes.
+     */
+    public List<String> queryOldDatabase(String sql) {
+        return exec(oldDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-At", "-c", sql).lines().toList();
+    }
+
+    /**
      * Starts {@code NEW} on the cloned database; it migrates the database on startup.
      */
     public KeycloakNode startNew() {
@@ -138,8 +149,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_HTTP_ENABLED", "true")
                 .withEnv("KC_HEALTH_ENABLED", "true")
                 .withEnv("KC_PROXY_HEADERS", "forwarded")
-                // Temporary endpoint of the session start time spike (T-3); removed in T-6.
-                .withEnv("SWITCHYARD_SPIKE_SECRET", secrets.switchyardSecret())
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", name)
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
+                // D-11: time offset endpoint for tests; it has no authentication
+                .withCopyFileToContainer(MountableFile.forHostPath(settings.timeOffsetProvider(version)),
+                        "/opt/keycloak/providers/keycloak-test-framework-remote-providers.jar")
                 .withExposedPorts(8080, 9000)
                 .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("keycloak-" + name)).withSeparateOutputStreams())
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
@@ -157,12 +172,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return new KeycloakNode(name, version, container, secrets.adminPassword());
     }
 
-    private static void exec(GenericContainer<?> container, String... command) {
+    private static String exec(GenericContainer<?> container, String... command) {
         try {
             Container.ExecResult result = container.execInContainer(command);
             if (result.getExitCode() != 0) {
                 throw new IllegalStateException(String.join(" ", command) + " failed with " + result.getExitCode() + ": " + result.getStderr());
             }
+            return result.getStdout();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {

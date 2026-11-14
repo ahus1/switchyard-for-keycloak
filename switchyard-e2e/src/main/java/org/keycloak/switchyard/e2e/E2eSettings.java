@@ -10,7 +10,8 @@ import java.util.Properties;
 /**
  * Versions and build output locations, filtered in by Maven from the parent POM.
  */
-public record E2eSettings(String keycloakOldVersion, String keycloakNewVersion, String postgresImage, Path spiJar, Path proxyApp) {
+public record E2eSettings(String keycloakOldVersion, String keycloakNewVersion, String postgresImage, Path spiJar, Path proxyApp,
+        Path testProviders) {
 
     public static E2eSettings load() {
         Properties properties = new Properties();
@@ -24,6 +25,12 @@ public record E2eSettings(String keycloakOldVersion, String keycloakNewVersion, 
                 properties.getProperty("keycloak.new.version"),
                 properties.getProperty("postgres.image"),
                 Path.of(properties.getProperty("switchyard.spi.jar")).normalize(),
-                Path.of(properties.getProperty("switchyard.proxy.app")).normalize());
+                Path.of(properties.getProperty("switchyard.proxy.app")).normalize(),
+                Path.of(properties.getProperty("keycloak.test.providers")).normalize());
+    }
+
+    /** The time offset provider of the Keycloak test framework for one Keycloak version (D-11). */
+    public Path timeOffsetProvider(String keycloakVersion) {
+        return testProviders.resolve("keycloak-test-framework-remote-providers-" + keycloakVersion + ".jar");
     }
 }

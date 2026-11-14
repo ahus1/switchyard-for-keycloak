@@ -43,7 +43,7 @@ Every task:
   `SwitchyardConfig` from the SPI options (`R-CFG-3`), the startup `WARN` for a missing value (`R-SPI-16`), and `UserLocks` (`D-6`, `R-SPI-13`, `R-SPI-15`).
   Done when: `UserLocksTest` covers ordered acquisition without deadlock for overlapping user sets, release from another thread, and proceeding after a timeout with a counted `WARN`.
 
-- [ ] **T-6 Apply endpoint.**
+- [x] **T-6 Apply endpoint.**
   `SwitchyardRealmResourceProviderFactory` with the bearer check, `MIRROR_INBOUND_APPLY`, `USER_UPSERT`, `SESSION_SYNC` (new and existing, using `SessionWriter`), `SESSION_LOGOUT`, not-applicable rejections with rollback, and no events on the target (`R-APL-1` … `R-APL-10`, `R-CFG-4`, `R-CFG-6`, `R-SPI-4`).
   Remove the spike resource of T-3 and `SessionStartSpikeIT`; `ApplyIT` keeps only its start time check, on the 26.6.4 → 26.8.2 direction, because `EndToEndIT` covers the way back.
   Done when: `ApplyIT` covers each requirement as mapped in the plan, including a session that started several seconds earlier, a double application, a rejection that leaves nothing behind, a wrong secret, and an applied session that produces no batch at a stub ingestion endpoint.
@@ -51,6 +51,7 @@ Every task:
 - [ ] **T-7 Capture and dispatch.**
   `SwitchyardEventListenerProviderFactory`, `CaptureContext` with `enlistPrepare` and `enlistAfterCompletion`, de-duplication, synchronous `POST` with timeout, failure logging and counters (`R-SPI-1` … `R-SPI-3`, `R-SPI-5` … `R-SPI-15`).
   Done when: `CaptureIT`, with a stub ingestion endpoint in the test JVM, covers the batch contents for login, code-to-token, refresh and logout, no batch on a rolled-back login, a stalling and a rejecting stub that do not delay the login beyond the timeout or fail it, no secrets in the log, and concurrent refreshes of one user arriving in snapshot order.
+  `CaptureIT` sets a password on `OLD` through the admin API and checks that the captured hash logs the user in on `NEW`; then remove the password part of `ApplyIT` and the `OLD` database query it needs.
 
 ## Phase C: proxy
 

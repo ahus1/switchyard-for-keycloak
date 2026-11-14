@@ -200,6 +200,7 @@ A missing secret fails startup through config validation.
   - An offset on one cluster also simulates clock skew between the clusters, which `C-6` says must not matter.
   - Limits: the offset only shifts Keycloak's `Time`, not the database or other processes, it is JVM-wide, and a test must reset it.
     The resource has no authentication, so it is only added to test containers and never to the sandbox.
+    The same JAR also contains the framework's "run on server" endpoint, which runs code sent by the test; this is another reason it stays out of the sandbox.
   Why the rest of the Keycloak test framework is not used:
   - It owns the server lifecycle and starts one server or one cluster per test.
     Its clustered server can mix versions (verified in 26.8.2, for rolling-upgrade tests), but all nodes share one database and one cluster.
@@ -230,7 +231,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (concurrent refreshes of one user keep order at the stub) |
 | `R-ING-1` … `R-ING-5` | `IngestionTest` |
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
-| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky |
+| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; for `R-APL-3` it applies a password credential that `OLD` hashed with its default algorithm (argon2), read from the `OLD` database because the admin API never returns hashes, and logs in on `NEW`; once capture exists, `CaptureIT` and `EndToEndIT` carry the password without reading the database, and this part of `ApplyIT` can go |
 | `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
 | `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
 | `R-STA-1` … `R-STA-3` | `StatusTest` |
