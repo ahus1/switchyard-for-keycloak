@@ -80,9 +80,9 @@ The Milestone 1 end-to-end test proves exactly that.
 **Why not run both versions on one database?**
 Keycloak migrates the schema on startup and does not support mixed versions on one database or one Infinispan cluster.
 
-**Why a proxy as the sequencer instead of the Keycloak nodes?**
-Keycloak nodes have no shared clock or counter.
-A single sequencer gives a total order without coordination between nodes, and the proxy already sits on every path.
+**Why does everything go through one proxy?**
+One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
+The price is a single point of failure during the migration window until Milestone 3 makes the proxy highly available.
 
 **Why synchronous replication instead of a queue?**
 A browser often follows a login with a request that can land elsewhere.
