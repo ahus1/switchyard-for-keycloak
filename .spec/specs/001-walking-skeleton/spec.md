@@ -20,6 +20,7 @@ In scope:
 Out of scope (Milestone 2):
 
 - JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart in Milestone 1.
+  It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts and is ready for several instances (`C-12`).
 - User fields beyond those in `R-SPI-6`: OTP and WebAuthn credentials, federation links, identity provider links, client roles, groups, required actions, custom attributes.
 - `USER_DELETE`, admin events, user self-service events (profile, password or credential updates) and invalidation-based dirty tracking.
 - Multi-node race guards: cluster sequence or hybrid logical clock stamps, stale-write rejection, logout tombstones.
