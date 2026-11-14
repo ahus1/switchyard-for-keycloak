@@ -58,7 +58,7 @@ Take the database clone after enabling the switchyard event listener, don't rota
 
 **What is synchronized?**
 In the first version: users with their core profile fields, password and realm roles, user sessions with their client sessions, and logouts.
-Later versions add other credential types, federation and identity provider links, client roles, groups, required actions and user deletion.
+Later versions add other credential types, federation and identity provider links, client roles, groups, required actions, user deletion and the stored event history.
 
 **What happens if the switchyard proxy is down?**
 Keycloak keeps serving logins normally; switchyard never blocks or fails an end-user request.
