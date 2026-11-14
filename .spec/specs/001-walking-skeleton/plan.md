@@ -26,10 +26,14 @@ Facts marked "verified" were checked in the Keycloak source of the named version
   - `TokenManager` was refactored, but the refresh token checks against the user and client session start times are the same in all three versions.
   - `UserSessionPersisterProvider.createUserSession(model, offline)` and `createClientSession(model, offline)` exist in all three versions.
   A second pair (26.7.5 → 26.8.2) can be added to the test matrix later without code changes.
+  Why: 26.6 is a long-term support line, so many deployments upgrade from it, and 26.8 is the current release; the range covers the upgrades users run now.
+  The SPI compiles against the lowest version, so it cannot use an API that the old cluster lacks.
+  Revisit with each new Keycloak minor release.
 
 ## Coordinates and layout
 
 - **D-2** Group ID and base package `org.keycloak.switchyard` (`A-7`), version `0.1.0-SNAPSHOT`, license Apache-2.0 with SPDX headers (`// SPDX-License-Identifier: Apache-2.0`) instead of full license headers.
+  Why: the project may become an official Keycloak project, so it uses Keycloak's namespace and license from the start and avoids a later rename; SPDX headers are short and machine-readable.
 
 ```
 pom.xml                          parent: versions, plugins, enforcer, modules
@@ -54,6 +58,7 @@ docs/sandbox.md
 - An unknown `type` makes Jackson throw `InvalidTypeIdException`, which the apply endpoint maps to a not-applicable rejection (`R-WIRE-4`).
 - Ingestion and status responses (`IngestResponse`, `DeliveryOutcome`) live here too, because both the SPI and the proxy use them.
 - **D-4** `R-WIRE-5` is enforced by the Maven Enforcer `bannedDependencies` rule in `switchyard-common`: everything is banned except `com.fasterxml.jackson.core:jackson-annotations` in `provided` scope and test-scoped dependencies.
+  Why: a build failure catches a forbidden dependency at once, including transitive ones, while a review rule would rely on people noticing; the Enforcer needs no extra tool or test code.
 
 ## switchyard-spi
 
@@ -87,6 +92,9 @@ Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycl
   A batch acquires the distinct stripe indices of its user IDs in increasing order with `tryAcquire(remaining timeout)` (`R-SPI-13`, `R-SPI-15`).
   Semaphores are not thread-owned, so the after-completion step may release them on another thread.
   On timeout, the batch proceeds with the stripes it already has, logs one `WARN` and counts it.
+  Why: a fixed number of stripes keeps memory bounded without cleaning up per-user locks, and acquiring in index order rules out deadlocks.
+  1024 stripes make collisions rare for the number of logins a node handles at the same time; a collision only makes one capture wait for another.
+  Revisit if the lock-timeout counter shows contention.
 
 ### Apply
 
@@ -104,10 +112,10 @@ Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycl
     The JPA persister stores `createdOn = model.getStarted()` (verified in 26.8.2), and the session provider loads sessions that are not cached from the database.
     This matters for every replicated session, not only for old ones: times have second precision, so a session replicated within milliseconds can still start one second later on the peer, and its tokens would then fail `isIssuedBeforeSessionStart` at random.
     Keeping the origin's start time also compares the token's `iat` with a time from the same clock, so clock skew between the clusters does not matter.
-    The SPI uses no deprecated Keycloak APIs, so the deprecated `importUserSessions` is not a fallback.
-  - Create each client session with `createClientSession` on the loaded session, then set its redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
+    The SPI uses no deprecated Keycloak APIs except the one of `DV-1`, so the deprecated `importUserSessions` is not a fallback.
+  - Create each client session with `createClientSession` on the loaded session, then set its timestamp, redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
     `AuthenticatedClientSessionModel.getStarted()` reads the `startedAt` note (verified), so no persister call is needed for client sessions.
-    The client session timestamp is not copied (`DV-1`).
+    The timestamp uses the deprecated `getTimestamp`/`setTimestamp` (`DV-1`).
 - `SESSION_SYNC` for an existing session (`R-APL-5`): raise the last refresh time if the item's is later, create missing client sessions as above, update existing ones.
 - `SESSION_LOGOUT`: `removeUserSession` if present (`R-APL-6`).
 - Idempotency (`R-APL-8`) follows from upserts by ID and from "raise only if later".
@@ -131,6 +139,8 @@ It has no REST framework; all endpoints are Vert.x routes.
 - In-memory implementations: `AtomicLong` sequencer, `AtomicReference` mode store, and an event store with one `ConcurrentSkipListMap<Long, Entry>` per target.
 - **D-8** Per-user scheduling in the in-memory store: `claimNext` walks pending entries in `seqId` order, keeps a set of blocked user IDs (users of in-flight entries and of every pending entry it skipped), and claims an entry only if none of its users is blocked (`R-DLV-2`, `R-DLV-5`).
   This is linear in the queue length, which is fine for the skeleton.
+  Why: one ordered queue with a blocked-user set is simple to get right, keeps the store interface independent of the scheduling, and maps directly to a database query later.
+  Revisit with the JDBC store of Milestone 2, or if long queues make the drain slow.
 - Ingestion stores the batch and assigns its `seqId` in one synchronized step, so `seqId` order equals acceptance order (`R-ING-2`, `A-8`).
 
 ### Delivery
@@ -174,6 +184,8 @@ A missing secret fails startup through config validation.
 - The realm is imported from `src/main/resources/realm-test.json`: event listener `switchyard` enabled, refresh token rotation off, one user with password and realm role, one confidential client.
 - **D-10** The proxy runs as a container built with `ImageFromDockerfile` from `switchyard-proxy/target/quarkus-app` on `registry.access.redhat.com/ubi9/openjdk-21-runtime`, so all components share the private network (`C-15`).
   The proxy starts first, so the Keycloak `--hostname` can use its mapped port; the sandbox binds port 8080 instead (`R-SBX-7`).
+  Why: on the private network, Keycloak reaches the proxy and the proxy reaches Keycloak by container name, as in a real deployment; a proxy in the test JVM would need host ports exposed in both directions and would not test the packaged application.
+  Revisit if container image builds make the test cycle too slow.
 - The database clone runs `pg_dump -Fc` in the `OLD` database container and `pg_restore` in the `NEW` one, with the dump file copied between them.
 - The browser is simulated with the JDK `HttpClient`, a cookie jar by name and jsoup, without following redirects, so tests see every `Location` and `Set-Cookie`.
   The jar ignores domain, path and the secure flag, because the public host name never resolves on the host.
@@ -182,7 +194,18 @@ A missing secret fails startup through config validation.
 - Waiting uses polling with bounded timeouts, never fixed sleeps (`C-15`).
 - **D-11** Tests that need time to pass shift the Keycloak clock instead of waiting.
   The test containers, never the SPI JAR, also get `org.keycloak.testframework:keycloak-test-framework-remote-providers` of the container's version, whose `testing-timeoffset` realm resource sets Keycloak's `Time` offset.
-  The rest of the Keycloak test framework is not used: it manages one server per test, while these tests need two Keycloak versions, two databases and the proxy on one network.
+  Why the offset helps:
+  - Waiting a few seconds makes every run slower, and the gap is only as large as the wait; an offset makes the gap explicit and as large as needed at no cost.
+  - Later tests of expiry (session idle and max lifetime, token and code lifetime, logout tombstones) would otherwise wait for minutes.
+  - An offset on one cluster also simulates clock skew between the clusters, which `C-6` says must not matter.
+  - Limits: the offset only shifts Keycloak's `Time`, not the database or other processes, it is JVM-wide, and a test must reset it.
+    The resource has no authentication, so it is only added to test containers and never to the sandbox.
+  Why the rest of the Keycloak test framework is not used:
+  - It owns the server lifecycle and starts one server or one cluster per test.
+    Its clustered server can mix versions (verified in 26.8.2, for rolling-upgrade tests), but all nodes share one database and one cluster.
+    These tests need two independent clusters with their own databases, a database clone between their starts, and the proxy on one private network.
+  - Its client libraries are released with each Keycloak version, while these tests drive two versions at once.
+  - Revisit if the framework can run two independent servers with their own databases in one test, or if a test needs only one server.
 
 ## Developer sandbox
 

@@ -17,13 +17,13 @@ Each entry names its source; details stay in the source document.
 | `D-8` | The in-memory store schedules per user by blocking the users of in-flight and skipped entries. | [001 plan](specs/001-walking-skeleton/plan.md#state-seams-c-12-r-cfg-5) |
 | `D-9` | Markers: cookie suffix `~sy-old`/`~sy-new`, code prefix `sy-old~`/`sy-new~`. | [001 plan](specs/001-walking-skeleton/plan.md#routing) |
 | `D-10` | Tests and sandbox run the proxy as a container on the private network. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
-| `D-11` | Tests shift the Keycloak clock with the test framework's time offset provider instead of waiting; the rest of the framework is not used. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
+| `D-11` | Tests shift the Keycloak clock with the test framework's time offset provider instead of waiting, which keeps runs fast and makes time gaps explicit; the rest of the framework is not used, because it runs one server or one cluster on one database per test. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
 
 ## Deviations
 
 | ID | Deviation | Source |
 |---|---|---|
-| `DV-1` | The client session timestamp is not replicated: `AuthenticatedClientSessionModel.getTimestamp`/`setTimestamp` are deprecated for removal without replacement, and the target's own timestamp is not older than the source's, so idle expiry is not shortened. `R-SPI-7` and `R-APL-5` were adjusted. | [001 plan](specs/001-walking-skeleton/plan.md#apply) |
+| `DV-1` | Approved exception to "no deprecated APIs": the SPI reads and writes the client session timestamp with `AuthenticatedClientSessionModel.getTimestamp`/`setTimestamp`, which are deprecated for removal without replacement. Why: the target keeps the same client session state as the source. Revisit when Keycloak removes them; until then the timestamp is replicated. | [001 plan](specs/001-walking-skeleton/plan.md#apply) |
 
 ## Constitution amendments
 

@@ -8,7 +8,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * A client session of a user session, identified by client ID, not UUID.
  *
- * @param started client session start, epoch seconds
+ * @param started   client session start, epoch seconds
+ * @param timestamp client session timestamp, epoch seconds
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ClientSessionSnapshot(
@@ -16,5 +17,6 @@ public record ClientSessionSnapshot(
         String redirectUri,
         String action,
         Integer started,
+        Integer timestamp,
         Map<String, String> notes) {
 }

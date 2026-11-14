@@ -23,6 +23,7 @@ public record SessionData(
             String clientId,
             String redirectUri,
             String action,
+            int timestamp,
             Map<String, String> notes) {
     }
 }

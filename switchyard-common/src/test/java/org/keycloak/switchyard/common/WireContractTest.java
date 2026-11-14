@@ -27,7 +27,7 @@ class WireContractTest {
                                 List.of("switchyard-user")),
                         new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1_700_000_000, 1_700_000_010,
                                 Map.of("n", "v"), List.of(new ClientSessionSnapshot("switchyard-app", "https://app.example/callback", null,
-                                        1_700_000_000, Map.of("startedAt", "1700000000")))),
+                                        1_700_000_000, 1_700_000_010, Map.of("startedAt", "1700000000")))),
                         new SessionLogout("s1", "u1")));
 
         String json = mapper.writeValueAsString(batch);

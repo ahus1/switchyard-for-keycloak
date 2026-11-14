@@ -62,7 +62,7 @@ public final class SpikeResource implements RealmResourceProvider {
         List<SessionData.ClientSessionData> clientSessions = new ArrayList<>();
         for (AuthenticatedClientSessionModel clientSession : userSession.getAuthenticatedClientSessions().values()) {
             clientSessions.add(new SessionData.ClientSessionData(clientSession.getClient().getClientId(), clientSession.getRedirectUri(),
-                    clientSession.getAction(), new HashMap<>(clientSession.getNotes())));
+                    clientSession.getAction(), timestamp(clientSession), new HashMap<>(clientSession.getNotes())));
         }
         SessionData data = new SessionData(userSession.getId(), userSession.getUser().getId(), userSession.getLoginUsername(),
                 userSession.getIpAddress(), userSession.getAuthMethod(), userSession.isRememberMe(), userSession.getStarted(),
@@ -91,5 +91,10 @@ public final class SpikeResource implements RealmResourceProvider {
             return false;
         }
         return MessageDigest.isEqual(("Bearer " + secret).getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @SuppressWarnings("removal")
+    private static int timestamp(AuthenticatedClientSessionModel clientSession) {
+        return clientSession.getTimestamp();
     }
 }

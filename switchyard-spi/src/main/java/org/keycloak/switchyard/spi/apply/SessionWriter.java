@@ -36,6 +36,14 @@ public final class SessionWriter {
         return userSession;
     }
 
+    // DV-1: deprecated for removal without replacement; approved exception
+    @SuppressWarnings("removal")
+    private static void setTimestamp(AuthenticatedClientSessionModel clientSession, int timestamp) {
+        if (timestamp > clientSession.getTimestamp()) {
+            clientSession.setTimestamp(timestamp);
+        }
+    }
+
     public void upsertClientSession(KeycloakSession session, RealmModel realm, UserSessionModel userSession,
             SessionData.ClientSessionData data) {
         ClientModel client = realm.getClientByClientId(data.clientId());
@@ -51,5 +59,6 @@ public final class SessionWriter {
         if (data.notes() != null) {
             data.notes().forEach(clientSession::setNote);
         }
+        setTimestamp(clientSession, data.timestamp());
     }
 }
