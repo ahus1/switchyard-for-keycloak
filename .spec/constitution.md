@@ -51,10 +51,17 @@ Neither module duplicates its contracts.
 
 ## C-3 Transaction safety
 
-- The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) while the Keycloak transaction that triggered the capture is still active, during `onEvent` or in an `enlistPrepare` hook.
+- During `onEvent`, the SPI only records which entities to capture.
+- The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) in an `enlistPrepare` hook, while the Keycloak transaction that triggered the capture is still active, after the transaction's own changes.
 - The SPI serializes the batch before the commit, so the post-commit step does not touch the persistence layer.
 - The SPI sends the batch to the proxy only after the transaction has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion`.
 - If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing.
+- Within one JVM, the SPI serializes captures per user.
+  Before it reads a snapshot, it takes a lock for every user ID in the batch, in a fixed order, and it holds the locks until the proxy has assigned the batch's `seqId`, or until the batch is discarded or its dispatch has failed.
+  So for one user on one node, snapshot order, commit order and `seqId` order are the same: a capture queued behind another reads its snapshot only after the earlier `seqId` exists, and therefore gets a higher one.
+- Waiting for these locks is bounded by the dispatch timeout.
+  When the wait times out, the SPI proceeds fail-open (`C-5`), logs a `WARN` and counts it; this also breaks any deadlock with database locks.
+- Ordering across nodes of the same cluster is out of scope for this rule and belongs to the multi-node race guards of a later milestone.
 
 ## C-4 Ordering and causality
 

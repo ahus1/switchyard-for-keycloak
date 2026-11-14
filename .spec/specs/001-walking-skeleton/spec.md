@@ -65,12 +65,15 @@ Requirements use EARS.
 - **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
 - **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, the password credential (ID, type, created date, `secretData`, `credentialData`, priority) if one exists, and the names of the directly assigned realm roles.
 - **R-SPI-7** WHEN the SPI builds a `SESSION_SYNC`, THE SPI SHALL include the session ID, user ID, login username, IP address, auth method, remember-me flag, user session start time, last refresh time, user session notes, and for each client session the client ID (not UUID), redirect URI, action, start time, timestamp and notes.
-- **R-SPI-8** THE SPI SHALL read all model data and serialize the batch while the triggering transaction is active (`C-3`).
+- **R-SPI-8** THE SPI SHALL only record capture targets during `onEvent`, and read all model data and serialize the batch in an `enlistPrepare` hook while the triggering transaction is active (`C-3`).
 - **R-SPI-9** WHEN the same entity is captured more than once within one transaction, THE SPI SHALL keep one item with the latest state at the position of its first capture, and keep each `USER_UPSERT` ahead of any `SESSION_SYNC` for the same user (`C-4`).
 - **R-SPI-10** WHEN the triggering transaction commits and the batch is not empty, THE SPI SHALL send the batch as one HTTP `POST` to the proxy's ingestion endpoint synchronously, before the client receives the response, with the configured dispatch timeout (default `300ms`).
 - **R-SPI-11** WHEN the triggering transaction rolls back, THE SPI SHALL discard the batch without sending it.
 - **R-SPI-12** IF the dispatch fails, times out or is rejected, THEN THE SPI SHALL let the end-user request complete normally, log one `WARN` line with batch ID, realm and item identifiers (no credential material), and increment a failure counter (`C-5`).
-- **R-SPI-13** IF the SPI has no shared secret, no cluster name or no ingestion URL configured, THEN THE SPI SHALL capture nothing and log one `WARN` at startup (`C-11`).
+- **R-SPI-13** WHEN the SPI prepares a batch, THE SPI SHALL take a JVM-local lock for each of the batch's user IDs, in a fixed order, before reading any snapshot, and release them only after the proxy has acknowledged the batch, the dispatch has failed or timed out, or the transaction has rolled back (`C-3`).
+- **R-SPI-14** WHEN two transactions on the same node capture the same user, THE SPI SHALL send their batches in the order in which they read their snapshots, so that the later snapshot receives the higher `seqId` (`C-3`, `C-4`).
+- **R-SPI-15** IF a capture waits longer than the dispatch timeout for a user lock, THEN THE SPI SHALL proceed without the lock, log one `WARN` and increment a lock-timeout counter (`C-5`).
+- **R-SPI-16** IF the SPI has no shared secret, no cluster name or no ingestion URL configured, THEN THE SPI SHALL capture nothing and log one `WARN` at startup (`C-11`).
 
 ### Ingestion (proxy management interface)
 
@@ -193,7 +196,10 @@ A request without flow cookies reaches `NEW`.
   In Keycloak 26.8.2 the `AUTH_SESSION_ID` value is `base64url(id.signature)` with an optional `.route` suffix, and the companion cookie `KC_AUTH_SESSION_HASH` is computed on the server from the decoded ID, so it does not see the marker.
 - **A-7** The project's Maven coordinates use a group ID other than plain `switchyard`, to avoid confusion with the legacy JBoss SwitchYard project (`org.switchyard`).
   The plan proposes the group ID.
-
+- **A-8** The proxy assigns and stores a batch's `seqId` before it starts synchronous delivery (`R-ING-1`, `R-DLV-8`).
+  A dispatch that times out on the SPI side during delivery therefore already has its `seqId`, and releasing the user locks on timeout does not reorder that user's batches.
+- **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
+  The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
 ## Known limitations
 
 - **L-1** Synchronous delivery (`R-DLV-8`) applies one user's batches one at a time, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
@@ -207,14 +213,14 @@ A request without flow cookies reaches `NEW`.
 | Constitution | Requirements |
 |---|---|
 | `C-1` | `R-WIRE-5` |
-| `C-3` | `R-SPI-8`, `R-SPI-10`, `R-SPI-11` |
+| `C-3` | `R-SPI-8`, `R-SPI-10`, `R-SPI-11`, `R-SPI-13` … `R-SPI-15` |
 | `C-4` | `R-SPI-9`, `R-SPI-10`, `R-ING-2` |
-| `C-5` | `R-SPI-12` |
+| `C-5` | `R-SPI-12`, `R-SPI-15` |
 | `C-6` | `R-WIRE-1` … `R-WIRE-4`, `R-APL-1`, `R-APL-3` … `R-APL-8` |
 | `C-7` | `R-SPI-4`, `R-SPI-5`, `R-APL-4`, `R-APL-9` |
 | `C-8` | `R-DLV-1` … `R-DLV-8` |
 | `C-9` | `R-ING-1`, `R-ING-5`, end-to-end steps 9–12 |
 | `C-10` | `R-PRX-2` … `R-PRX-7`, `R-PRX-10` … `R-PRX-15` |
-| `C-11` | `R-SPI-13`, `R-ING-3`, `R-APL-2`, `R-PRX-8`, `R-PRX-9`, `R-PRX-13`, `R-STA-3`, `R-CFG-2`, `R-CFG-4` |
+| `C-11` | `R-SPI-16`, `R-ING-3`, `R-APL-2`, `R-PRX-8`, `R-PRX-9`, `R-PRX-13`, `R-STA-3`, `R-CFG-2`, `R-CFG-4` |
 | `C-12` | `R-CFG-5` |
 | `C-15` | `R-E2E-1`, `R-E2E-2` |
