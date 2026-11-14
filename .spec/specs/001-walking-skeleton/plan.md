@@ -100,6 +100,8 @@ Keycloak artifacts (`keycloak-server-spi`, `keycloak-server-spi-private`, `keycl
 - `SESSION_SYNC` for a new session (`R-APL-4`):
   - **D-7** Spike: write the user session through `UserSessionPersisterProvider.createUserSession(model, false)` with a detached `UserSessionModel` that reports the item's ID, start time, last refresh time and notes, then load it with `session.sessions().getUserSession(realm, id)`.
     The JPA persister stores `createdOn = model.getStarted()` (verified in 26.8.2), and the session provider loads sessions that are not cached from the database.
+    This matters for every replicated session, not only for old ones: times have second precision, so a session replicated within milliseconds can still start one second later on the peer, and its tokens would then fail `isIssuedBeforeSessionStart` at random.
+    Keeping the origin's start time also compares the token's `iat` with a time from the same clock, so clock skew between the clusters does not matter.
     The SPI uses no deprecated Keycloak APIs, so the deprecated `importUserSessions` is not a fallback.
     If the spike fails, work stops and the gap is reported, as it then needs a supported API in Keycloak.
   - Create each client session with `createClientSession` on the loaded session, then set its timestamp, redirect URI, action and notes from the item, including `startedAt` and `userSessionStartedAt`.
@@ -199,7 +201,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (concurrent refreshes of one user keep order at the stub) |
 | `R-ING-1` … `R-ING-5` | `IngestionTest` |
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
-| `R-APL-1` … `R-APL-10` | `ApplyIT` |
+| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it applies a session that started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky |
 | `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
 | `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
 | `R-STA-1` … `R-STA-3` | `StatusTest` |
