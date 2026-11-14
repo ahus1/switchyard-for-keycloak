@@ -53,6 +53,8 @@ Don't implement anything from a later milestone while working on an earlier one.
 - Commit regularly and automatically, without waiting to be asked, at each meaningful step: a spec, plan or task list draft or revision, each completed task once the full verify is green, and each fix.
   Keep each commit focused on one logical change with a message that explains why.
   When sub-agents do the work, they prepare the change and report; the coordinator commits.
+- Sub-agent models: spec work (constitution, spec, plan, tasks, PRFAQ, and reviews of them) always uses Opus, currently `claude-opus-5.5`.
+  Coding and testing sub-agents always use Sonnet, currently `claude-sonnet-5.5`.
 - Commits are signed off (`git commit -s`).
 - Never commit `attic/` additions or IDE files (`.idea/`).
 - No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).
