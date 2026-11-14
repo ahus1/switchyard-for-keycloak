@@ -94,9 +94,8 @@ Neither module duplicates its contracts.
 - While the target applies a batch, the SPI sets the attribute `MIRROR_INBOUND_APPLY` on the `KeycloakSession`.
   While that attribute is set, the SPI captures nothing.
   This attribute is the only loop guard.
-- The target writes the note `mirrored_from_peer=true` on each user session it creates or updates from a batch.
-  The note records provenance for observability only.
-- The note must never stop the SPI from capturing events that genuine client traffic produces on the cluster that holds the session.
+- Replicated entities carry no marker that changes capture.
+  Events that genuine client traffic produces on a replicated session are captured like any other.
   Otherwise, refreshes after cutover would not reach the standby cluster, and its session copies would expire before a rollback.
 
 ## C-8 Readiness-gated FIFO delivery
@@ -110,6 +109,9 @@ Neither module duplicates its contracts.
 - Any other failure (network error, timeout, other non-success status) leaves the batch at the head of the queue.
   The proxy retries it with backoff before any later batch.
 - Delivery to `OLD` and delivery to `NEW` are independent of each other.
+- When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the queue order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
+  So in the normal case a change is applied on the peer before the source cluster answers the client.
+  If the forward timeout expires, the batch stays queued and the proxy answers anyway.
 
 ## C-9 Bidirectional symmetry
 
@@ -125,6 +127,10 @@ Neither module duplicates its contracts.
   Every switch between `OLD` and `NEW`, in either direction, passes through the matching draining mode.
 - While draining, every step of an authentication flow that started on one cluster completes on that cluster, including redemption of the authorization code that cluster issued.
   All other traffic goes to the cluster being drained to.
+- Stickiness must work for back-channel requests from confidential clients, so it must not rely only on browser cookies.
+  The proxy keeps no per-flow server state; it marks routing information in what the client sends back anyway (cookies, authorization codes).
+- Protocol steps the proxy cannot attribute to a cluster follow the mode's default routing.
+  Each specification lists which steps are attributed and which fall back.
 - A mode change affects only requests that arrive after the change.
   Requests already in progress finish on their original upstream.
 
