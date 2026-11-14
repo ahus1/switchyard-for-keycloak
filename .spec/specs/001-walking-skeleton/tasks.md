@@ -39,7 +39,7 @@ Every task:
   Records and Jackson annotations of the plan in `switchyard-common`, including `IngestResponse` and `DeliveryOutcome` (`R-WIRE-1` … `R-WIRE-4`).
   Done when: `WireContractTest` covers a round trip of each item type, unknown fields ignored, and an unknown `type` failing with `InvalidTypeIdException`.
 
-- [ ] **T-5 SPI configuration and user locks.**
+- [x] **T-5 SPI configuration and user locks.**
   `SwitchyardConfig` from the SPI options (`R-CFG-3`), the startup `WARN` for a missing value (`R-SPI-16`), and `UserLocks` (`D-6`, `R-SPI-13`, `R-SPI-15`).
   Done when: `UserLocksTest` covers ordered acquisition without deadlock for overlapping user sets, release from another thread, and proceeding after a timeout with a counted `WARN`.
 
