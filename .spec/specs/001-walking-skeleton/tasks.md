@@ -55,7 +55,7 @@ Every task:
 
 ## Phase C: proxy
 
-- [ ] **T-8 Proxy skeleton and configuration.**
+- [x] **T-8 Proxy skeleton and configuration.**
   Quarkus application, `@ConfigMapping` of the plan with startup failure on a missing secret, management interface on port 9000, constant-time bearer check (`R-CFG-1`, `R-CFG-2`, `R-CFG-4`, `R-PRX-9`).
   Done when: `ConfigTest` and `SecretTest` pass, and the main router has no switchyard route.
 
