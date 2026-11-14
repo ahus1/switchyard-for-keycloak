@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+
+/** The targets in this test never become ready, so the delivery worker leaves the stored batches alone. */
+@QuarkusTest
+class StatusTest {
+
+    @ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
+    @Inject
+    SwitchyardEventStore store;
+
+    @Inject
+    ModeStore modes;
+
+    @Inject
+    ObjectMapper mapper;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    private HttpResponse<String> get(String authorization) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode status() throws Exception {
+        var response = get("Bearer test-secret");
+        assertEquals(200, response.statusCode());
+        return mapper.readTree(response.body());
+    }
+
+    private long store(String realm, String user) {
+        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.OLD,
+                realm, 1L, List.of(user), List.of(new SessionLogout("secret-session-id", user))));
+    }
+
+    @Test
+    void reportsModeCountsAndFailedBatchesWithoutContents() throws Exception {
+        JsonNode before = status().get("targets").get("NEW");
+        long pendingBefore = before.get("pending").asLong();
+        long deliveredBefore = before.get("delivered").asLong();
+        long failedBefore = before.get("failed").asLong();
+
+        long first = store("status-realm", "status-u1");
+        long second = store("status-realm", "status-u2");
+        long third = store("status-realm", "status-u3");
+        long fourth = store("status-realm", "status-u4");
+        store.claim(ClusterName.NEW, first).orElseThrow();
+        store.complete(first, DeliveryOutcome.APPLIED, null);
+        store.claim(ClusterName.NEW, second).orElseThrow();
+        store.complete(second, DeliveryOutcome.FAILED, "unknown type");
+        store.claim(ClusterName.NEW, third).orElseThrow();
+        store.release(third, Duration.ofHours(1), "connection refused");
+
+        JsonNode root = status();
+        assertEquals(modes.current().name(), root.get("mode").asText());
+        JsonNode target = root.get("targets").get("NEW");
+        assertFalse(target.get("ready").asBoolean());
+        assertEquals(pendingBefore + 2, target.get("pending").asLong());
+        assertEquals(deliveredBefore + 1, target.get("delivered").asLong());
+        assertEquals(failedBefore + 1, target.get("failed").asLong());
+        assertEquals(0, target.get("inFlight").asLong());
+        assertEquals("connection refused", target.get("lastError").asText());
+        assertTrue(target.get("oldestPendingSeqId").asLong() <= third);
+        assertTrue(fourth > third);
+
+        JsonNode failure = null;
+        for (JsonNode f : target.get("failedBatches")) {
+            if (f.get("seqId").asLong() == second) {
+                failure = f;
+            }
+        }
+        assertTrue(failure != null, "failed batch is listed");
+        assertEquals("status-realm", failure.get("realm").asText());
+        assertEquals("OLD", failure.get("sourceCluster").asText());
+        assertEquals("unknown type", failure.get("reason").asText());
+        assertTrue(failure.has("batchId"));
+        assertEquals(5, failure.size());
+        assertFalse(get("Bearer test-secret").body().contains("secret-session-id"));
+
+        assertTrue(root.get("targets").get("OLD").has("pending"));
+    }
+
+    @Test
+    void rejectsMissingOrWrongSecret() throws Exception {
+        assertEquals(401, get(null).statusCode());
+        assertEquals(401, get("Bearer wrong").statusCode());
+    }
+}

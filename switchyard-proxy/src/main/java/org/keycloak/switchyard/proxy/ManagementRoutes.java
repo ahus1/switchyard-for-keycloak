@@ -11,7 +11,9 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.util.EnumMap;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
 /** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
@@ -30,13 +32,23 @@ public class ManagementRoutes {
     @Inject
     ObjectMapper mapper;
 
+    @Inject
+    SwitchyardEventStore store;
+
+    @Inject
+    ModeStore modes;
+
+    @Inject
+    ReadinessMonitor readiness;
+
     void register(@Observes ManagementInterface management) {
         var router = management.router();
         router.route("/q/switchyard/*").handler(this::authenticate);
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
-        // Status and cutover routes are added by later tasks.
+        router.get("/q/switchyard/status").handler(this::status);
+        // The cutover route is added by a later task.
     }
 
     private void authenticate(RoutingContext ctx) {
@@ -69,6 +81,25 @@ public class ManagementRoutes {
                 ctx.fail(e);
             }
         }).onFailure(ctx::fail);
+    }
+
+    private void status(RoutingContext ctx) {
+        var targets = new EnumMap<ClusterName, StatusResponse.Target>(ClusterName.class);
+        for (ClusterName cluster : ClusterName.values()) {
+            TargetStats stats = store.stats(cluster);
+            var failures = store.failed(cluster).stream()
+                    .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason()))
+                    .toList();
+            targets.put(cluster, new StatusResponse.Target(readiness.isReady(cluster), stats.pending(), stats.delivered(),
+                    stats.failed(), stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
+                    stats.inFlight(), stats.lastError(), failures));
+        }
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new StatusResponse(modes.current(), targets)));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
     }
 
     private static String validate(SwitchyardBatch batch) {

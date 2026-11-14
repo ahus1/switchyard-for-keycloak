@@ -71,7 +71,7 @@ Every task:
   `ReadinessMonitor`, `DeliveryWorker`, backoff and synchronous delivery with the forward timeout (`R-DLV-1` … `R-DLV-8`, `R-PRX-16`).
   Done when: `DeliveryTest`, with Vert.x stub upstreams, covers holding while not ready, catch-up when ready, per-user order with concurrency across users, rejection marked failed, retry with backoff that blocks only that user, one blocked target not blocking the other, and `queued` after the forward timeout.
 
-- [ ] **T-12 Status.**
+- [x] **T-12 Status.**
   `GET /q/switchyard/status` (`R-STA-1` … `R-STA-3`).
   Done when: `StatusTest` covers the counts, the failed list without item contents, and `401`.
 
