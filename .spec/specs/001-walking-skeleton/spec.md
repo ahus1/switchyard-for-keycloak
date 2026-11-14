@@ -37,6 +37,8 @@ Out of scope (not scheduled):
 
 - A Docker Compose (or Podman Compose) definition of the sandbox.
   A second environment definition would drift from the one the tests use.
+- Switchover per realm, and possibly per user, instead of for the whole deployment, so the target can be tried with a subset of the traffic first.
+  Switchover per client is not planned, because one user session spans several clients and would be split between the clusters.
 
 Out of scope (Milestone 3):
 
