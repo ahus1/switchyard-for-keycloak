@@ -80,7 +80,7 @@ Every task:
   Then the public route: mode-based upstream, `Forwarded` replacement, the `404` for `/realms/*/switchyard/*`, streaming bodies, and the mode read once per request (`R-PRX-1`, `R-PRX-2`, `R-PRX-8`, `R-PRX-14`, `R-PRX-16`).
   Done when: `RoutingTest` covers these against stub upstreams, including a large streamed body.
 
-- [ ] **T-14 Markers.**
+- [x] **T-14 Markers.**
   Cookie and code markers (`D-9`), token body buffering up to the limit, and draining routing (`R-PRX-3` … `R-PRX-7`).
   Done when: `MarkerTest` covers adding and stripping both markers, unknown markers passing unchanged, cookie attributes unchanged, hybrid, JARM and `form_post` responses unchanged, a body over the limit streamed unchanged, and draining routes by marker in both directions.
 

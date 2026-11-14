@@ -2,6 +2,9 @@
 package org.keycloak.switchyard.proxy;
 
 import io.vertx.core.Future;
+import io.vertx.core.Promise;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -10,6 +13,7 @@ import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.web.Router;
+import io.vertx.httpproxy.Body;
 import io.vertx.httpproxy.HttpProxy;
 import io.vertx.httpproxy.ProxyContext;
 import io.vertx.httpproxy.ProxyInterceptor;
@@ -20,18 +24,23 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
  * The public reverse proxy on the main HTTP server (R-PRX-1, R-PRX-2, R-PRX-8, R-PRX-9, R-PRX-14, R-PRX-16).
- * Bodies stream through; the origin request is created asynchronously, so no thread waits for an upstream.
+ * Bodies stream through, except small token request forms (R-PRX-6); the origin request is created asynchronously, so no thread waits for an upstream.
  */
 @ApplicationScoped
 public class PublicRoutes {
 
     private static final String CLUSTER_KEY = "switchyard.cluster";
     private static final int MAX_POOL_SIZE = 256;
+    private static final String FORM = "application/x-www-form-urlencoded";
+    private static final Pattern TOKEN_PATH = Pattern.compile("/realms/[^/]+/protocol/openid-connect/token");
 
     @Inject
     Vertx vertx;
@@ -51,8 +60,13 @@ public class PublicRoutes {
         proxy.addInterceptor(new ProxyInterceptor() {
             @Override
             public Future<ProxyResponse> handleProxyRequest(ProxyContext context) {
-                prepare(context);
-                return context.sendRequest();
+                return prepare(context).compose(v -> context.sendRequest());
+            }
+
+            @Override
+            public Future<Void> handleProxyResponse(ProxyContext context) {
+                markResponse(context);
+                return context.sendResponse();
             }
         });
         router.routeWithRegex("/realms/[^/]+/switchyard(?:/.*)?")
@@ -67,10 +81,86 @@ public class PublicRoutes {
         }
     }
 
-    private void prepare(ProxyContext context) {
+    private Future<Void> prepare(ProxyContext context) {
         ProxyRequest request = context.request();
         Mode mode = modes.current();
-        context.set(CLUSTER_KEY, Routing.route(mode, request));
+        ClusterName cookieMarker = stripCookieMarkers(request);
+        return stripCodeMarker(request).map(codeMarker -> {
+            context.set(CLUSTER_KEY, Routing.route(mode, cookieMarker, codeMarker));
+            forwardHeaders(request);
+            return null;
+        });
+    }
+
+    private ClusterName stripCookieMarkers(ProxyRequest request) {
+        ClusterName marker = null;
+        List<String> cookies = request.headers().getAll("Cookie");
+        if (cookies.isEmpty()) {
+            return null;
+        }
+        request.headers().remove("Cookie");
+        for (String cookie : cookies) {
+            Markers.Stripped stripped = Markers.stripCookieHeader(cookie);
+            marker = marker == null ? stripped.marker() : marker;
+            request.headers().add("Cookie", stripped.value());
+        }
+        return marker;
+    }
+
+    /** Buffers the form body of a small token request; every other body streams untouched (R-PRX-16). */
+    private Future<ClusterName> stripCodeMarker(ProxyRequest request) {
+        String contentType = request.headers().get("Content-Type");
+        String length = request.headers().get("Content-Length");
+        if (request.getMethod() != HttpMethod.POST || !TOKEN_PATH.matcher(pathOf(request.getURI())).matches()
+                || contentType == null || !contentType.regionMatches(true, 0, FORM, 0, FORM.length()) || length == null) {
+            return Future.succeededFuture(null);
+        }
+        long size;
+        try {
+            size = Long.parseLong(length.trim());
+        } catch (NumberFormatException e) {
+            return Future.succeededFuture(null);
+        }
+        if (size < 0 || size > config.tokenBodyLimit().asLongValue()) {
+            return Future.succeededFuture(null);
+        }
+        var buffer = Buffer.buffer();
+        var done = Promise.<Buffer>promise();
+        request.getBody().stream().handler(buffer::appendBuffer).endHandler(v -> done.tryComplete(buffer))
+                .exceptionHandler(done::tryFail).resume();
+        return done.future().map(body -> {
+            Markers.Stripped stripped = Markers.stripTokenBody(body.toString(StandardCharsets.UTF_8));
+            if (stripped == null || stripped.marker() == null) {
+                request.setBody(Body.body(body));
+                return null;
+            }
+            request.setBody(Body.body(Buffer.buffer(stripped.value(), "UTF-8")));
+            return stripped.marker();
+        });
+    }
+
+    private static String pathOf(String uri) {
+        int end = uri.indexOf('?');
+        return end < 0 ? uri : uri.substring(0, end);
+    }
+
+    private void markResponse(ProxyContext context) {
+        ProxyResponse response = context.response();
+        ClusterName upstream = context.get(CLUSTER_KEY, ClusterName.class);
+        List<String> cookies = response.headers().getAll("Set-Cookie");
+        if (!cookies.isEmpty()) {
+            response.headers().remove("Set-Cookie");
+            for (String cookie : cookies) {
+                response.headers().add("Set-Cookie", Markers.markSetCookie(cookie, upstream));
+            }
+        }
+        String location = response.headers().get("Location");
+        if (location != null && response.getStatusCode() >= 300 && response.getStatusCode() < 400) {
+            response.putHeader("Location", Markers.markLocation(location, upstream));
+        }
+    }
+
+    private void forwardHeaders(ProxyRequest request) {
         HttpServerRequest incoming = request.proxiedRequest();
         HostAndPort authority = incoming.authority();
         if (authority != null) {

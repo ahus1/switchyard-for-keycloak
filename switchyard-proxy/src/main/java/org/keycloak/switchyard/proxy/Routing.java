@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import io.vertx.httpproxy.ProxyRequest;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
@@ -21,8 +20,19 @@ final class Routing {
         };
     }
 
-    /** The extension point for marker-based routing while draining. */
-    static ClusterName route(Mode mode, ProxyRequest request) {
-        return defaultCluster(mode);
+    /**
+     * While draining, a request goes to the drained-from cluster when a marker names it, otherwise to the drained-to cluster (R-PRX-7).
+     * Markers are ignored in the other modes.
+     *
+     * @param cookieMarker the cluster named by the {@code AUTH_SESSION_ID} marker, or {@code null}
+     * @param codeMarker the cluster named by the code marker of a token request, or {@code null}
+     */
+    static ClusterName route(Mode mode, ClusterName cookieMarker, ClusterName codeMarker) {
+        ClusterName drainedTo = defaultCluster(mode);
+        boolean draining = mode == Mode.DRAINING_TO_NEW || mode == Mode.DRAINING_TO_OLD;
+        if (draining && (cookieMarker != null && cookieMarker != drainedTo || codeMarker != null && codeMarker != drainedTo)) {
+            return drainedTo == ClusterName.OLD ? ClusterName.NEW : ClusterName.OLD;
+        }
+        return drainedTo;
     }
 }
