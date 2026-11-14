@@ -1,0 +1,184 @@
+# keycloak-switchyard constitution
+
+These are the rules for keycloak-switchyard that cannot be negotiated.
+Every specification, plan, task and line of code must follow them.
+A rule changes only through an explicit amendment (see [Governance](#governance)), never as a side effect of implementation work.
+
+## Purpose
+
+keycloak-switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x across minor and major versions, where two versions cannot share a database or an Infinispan cluster.
+It keeps two independent clusters, `OLD` and `NEW`, synchronized for users and sessions.
+It lets an operator switch live traffic `OLD` → `NEW` and roll back `NEW` → `OLD` without logging users out.
+
+Its main purpose is seamless switchover and rollback.
+Differential analysis (token claim diffing, HTTP shadow diffing) is a future extension and must not shape or slow down the core.
+
+## Terms
+
+- **Source cluster**: the cluster where a change originated.
+- **Target cluster**: the other cluster, which receives the change.
+- **Batch**: all synchronization items produced by one committed Keycloak transaction in one realm.
+- **Item**: one `SwitchyardPayload` inside a batch, for example `USER_UPSERT`, `SESSION_SYNC` or `SESSION_LOGOUT`.
+- **Active cluster**: the cluster that the proxy currently routes new traffic to.
+
+## C-1 Module boundaries
+
+The project is a Maven multi-module build with exactly three production modules.
+
+- `switchyard-common` contains only pure Java wire contracts (envelope, payloads, snapshots, enums).
+  It depends on nothing except the JDK and compile-time-only Jackson annotations.
+  It must not depend on Keycloak, Quarkus, Vert.x or any other runtime library.
+- `switchyard-spi` is a Keycloak provider JAR.
+  Keycloak artifacts are `provided`.
+  The JAR shades `switchyard-common` and nothing else.
+  At runtime it uses only what the Keycloak server already ships (JDK `HttpClient`, Keycloak's Jackson, JBoss Logging).
+- `switchyard-proxy` is a Quarkus application.
+  It must not depend on Keycloak server artifacts.
+
+Code shared between the SPI and the proxy lives in `switchyard-common`.
+Neither module duplicates its contracts.
+
+## C-2 Platform and version compatibility
+
+- All modules compile with `--release 21`, because Keycloak 26.x runs on Java 21.
+  Newer JDKs may run the build.
+- `switchyard-proxy` targets Quarkus 3.40 LTS.
+- `switchyard-spi` compiles against the oldest supported Keycloak 26.x version.
+  The same SPI JAR must load and work on every supported 26.x version.
+- Both clusters run the same keycloak-switchyard version during a migration window.
+- The test suite exercises at least one pair of Keycloak 26.x versions with different minor versions as `OLD` and `NEW`.
+
+## C-3 Transaction safety
+
+- The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) while the Keycloak transaction that triggered the capture is still active, during `onEvent` or in an `enlistPrepare` hook.
+- The SPI serializes the batch before the commit, so the post-commit step does not touch the persistence layer.
+- The SPI sends the batch to the proxy only after the transaction has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion`.
+- If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing.
+
+## C-4 Ordering and causality
+
+- Keycloak nodes never generate sequence IDs.
+  `switchyard-proxy` is the only sequencer.
+  It assigns a strictly increasing `seqId` to each accepted batch.
+- One committed Keycloak transaction produces at most one batch per realm, sent as one HTTP request with one JSON array of items.
+- A batch keeps causal order: a user's `USER_UPSERT` comes before any `SESSION_SYNC` that references that user.
+- Within one batch, repeated triggers for the same entity collapse into a single item that holds the latest state, at the position of its first occurrence.
+- The SPI sends the batch synchronously after the commit and before Keycloak returns the response to the client.
+  This way, a follow-up request that the client sends to another node produces a batch with a higher `seqId`.
+- The dispatch timeout is short and configurable, with a default of `300ms`.
+
+## C-5 Fail-safe on the request path
+
+- Problems in keycloak-switchyard (proxy unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the dispatch timeout.
+- A batch that cannot be dispatched is logged at `WARN`, with enough identifiers to reconcile it later, and counted.
+  The SPI does not retry it on the request path.
+- The proxy never fails over to the other cluster on its own.
+  Only the operator decides which cluster serves traffic, through the cutover state machine.
+
+## C-6 Wire contract
+
+- Every batch is an envelope that carries `schemaVersion`, a batch ID, the source cluster, the realm name, a creation timestamp and the ordered items.
+- Readers ignore unknown fields, so a newer contract can add fields without breaking existing readers.
+- A field that is absent from an item is not managed by that item.
+  The target leaves the corresponding state untouched, so later milestones can widen the payload without changing the meaning of older items.
+- The target applies the items of a batch in order, within a single Keycloak transaction.
+  Either all items take effect or none do.
+- Applying a batch is idempotent: applying it twice yields the same state as applying it once.
+- Entities keep their identity across clusters: user IDs, credential IDs and session IDs (`sid`) are copied, never regenerated.
+  Realm-level objects (roles, groups, clients) are resolved by name or client ID.
+- Session timestamps that Keycloak validates tokens against (user session and client session start, last refresh) are copied from the source, never reset to the apply time.
+  Keycloak rejects a refresh token whose `iat` is older than its session's start, so a reset start time would invalidate every replicated session.
+
+## C-7 Echo-loop prevention
+
+- While the target applies a batch, the SPI sets the attribute `MIRROR_INBOUND_APPLY` on the `KeycloakSession`.
+  While that attribute is set, the SPI captures nothing.
+  This attribute is the only loop guard.
+- The target writes the note `mirrored_from_peer=true` on each user session it creates or updates from a batch.
+  The note records provenance for observability only.
+- The note must never stop the SPI from capturing events that genuine client traffic produces on the cluster that holds the session.
+  Otherwise, refreshes after cutover would not reach the standby cluster, and its session copies would expire before a rollback.
+
+## C-8 Readiness-gated FIFO delivery
+
+- The proxy keeps one logical queue per target cluster.
+  It delivers each queue in strictly increasing `seqId` order, with at most one batch in flight per target.
+- The proxy delivers to a target only while that target's `/health/ready` returns `200 OK`.
+  While the target is not ready, batches stay queued.
+- A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
+  Delivery then continues with the next batch.
+- Any other failure (network error, timeout, other non-success status) leaves the batch at the head of the queue.
+  The proxy retries it with backoff before any later batch.
+- Delivery to `OLD` and delivery to `NEW` are independent of each other.
+
+## C-9 Bidirectional symmetry
+
+- Both clusters run the same SPI with the same capture and apply logic.
+  The only difference is the configured cluster name.
+- The proxy queues a batch from one cluster for the other cluster.
+  Rollback uses exactly the same mechanisms as forward migration.
+
+## C-10 Cutover state machine
+
+- The proxy is the only component that decides where public traffic goes.
+- Its modes are `OLD`, `DRAINING_TO_NEW`, `NEW` and `DRAINING_TO_OLD`.
+  Every switch between `OLD` and `NEW`, in either direction, passes through the matching draining mode.
+- While draining, every step of an authentication flow that started on one cluster completes on that cluster, including redemption of the authorization code that cluster issued.
+  All other traffic goes to the cluster being drained to.
+- A mode change affects only requests that arrive after the change.
+  Requests already in progress finish on their original upstream.
+
+## C-11 Plane separation and security
+
+- The public listener only reverse-proxies Keycloak traffic.
+  It never exposes keycloak-switchyard control functions, and it refuses to forward requests to the SPI's inbound apply endpoint.
+- Event ingestion, status and cutover live only on the proxy's management interface.
+- All machine-to-machine calls (SPI → proxy, proxy → SPI) and all management calls are authenticated with a shared secret.
+  The secret is compared in constant time.
+- Neither component ships a default secret.
+  The proxy refuses to start without a configured secret.
+  The SPI without a configured secret captures nothing and rejects every inbound batch.
+- No secrets, keys or certificates are committed to the repository.
+- Logs, status output and error messages never contain the shared secret or credential material (`secretData`, `credentialData`).
+
+## C-12 Storage seam
+
+- The proxy depends only on a `SwitchyardEventStore` abstraction for queueing, acknowledgement and statistics.
+- Milestone 1 provides the in-memory implementation.
+  Milestone 2 adds a JDBC implementation, selected with `switchyard.queue.mode`, without changes to the ingestion, delivery or management code.
+
+## C-13 Extension seams, not features
+
+- Differential token analysis and HTTP shadow diffing are out of scope until a specification brings them in.
+- The wire contract and the apply pipeline may leave room for them (optional fields, a post-apply hook), but contain no diffing logic and no token claim data.
+
+## C-14 Operational preconditions
+
+keycloak-switchyard assumes the following during a migration window, and its documentation requires them:
+
+- `NEW` starts from a database clone of `OLD` taken after the switchyard event listener was enabled on the synchronized realms.
+- Realm keys (signing, HMAC and encryption keys, which the clone already shares) are not rotated, added or reprioritized.
+- Both clusters see the same public hostname, so `iss` and cookie settings are identical.
+- Refresh token rotation (`Revoke Refresh Token`) is off.
+- Periodic LDAP and user federation syncs run only on the active cluster.
+- Structural edits are frozen: realm settings, clients, client scopes, protocol mappers, roles, groups, identity providers, authentication flows and keys.
+- Both clusters expose `/health/ready` on their management port.
+- The proxy's management interface and the Keycloak instances are reachable only on the internal network.
+
+## C-15 Testing
+
+- Every requirement in a specification is covered by at least one automated test.
+  The feature's plan records the mapping from requirement to test.
+- SPI behavior is verified against real Keycloak containers (Testcontainers), not against mocks of Keycloak internals.
+- The end-to-end suite runs `OLD`, `NEW`, their databases and `switchyard-proxy` on a private network, and uses only secrets generated at runtime.
+- Tests must not depend on fixed sleeps for correctness.
+  They wait for observable conditions (readiness, queue drained) with bounded timeouts.
+
+## Governance
+
+- The specifications under `.spec/` are the source of truth.
+  If code and specification disagree, implementation stops, and the disagreement is reported and resolved.
+- An amendment to this constitution states the changed rule, the reason and the affected specifications.
+  It is recorded in `.spec/decisions.md`.
+- Each feature's specification sets its milestone scope.
+  Work outside the current milestone needs a specification first.
