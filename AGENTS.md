@@ -9,6 +9,8 @@ The specifications are the source of truth, and the code follows them.
 
 ## Read first
 
+- `docs/prfaq.md`: press release and FAQ that state the goal and what success looks like.
+  Keep it current when a decision changes the goal, the scope or what users experience.
 - `.spec/constitution.md`: non-negotiable rules (`C-*`).
 - `.spec/specs/NNN-<feature>/spec.md`: EARS requirements (`R-*`), scope, assumptions (`A-*`) and open questions for one feature.
 - `.spec/specs/NNN-<feature>/plan.md`: technical plan, design decisions (`D-*`) and the requirement → test mapping.
