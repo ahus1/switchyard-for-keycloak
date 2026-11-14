@@ -1,6 +1,6 @@
 # 001 Walking skeleton: tasks
 
-Status: draft, awaiting review.
+Status: approved; in progress.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -15,7 +15,7 @@ Every task:
 
 ## Phase A: build and risk
 
-- [ ] **T-1 Build skeleton.**
+- [x] **T-1 Build skeleton.**
   Parent `pom.xml` with the versions of the plan, `--release 21`, the Quarkus BOM for test dependencies, and the modules `switchyard-common`, `switchyard-spi`, `switchyard-proxy` and `switchyard-e2e` (`D-2`, `D-3`).
   Enforcer rule in `switchyard-common` (`D-4`, `R-WIRE-5`); SPI shading of `switchyard-common` without relocation (`C-1`); Quarkus build of `switchyard-proxy` to `target/quarkus-app`; Failsafe for `*IT` in `switchyard-e2e`.
   Done when: `./mvnw -B verify` builds all modules with no tests, and adding a forbidden dependency to `switchyard-common` fails the build (checked once by hand, not committed).
