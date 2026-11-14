@@ -140,6 +140,10 @@ Requirements use EARS.
 - **R-PRX-13** IF a cutover request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and keep the current mode.
 - **R-PRX-14** WHEN the mode changes, THE PROXY SHALL let requests already in progress finish on their original upstream (`C-10`).
 - **R-PRX-15** WHEN the proxy starts, THE PROXY SHALL start in the configured initial mode, `OLD` by default.
+- **R-PRX-16** THE PROXY SHALL, on a best-effort basis, handle requests without blocking the Vert.x event loop or holding a worker thread while it waits for an upstream, a synchronous forward (`R-DLV-8`) or a retry backoff, and SHALL stream public request and response bodies without buffering them.
+  The exception is the form body of a token request with `grant_type=authorization_code`, which the proxy buffers up to a bounded size (default 64 KiB) to read and remove the code marker (`R-PRX-6`, `R-PRX-7`).
+  A larger body is streamed unchanged and routed by the mode.
+  Rewriting `AUTH_SESSION_ID` cookies and `Location` headers (`R-PRX-3` … `R-PRX-5`) touches headers only.
 
 ### Status (proxy management interface)
 
@@ -149,7 +153,7 @@ Requirements use EARS.
 
 ### Configuration and security
 
-- **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, and the initial mode.
+- **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, the token request body limit, and the initial mode.
 - **R-CFG-2** IF the proxy has no shared secret configured, THEN THE PROXY SHALL refuse to start.
 - **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`OLD` or `NEW`), the proxy ingestion URL, the shared secret and the dispatch timeout.
 - **R-CFG-6** THE SPI SHALL register both its event listener, which administrators enable per realm, and its apply endpoint under the provider ID `switchyard`.
