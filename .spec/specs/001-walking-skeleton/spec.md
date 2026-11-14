@@ -15,6 +15,7 @@ In scope:
 - `switchyard-spi`: an event listener that captures and dispatches batches, and an inbound apply endpoint.
 - `switchyard-proxy`: public reverse proxy with cutover modes, management endpoints, an in-memory event store and a readiness-gated delivery worker.
 - One Testcontainers end-to-end test that runs the scenario in [End-to-end scenario](#end-to-end-scenario).
+- A developer sandbox that starts the same environment for manual exploration, with a README and helper scripts (see [Developer sandbox](#developer-sandbox)).
 
 Out of scope (Milestone 2):
 
@@ -27,6 +28,11 @@ Out of scope (Milestone 2):
   These follow the mode's default routing in Milestone 1.
 - A per-request check that holds a request while batches it depends on are still queued.
 - More than one proxy instance.
+
+Out of scope (not scheduled):
+
+- A Docker Compose (or Podman Compose) definition of the sandbox.
+  A second environment definition would drift from the one the tests use.
 
 Out of scope (Phase 2):
 
@@ -178,6 +184,21 @@ While in `DRAINING_TO_NEW`, an authentication flow started on `OLD` before the s
 The confidential client then redeems the marked code on the back channel, without cookies, and the request reaches `OLD` with the marker removed.
 A request without flow cookies reaches `NEW`.
 
+## Developer sandbox
+
+The sandbox lets a developer explore the walking skeleton by hand: log in with a browser, switch modes, watch the queue and roll back.
+It is built on the end-to-end test environment so that what a developer explores is what the tests verify.
+
+- **R-SBX-1** THE SYSTEM SHALL start the sandbox from the same environment definition (containers, realm, configuration, secret generation, database clone) as the end-to-end tests, shared as code and not copied.
+- **R-SBX-2** WHEN a developer runs the sandbox start script, THE SYSTEM SHALL build what is needed, start PostgreSQL for `OLD`, `OLD` and the proxy in mode `OLD`, and keep them running in one foreground process until the developer stops it.
+- **R-SBX-3** WHEN the sandbox is ready, THE SYSTEM SHALL write the public URL, the management URL, the `OLD` and `NEW` admin console URLs, the admin and test user credentials and the shared secret to a git-ignored file under `dev/.generated/`, and print the URLs and the file's path, but no secrets, to the console (`C-11`).
+- **R-SBX-4** WHEN the developer requests it from the running sandbox, THE SYSTEM SHALL clone the `OLD` database and start `NEW` on the clone, so the buffered catch-up of the end-to-end scenario can be observed.
+- **R-SBX-5** THE SYSTEM SHALL provide scripts under `dev/` that start the sandbox and, using `curl` and the generated file, show the proxy status and request a cutover mode.
+- **R-SBX-6** WHEN the sandbox process stops, THE SYSTEM SHALL remove every container and network it started.
+- **R-SBX-7** THE SYSTEM SHALL serve the sandbox's public URL at a configurable address, `http://localhost:8080` by default, which is also the `--hostname` of both clusters (`A-4`), so a browser on the developer's machine can use it.
+- **R-SBX-8** THE SYSTEM SHALL provide `docs/sandbox.md` with prerequisites (JDK, Maven, a Docker or Podman socket), how to start and stop the sandbox, and a walkthrough that follows the end-to-end scenario by hand.
+- **R-SBX-9** THE SYSTEM SHALL let the build run the sandbox without interaction (start, wait until ready, check the generated file and the status endpoint, stop), so a test covers it (`C-15`).
+
 ## Assumptions
 
 - **A-1** The test uses Keycloak 26.7.x as `OLD` and 26.8.x as `NEW`, so the versions differ in their minor version (`C-2`).
@@ -200,6 +221,8 @@ A request without flow cookies reaches `NEW`.
   A dispatch that times out on the SPI side during delivery therefore already has its `seqId`, and releasing the user locks on timeout does not reorder that user's batches.
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
   The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
+- **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman, a JDK and Maven, which the build needs anyway; the scripts hide the Maven invocation.
+
 ## Known limitations
 
 - **L-1** Synchronous delivery (`R-DLV-8`) applies one user's batches one at a time, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
@@ -223,4 +246,4 @@ A request without flow cookies reaches `NEW`.
 | `C-10` | `R-PRX-2` … `R-PRX-7`, `R-PRX-10` … `R-PRX-15` |
 | `C-11` | `R-SPI-16`, `R-ING-3`, `R-APL-2`, `R-PRX-8`, `R-PRX-9`, `R-PRX-13`, `R-STA-3`, `R-CFG-2`, `R-CFG-4` |
 | `C-12` | `R-CFG-5` |
-| `C-15` | `R-E2E-1`, `R-E2E-2` |
+| `C-15` | `R-E2E-1`, `R-E2E-2`, `R-SBX-1`, `R-SBX-9` |

@@ -30,6 +30,7 @@ Because the clusters keep synchronizing in both directions, sessions created on 
 "An upgrade should be a routine traffic switch with an undo button, not a maintenance window," said the keycloak-switchyard maintainers.
 
 To try it, clone the database of the running cluster, start the new version on the clone with the switchyard extension, put the switchyard proxy in front of both, and switch when the new cluster is ready.
+Developers can explore all of this locally in a sandbox that starts both clusters and the proxy with one script.
 
 ## External FAQ
 
