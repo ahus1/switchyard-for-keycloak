@@ -1,6 +1,6 @@
 # 001 Walking skeleton (Milestone 1)
 
-Status: draft, awaiting review.
+Status: approved.
 
 ## Goal
 
@@ -232,8 +232,9 @@ It is built on the end-to-end test environment so that what a developer explores
   Routing itself keeps no per-flow state (`R-PRX-3` … `R-PRX-7`).
 - **A-6** Clients treat authorization codes as opaque strings, and browsers return cookie values unchanged, so markers that the proxy adds and removes are invisible to clients, browsers and Keycloak.
   In Keycloak 26.8.2 the `AUTH_SESSION_ID` value is `base64url(id.signature)` with an optional `.route` suffix, and the companion cookie `KC_AUTH_SESSION_HASH` is computed on the server from the decoded ID, so it does not see the marker.
-- **A-7** The project's Maven coordinates use a group ID other than plain `switchyard`, to avoid confusion with the legacy JBoss SwitchYard project (`org.switchyard`).
-  The plan proposes the group ID.
+- **A-7** The project may become an official Keycloak project, so it uses the Maven group ID `org.keycloak.switchyard` and the Java base package `org.keycloak.switchyard`.
+  This also keeps it apart from the legacy JBoss SwitchYard project (`org.switchyard`).
+  The project is licensed under the Apache License 2.0, like Keycloak.
 - **A-8** The proxy assigns and stores a batch's `seqId` before it starts synchronous delivery (`R-ING-1`, `R-DLV-8`).
   A dispatch that times out on the SPI side during delivery therefore already has its `seqId`, and releasing the user locks on timeout does not reorder that user's batches.
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
