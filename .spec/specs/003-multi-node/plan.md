@@ -148,11 +148,12 @@ Verified differences across the range that touch this milestone:
 - `FlowsIT` (`R-E2E-6`) runs in the shared environment:
   - step 1 sets the realm's refresh token revocation with a maximum reuse of `0` for the test client and asserts that `GREEN` shows the same client sessions as `BLUE`, because `BLUE` on 26.6.4 keeps the client session (see Versions);
   - step 2 drives the device flow with the existing browser helper;
-  - **D-49** step 4 changes a first name in an OpenLDAP container and triggers a changed-users sync of the LDAP provider on `BLUE`, which updates the imported user without an event, so the step also checks `A-27`;
+  - **D-49** step 4 logs in with a recovery code on `BLUE`, which removes the code through the credential manager without a user event (verified: `RecoveryAuthnCodesFormAuthenticator`; the feature is on by default in 26.6.4), and the user cache's invalidation carries it to `GREEN`;
   - step 5 holds `GREEN`'s apply with a `SELECT … FOR UPDATE` on the session's row in `GREEN`'s database from the test, released after one second, and asserts the status's hold counters and the refresh's success; no test-only provider is needed.
-  Why for D-49: `A-27` asks for an LDAP check anyway, and a real sync is the main source of changes without events.
+  Why for D-49: login-time credential changes (recovery codes, HOTP and WebAuthn counters, password rehashing) are the changes without events that matter most for security, and the test needs no LDAP server; `A-27` is verified in the source instead.
+  Alternatives: an LDAP changed-users sync (an LDAP container in the shared environment); an HOTP login (changes the shared realm's OTP policy).
 - **D-48** `StatelessIT` (`R-E2E-7`), in the `extended` profile, starts its own environment, `BLUE` 26.6.4 as usual and `GREEN` 26.8.2 with `--features=stateless`.
-  It switches to `NEW`, so `GREEN` captures and `BLUE` applies, and repeats step 3 and the LDAP change of step 4 on `GREEN`, with a refresh instead of a sync check (`SC-3`).
+  It switches to `NEW`, so `GREEN` captures and `BLUE` applies, and repeats steps 3 and 4 on `GREEN`, with a refresh after the recovery code login (`SC-3`, `R-SPI-42`).
   Why: the shared versions stay (`D-1`), no third Keycloak version is needed, and the rollback direction covers the apply of `TOKEN_REVOKE` into 26.6.4.
   Alternatives: `stateless` on a `BLUE` 26.8.1 (a third version, and the fallback apply stays untested).
 
