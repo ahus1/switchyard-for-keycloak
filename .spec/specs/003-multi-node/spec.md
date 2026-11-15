@@ -17,7 +17,7 @@ In scope, in the order of delivery (see [Delivery order](#delivery-order)):
 4. The per-request hold (`L-2`).
 5. Tracking of user changes without events through Keycloak's user cache invalidations (`L-13`, `L-14`).
 6. A table of the protocol steps the proxy attributes to a cluster and the steps that fall back (`C-10`).
-7. A measurement of the guard's cost, and an operations guide for the new options.
+7. An operations guide for the new options.
 
 Out of scope (Milestone 2c, `D-18`):
 
@@ -99,20 +99,15 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-PRX-23** WHILE the mode is draining, THE PROXY SHALL route the protocol steps of the [routing table](#routing-of-protocol-steps-while-draining) as it states, and every other request under `R-PRX-7`.
 
-### Cost of the guard
-
-- **R-PRF-1** THE SYSTEM SHALL provide an opt-in measurement with two `BLUE` nodes on one database, which reports the latency of logins and refreshes and the database lock waits with and without the guard, and record the results in `docs/spike-multi-node-race.md`.
-
 ### Configuration
 
 - **R-CFG-1** THE PROXY SHALL take as configuration the settings of the [002 spec](../002-single-upgrade/spec.md#configuration), the hold timeout (`2s` by default) and the maximum number of held requests per target (`1000` by default).
-- **R-CFG-3** THE SPI SHALL take the settings of the [002 spec](../002-single-upgrade/spec.md#configuration) as Keycloak SPI options, plus a switch for the guard that is on by default (`D-31`).
-  The switch exists only for the measurement of `R-PRF-1`.
+- **R-CFG-3** THE SPI SHALL take the settings of the [002 spec](../002-single-upgrade/spec.md#configuration) as Keycloak SPI options; the guard is always on and has no switch (`D-31`).
 - **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData`, `credentialData`, single-use keys or notes to logs, status output or error responses (`C-11`).
 
 ### Documentation
 
-- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard and its switch, the cost measured by `R-PRF-1`, the replicated single-use records and their credential material, the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-21`), the larger refreshes of `R-SPI-42` in the queue sizing, and the [routing table](#routing-of-protocol-steps-while-draining).
+- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard, the replicated single-use records and their credential material, the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-21`), the larger refreshes of `R-SPI-42` in the queue sizing, and the [routing table](#routing-of-protocol-steps-while-draining).
 
 ## Routing of protocol steps while draining
 
@@ -134,7 +129,7 @@ A step that falls back works on the drained-to cluster when the state it needs h
 
 The areas are independent enough to ship one after another, each with its tests green, in decreasing order of risk:
 
-1. The race guard, on by default, with the cost measurement.
+1. The race guard, always on.
 2. Detached client sessions, which rely on the guard: without it, an older snapshot could remove a client session that a later commit added.
 3. Single-use records, with the ordering key of `CA-9`.
 4. The per-request hold.
@@ -142,7 +137,7 @@ The areas are independent enough to ship one after another, each with its tests 
 
 ## End-to-end scenario
 
-A Testcontainers test (`R-E2E-5`) runs the scenarios of the race spike (`R-SPK-2`) with two `BLUE` nodes that share one database, with the guard on, and with at least 20 runs per scenario.
+A Testcontainers test (`R-E2E-5`) runs the scenarios of the race spike (`R-SPK-2`) with two `BLUE` nodes that share one database and with at least 20 runs per scenario.
 After each run, once the queue has drained, it checks that `GREEN` shows the same users and sessions as `BLUE`.
 
 A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`), with `GREEN` ready and the mode `BLUE`:
@@ -193,7 +188,8 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 
 ## Decisions from the review
 
-- The guard is on by default, because production clusters with one node are rare, and the SPI drops the JVM-local user locks (`D-31`).
+- The guard is always on, because production clusters with one node are rare, and the SPI drops the JVM-local user locks (`D-31`).
+- The cost of the guard is not measured, so the guard needs no switch (`D-31`).
 - The SPI does not replicate authorization code records and refresh locks (`D-32`, `A-30`).
 - Without the user cache, a refresh also sends the user, as a stop-gap (`R-SPI-42`, `D-35`).
 - User changes without events are tracked by wrapping `ClusterProvider` instead of listening on the embedded `work` cache, which also covers an external Infinispan (`D-34`).
@@ -212,4 +208,4 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 | `C-10` | `R-PRX-23`, [routing table](#routing-of-protocol-steps-while-draining) |
 | `C-11` | `R-CFG-4`, `R-PRX-20`, `R-PRX-21` |
 | `C-14` | `R-DOC-2` |
-| `C-15` | `R-E2E-5`, `R-E2E-6`, `R-E2E-7`, `R-PRF-1` |
+| `C-15` | `R-E2E-5`, `R-E2E-6`, `R-E2E-7` |
