@@ -41,6 +41,8 @@ Out of scope (not scheduled):
   A second environment definition would drift from the one the tests use.
 - Switchover per realm, and possibly per user, instead of for the whole deployment, so the target can be tried with a subset of the traffic first.
   Switchover per client is not planned, because one user session spans several clients and would be split between the clusters.
+- A configuration freeze that the proxy enforces: during the migration window it rejects public admin REST requests that change realms, clients, roles, groups, identity providers or flows with `409`, while reads and an allowlist of replicated changes pass.
+  It complements, not replaces, the operational precondition, because admins who reach a cluster directly bypass the proxy; operators need a deliberate override for emergency fixes.
 - A phase-out mode that takes the proxy out of the loop gracefully after the final cutover: it stops adding cookie and code markers (`D-9`) but keeps stripping them, until no marked cookies remain and a regular load balancer can replace the proxy.
 
 Out of scope (Milestone 3):
