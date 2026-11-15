@@ -143,7 +143,7 @@ Verified differences across the range that touch this milestone:
 
 ## switchyard-e2e
 
-- `MultiNodeIT` (`R-E2E-5`) promotes the spike's harness into the regular build: two `BLUE` nodes on 26.6.4 that share PostgreSQL and form one cluster with `jdbc-ping`, `GREEN` on a clone, 20 runs per scenario, and the comparison of `R-E2E-3` after the queue drains.
+- `MultiNodeIT` (`R-E2E-5`) promotes the spike's harness into a test of the `extended` profile: two `BLUE` nodes on 26.6.4 that share PostgreSQL and form one cluster with `jdbc-ping`, `GREEN` on a clone, 20 runs per scenario, and the comparison of `R-E2E-3` after the queue drains.
   The cluster-view check of the spike stays (`C-14`).
 - `FlowsIT` (`R-E2E-6`) runs in the shared environment:
   - step 1 sets the realm's refresh token revocation with a maximum reuse of `0` for the test client and asserts that `GREEN` shows the same client sessions as `BLUE`, because `BLUE` on 26.6.4 keeps the client session (see Versions);
@@ -151,10 +151,17 @@ Verified differences across the range that touch this milestone:
   - **D-49** step 4 changes a first name in an OpenLDAP container and triggers a changed-users sync of the LDAP provider on `BLUE`, which updates the imported user without an event, so the step also checks `A-27`;
   - step 5 holds `GREEN`'s apply with a `SELECT … FOR UPDATE` on the session's row in `GREEN`'s database from the test, released after one second, and asserts the status's hold counters and the refresh's success; no test-only provider is needed.
   Why for D-49: `A-27` asks for an LDAP check anyway, and a real sync is the main source of changes without events.
-- **D-48** `StatelessIT` (`R-E2E-7`) starts its own environment, `BLUE` 26.6.4 as usual and `GREEN` 26.8.2 with `--features=stateless`.
+- **D-48** `StatelessIT` (`R-E2E-7`), in the `extended` profile, starts its own environment, `BLUE` 26.6.4 as usual and `GREEN` 26.8.2 with `--features=stateless`.
   It switches to `NEW`, so `GREEN` captures and `BLUE` applies, and repeats step 3 and the LDAP change of step 4 on `GREEN`, with a refresh instead of a sync check (`SC-3`).
   Why: the shared versions stay (`D-1`), no third Keycloak version is needed, and the rollback direction covers the apply of `TOKEN_REVOKE` into 26.6.4.
   Alternatives: `stateless` on a `BLUE` 26.8.1 (a third version, and the fallback apply stays untested).
+
+### Extended profile
+
+- **D-50** The e2e module gets a Maven profile `extended`, which runs `MultiNodeIT` and `StatelessIT`; the default build excludes both (`C-15`, `CA-10`).
+  They run once after the guard's task, and once at the end of this milestone's implementation, before it is offered for acceptance.
+  Why: each adds several minutes, and only the guard and the stateless capture change what they check.
+  Alternatives: keeping them in the full verify (several minutes on every task).
 
 ## Spike setup
 
@@ -200,5 +207,5 @@ The results go into the commit message and, where they change a decision, into t
 - **NOWAIT across databases**: Hibernate renders the hint per dialect; only PostgreSQL runs in the tests, so MySQL, MariaDB, Oracle and SQL Server rely on Hibernate's dialects, and the operations guide says so.
 - **Provider selection**: an operator who selects a provider by option bypasses a wrapper; the startup `WARN` line names it.
 - **Per-thread hand-over (`D-44`)**: it depends on Keycloak closing the request's session on the thread that sent the error event; the spike checks it, and a miss only delays the item to the next session on that thread.
-- **Test duration**: `MultiNodeIT` with 20 runs per scenario and `StatelessIT`'s own environment add several minutes; both stay in the regular build, as `C-15` asks.
+- **Late failures**: `MultiNodeIT` and `StatelessIT` run only in the `extended` profile (`CA-10`), so a change that breaks them shows only at their next run.
 - **Stateless untested on the target (`SC-3`)**: apply into a stateless cluster uses the same model calls, but no test covers it.

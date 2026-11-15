@@ -211,6 +211,8 @@ With it on, a refresh that reaches a cluster before the update from the previous
 - The end-to-end suite runs `BLUE`, `GREEN`, their databases and `switchyard-proxy` on a private network, and uses only secrets generated at runtime.
 - Tests must not depend on fixed sleeps for correctness.
   They wait for observable conditions (readiness, queue drained) with bounded timeouts.
+- Tests that need an environment of their own or many repeated runs belong to the Maven profile `extended`, which the full verify does not run (`CA-10`).
+  The feature's plan names the tasks after which they run, and they run at least once at the end of the feature's implementation.
 
 ## Governance
 
