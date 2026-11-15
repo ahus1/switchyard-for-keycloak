@@ -6,11 +6,14 @@ import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
@@ -20,6 +23,15 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 @ApplicationScoped
 public class Ingestion {
 
+    private static final Logger LOG = Logger.getLogger(Ingestion.class);
+
+    /** The target's queue is full, and the batch was not stored (R-DLV-10). */
+    public static final class QueueFullException extends RuntimeException {
+        QueueFullException(String message) {
+            super(message, null, false, false);
+        }
+    }
+
     private final SwitchyardEventStore store;
     private final ReadinessMonitor readiness;
     private final Deliverer deliverer;
@@ -27,6 +39,7 @@ public class Ingestion {
     private final SwitchyardConfig config;
     private final Object claimLock;
     private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
+    private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
 
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, Vertx vertx,
@@ -66,14 +79,27 @@ public class Ingestion {
     /**
      * Stores the batch for the peer of its source cluster, which assigns its {@code seqId} (R-ING-2, A-8),
      * and tries to deliver it before the forward timeout.
-     * The future completes with the outcome known at that time and never fails for delivery reasons.
+     * The future completes with the outcome known at that time and never fails for delivery reasons;
+     * it fails with {@link QueueFullException} when the target's queue already holds the configured maximum (R-DLV-10).
+     *
+     * @param size the size of the batch's JSON, which counts towards the queue's limit
      */
-    public Future<IngestResponse> ingest(SwitchyardBatch batch) {
+    public Future<IngestResponse> ingest(SwitchyardBatch batch, long size) {
         ClusterName target = batch.sourceCluster().peer();
         long seqId;
         Optional<QueuedBatch> claimed = Optional.empty();
         synchronized (claimLock) {
-            seqId = store.store(batch);
+            OptionalLong stored = store.store(batch, size, config.queue().maxSize().asLongValue());
+            if (stored.isEmpty()) {
+                if (full.add(target)) {
+                    LOG.warnf("The queue for %s is full (switchyard.queue.max-size) and rejects batches; the SPI logs each with its resync body", target);
+                }
+                return Future.failedFuture(new QueueFullException("the queue for " + target + " is full (switchyard.queue.max-size)"));
+            }
+            if (full.remove(target)) {
+                LOG.infof("The queue for %s accepts batches again", target);
+            }
+            seqId = stored.getAsLong();
             synchronous.put(seqId, target);
             if (readiness.isReady(target) && deliverer.acquireSlots(target, 1) == 1) {
                 claimed = store.claim(target, seqId);

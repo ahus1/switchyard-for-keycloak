@@ -93,7 +93,7 @@ public class ManagementRoutes {
             }
         }
         versions.record(batch.sourceCluster(), ctx.request().getHeader(WireHeaders.KEYCLOAK_VERSION));
-        ingestion.ingest(batch).onSuccess(response -> {
+        ingestion.ingest(batch, ctx.body().length()).onSuccess(response -> {
             try {
                 ctx.response().setStatusCode(202)
                         .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -101,7 +101,13 @@ public class ManagementRoutes {
             } catch (JsonProcessingException e) {
                 ctx.fail(e);
             }
-        }).onFailure(ctx::fail);
+        }).onFailure(e -> {
+            if (e instanceof Ingestion.QueueFullException) {
+                ctx.response().setStatusCode(503).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain").end(e.getMessage());
+            } else {
+                ctx.fail(e);
+            }
+        });
     }
 
     private void status(RoutingContext ctx) {
@@ -112,7 +118,7 @@ public class ManagementRoutes {
                     .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason()))
                     .toList();
             targets.put(cluster, new StatusResponse.Target(versions.get(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
-                    stats.failed(), stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
+                    stats.failed(), stats.rejected(), stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.inFlight(), stats.lastError(), failures));
         }
         try {

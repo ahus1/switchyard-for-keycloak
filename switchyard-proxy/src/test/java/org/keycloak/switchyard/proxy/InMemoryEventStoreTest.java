@@ -109,6 +109,20 @@ class InMemoryEventStoreTest {
     }
 
     @Test
+    void rejectsBatchesOnceTheOpenBatchesReachTheLimitAndAcceptsAgainWhenOneCompletes() {
+        long first = store.store(batch(ClusterName.BLUE, "a"), 60, 100).orElseThrow();
+        store.store(batch(ClusterName.BLUE, "b"), 60, 100).orElseThrow();
+        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, 100).isEmpty());
+        assertTrue(store.store(batch(ClusterName.GREEN, "d"), 60, 100).isPresent(), "each target has its own limit");
+        assertEquals(1, store.stats(ClusterName.GREEN).rejected());
+        assertEquals(2, store.stats(ClusterName.GREEN).pending());
+
+        store.claim(ClusterName.GREEN, first).orElseThrow();
+        store.complete(first, DeliveryOutcome.APPLIED, null);
+        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, 100).isPresent());
+    }
+
+    @Test
     void storesForThePeerOfTheSource() {
         store.store(batch(ClusterName.BLUE, "a"));
         assertEquals(1, store.stats(ClusterName.GREEN).pending());
@@ -200,7 +214,7 @@ class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, java.util.OptionalLong.of(a), null), store.stats(ClusterName.GREEN));
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, java.util.OptionalLong.of(a), null), store.stats(ClusterName.GREEN));
     }
 
     @Test

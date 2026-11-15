@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -158,15 +159,15 @@ class DeliveryTest {
 
     private Future<IngestResponse> toGreen(String user, String label, String session) {
         return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "my realm",
-                1L, List.of(user), List.of(session), List.of(new SessionLogout(label, user)), null));
+                1L, List.of(user), List.of(session), List.of(new SessionLogout(label, user)), null), 100);
     }
 
     private Future<IngestResponse> toGreen(String user, String label) {
-        return ingestion.ingest(batch(ClusterName.BLUE, user, label));
+        return ingestion.ingest(batch(ClusterName.BLUE, user, label), 100);
     }
 
     private Future<IngestResponse> toBlue(String user, String label) {
-        return ingestion.ingest(batch(ClusterName.GREEN, user, label));
+        return ingestion.ingest(batch(ClusterName.GREEN, user, label), 100);
     }
 
     private static void await(String what, BooleanSupplier condition) throws Exception {
@@ -181,6 +182,22 @@ class DeliveryTest {
 
     private static IngestResponse get(Future<IngestResponse> future) throws Exception {
         return future.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
+        Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.queue.max-size", "150");
+        Ingestion limited = new Ingestion(store, readiness, deliverer, vertx, ConfigTest.map(properties));
+
+        limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        Future<IngestResponse> rejected = limited.ingest(batch(ClusterName.BLUE, "user-3", "c"), 100);
+
+        assertTrue(rejected.failed());
+        assertInstanceOf(Ingestion.QueueFullException.class, rejected.cause());
+        assertEquals(2, store.stats(ClusterName.GREEN).pending());
+        assertEquals(1, store.stats(ClusterName.GREEN).rejected());
     }
 
     @Test

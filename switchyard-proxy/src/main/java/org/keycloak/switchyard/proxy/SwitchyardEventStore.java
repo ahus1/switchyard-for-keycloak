@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
@@ -18,7 +19,15 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 public interface SwitchyardEventStore {
 
     /** Assigns the next {@code seqId} and queues the batch for the peer of its source cluster; the {@code seqId} order is the call order. */
-    long store(SwitchyardBatch batch);
+    default long store(SwitchyardBatch batch) {
+        return store(batch, 0, Long.MAX_VALUE).orElseThrow();
+    }
+
+    /**
+     * As {@link #store(SwitchyardBatch)}, unless the target's open batches already take {@code maxBytes} or more,
+     * counted by the {@code size} given for each (R-DLV-10); then it stores nothing, counts the rejection and returns empty.
+     */
+    OptionalLong store(SwitchyardBatch batch, long size, long maxBytes);
 
     /** Claims up to {@code limit} eligible batches of the target, lowest {@code seqId} first. */
     List<QueuedBatch> claimNext(ClusterName target, int limit);

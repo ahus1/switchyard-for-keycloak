@@ -26,6 +26,8 @@ public interface SwitchyardConfig {
 
     Delivery delivery();
 
+    Queue queue();
+
     Readiness readiness();
 
     @WithDefault("64K")
@@ -43,6 +45,12 @@ public interface SwitchyardConfig {
     enum TrustedProxyHeaders {
         FORWARDED,
         XFORWARDED
+    }
+
+    interface Queue {
+        /** Maximum JSON size of a target's pending and in-flight batches; beyond it, the proxy rejects new batches (R-DLV-10). */
+        @WithDefault("64M")
+        MemorySize maxSize();
     }
 
     interface Delivery {

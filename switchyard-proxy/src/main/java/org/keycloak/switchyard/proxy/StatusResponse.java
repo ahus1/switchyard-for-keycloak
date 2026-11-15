@@ -20,6 +20,7 @@ public record StatusResponse(Mode mode, Map<ClusterName, Target> targets) {
             long pending,
             long delivered,
             long failed,
+            long rejected,
             @JsonInclude(JsonInclude.Include.ALWAYS) Long oldestPendingSeqId,
             long inFlight,
             @JsonInclude(JsonInclude.Include.ALWAYS) String lastError,

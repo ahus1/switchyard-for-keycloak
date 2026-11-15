@@ -229,7 +229,7 @@ class CutoverTest {
         Promise<Void> gate = Promise.promise();
         STUBS.get(ClusterName.GREEN).gate = gate;
         try {
-            var future = ingestion.ingest(batchFrom(ClusterName.BLUE));
+            var future = ingestion.ingest(batchFrom(ClusterName.BLUE), 100);
             long seqId = future.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).seqId();
             assertEquals(DeliveryOutcome.QUEUED, future.result().outcome());
             assertTrue(ingestion.synchronousSeqIds().contains(seqId));

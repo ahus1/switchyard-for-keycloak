@@ -28,13 +28,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private static final class Entry {
         final long seqId;
         final SwitchyardBatch batch;
+        final long size;
         final Set<String> keys;
         boolean claimed;
         Instant notBefore = Instant.MIN;
 
-        Entry(long seqId, SwitchyardBatch batch) {
+        Entry(long seqId, SwitchyardBatch batch, long size) {
             this.seqId = seqId;
             this.batch = batch;
+            this.size = size;
             this.keys = keys(batch);
         }
 
@@ -61,6 +63,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
         final ConcurrentSkipListMap<Long, FailedBatch> failed = new ConcurrentSkipListMap<>();
         long delivered;
+        long openBytes;
+        long rejected;
         String lastError;
     }
 
@@ -78,12 +82,18 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
-    public long store(SwitchyardBatch batch) {
+    public OptionalLong store(SwitchyardBatch batch, long size, long maxBytes) {
         Objects.requireNonNull(batch);
         synchronized (lock) {
+            Queue queue = queues.get(batch.sourceCluster().peer());
+            if (queue.openBytes >= maxBytes) {
+                queue.rejected++;
+                return OptionalLong.empty();
+            }
             long seqId = sequencer.next();
-            queues.get(batch.sourceCluster().peer()).open.put(seqId, new Entry(seqId, batch));
-            return seqId;
+            queue.open.put(seqId, new Entry(seqId, batch, size));
+            queue.openBytes += size;
+            return OptionalLong.of(seqId);
         }
     }
 
@@ -146,6 +156,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         synchronized (lock) {
             Queue queue = queueOfClaimed(seqId);
             Entry entry = queue.open.remove(seqId);
+            queue.openBytes -= entry.size;
             if (outcome == DeliveryOutcome.APPLIED) {
                 queue.delivered++;
             } else {
@@ -197,7 +208,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queues.get(target);
             long inFlight = queue.open.values().stream().filter(e -> e.claimed).count();
             OptionalLong oldest = queue.open.isEmpty() ? OptionalLong.empty() : OptionalLong.of(queue.open.firstKey());
-            return new TargetStats(queue.open.size() - inFlight, inFlight, queue.delivered, queue.failed.size(),
+            return new TargetStats(queue.open.size() - inFlight, inFlight, queue.delivered, queue.failed.size(), queue.rejected,
                     oldest, queue.lastError);
         }
     }
