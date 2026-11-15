@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,6 +39,7 @@ import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
@@ -93,6 +95,37 @@ class ResyncIT {
         assertEquals(202, response.statusCode(), response.body());
         awaitNoBacklog();
         assertEquals("Healed", greenNode.admin().get(path).get("firstName").asText());
+    }
+
+    // R-RSY-5: BLUE holds a revocation that GREEN missed, as an applied batch produces no batch
+    @Test
+    void resyncOfRevokedTokensHealsALostRevocationAndSkipsTokensTheSourceDoesNotHave() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blueNode);
+        String revoked = new Browser(environment.publicUrl(), blueNode.baseUrl()).login(user.username(), user.password(), clientSecret)
+                .get("access_token").asText();
+        String kept = new Browser(environment.publicUrl(), blueNode.baseUrl()).login(user.username(), user.password(), clientSecret)
+                .get("access_token").asText();
+        awaitNoBacklog();
+        String revokedId = Browser.claims(revoked).get("jti").asText();
+        long expiresAt = Browser.claims(revoked).get("exp").asLong() * 1000;
+        apply(blueNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
+                ClusterName.GREEN, SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(), List.of(),
+                List.of(new TokenRevoke(revokedId, expiresAt)), null));
+        Browser onGreen = new Browser(environment.publicUrl(), greenNode.baseUrl());
+        assertFalse(new Browser(environment.publicUrl(), blueNode.baseUrl()).active(revoked, clientSecret), "the token on BLUE");
+        assertTrue(onGreen.active(revoked, clientSecret), "the token on GREEN before the resync");
+
+        String body = "{\"revokedTokens\":[{\"id\":\"" + revokedId + "\",\"expiresAt\":" + expiresAt + "},{\"id\":\""
+                + Browser.claims(kept).get("jti").asText() + "\",\"expiresAt\":" + expiresAt + "}]}";
+        AdminClient throughProxy = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
+        HttpResponse<String> response = throughProxy.send("POST", RESYNC, body);
+        assertEquals(202, response.statusCode(), response.body());
+        awaitNoBacklog();
+        assertFalse(onGreen.active(revoked, clientSecret), "the healed revocation on GREEN");
+        assertTrue(onGreen.active(kept, clientSecret), "a token that BLUE has not revoked");
     }
 
     // R-E2E-4, D-28: GREEN in the state that a lost sign-out and a lost consent revocation with the online flag leave behind

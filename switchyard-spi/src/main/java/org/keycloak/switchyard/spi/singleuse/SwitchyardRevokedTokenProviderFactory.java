@@ -22,7 +22,9 @@ public final class SwitchyardRevokedTokenProviderFactory implements RevokedToken
 
     @Override
     public SwitchyardRevokedTokenProvider create(KeycloakSession session) {
-        return new SwitchyardRevokedTokenProvider(session.getProvider(RevokedTokenProvider.class, delegateId(session.getKeycloakSessionFactory())));
+        KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
+        return new SwitchyardRevokedTokenProvider(session, session.getProvider(RevokedTokenProvider.class, delegateId(factory)),
+                SwitchyardSingleUseObjectProviderFactory.dispatcher(factory));
     }
 
     // another factory's postInit may create a provider before this factory's postInit has run

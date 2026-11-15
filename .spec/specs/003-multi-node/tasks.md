@@ -59,7 +59,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The single-use wrapper's capture, the batch realm of `D-43`, apply with `put`, `replace` and `remove`, the PAR key translation and the immediate writes of a rolled-back transaction (`R-SPI-34`, `R-SPI-35`, `R-SPI-44`, `R-APL-17`, `D-42`, `D-51`, `D-52`).
   Done when: `CaptureContextTest` covers the key mapping, the PAR key, the skipped prefixes, the last write per key and a rollback; `ApplyIT` covers each item kind, an expired put, a replace of an absent record and the PAR key on both versions; `FlowsIT` passes step 2.
 
-- [ ] **T-48 Revoked tokens.**
+- [x] **T-48 Revoked tokens.**
   The stub interfaces, the revoked-token wrapper, the `.revoked` mapping with one item per token ID, apply with its fallback, and the resync of revoked tokens (`R-SPI-41`, `R-APL-17`, `R-RSY-4`, `R-RSY-5`, `R-SPI-25`, `R-DLV-9`, `D-40`, `D-41`).
   Done when: `FlowsIT` passes step 3 with `BLUE` on 26.6.4 as the source; `ApplyIT` applies a `TOKEN_REVOKE` on both versions; `ResyncIT` heals a lost revocation; `DispatcherTest` shows the token IDs in the `WARN` line's resync body.
 

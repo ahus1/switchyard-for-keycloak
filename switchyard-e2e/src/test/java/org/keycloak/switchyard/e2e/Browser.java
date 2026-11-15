@@ -343,6 +343,25 @@ final class Browser {
         }
     }
 
+    /** Revokes an access token at the token revocation endpoint, which adds its ID to the revoked tokens. */
+    void revokeAccessToken(String accessToken, String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("revoke", clientSecret)
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of("token", accessToken, "token_type_hint", "access_token")))));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Revocation returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /** Whether the token introspection endpoint reports the token active. */
+    boolean active(String token, String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("token/introspect", clientSecret)
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of("token", token)))));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Introspection returned " + response.statusCode() + ": " + response.body());
+        }
+        return json(response.body()).path("active").asBoolean();
+    }
+
     /** Revokes the grant of the logged-in user to a client through the account REST API, which emits {@code REVOKE_GRANT}. */
     void revokeConsent(String accessToken, String clientId) {
         HttpResponse<String> response = send(HttpRequest.newBuilder(uri(accountUrl() + "/applications/" + clientId + "/consent"))

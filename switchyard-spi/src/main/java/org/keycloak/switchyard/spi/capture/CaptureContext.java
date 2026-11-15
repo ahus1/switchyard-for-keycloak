@@ -255,18 +255,29 @@ public final class CaptureContext {
 
     /** Records a single-use record written with {@code put}, which Keycloak stores at the commit (R-SPI-34). */
     public static void singleUsePut(KeycloakSession session, Dispatcher dispatcher, String key, long lifespanSeconds, Map<String, String> notes) {
+        if (revoked(key)) {
+            tokenRevoke(session, dispatcher, revokedId(key), lifespanSeconds, false);
+            return;
+        }
         singleUse(session, dispatcher, key, false,
                 (wireKey, previous) -> new SingleUsePut(wireKey, System.currentTimeMillis() + lifespanSeconds * 1000, copy(notes)));
     }
 
     /** Records a single-use record written with {@code putIfAbsent}, without notes (R-SPI-34). */
     public static void singleUsePutIfAbsent(KeycloakSession session, Dispatcher dispatcher, String key, long lifespanSeconds) {
+        if (revoked(key)) {
+            tokenRevoke(session, dispatcher, revokedId(key), lifespanSeconds, true);
+            return;
+        }
         singleUse(session, dispatcher, key, true,
                 (wireKey, previous) -> new SingleUsePut(wireKey, System.currentTimeMillis() + lifespanSeconds * 1000, null));
     }
 
     /** Records a single-use record written with {@code replace}, which keeps its lifespan (R-SPI-34, D-42). */
     public static void singleUseReplace(KeycloakSession session, Dispatcher dispatcher, String key, Map<String, String> notes) {
+        if (revoked(key)) {
+            return; // Keycloak never replaces or removes a revocation; it expires
+        }
         // A record that this transaction stored is sent with its expiry time, as the target may not have it yet.
         singleUse(session, dispatcher, key, true, (wireKey, previous) -> new SingleUsePut(wireKey,
                 previous instanceof SingleUsePut put ? put.expiresAt() : null, copy(notes)));
@@ -274,13 +285,36 @@ public final class CaptureContext {
 
     /** Records the removal of a single-use record (R-SPI-34). */
     public static void singleUseRemove(KeycloakSession session, Dispatcher dispatcher, String key) {
+        if (revoked(key)) {
+            return;
+        }
         singleUse(session, dispatcher, key, true, (wireKey, previous) -> new SingleUseRemove(wireKey));
     }
 
+    /**
+     * Records a token that {@code RevokedTokenProvider} newly revoked (R-SPI-41); the provider of 26.8.2 without {@code stateless}
+     * stores it in the single-use store too, which keeps one item per token ID (D-40).
+     */
+    public static void revokedToken(KeycloakSession session, Dispatcher dispatcher, String id, long lifespanSeconds) {
+        tokenRevoke(session, dispatcher, id, lifespanSeconds, false);
+    }
+
+    private static void tokenRevoke(KeycloakSession session, Dispatcher dispatcher, String id, long lifespanSeconds, boolean atOnce) {
+        singleUse(session, dispatcher, id + SingleUseKeys.REVOKED_SUFFIX, atOnce,
+                (key, previous) -> new TokenRevoke(id, System.currentTimeMillis() + lifespanSeconds * 1000));
+    }
+
+    private static boolean revoked(String key) {
+        return key != null && key.endsWith(SingleUseKeys.REVOKED_SUFFIX);
+    }
+
+    private static String revokedId(String key) {
+        return key.substring(0, key.length() - SingleUseKeys.REVOKED_SUFFIX.length());
+    }
+
     // A-30, D-32: authorization codes and refresh locks matter only on the cluster that wrote them
-    // TODO T-48: keys with the suffix .revoked become a TOKEN_REVOKE
     private static boolean skipped(String key) {
-        return key.startsWith("code:") || key.startsWith("refreshLock:") || key.endsWith(SingleUseKeys.REVOKED_SUFFIX);
+        return key.startsWith("code:") || key.startsWith("refreshLock:");
     }
 
     private static void singleUse(KeycloakSession session, Dispatcher dispatcher, String key, boolean atOnce,

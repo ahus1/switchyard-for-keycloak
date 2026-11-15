@@ -24,6 +24,7 @@ import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
+import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 
 /**
  * Applies the items of a batch with the model APIs, never with an {@code EventBuilder}, so the target records no events (R-APL-10).
@@ -54,8 +55,7 @@ final class BatchApplier {
             case GrantRevoke revoke -> revokeGrant(revoke);
             case SingleUsePut put -> putSingleUse(put);
             case SingleUseRemove remove -> session.getProvider(SingleUseObjectProvider.class).remove(ParKeys.fromWire(remove.key(), realm.getId()));
-            // Applied by a later task; until then rejected like an unknown type
-            case TokenRevoke revoke -> throw new NotApplicableException("unknown item type " + TokenRevoke.TYPE);
+            case TokenRevoke revoke -> revokeToken(revoke);
         }
     }
 
@@ -71,6 +71,14 @@ final class BatchApplier {
         long left = item.expiresAt() - System.currentTimeMillis();
         if (left > 0) {
             store.put(key, (left + 999) / 1000, notes);
+        }
+    }
+
+    // R-APL-17: skipped once expired, as the token is then rejected anyway
+    private void revokeToken(TokenRevoke item) {
+        long left = item.expiresAt() == null ? 0 : item.expiresAt() - System.currentTimeMillis();
+        if (left > 0) {
+            RevokedTokens.put(session, item.tokenId(), (left + 999) / 1000);
         }
     }
 

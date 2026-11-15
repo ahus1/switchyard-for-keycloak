@@ -53,6 +53,7 @@ import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
@@ -302,6 +303,30 @@ class ApplyIT {
         assertEquals(200, authorize(node, replaced), "the replaced notes");
         assertEquals(400, authorize(node, absent), "a replace of an absent record stores nothing");
         assertEquals(400, authorize(node, removed), "a removed record");
+    }
+
+    // R-APL-17: 26.6.4 stores the revocation in the single-use store, 26.8.2 through RevokedTokenProvider
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void tokenRevokeMakesTheTokenInactive(ClusterName cluster) {
+        KeycloakNode node = node(cluster);
+        String secret = environment.secrets().switchyardSecret();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(node);
+        Browser browser = new Browser(environment.publicUrl(), node.baseUrl());
+        String revoked = browser.login(user.username(), user.password(), clientSecret).get("access_token").asText();
+        String expired = new Browser(environment.publicUrl(), node.baseUrl()).login(user.username(), user.password(), clientSecret)
+                .get("access_token").asText();
+        long expiresAt = Browser.claims(revoked).get("exp").asLong() * 1000;
+
+        TokenRevoke revoke = new TokenRevoke(Browser.claims(revoked).get("jti").asText(), expiresAt);
+        assertEquals(204, apply(node, secret, batch(revoke)).statusCode());
+        assertEquals(204, apply(node, secret, batch(revoke)).statusCode(), "an existing entry");
+        assertEquals(204, apply(node, secret, batch(new TokenRevoke(Browser.claims(expired).get("jti").asText(), System.currentTimeMillis() - 1_000)))
+                .statusCode());
+
+        assertFalse(browser.active(revoked, clientSecret), "the revoked token");
+        assertTrue(browser.active(expired, clientSecret), "an expired item is skipped");
     }
 
     private static Map<String, String> parNotes(String redirectUri) {

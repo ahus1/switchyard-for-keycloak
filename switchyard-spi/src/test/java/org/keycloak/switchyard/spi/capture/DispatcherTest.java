@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
@@ -80,7 +81,7 @@ class DispatcherTest {
         Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES));
         BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "realm", List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true), new SessionLogout("s1", "u1"),
-                new SessionLogout("s2", null)));
+                new SessionLogout("s2", null), new TokenRevoke("t1", 7L)));
 
         dispatcher.send(summary, BODY.getBytes(StandardCharsets.UTF_8));
 
@@ -91,7 +92,7 @@ class DispatcherTest {
         }
         assertTrue(logged.stream().anyMatch(m -> m.contains("Dispatch failed for " + summary) && m.contains("503")), logged.toString());
         // R-SPI-25
-        assertTrue(logged.stream().anyMatch(m -> m.endsWith("to resync, send {\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u1\"},{\"id\":\"s2\"}]}")),
+        assertTrue(logged.stream().anyMatch(m -> m.endsWith("to resync, send {\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u1\"},{\"id\":\"s2\"}],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}")),
                 logged.toString());
         assertFalse(logged.stream().anyMatch(m -> m.contains(SECRET) || m.contains("the-password-hash")), logged.toString());
     }

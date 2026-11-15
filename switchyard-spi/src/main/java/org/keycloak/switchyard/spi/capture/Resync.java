@@ -25,12 +25,14 @@ import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 
 /**
- * Builds a batch from the current state of the users and sessions an administrator names, and sends it to the proxy
- * (R-RSY-1, R-RSY-2, R-RSY-4).
+ * Builds a batch from the current state of the users, sessions and revoked tokens an administrator names, and sends it to the proxy
+ * (R-RSY-1, R-RSY-2, R-RSY-4, R-RSY-5).
  */
 public final class Resync {
 
@@ -49,13 +51,14 @@ public final class Resync {
      */
     public static String validate(ResyncRequest request, int maxEntries) {
         if (request == null) {
-            return "the request names no users and no sessions";
+            return "the request names no users, sessions or revoked tokens";
         }
         List<String> users = request.users() == null ? List.of() : request.users();
         List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
-        int entries = users.size() + sessions.size();
+        List<ResyncRequest.RevokedToken> tokens = tokens(request);
+        int entries = users.size() + sessions.size() + tokens.size();
         if (entries == 0) {
-            return "the request names no users and no sessions";
+            return "the request names no users, sessions or revoked tokens";
         }
         if (entries > maxEntries) {
             return "the request names " + entries + " entries, more than the maximum of " + maxEntries;
@@ -63,7 +66,14 @@ public final class Resync {
         if (users.stream().anyMatch(Resync::blank) || sessions.stream().anyMatch(s -> s == null || blank(s.id()))) {
             return "the request names a user or session without an ID";
         }
+        if (tokens.stream().anyMatch(t -> t == null || blank(t.id()) || t.expiresAt() == null)) {
+            return "the request names a revoked token without an ID or expiry time";
+        }
         return null;
+    }
+
+    private static List<ResyncRequest.RevokedToken> tokens(ResyncRequest request) {
+        return request.revokedTokens() == null ? List.of() : request.revokedTokens();
     }
 
     private static boolean blank(String value) {
@@ -80,9 +90,16 @@ public final class Resync {
         sessions.stream().map(ResyncRequest.Session::userId).filter(Objects::nonNull).forEach(lockedUsers::add);
         List<String> lockedSessions = sessions.stream().map(ResyncRequest.Session::id).toList();
         long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
+        List<ResyncRequest.RevokedToken> tokens = tokens(request);
         AtomicReference<Outcome> outcome = new AtomicReference<>();
+        if (lockedUsers.isEmpty() && lockedSessions.isEmpty()) {
+            // R-SPI-43: revoked tokens name no user or session
+            dispatcher.guard().unguarded(session, realm.getId(),
+                    (guarded, guardedRealm, rows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, tokens, null)));
+            return outcome.get() == null ? error(404, "not_found", "the realm no longer exists") : outcome.get();
+        }
         boolean locked = dispatcher.guard().run(session, realm.getId(), lockedUsers, lockedSessions, deadline,
-                (guarded, guardedRealm, rows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, rows)));
+                (guarded, guardedRealm, rows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, tokens, rows)));
         if (!locked) {
             LOG.infof("Resync in realm %s: the guard timed out for users %s and sessions %s", realm.getName(), lockedUsers, lockedSessions);
             return error(503, "locked", "the rows of the users or sessions stayed locked for the dispatch timeout; retry the request");
@@ -91,10 +108,11 @@ public final class Resync {
     }
 
     private static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, List<String> users,
-            List<ResyncRequest.Session> sessions, Guard.Rows rows) {
-        boolean withoutRows = rows.isEmpty();
+            List<ResyncRequest.Session> sessions, List<ResyncRequest.RevokedToken> tokens, Guard.Rows rows) {
+        boolean withoutRows = rows != null && rows.isEmpty();
         try {
             List<SwitchyardPayload> items = read(session, realm, users, sessions, withoutRows ? null : rows);
+            addRevokedTokens(session, tokens, items);
             UUID batchId = UUID.randomUUID();
             byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows));
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
@@ -149,6 +167,16 @@ public final class Resync {
             }
         }
         return items;
+    }
+
+    // R-RSY-5: only what the source still has, so a resync never revokes a token that was not revoked
+    private static void addRevokedTokens(KeycloakSession session, List<ResyncRequest.RevokedToken> tokens, List<SwitchyardPayload> items) {
+        long now = System.currentTimeMillis();
+        for (ResyncRequest.RevokedToken token : tokens) {
+            if (token.expiresAt() > now && RevokedTokens.contains(session, token.id())) {
+                items.add(new TokenRevoke(token.id(), token.expiresAt()));
+            }
+        }
     }
 
     // D-28: the target removes the user's sessions that the USER_SESSIONS item does not list

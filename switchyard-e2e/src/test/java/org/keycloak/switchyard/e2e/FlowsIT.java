@@ -2,8 +2,10 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
@@ -66,6 +68,23 @@ class FlowsIT {
             awaitNoBacklog();
             proxy.cutover("BLUE");
         }
+    }
+
+    /** Step 3: an access token revoked through the proxy is inactive on {@code GREEN} (R-SPI-34, R-SPI-41, R-APL-17). */
+    @Test
+    void accessTokenRevokedThroughTheProxyIsInactiveOnGreen() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blue);
+        String accessToken = browser(blue).login(user.username(), user.password(), clientSecret).get("access_token").asText();
+        awaitNoBacklog();
+        assertTrue(browser(green).active(accessToken, clientSecret), "the token on GREEN before the revocation");
+
+        new Browser(environment.publicUrl(), environment.publicUrl()).revokeAccessToken(accessToken, clientSecret);
+        awaitNoBacklog();
+        assertFalse(browser(blue).active(accessToken, clientSecret), "the token on BLUE");
+        assertFalse(browser(green).active(accessToken, clientSecret), "the token on GREEN");
     }
 
     /** Step 5: the proxy holds a refresh while a queued batch names its session, because GREEN's apply waits on a row lock (R-PRX-19 … R-PRX-22). */

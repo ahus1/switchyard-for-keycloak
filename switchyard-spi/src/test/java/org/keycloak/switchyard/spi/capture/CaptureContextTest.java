@@ -53,6 +53,7 @@ import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
@@ -235,14 +236,18 @@ class CaptureContextTest {
             CaptureContext.singleUseRemove(session, dispatcher, "rm:d");
             CaptureContext.singleUsePut(session, dispatcher, "code:e", 30, Map.of("z", "1"));
             CaptureContext.singleUseRemove(session, dispatcher, "refreshLock:f");
-            CaptureContext.singleUsePut(session, dispatcher, "token-g.revoked", 30, null);
+            // D-40: 26.6.4 revokes in the single-use store; 26.8.2 without stateless does so through both wrappers
+            CaptureContext.singleUsePut(session, dispatcher, "token-g.revoked", 30, Map.of());
+            CaptureContext.revokedToken(session, dispatcher, "token-h", 40);
+            CaptureContext.singleUsePutIfAbsent(session, dispatcher, "token-h.revoked", 40);
+            CaptureContext.singleUseRemove(session, dispatcher, "token-h.revoked");
         });
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         assertEquals(0, attempts.get(), "single-use records name no user or session");
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
         assertEquals(null, batch.unguarded());
-        assertEquals(4, batch.items().size());
+        assertEquals(6, batch.items().size());
         SingleUsePut par = (SingleUsePut) batch.items().get(0);
         assertEquals("par:a", par.key());
         assertEquals(Map.of("x", "2"), par.notes());
@@ -252,7 +257,12 @@ class CaptureContextTest {
         assertTrue(device.expiresAt() >= before + 30_000);
         assertEquals(new SingleUsePut("dev:c", null, Map.of("y", "1")), batch.items().get(2));
         assertEquals(new SingleUseRemove("rm:d"), batch.items().get(3));
-        assertEquals(List.of(SingleUseKeys.hash("par:a"), SingleUseKeys.hash("dev:b"), SingleUseKeys.hash("dev:c"), SingleUseKeys.hash("rm:d")),
+        TokenRevoke g = (TokenRevoke) batch.items().get(4);
+        assertEquals("token-g", g.tokenId());
+        assertTrue(g.expiresAt() >= before + 30_000);
+        assertEquals("token-h", ((TokenRevoke) batch.items().get(5)).tokenId(), "one item per token ID");
+        assertEquals(List.of(SingleUseKeys.hash("par:a"), SingleUseKeys.hash("dev:b"), SingleUseKeys.hash("dev:c"), SingleUseKeys.hash("rm:d"),
+                        SingleUseKeys.revokedTokenHash("token-g"), SingleUseKeys.revokedTokenHash("token-h")),
                 batch.singleUseKeys());
         assertFalse(new String(lastBody.get(), StandardCharsets.UTF_8).contains("code:e"));
     }
@@ -268,17 +278,21 @@ class CaptureContextTest {
             CaptureContext.singleUsePut(session, dispatcher, "p:c", 60, Map.of("x", "3"));
             CaptureContext.singleUseReplace(session, dispatcher, "p:c", Map.of("x", "4"));
             CaptureContext.singleUseRemove(session, dispatcher, "p:d");
+            // JPA stores a revocation in the transaction, the single-use store at once
+            CaptureContext.revokedToken(session, dispatcher, "t-jpa", 30);
+            CaptureContext.singleUsePutIfAbsent(session, dispatcher, "t-cache.revoked", 30);
         });
         rolledBack.afterCompletion.forEach(KeycloakTransaction::rollback);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(3, batch.items().size());
+        assertEquals(4, batch.items().size());
         SingleUsePut ifAbsent = (SingleUsePut) batch.items().get(0);
         assertEquals("p:b", ifAbsent.key());
         assertEquals(Map.of("x", "2"), ifAbsent.notes());
         assertTrue(ifAbsent.expiresAt() >= before + 30_000, "the replace keeps the expiry of putIfAbsent");
         assertEquals(new SingleUsePut("p:c", null, Map.of("x", "4")), batch.items().get(1), "the put is gone, the replace remains");
         assertEquals(new SingleUseRemove("p:d"), batch.items().get(2));
+        assertEquals("t-cache", ((TokenRevoke) batch.items().get(3)).tokenId());
     }
 
     // Single-use writes in a transaction whose context has the realm realm-1.
