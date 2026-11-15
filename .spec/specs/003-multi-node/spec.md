@@ -56,11 +56,14 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ### Race guard (SPI on the source cluster)
 
 - **R-SPI-28** WHEN the transaction that captured a batch has committed, THE SPI SHALL start a new transaction, lock the stored rows of the batch's users in ID order, read the users' and sessions' snapshots in that transaction, send the batch, and end the transaction only after the dispatch has completed, failed or timed out (`CA-8`, `D-29`).
-- **R-SPI-29** WHEN a batch names no user with a stored row, THE SPI SHALL lock the stored rows of its sessions instead, in ID order, and send it unguarded if none of them has a stored row either.
+- **R-SPI-29** WHEN a batch names no user with a stored row, THE SPI SHALL lock the stored rows of its sessions instead, in ID order, and, if none of them has a stored row either, send it unguarded with the `unguarded` flag and count it.
+  This happens for users of a user federation without import, which have no stored row (`A-33`), when the batch names none of their live sessions.
+- **R-SPI-43** WHEN a batch has no item whose state the SPI reads after the commit (`USER_UPSERT`, `USER_SESSIONS`, `SESSION_SYNC`), THE SPI SHALL send it without a lock and without the `unguarded` flag, because it carries only the state that its transaction captured, for example single-use records, revoked tokens, removals and logouts.
 - **R-SPI-30** THE SPI SHALL take the lock through JPA with a pessimistic write lock that does not wait, and retry it with backoff and jitter until the dispatch timeout has passed since the commit.
 - **R-SPI-31** IF the SPI cannot take the lock before the dispatch timeout, THEN THE SPI SHALL read the snapshots and send the batch without the lock, set the `unguarded` flag, log one `WARN` line with the identifiers and the resync request body of `R-SPI-25`, and count it (`C-5`).
 - **R-SPI-32** WHEN the SPI reads a snapshot under the guard and the user or session no longer exists, THE SPI SHALL drop that item, unless the item records a removal that the capturing transaction made, which it sends as captured.
 - **R-SPI-13** Removed: the guard replaces the JVM-local user locks (`D-31`).
+- **R-RSY-2** (restated) WHEN the SPI builds a resync batch, THE SPI SHALL read and send it under the guard of `R-SPI-28` … `R-SPI-30`, and respond to the administrator with the proxy's outcome; IF it cannot take the lock before the dispatch timeout or the dispatch fails, THEN THE SPI SHALL fail the administrator's request, unlike for a captured batch.
 
 ### Detached client sessions
 
@@ -113,7 +116,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Documentation
 
-- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard, the replicated single-use records and their credential material, the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-21`), the larger refreshes of `R-SPI-42` in the queue sizing, and the [routing table](#routing-of-protocol-steps-while-draining).
+- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard, the replicated single-use records and their credential material, the batches that are sent unguarded and how to heal them (`R-SPI-29`, `R-SPI-31`, `L-18`), the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-21`), the larger refreshes of `R-SPI-42` in the queue sizing, and the [routing table](#routing-of-protocol-steps-while-draining).
 
 ## Routing of protocol steps while draining
 
@@ -176,12 +179,13 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
   Without the `stateless` feature, its provider stores each entry in the single-use store with the key suffix `.revoked` (`InfinispanRevokedTokenProvider`); with it, a JPA provider writes the entry to the table `REVOKED_TOKEN` and bypasses the single-use store (`JpaRevokedTokenProvider`).
   No other Keycloak code writes keys with the suffix `.revoked`, so capturing at `RevokedTokenProvider` covers both modes once.
 - **A-32** The `stateless` feature disables Keycloak's user cache, and enabling the user cache with it is an invalid configuration, so with `stateless` there are never user invalidations (user statement).
+- **A-33** A user of a user federation without import, for example LDAP with import off, has no row in Keycloak's user table, while a live user session has a row in the session table, because persistent user sessions are enabled (`A-2`).
 
 ## Known limitations
 
 - **L-16** An action token that is bound to an authentication session (`asid`) works only on the cluster that holds that session; on the other cluster it starts a new flow or fails as for an expired session.
 - **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`); until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
-- **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`) has no lock, so it can deliver an older snapshot after a newer one, as in `L-7`, whether the other batch comes from the same node or another; the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
+- **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock, so it can deliver an older snapshot after a newer one, as in `L-7`, whether the other batch comes from the same node or another; the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations, so user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
 
@@ -207,7 +211,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 
 | Constitution | Requirements |
 |---|---|
-| `C-3` (`CA-8`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-37`, `R-SPI-42` |
+| `C-3` (`CA-8`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-43`, `R-RSY-2`, `R-SPI-37`, `R-SPI-42` |
 | `C-5` | `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
