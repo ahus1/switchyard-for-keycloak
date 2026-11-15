@@ -171,6 +171,8 @@ It has no REST framework; all endpoints are Vert.x routes.
 
 - `POST /q/switchyard/events`, `GET /q/switchyard/status`, `POST /q/switchyard/cutover?mode=…`, all with `Authorization: Bearer <secret>` compared in constant time.
 - Cutover checks the transition table (`R-PRX-11`), the target's readiness and backlog (`R-PRX-12`), then `compareAndSet`.
+- Cutover responses: `200` with `{"mode":"<new mode>"}`; `409` with a plain-text reason for a transition outside the table (including the current mode), a target that is not ready, a backlog, or a lost compare-and-set; `400` with a plain-text reason for a missing or unknown mode.
+- The backlog counts the target's pending batches and its in-flight batches that are not in synchronous delivery (`R-DLV-8`), from their `seqId`s under the claim lock, so it is never too low.
 
 ### Configuration (`R-CFG-1`, `R-CFG-2`)
 
@@ -192,6 +194,16 @@ A missing secret fails startup through config validation.
 - SPI tests (capture) point the SPI at a stub ingestion endpoint in the test JVM, reached through `Testcontainers.exposeHostPorts`.
 - SPI tests (apply) post batches straight to a Keycloak container's apply endpoint and check the result with the admin REST API.
 - Waiting uses polling with bounded timeouts, never fixed sleeps (`C-15`).
+- **D-12** The container tests share one environment per test JVM: one realm, with users and sessions unique to each test, so tests don't depend on each other.
+  `NEW` is cloned and started once; only a test that needs `NEW` to boot late (the end-to-end scenario) gets a fresh clone and a fresh `NEW`.
+  Keycloak's ingestion URL is fixed at startup, so every class uses the proxy container; capture tests observe batches through the proxy's status and the target's state.
+  A stalled proxy is simulated by pausing its container, so the proxy needs no test-only hooks.
+  A rejecting proxy can't be produced on the shared environment, because the SPI's secret is fixed at startup; that case moves to a unit test of the SPI's `Dispatcher` against a stub.
+  Keycloak runs from images prebuilt with `kc.sh build` and starts with `--optimized`; the `NEW` database container starts while `OLD` starts.
+  Tests that shift the clock (`D-11`) reset it afterwards and don't run in parallel with others.
+  Why: about 50 seconds of each container test class went to starting the environment (OLD 17 s, NEW 15 s, databases 13 s) and only 3–5 seconds to the tests, so every new class added almost a minute.
+  Alternatives: Testcontainers reuse across runs (doesn't help CI, and custom networks can't be reused); a realm per class (works, but needs the realm on both clusters and buys little over unique users).
+  Revisit if tests start interfering through shared state, or if a test needs a configuration the shared environment can't provide.
 - **D-11** Tests that need time to pass shift the Keycloak clock instead of waiting.
   The test containers, never the SPI JAR, also get `org.keycloak.testframework:keycloak-test-framework-remote-providers` of the container's version, whose `testing-timeoffset` realm resource sets Keycloak's `Time` offset.
   Why the offset helps:

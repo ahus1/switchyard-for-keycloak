@@ -18,6 +18,7 @@ Each entry names its source; details stay in the source document.
 | `D-9` | Markers: cookie suffix `~sy-old`/`~sy-new`, code prefix `sy-old~`/`sy-new~`. | [001 plan](specs/001-walking-skeleton/plan.md#routing) |
 | `D-10` | Tests and sandbox run the proxy as a container on the private network. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
 | `D-11` | Tests shift the Keycloak clock with the test framework's time offset provider instead of waiting, which keeps runs fast and makes time gaps explicit; the rest of the framework is not used, because it runs one server or one cluster on one database per test. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
+| `D-12` | Container tests share one environment per test JVM with one realm and per-test users; only the end-to-end scenario gets a fresh `NEW`; Keycloak runs from prebuilt images. | [001 plan](specs/001-walking-skeleton/plan.md#switchyard-e2e) |
 
 ## Deviations
 
