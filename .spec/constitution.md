@@ -190,6 +190,7 @@ keycloak-switchyard assumes the following during a migration window, and its doc
 - Periodic LDAP and user federation syncs run only on the active cluster.
 - Structural edits are frozen: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   Memberships in groups and organizations are user data and are not frozen.
+- Removing the imported users of a user federation and unlinking them are frozen (`CA-14`).
 - All traffic to the clusters goes through the proxy: front channel, back channel (token, introspection, userinfo, logout and other client-to-server calls), admin REST and the admin console.
   Tests and the developer sandbox may reach a cluster directly to observe it.
 - Both clusters expose `/health/ready` on their management port.

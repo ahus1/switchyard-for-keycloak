@@ -14,7 +14,6 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -164,20 +163,6 @@ class CaptureIT {
         for (String secret : List.of(secrets.switchyardSecret(), user.password(), credential[0], credential[1])) {
             assertFalse(logs.contains(secret), "a secret in the log of BLUE");
         }
-    }
-
-    // R-SPI-39: clearing the user cache names no user, so the SPI only reports it
-    @Test
-    void clearingTheUserCacheLogsAWarning() {
-        String warning = "Keycloak invalidated the cached users of all realms";
-        long before = warnings(warning);
-        HttpResponse<String> response = environment.blueNode().admin().send("POST", REALM_PATH + "/clear-user-cache", "");
-        assertEquals(204, response.statusCode(), response.body());
-        Await.until(Duration.ofSeconds(10), "the WARN line", () -> warnings(warning) == before + 1);
-    }
-
-    private static long warnings(String text) {
-        return environment.blueNode().logs().lines().filter(line -> line.contains(text) && line.contains("WARN")).count();
     }
 
     @Test

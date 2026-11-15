@@ -118,7 +118,7 @@ Keycloak's user cache tells the other nodes of its cluster about each of these c
 It then sends the user's current state, or a removal if the user no longer exists.
 Invalidations sent while applying a batch are ignored, so applying never echoes back.
 
-A message that names no user, such as clearing the user cache, leaves the SPI without a user to send, so it logs a warning.
+A message that names no user follows a cache clear, which changes no user, or a frozen change, so the SPI ignores it.
 Without the user cache, for example with the `stateless` feature, there are no messages, and the SPI sends the user with every refresh instead.
 Milestone 2d wraps the user provider to capture credential writes directly (`D-54`).
 

@@ -34,7 +34,6 @@ public final class Dispatcher {
     private final AtomicLong captureFailures = new AtomicLong();
     private final AtomicLong guardTimeouts = new AtomicLong();
     private final AtomicLong withoutRows = new AtomicLong();
-    private final AtomicLong realmInvalidations = new AtomicLong();
     private volatile boolean userCacheDisabled;
 
     public Dispatcher(SwitchyardConfig config) {
@@ -119,13 +118,6 @@ public final class Dispatcher {
         LOG.debugf("No stored rows to lock for %s, sending it unguarded; batches without rows: %d", summary, count);
     }
 
-    // R-SPI-39: the invalidation names no user, so only a resync heals the users it covers
-    public void realmInvalidated(String realmId) {
-        long count = realmInvalidations.incrementAndGet();
-        LOG.warnf("Keycloak invalidated the cached users of %s, which names no user; resync the users changed without an event", realmId);
-        LOG.debugf("Realm-wide user invalidations: %d", count);
-    }
-
     // R-SPI-40, D-45
     public void userCacheDisabled() {
         userCacheDisabled = true;
@@ -152,10 +144,6 @@ public final class Dispatcher {
 
     public long guardTimeouts() {
         return guardTimeouts.get();
-    }
-
-    public long realmInvalidations() {
-        return realmInvalidations.get();
     }
 
     public long sentWithoutRows() {

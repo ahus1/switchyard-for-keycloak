@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -18,7 +17,7 @@ import org.keycloak.models.cache.infinispan.events.UserConsentsUpdatedEvent;
 import org.keycloak.models.cache.infinispan.events.UserFullInvalidationEvent;
 import org.keycloak.models.cache.infinispan.events.UserUpdatedEvent;
 
-/** Reads Keycloak's own event classes (R-SPI-37, R-SPI-39). */
+/** Reads Keycloak's own event classes (R-SPI-37, D-57). */
 class UserInvalidationsTest {
 
     @Test
@@ -36,14 +35,11 @@ class UserInvalidationsTest {
         expected.put("user-2", "realm-1");
         expected.put("key-1", null);
         assertEquals(expected, invalidations.users);
-        assertEquals(Set.of("realm-2"), invalidations.realms);
     }
 
     @Test
-    void clearingTheUserCacheCoversAllRealms() {
-        UserInvalidations invalidations = UserInvalidations.of(UserInvalidations.USER_CLEAR_CACHE_EVENTS, List.of(ClearCacheEvent.getInstance()));
-        assertEquals(Set.of(UserInvalidations.ALL_REALMS), invalidations.realms);
-        assertTrue(invalidations.users.isEmpty());
+    void clearingTheUserCacheIsIgnored() {
+        assertTrue(UserInvalidations.of("USER_CLEAR_CACHE_EVENTS", List.of(ClearCacheEvent.getInstance())).isEmpty());
     }
 
     @Test

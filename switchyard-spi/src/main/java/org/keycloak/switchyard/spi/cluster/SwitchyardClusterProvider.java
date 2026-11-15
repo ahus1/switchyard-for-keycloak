@@ -14,8 +14,6 @@ import org.keycloak.cluster.ClusterListener;
 import org.keycloak.cluster.ClusterProvider;
 import org.keycloak.cluster.ExecutionResult;
 import org.keycloak.models.KeycloakSession;
-import org.keycloak.models.RealmModel;
-import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
@@ -96,10 +94,7 @@ final class SwitchyardClusterProvider implements ClusterProvider {
         if (invalidations.isEmpty()) {
             return;
         }
-        invalidations.realms.forEach(realm -> dispatcher.realmInvalidated(realmName(realm)));
-        if (!invalidations.users.isEmpty()) {
-            CaptureContext.invalidated(session, dispatcher, invalidations.users);
-        }
+        CaptureContext.invalidated(session, dispatcher, invalidations.users);
     }
 
     // The interface has these default methods only from Keycloak 26.7; on such versions, these public methods override them.
@@ -137,19 +132,4 @@ final class SwitchyardClusterProvider implements ClusterProvider {
     public void close() {
     }
 
-    // R-SPI-39: administrators know a realm by its name; the ID stands in if the lookup fails
-    private String realmName(String realmId) {
-        if (UserInvalidations.ALL_REALMS.equals(realmId)) {
-            return realmId;
-        }
-        try {
-            String name = KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), s -> {
-                RealmModel realm = s.realms().getRealm(realmId);
-                return realm == null ? null : realm.getName();
-            });
-            return "realm " + (name == null ? realmId : name);
-        } catch (RuntimeException e) {
-            return "realm " + realmId;
-        }
-    }
 }

@@ -25,7 +25,7 @@ Out of scope (Milestone 2c, `D-53`):
 
 Out of scope (Milestone 2d, `D-18`, `D-53`, `D-54`):
 
-- Diff-based apply, transient and service-account sessions, mirroring of stored events, and capture of credential writes through a wrapped `UserProvider`.
+- Diff-based apply, transient and service-account sessions, capture of credential writes through a wrapped `UserProvider`.
 
 Out of scope (not scheduled):
 
@@ -93,7 +93,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-SPI-37** WHEN Keycloak's user cache on a node of the source cluster sends an invalidation for a user to the other nodes of its cluster, and the same Keycloak transaction's batch has no `USER_UPSERT` or `USER_DELETE` for that user, THE SPI SHALL send a batch with a `USER_UPSERT` for that user, or a `USER_DELETE` if it no longer exists, read and sent under `R-SPI-28` (`L-13`).
 - **R-SPI-38** THE SPI SHALL see these invalidations by wrapping the `ClusterProvider` that Keycloak would otherwise select, so it sees only the invalidations that the node itself sends, once per change and cluster, with an embedded or an external Infinispan; it SHALL not track invalidations sent while applying a batch (`C-7`, `D-34`).
-- **R-SPI-39** WHEN a node invalidates all cached users of a realm, THE SPI SHALL log one `WARN` line with the realm and count it, because the invalidation names no user, and the operator resyncs the affected users (`R-RSY-1`).
+- **R-SPI-39** Removed by `D-57`: the SPI ignores an invalidation of all cached users of a realm or of all realms, which follows only a cache clear or a frozen structural change.
 - **R-SPI-40** WHERE Keycloak's user cache is disabled, THE SPI SHALL log one `INFO` line at startup that user changes without events reach the other cluster only with the user's next login or refresh (`L-21`).
 - **R-SPI-42** WHERE Keycloak's user cache is disabled, which is always the case with the `stateless` feature (`A-32`), WHEN a `REFRESH_TOKEN` event occurs, THE SPI SHALL add a `USER_UPSERT` for the user before the `SESSION_SYNC`, as a stop-gap where invalidations are missing (`D-35`).
 
@@ -128,7 +128,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Documentation
 
-- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard, the replicated single-use records and their credential material, the batches that are sent unguarded and how to heal them (`R-SPI-29`, `R-SPI-31`, `L-18`), the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-21`), the larger refreshes of `R-SPI-42` in the queue sizing, and the [routing table](#routing-of-protocol-steps-while-draining).
+- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard, the replicated single-use records and their credential material, the batches that are sent unguarded and how to heal them (`R-SPI-29`, `R-SPI-31`, `L-18`), the hold and its options, the tracking of user changes without events and its limits (`L-21`), the larger refreshes of `R-SPI-42` in the queue sizing, and the [routing table](#routing-of-protocol-steps-while-draining).
 
 ## Routing of protocol steps while draining
 
@@ -210,7 +210,7 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations, so user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later; for example, a HOTP or recovery code that Keycloak marks as used in a login that the user then abandons or fails works once more on the other cluster.
 - **L-22** Removed: the echo of a `USER_LOGOUT` or `GRANT_REVOKE` (`R-PRX-27`) that also removes a session started at the same moment on the cluster the logout came from is not a limitation (`D-56`).
 
-This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`), `L-13` (except `L-21` and `R-SPI-39`) and `L-14`, and declares `L-5` and `L-22` not limitations (`D-56`).
+This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`), `L-13` (except `L-21`) and `L-14`, and declares `L-5` and `L-22` not limitations (`D-56`).
 
 ## Constitution amendments
 
@@ -218,6 +218,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 - **CA-9** `C-8` orders batches by single-use key hash as well as by user ID and session ID, so the writes of one single-use record, for example a device code and its approval, are delivered in order.
 - **CA-12** `C-5` bounds the delay of a request by the wait for the guard's lock plus the dispatch, each bounded by the dispatch timeout, as the lock wait must be longer than the proxy's timeout for queueing (user decision during the T-52 review).
 - **CA-13** `C-14` drops the recommendation to turn refresh token rotation off, as rotation behaves as on a single cluster (user decision during the T-52 review).
+- **CA-14** `C-14` freezes removing the imported users of a user federation and unlinking them, as these change users without an event and name no user (`D-57`).
 
 ## Decisions from the review
 
@@ -236,7 +237,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 | Constitution | Requirements |
 |---|---|
 | `C-3` (`CA-8`, `CA-11`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-43`, `R-SPI-44`, `R-RSY-2`, `R-SPI-37`, `R-SPI-42` |
-| `C-5` (`CA-12`) | `R-SPI-28`, `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
+| `C-5` (`CA-12`) | `R-SPI-28`, `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19`, `R-PRX-24` … `R-PRX-27` |

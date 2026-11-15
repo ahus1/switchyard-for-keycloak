@@ -55,7 +55,7 @@ Operators plan around a constraint or do extra work.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: accepted, inherent in synchronous per-user delivery; not planned.
 - **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
   After a cutover or rollback, the history of the migration window is split between both clusters.
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: not accepted; planned for Milestone 2d, mirroring of stored events (`D-53`).
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: not accepted; planned for Milestone 2c, mirroring of stored events (`D-58`).
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
@@ -78,7 +78,7 @@ Operators plan around a constraint or do extra work.
 - **L-10** Ending a user's sessions of one application in the account console: removed by Milestone 2b (`R-APL-16`).
 - **L-11** A revoked client session kept in a session that other clients share: removed by Milestone 2b (`R-APL-16`).
 - **L-12** Single-use records and revoked tokens kept on one cluster: removed by Milestone 2b (`R-SPI-34`, `R-SPI-41`), except for `L-17`.
-- **L-13** User changes without events not replicated: removed by Milestone 2b, the user cache invalidations (`R-SPI-37`, `D-34`), except for `L-21` and the invalidation of all users of a realm (`R-SPI-39`).
+- **L-13** User changes without events not replicated: removed by Milestone 2b, the user cache invalidations (`R-SPI-37`, `D-34`), except for `L-21`; an invalidation of all users of a realm follows only a cache clear or a frozen change (`D-57`).
 - **L-14** No tracking of user changes without events with an external Infinispan: removed by Milestone 2b, which uses Keycloak's `ClusterProvider` (`R-SPI-38`, `D-34`).
 - **L-5** A sign-out of all of a user's online sessions that also removes a session the user started at the same moment on the other cluster while draining: not a limitation, because nobody can tell it from a sign-out a moment later (`D-56`).
 - **L-22** The echo of a sign-out of all of a user's sessions or a revoked grant while draining that also removes a session the user started at the same moment on the cluster it came from: not a limitation, for the same reason (`D-56`).

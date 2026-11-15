@@ -134,6 +134,7 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   switchyard replicates users, their memberships and their sessions, not the realm configuration.
+- Don't use **Remove imported users** or **Unlink users** of a user federation; they change users without an event.
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
 - Expose `/health/ready` on both clusters' management port; the proxy delivers to a cluster and switches to it only while it is ready.
 - Keep the proxy's management port and the Keycloak instances on the internal network.
@@ -440,15 +441,8 @@ The records carry credential material, see [Protect the replicated data](#protec
 Some changes to a user emit no Keycloak event: a login with a recovery code, a counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
 The SPI detects them through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
 
-When an administrator clears the user cache, which Keycloak does for all realms, the SPI cannot tell which users changed, and logs:
-
-```text
-WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Keycloak invalidated the cached users of all realms, which names no user; resync the users changed without an event
-```
-
-For a single realm, the line names the realm's ID instead of `all realms`.
-Resync the users that changed without an event around that time, for example the users of a federation sync that ran then.
-Don't clear the user cache during the migration window.
+An administrator's **Clear user cache** changes no user, so the SPI sends nothing for it.
+**Remove imported users** and **Unlink users** of a user federation change users without telling which, so they are frozen, see [Preconditions](#preconditions).
 
 When Keycloak's user cache is disabled, for example by the `stateless` feature, the SPI cannot detect these changes, and logs at startup:
 
@@ -487,7 +481,7 @@ Logins and email links:
 Events and history:
 
 - **L-3** With stored events enabled, each cluster's event history shows only what happened on it; after a switch, the history of the window is split between both.
-  Milestone 2d mirrors the stored events.
+  Milestone 2c mirrors the stored events.
 
 Single-use records:
 
@@ -507,4 +501,3 @@ Changes that need a resync:
   A HOTP or recovery code used in a login that the user then abandons or fails works once more on the other cluster.
   Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
   Milestone 2d captures credential writes.
-- An administrator's **Clear user cache** names no user, so the SPI logs a `WARN` line, and you resync the users changed without an event around that time (`R-SPI-39`).

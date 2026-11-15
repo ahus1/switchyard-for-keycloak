@@ -113,7 +113,7 @@ Verified differences across the range that touch this milestone:
 - The cluster wrapper looks at `notify` calls with the task key `USER_INVALIDATION_EVENTS` (`R-SPI-37`, `R-SPI-38`):
   - `UserUpdatedEvent`, `UserFullInvalidationEvent`, `UserConsentsUpdatedEvent`, `UserFederationLinkUpdatedEvent`, `UserFederationLinkRemovedEvent`, `UserVerifiableCredentialsUpdatedEvent` name the user by `getId()`;
   - `CacheKeyInvalidatedEvent` names a cache key, which is a user ID if a user with that ID exists, and is ignored otherwise;
-  - `UserCacheRealmInvalidationEvent` and `USER_CLEAR_CACHE_EVENTS` log the `WARN` line of `R-SPI-39` and count it.
+  - `UserCacheRealmInvalidationEvent` and `USER_CLEAR_CACHE_EVENTS` are ignored (`D-57`).
 - A user that no `CaptureContext` of the session names gets a batch of its own, read under the guard; its realm comes from the event where it carries one, else from the session's context, else from the user's row.
 - The wrapper skips sessions with `MIRROR_INBOUND_APPLY`, so the apply path's cache evictions (`D-26`) are not tracked (`C-7`).
 - **D-45** The SPI decides that the user cache is disabled when the session factory has no `UserCache` factory, which is the case with `stateless` or with the Infinispan user cache disabled; it logs the `INFO` line of `R-SPI-40` in `postInit`, and a `REFRESH_TOKEN` event then also captures the user (`R-SPI-42`).
