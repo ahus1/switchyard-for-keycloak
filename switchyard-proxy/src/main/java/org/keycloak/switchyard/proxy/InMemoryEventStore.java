@@ -295,6 +295,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
+    public boolean hasOpen(ClusterName target, Set<String> keys) {
+        synchronized (lock) {
+            return queues.get(target).open.values().stream().anyMatch(e -> e.sharesKey(keys));
+        }
+    }
+
+    @Override
     public TargetStats stats(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);

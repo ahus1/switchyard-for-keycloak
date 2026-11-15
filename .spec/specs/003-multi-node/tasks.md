@@ -37,7 +37,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Done when: `InMemoryEventStoreTest` covers each matching rule of `R-PRX-24`, a claimed batch in the other queue (`R-PRX-25`), an emptied batch (`R-PRX-26`) and the echo with its `seqId` while draining and its absence in steady modes (`R-PRX-27`); `FlowsIT` has step 6, disabled until T-45.
   Step 6 needs the guard's session-row lock: without it, a snapshot read on `GREEN` before the logout's apply can reach the proxy after that logout was delivered, so `R-PRX-25` finds nothing to match.
 
-- [ ] **T-43 Per-request hold.**
+- [x] **T-43 Per-request hold.**
   The hold in the public routes, its options and status counters (`R-PRX-19` … `R-PRX-22`, `R-CFG-1`, `D-47`).
   Done when: `HoldTest` covers the cookie and each token parameter, a malformed token, release on completion, the timeout, the request limit and no hold in steady modes; `SwitchyardConfigTest` covers the options; `FlowsIT` passes step 5.
 

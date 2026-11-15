@@ -52,6 +52,9 @@ public class ManagementRoutes {
     ReadinessMonitor readiness;
 
     @Inject
+    RequestHold hold;
+
+    @Inject
     ClusterVersions versions;
 
     void register(@Observes ManagementInterface management) {
@@ -119,6 +122,7 @@ public class ManagementRoutes {
                     .toList();
             targets.put(cluster, new StatusResponse.Target(versions.get(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
+                    hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.inFlight(), stats.lastError(), failures));
         }

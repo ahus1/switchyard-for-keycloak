@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.vertx.core.Future;
+import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.keycloak.switchyard.common.ClusterName;
+
+/**
+ * Holds a public request while a batch queued for its target names the request's user or session (R-PRX-19 … R-PRX-22, D-47).
+ * The names come from unverified JWT payloads, because they only delay a request; nothing of a token is logged (R-CFG-4).
+ */
+@ApplicationScoped
+public class RequestHold {
+
+    static final String IDENTITY_COOKIE = "KEYCLOAK_IDENTITY";
+    static final List<String> TOKEN_PARAMETERS = List.of("refresh_token", "token", "id_token_hint");
+    private static final long RECHECK_MILLIS = 25;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static final class Counters {
+        final AtomicInteger current = new AtomicInteger();
+        final AtomicLong held = new AtomicLong();
+        final AtomicLong timeouts = new AtomicLong();
+        final AtomicLong overflows = new AtomicLong();
+    }
+
+    @Inject
+    Vertx vertx;
+
+    @Inject
+    SwitchyardConfig config;
+
+    @Inject
+    SwitchyardEventStore store;
+
+    private final Map<ClusterName, Counters> counters = new EnumMap<>(ClusterName.class);
+
+    public RequestHold() {
+        for (ClusterName name : ClusterName.values()) {
+            counters.put(name, new Counters());
+        }
+    }
+
+    long held(ClusterName target) {
+        return counters.get(target).held.get();
+    }
+
+    long timeouts(ClusterName target) {
+        return counters.get(target).timeouts.get();
+    }
+
+    long overflows(ClusterName target) {
+        return counters.get(target).overflows.get();
+    }
+
+    /** Completes when no open batch for the target names any of the keys, or when the hold timeout has passed; it never fails. */
+    Future<Void> await(ClusterName target, Set<String> keys) {
+        if (keys.isEmpty() || !store.hasOpen(target, keys)) {
+            return Future.succeededFuture();
+        }
+        Counters c = counters.get(target);
+        if (c.current.incrementAndGet() > config.hold().maxRequests()) {
+            c.current.decrementAndGet();
+            c.overflows.incrementAndGet();
+            return Future.succeededFuture();
+        }
+        c.held.incrementAndGet();
+        long deadline = System.nanoTime() + config.hold().timeout().toNanos();
+        Promise<Void> done = Promise.promise();
+        recheck(target, keys, c, deadline, done);
+        return done.future();
+    }
+
+    private void recheck(ClusterName target, Set<String> keys, Counters c, long deadline, Promise<Void> done) {
+        vertx.setTimer(RECHECK_MILLIS, id -> {
+            boolean open = store.hasOpen(target, keys);
+            boolean expired = System.nanoTime() - deadline >= 0;
+            if (open && !expired) {
+                recheck(target, keys, c, deadline, done);
+                return;
+            }
+            if (open) {
+                c.timeouts.incrementAndGet();
+            }
+            c.current.decrementAndGet();
+            done.complete();
+        });
+    }
+
+    /** The ordering keys {@code u:<sub>} and {@code s:<sid>} that the identity cookie names (R-PRX-20). */
+    static Set<String> cookieKeys(List<String> cookieHeaders) {
+        Set<String> keys = new HashSet<>();
+        for (String header : cookieHeaders) {
+            for (String cookie : header.split(";")) {
+                String trimmed = cookie.trim();
+                if (trimmed.startsWith(IDENTITY_COOKIE + "=")) {
+                    keys.addAll(tokenKeys(trimmed.substring(IDENTITY_COOKIE.length() + 1)));
+                }
+            }
+        }
+        return keys;
+    }
+
+    /** The ordering keys that the token parameters of a form or query string name (R-PRX-20). */
+    static Set<String> parameterKeys(String form) {
+        Set<String> keys = new HashSet<>();
+        if (form == null) {
+            return keys;
+        }
+        for (String pair : form.split("&")) {
+            int equals = pair.indexOf('=');
+            if (equals > 0 && TOKEN_PARAMETERS.contains(decode(pair.substring(0, equals)))) {
+                keys.addAll(tokenKeys(decode(pair.substring(equals + 1))));
+            }
+        }
+        return keys;
+    }
+
+    /** Reads {@code sub} and {@code sid} from the payload of a JWT without checking its signature; anything malformed names nothing. */
+    static Set<String> tokenKeys(String jwt) {
+        String[] parts = jwt.split("\\.", -1);
+        if (parts.length < 2) {
+            return Set.of();
+        }
+        try {
+            JsonNode payload = MAPPER.readTree(Base64.getUrlDecoder().decode(parts[1]));
+            Set<String> keys = new HashSet<>();
+            if (payload.path("sub").isTextual()) {
+                keys.add("u:" + payload.get("sub").asText());
+            }
+            if (payload.path("sid").isTextual()) {
+                keys.add("s:" + payload.get("sid").asText());
+            }
+            return keys;
+        } catch (Exception e) {
+            return Set.of();
+        }
+    }
+
+    private static String decode(String component) {
+        try {
+            return URLDecoder.decode(component, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+}

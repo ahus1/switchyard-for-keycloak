@@ -26,7 +26,9 @@ import jakarta.inject.Inject;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.keycloak.switchyard.common.ClusterName;
 
@@ -41,6 +43,9 @@ public class PublicRoutes {
     private static final int MAX_POOL_SIZE = 256;
     private static final String FORM = "application/x-www-form-urlencoded";
     private static final Pattern TOKEN_PATH = Pattern.compile("/realms/[^/]+/protocol/openid-connect/token");
+    private static final Pattern HOLD_FORM_PATH = Pattern
+            .compile("/realms/[^/]+/protocol/openid-connect/(?:token(?:/introspect)?|revoke|logout)");
+    private static final Pattern LOGOUT_PATH = Pattern.compile("/realms/[^/]+/protocol/openid-connect/logout");
 
     @Inject
     Vertx vertx;
@@ -50,6 +55,9 @@ public class PublicRoutes {
 
     @Inject
     ModeStore modes;
+
+    @Inject
+    RequestHold hold;
 
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
@@ -87,11 +95,27 @@ public class PublicRoutes {
         ProxyRequest request = context.request();
         Mode mode = modes.current();
         ClusterName cookieMarker = stripCookieMarkers(request);
-        return stripCodeMarker(request).map(codeMarker -> {
-            context.set(CLUSTER_KEY, Routing.route(mode, pathOf(request.getURI()), cookieMarker, codeMarker));
+        List<String> cookies = request.headers().getAll("Cookie");
+        return readForm(request, mode.draining()).compose(form -> {
+            String path = pathOf(request.getURI());
+            ClusterName target = Routing.route(mode, path, cookieMarker, form.marker());
+            context.set(CLUSTER_KEY, target);
             forwardHeaders(request);
-            return null;
+            if (!mode.draining()) {
+                return Future.succeededFuture();
+            }
+            Set<String> keys = new HashSet<>(RequestHold.cookieKeys(cookies));
+            keys.addAll(RequestHold.parameterKeys(form.body()));
+            if (LOGOUT_PATH.matcher(path).matches()) {
+                keys.addAll(RequestHold.parameterKeys(queryOf(request.getURI())));
+            }
+            return hold.await(target, keys);
         });
+    }
+
+    /** The code marker of a token request and its form body, if the proxy read it. */
+    private record Form(ClusterName marker, String body) {
+        static final Form NONE = new Form(null, null);
     }
 
     private ClusterName stripCookieMarkers(ProxyRequest request) {
@@ -109,41 +133,52 @@ public class PublicRoutes {
         return marker;
     }
 
-    /** Buffers the form body of a small token request; every other body streams untouched (R-PRX-16). */
-    private Future<ClusterName> stripCodeMarker(ProxyRequest request) {
+    /**
+     * Buffers the form body of a small token request, and while draining that of a revocation, introspection or logout request,
+     * for the hold (R-PRX-20); every other body streams untouched (R-PRX-16).
+     */
+    private Future<Form> readForm(ProxyRequest request, boolean draining) {
         String contentType = request.headers().get("Content-Type");
         String length = request.headers().get("Content-Length");
-        if (request.getMethod() != HttpMethod.POST || !TOKEN_PATH.matcher(pathOf(request.getURI())).matches()
+        String path = pathOf(request.getURI());
+        boolean token = TOKEN_PATH.matcher(path).matches();
+        if (request.getMethod() != HttpMethod.POST || !(token || draining && HOLD_FORM_PATH.matcher(path).matches())
                 || contentType == null || !contentType.regionMatches(true, 0, FORM, 0, FORM.length()) || length == null) {
-            return Future.succeededFuture(null);
+            return Future.succeededFuture(Form.NONE);
         }
         long size;
         try {
             size = Long.parseLong(length.trim());
         } catch (NumberFormatException e) {
-            return Future.succeededFuture(null);
+            return Future.succeededFuture(Form.NONE);
         }
         if (size < 0 || size > config.tokenBodyLimit().asLongValue()) {
-            return Future.succeededFuture(null);
+            return Future.succeededFuture(Form.NONE);
         }
         var buffer = Buffer.buffer();
         var done = Promise.<Buffer>promise();
         request.getBody().stream().handler(buffer::appendBuffer).endHandler(v -> done.tryComplete(buffer))
                 .exceptionHandler(done::tryFail).resume();
         return done.future().map(body -> {
-            Markers.Stripped stripped = Markers.stripTokenBody(body.toString(StandardCharsets.UTF_8));
+            String text = body.toString(StandardCharsets.UTF_8);
+            Markers.Stripped stripped = token ? Markers.stripTokenBody(text) : null;
             if (stripped == null || stripped.marker() == null) {
                 request.setBody(Body.body(body));
-                return null;
+                return new Form(null, text);
             }
             request.setBody(Body.body(Buffer.buffer(stripped.value(), "UTF-8")));
-            return stripped.marker();
+            return new Form(stripped.marker(), stripped.value());
         });
     }
 
     private static String pathOf(String uri) {
         int end = uri.indexOf('?');
         return end < 0 ? uri : uri.substring(0, end);
+    }
+
+    private static String queryOf(String uri) {
+        int start = uri.indexOf('?');
+        return start < 0 ? null : uri.substring(start + 1);
     }
 
     private void markResponse(ProxyContext context) {

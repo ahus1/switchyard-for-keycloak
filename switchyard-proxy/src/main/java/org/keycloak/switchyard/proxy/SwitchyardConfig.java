@@ -30,6 +30,8 @@ public interface SwitchyardConfig {
 
     Readiness readiness();
 
+    Hold hold();
+
     @WithDefault("64K")
     MemorySize tokenBodyLimit();
 
@@ -72,6 +74,16 @@ public interface SwitchyardConfig {
         /** Time limit of one apply request. */
         @WithDefault("30s")
         Duration requestTimeout();
+    }
+
+    interface Hold {
+        /** How long a request waits while a queued batch for its target names its user or session (R-PRX-19). */
+        @WithDefault("2s")
+        Duration timeout();
+
+        /** Maximum held requests per target; further requests are forwarded without a hold (R-PRX-21). */
+        @WithDefault("1000")
+        int maxRequests();
     }
 
     interface Readiness {

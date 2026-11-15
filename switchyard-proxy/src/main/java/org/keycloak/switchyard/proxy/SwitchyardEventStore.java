@@ -64,6 +64,9 @@ public interface SwitchyardEventStore {
     /** The target's pending and in-flight batches in {@code seqId} order. */
     List<QueuedBatch> open(ClusterName target);
 
+    /** Whether a pending or in-flight batch of the target has any of the {@code keys} (D-25, R-PRX-19). */
+    boolean hasOpen(ClusterName target, Set<String> keys);
+
     TargetStats stats(ClusterName target);
 
     /** Failed batches of the target in {@code seqId} order. */
