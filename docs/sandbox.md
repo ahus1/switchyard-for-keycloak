@@ -64,7 +64,8 @@ Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
 The account console's logo comes from a sandbox-only theme that each cluster's image provides in its own variant; the realm configuration is the same on both clusters.
 This is for observation only: in production, all traffic, including admin traffic, goes through the proxy (`C-14`), and a later milestone may let the proxy block some admin APIs, which may change this.
-Admin changes are not replicated; the operational preconditions freeze them during a migration window (`C-14`).
+Admin changes to users and their sessions are replicated, even when made directly on one cluster's admin console.
+Changes to the realm configuration are not; the operational preconditions freeze them during a migration window (`C-14`).
 
 ## Troubleshooting
 
