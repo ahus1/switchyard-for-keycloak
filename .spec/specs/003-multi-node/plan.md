@@ -18,6 +18,7 @@ The user approved the changes below, and the spec states them.
   Its only caller is the device flow, which approves or denies a device code that an earlier `put` created (`DeviceGrantType`).
   Change: `R-WIRE-10` lets a `SINGLE_USE_PUT` from `replace` carry no expiry time, and `R-APL-17` applies such an item with `replace`, so the record keeps the lifespan of its replicated copy, and skips it if the target has no record (`D-42`).
 - **SC-3** `R-E2E-7` runs with `stateless` enabled on `GREEN` 26.8.2 only, and captures there after the switch to `NEW`, with `BLUE` 26.6.4 without it, because 26.6.4 has no `stateless` feature, and enabling it needs a fresh Keycloak start (update policy `SHUTDOWN`).
+  As expected, 26.8.2 with `stateless` and embedded Infinispan requires `cache-embedded-cluster-name`, so `GREEN` sets that option too (`D-48`).
   The steps of `R-E2E-7` check the capture on `GREEN`; `BLUE` applies the `TOKEN_REVOKE` as the single-use record `<id>.revoked`, so the test also covers the fallback of `SC-1` (`D-48`).
   Applying into a stateless cluster stays untested.
 

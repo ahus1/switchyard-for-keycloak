@@ -17,7 +17,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   the three wrapper factories as default providers on 26.6.4 and 26.8.2, and on 26.8.2 also with `stateless` (`D-39`);
   a NOWAIT pessimistic lock through JPQL that fails at once while another transaction writes the row, and a session-row delete that waits for it, on PostgreSQL (`A-34`, `D-38`);
   the listener provider's `close()` after the 26.8.2 after-rollback detach of a reused refresh token (`D-44`);
-  26.8.2 with `stateless` starting on a clone of a 26.6.4 database without further options (`SC-3`);
+  26.8.2 with `stateless` starting on a clone of a 26.6.4 database with only `cache-embedded-cluster-name` added (`SC-3`);
   and `GREEN`'s apply waiting on a row lock held from the test (`D-49`).
   The wrappers may only delegate and log at this point.
   Done when: each fact holds on both versions where it applies, and the plan marks it "verified"; if one fails, stop and report.

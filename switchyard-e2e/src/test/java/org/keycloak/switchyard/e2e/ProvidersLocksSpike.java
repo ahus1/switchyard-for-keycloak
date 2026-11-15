@@ -229,8 +229,7 @@ class ProvidersLocksSpike {
         awaitNoBacklog();
         environment.stopGreen();
         environment.cloneBlueDatabase();
-        // Without a cluster name, 26.8.2 refuses to start: "cache-embedded-cluster-name: Required when feature 'stateless' is set
-        // and embedded Infinispan is enabled" (first T-39 run), which contradicts SC-3's "no further options".
+        // 26.8.2 requires a cluster name with 'stateless' and embedded Infinispan, as SC-3 expects
         green = environment.startStatelessGreen(Map.of("KC_CACHE_EMBEDDED_CLUSTER_NAME", "switchyard-green"));
         JsonNode providers = providers(green);
         report("SC-3 GREEN 26.8.2 with stateless and cache-embedded-cluster-name started on a clone of BLUE 26.6.4");
