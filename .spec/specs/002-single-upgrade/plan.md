@@ -1,6 +1,6 @@
 # 002 Correct for one real upgrade: technical plan
 
-Status: accepted.
+Status: implemented; awaiting milestone review.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [001 plan](../001-walking-skeleton/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-19` and are collected in [decisions.md](../../decisions.md) once accepted.

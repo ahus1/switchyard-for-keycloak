@@ -94,7 +94,7 @@ The queue remains the fallback when the peer is slow or down.
 **What could make this fail?**
 Ignoring the operational preconditions, especially key rotation and structural edits.
 Same-user races across nodes of one cluster before Milestone 2b.
-Changes that happen while the proxy is unreachable: they are logged on the cluster, and from Milestone 2a an admin can resync the affected users and sessions.
+Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 
 **When does refresh token rotation fail across the clusters?**
@@ -110,9 +110,13 @@ A failed refresh detaches the client session on that cluster only, because Keycl
 So rotation adds no new kind of failure: like a late login, it depends on replication arriving in time, and it is milder, because a late update alone never makes a refresh fail.
 
 **What are we deliberately not doing yet?**
-Full user fidelity and a manual resync of lost changes come in Milestone 2a, multi-node race guards in Milestone 2b, and end-to-end OpenTelemetry tracing in Milestone 2c.
+Multi-node race guards come in Milestone 2b, and end-to-end OpenTelemetry tracing in Milestone 2c.
 A persistent queue, rolling updates of the proxy, running several proxy instances, and a sleeping mode that lets the proxy stay in place between upgrades come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **How do we know we are done with Milestone 1?**
 The end-to-end test passes on real Keycloak containers with two different minor versions, through login, buffered catch-up, switch, refresh, SSO, sync back, rollback and logout, and every Milestone 1 requirement has an automated test.
+
+**How do we know we are done with Milestone 2a?**
+A user with a password, an OTP credential, attributes, a required action, realm and client roles, a group, an identity provider link, organization memberships, a consent and an offline session is the same on both clusters after each step of a switch and a rollback, on real Keycloak containers with two different minor versions.
+A change that could not be sent is healed by a resync from the log line it left, the operations guide and the threat model describe how to run and protect a migration, and every Milestone 2a requirement has an automated test.
