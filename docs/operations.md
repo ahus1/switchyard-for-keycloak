@@ -479,6 +479,7 @@ Changes that need a resync:
   Resync the users and sessions of the `Guard timed out` lines, and the users without a stored row that two nodes changed at the same moment.
   Not planned.
 - **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
+  A HOTP or recovery code used in a login that the user then abandons or fails works once more on the other cluster.
   Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
   Not planned.
 - An administrator's **Clear user cache** names no user, so the SPI logs a `WARN` line, and you resync the users changed without an event around that time (`R-SPI-39`).
