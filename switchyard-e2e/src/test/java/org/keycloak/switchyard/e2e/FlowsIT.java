@@ -128,7 +128,7 @@ class FlowsIT {
         assertFalse(browser(green).active(accessToken, clientSecret), "the token on GREEN");
     }
 
-    /** Step 4: a recovery code used in a login on {@code BLUE} is rejected on {@code GREEN} (R-SPI-37, D-49). */
+    /** Step 4: a recovery code used in a login on {@code BLUE} is rejected on {@code GREEN}; the login's batch carries the change (R-SPI-1, D-49). */
     @Test
     void recoveryCodeUsedOnBlueIsRejectedOnGreen() {
         KeycloakNode blue = environment.blueNode();

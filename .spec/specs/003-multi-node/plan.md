@@ -156,7 +156,8 @@ Verified differences across the range that touch this milestone:
 - `FlowsIT` (`R-E2E-6`) runs in the shared environment:
   - step 1 sets the realm's refresh token revocation with a maximum reuse of `0` for the test client and asserts that `GREEN` no longer shows the client session of that client and still shows the other (see Versions);
   - step 2 drives the device flow with the existing browser helper;
-  - **D-49** step 4 logs in with a recovery code on `BLUE`, which removes the code through the credential manager without a user event (verified: `RecoveryAuthnCodesFormAuthenticator`; the feature is on by default in 26.6.4), and the user cache's invalidation carries it to `GREEN`;
+  - **D-49** step 4 logs in with a recovery code on `BLUE`, which removes the code through the credential manager without a user event of its own (verified: `RecoveryAuthnCodesFormAuthenticator`; the feature is on by default in 26.6.4); the `LOGIN` event of the same request names the user, so the login's batch carries the removed code to `GREEN` in its `USER_UPSERT` (T-50).
+    `CaptureContextTest` covers the batch of `R-SPI-37` for invalidated users that no capture names, and `StatelessIT` covers `R-SPI-42` also with a change of the user's first name made directly in `GREEN`'s database, which only the refresh carries to `BLUE`;
   - step 5 holds `GREEN`'s apply with a `SELECT … FOR UPDATE` on the session's row in `GREEN`'s database from the test, released after one second, and asserts the status's hold counters and the refresh's success; no test-only provider is needed.
   Why for D-49: login-time credential changes (recovery codes, HOTP and WebAuthn counters, password rehashing) are the changes without events that matter most for security, and the test needs no LDAP server; `A-27` is verified in the source instead.
   Alternatives: an LDAP changed-users sync (an LDAP container in the shared environment); an HOTP login (changes the shared realm's OTP policy).
@@ -184,7 +185,7 @@ T-39 proved these facts with `ProvidersLocksSpike` under the `spike` profile, wh
 
 ## Documentation
 
-- `docs/operations.md` (`R-DOC-2`): the guard and its `WARN` lines, the unguarded batches and their resync, the replicated single-use records and their credential material (`TM-8`), the hold and its options, user changes without events and their limits, the larger refreshes of `R-SPI-42` in the queue sizing, the routing table, and not to select the wrapped providers by option.
+- `docs/operations.md` (`R-DOC-2`): the guard and its `WARN` lines, the unguarded batches and their resync, the replicated single-use records and their credential material (`TM-2`, `TM-13`), the hold and its options, user changes without events and their limits, the larger refreshes of `R-SPI-42` in the queue sizing, the routing table, and not to select the wrapped providers by option.
 - [known-limitations.md](../../known-limitations.md): close `L-2`, `L-7`, `L-9` … `L-14` as the spec states, and add `L-16` … `L-22`.
 - The [constitution](../../constitution.md): apply `CA-8` to `C-3` and `CA-9` to `C-8`.
 - [threat-model.md](../../../docs/threat-model.md): check `TM-8`, `TM-10`, `TM-13` and `TM-15` against the implementation.
@@ -199,7 +200,7 @@ T-39 proved these facts with `ProvidersLocksSpike` under the `spike` profile, wh
 | `R-SPI-34`, `R-SPI-35`, `R-SPI-41`, `R-SPI-44`, `R-APL-17` | `FlowsIT` steps 2 and 3, `StatelessIT`, `CaptureContextTest` for the key mapping and the rollback, `ApplyIT` |
 | `R-SPI-25`, `R-RSY-4`, `R-RSY-5`, `R-DLV-9` | `ResyncIT`, `ShutdownReportTest`, `DispatcherTest` |
 | `R-RSY-2` | `ResyncIT` |
-| `R-SPI-37` … `R-SPI-40` | `FlowsIT` step 4, `CaptureIT` for the realm invalidation |
+| `R-SPI-37` … `R-SPI-40` | `FlowsIT` step 4, `CaptureContextTest` for invalidated users that no capture names, `CaptureIT` for the realm invalidation |
 | `R-SPI-42` | `StatelessIT` |
 | `R-DLV-2`, `R-DLV-5` | `InMemoryEventStoreTest`, `DeliveryTest` with shared key hashes |
 | `R-PRX-19` … `R-PRX-22`, `R-CFG-1` | `HoldTest` (proxy, unit), `FlowsIT` step 5 |

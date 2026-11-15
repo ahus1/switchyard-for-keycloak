@@ -52,16 +52,15 @@ Neither module duplicates its contracts.
 ## C-3 Transaction safety
 
 - During `onEvent`, the SPI only records which entities to capture.
-- The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) in an `enlistPrepare` hook, while the Keycloak transaction that triggered the capture is still active, after the transaction's own changes.
-- The SPI serializes the batch before the commit, so the post-commit step does not touch the persistence layer.
-- The SPI sends the batch to the proxy only after the transaction has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion`.
+- The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) only after the Keycloak transaction that triggered the capture has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion` (`CA-8`).
+- It reads them in a new transaction that writes nothing, so it never ships uncommitted data.
+  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots, sends the batch to the proxy, and ends only after the dispatch has completed, failed or timed out.
+  So for one user or session, on any node of a cluster, snapshot order and `seqId` order are the same: a capture that waits for the lock reads its snapshot only after the earlier batch's dispatch has ended.
+- A batch whose users and sessions have no stored row, or that holds only single-use records, is sent without the lock.
+- The lock does not wait.
+  The SPI retries it with backoff until the dispatch timeout has passed since the commit, so it never blocks on another node's lock and cannot deadlock.
+  When the time is up, the SPI proceeds fail-open (`C-5`): it reads and sends the batch without the lock, marks it unguarded, logs a `WARN` and counts it.
 - If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing, except single-use writes that Keycloak applies at once and the rollback leaves in place, which it sends on their own (`CA-11`).
-- Within one JVM, the SPI serializes captures per user.
-  Before it reads a snapshot, it takes a lock for every user ID in the batch, in a fixed order, and it holds the locks until the proxy has assigned the batch's `seqId`, or until the batch is discarded or its dispatch has failed.
-  So for one user on one node, snapshot order, commit order and `seqId` order are the same: a capture queued behind another reads its snapshot only after the earlier `seqId` exists, and therefore gets a higher one.
-- Waiting for these locks is bounded by the dispatch timeout.
-  When the wait times out, the SPI proceeds fail-open (`C-5`), logs a `WARN` and counts it; this also breaks any deadlock with database locks.
-- Ordering across nodes of the same cluster is out of scope for this rule and belongs to the multi-node race guards of a later milestone.
 
 ## C-4 Ordering and causality
 
@@ -77,7 +76,7 @@ Neither module duplicates its contracts.
 
 ## C-5 Fail-safe on the request path
 
-- Problems in keycloak-switchyard (proxy unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the dispatch timeout.
+- Problems in keycloak-switchyard (proxy unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`).
 - A batch that cannot be dispatched is logged at `WARN`, with enough identifiers to reconcile it later, and counted.
   The SPI does not retry it on the request path.
 - The proxy never fails over to the other cluster on its own.
@@ -109,18 +108,19 @@ Neither module duplicates its contracts.
 ## C-8 Readiness-gated, per-user and per-session ordered delivery
 
 - The proxy keeps one logical queue per target cluster.
-- Every batch declares the user IDs and the session IDs it touches, so the proxy can order batches without reading their items.
-  Batches that share a user ID or a session ID are delivered in strictly increasing `seqId` order, one at a time.
-  Batches that share neither may be delivered concurrently.
+- Every batch declares the user IDs, the session IDs and the single-use key hashes it touches, so the proxy can order batches without reading their items.
+  Batches that share a user ID, a session ID or a single-use key hash are delivered in strictly increasing `seqId` order, one at a time.
+  Batches that share none may be delivered concurrently.
   Items never depend on another user's state, because realm-level objects are frozen during a migration window (`C-14`).
   Ordering per user and per session therefore preserves every causal dependency that `C-4` establishes.
   Removing a session changes no user, so a batch that removes a session whose user it cannot name is ordered by the session ID alone.
+  The writes of one single-use record, for example a device code and its approval, are ordered by the hash of its key, which does not reveal the key (`CA-9`).
 - The proxy delivers to a target only while that target's `/health/ready` returns `200 OK`.
   While the target is not ready, batches stay queued.
 - A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
-  The proxy retries it with backoff before any later batch that shares a user ID or a session ID with it.
+  The proxy retries it with backoff before any later batch that shares a user ID, a session ID or a single-use key hash with it.
 - Delivery to `BLUE` and delivery to `GREEN` are independent of each other.
 - When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
   So in the normal case a change is applied on the peer before the source cluster answers the client.

@@ -216,6 +216,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 
 - **CA-8** `C-3` lets the SPI read the snapshots after the commit, in a new transaction that holds the lock on the users' rows while it sends the batch, instead of in the prepare hook of the triggering transaction, and drops the JVM-local user locks (`D-31`); that transaction writes nothing, so no uncommitted data is shipped, and the wait for the lock is bounded by the dispatch timeout and fails open (`C-5`, `D-29`).
 - **CA-9** `C-8` orders batches by single-use key hash as well as by user ID and session ID, so the writes of one single-use record, for example a device code and its approval, are delivered in order.
+- **CA-12** `C-5` bounds the delay of a request by the wait for the guard's lock plus the dispatch, each bounded by the dispatch timeout, as the lock wait must be longer than the proxy's timeout for queueing (user decision during the T-52 review).
 
 ## Decisions from the review
 
@@ -234,7 +235,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 | Constitution | Requirements |
 |---|---|
 | `C-3` (`CA-8`, `CA-11`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-43`, `R-SPI-44`, `R-RSY-2`, `R-SPI-37`, `R-SPI-42` |
-| `C-5` | `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
+| `C-5` (`CA-12`) | `R-SPI-28`, `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19`, `R-PRX-24` … `R-PRX-27` |

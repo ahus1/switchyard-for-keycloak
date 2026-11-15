@@ -1,8 +1,7 @@
 # Threat model
 
 This document lists the threats that keycloak-switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
-It covers Milestone 2a; later milestones update it when they add trust paths.
-`TM-15` and the single-use records under the assets come from the draft of the [003 spec](../.spec/specs/003-multi-node/spec.md) and follow its review.
+It covers Milestones 2a and 2b; later milestones update it when they add trust paths.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
 ## Scope
@@ -17,7 +16,7 @@ In scope:
 Out of scope:
 
 - Keycloak's own threats, for which Keycloak's security policy and documentation apply;
-- changes made directly in the database, which neither Keycloak nor keycloak-switchyard supports (`L-13`);
+- changes made directly in the database, which neither Keycloak nor keycloak-switchyard supports;
 - the infrastructure: the network, the container platform, the database and the operators' workstations.
 
 ## Assets
@@ -26,7 +25,7 @@ Out of scope:
   Whoever holds it can write any user, credential and session into either cluster, read the status, and switch the traffic.
 - **The replicated data.**
   Batches carry password hashes, OTP and WebAuthn credential data, stored identity provider tokens, user attributes and session data, including the session IDs that tokens and cookies refer to.
-  With Milestone 2b, they also carry single-use records, whose notes can hold pending device, CIBA and pushed authorization requests.
+  They also carry single-use records, whose keys can be bearer secrets, such as device codes, and whose notes can hold pending device, CIBA and pushed authorization requests, and the IDs of revoked tokens.
 - **The routing decision.**
   The mode decides which cluster, and so which Keycloak version, serves every request.
 - **The consistency of the clusters.**
@@ -105,7 +104,7 @@ An attacker with the secret switches the traffic, for example back to the old ve
 
 An administrator overwrites a newer change on the target with the source's state, or removes sessions on the target (`L-6`).
 
-- Mitigation: the endpoint needs `manage-users` of the realm, which already allows changing these users directly (`R-RSY-1`); resyncs are restricted to the cases where the target cannot have a newer change (`R-RSY-3`); a resync of revoked tokens sends only IDs that the source still contains, so it only adds denials on the target, and a short expiry time from the administrator leaves the target no weaker than without the resync (`R-RSY-5`).
+- Mitigation: the endpoint needs `manage-users` of the realm, which already allows changing these users directly (`R-RSY-1`); a resync reads its snapshots under the guard and fails rather than sending them without it (`R-RSY-2`); resyncs are restricted to the cases where the target cannot have a newer change (`R-RSY-3`); a resync of revoked tokens sends only IDs that the source still contains, so it only adds denials on the target, and a short expiry time from the administrator leaves the target no weaker than without the resync (`R-RSY-5`).
 - Residual: accepted in `L-6`.
 
 ### TM-9 Security decisions that do not reach the other cluster
@@ -113,16 +112,18 @@ An administrator overwrites a newer change on the target with the source's state
 During the window, a change that should restrict access happens on one cluster but not on the other, and holds no longer after a switch or a rollback: a revoked session or client session that lives on, a single-use record that can be used again, a user that a federation sync disabled, or an older snapshot that overwrites a password change or a disabled user.
 
 - Mitigation: the SPI replicates users, credentials, sessions and logouts; the proxy delivers each user's and session's batches in `seqId` order (`C-8`).
-- Residual: `L-7` (concurrent changes on two nodes; the [spike](spike-multi-node-race.md) measured it and a guard removed it), `L-9`, `L-10`, `L-11`, `L-12` and `L-13`.
-  All are planned for Milestone 2b, and none may remain after it.
+- Mitigation: the SPI reads each batch's snapshots under a lock on the rows of its users and sessions, so concurrent changes on several nodes arrive in commit order (`C-3`, `R-SPI-28`); it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists (`R-SPI-33`, `R-APL-16`); it replicates single-use records and revoked tokens (`R-SPI-34`, `R-SPI-41`); and it sends the users whose cached copies Keycloak invalidates without an event (`R-SPI-37`).
+- Residual: `L-17` (single-use records of a lost batch are not resynced), `L-18` (batches sent without the lock), `L-21` (no tracking without Keycloak's user cache) and the invalidation of all users of a realm, which the SPI only logs (`R-SPI-39`).
+  Each needs a decision before Milestone 2 ends, as the [known limitations](../.spec/known-limitations.md) state for this group.
 
 ### TM-10 Stale or missing changes at a switch
 
 A request reaches the new cluster before a batch it depends on, for example a refresh before the session's last update.
 
 - Mitigation: the proxy refuses a switch to a cluster with pending batches (`R-PRX-12`), and delivers synchronously when the target is ready (`R-DLV-8`).
+- Mitigation: while draining, the proxy holds a request whose cookie or token names a user or session of a batch still queued for the request's target, until the batch is delivered or the hold timeout expires (`R-PRX-19`).
 - Mitigation: a logout batch is ordered after every earlier snapshot of its sessions, and the proxy drops session snapshots that a logout supersedes (`R-SPI-43`, `R-PRX-24`, `R-PRX-25`).
-- Residual: `L-2`; the request fails as if the session did not exist, so the effect is a new login, not wider access.
+- Residual: `L-19`, and requests whose hold timed out or that the limit of held requests let through (`R-PRX-21`); the request fails as if the session did not exist, so the effect is a new login, not wider access.
 - Residual: `L-22`; after a sign-out of all of a user's sessions or a revoked grant, a session can come back on one cluster in a narrow window while draining, which a resync heals.
 
 ### TM-11 The clone joins `BLUE`'s cluster
@@ -143,8 +144,8 @@ An applied batch is captured again and sent back, and the clusters overwrite eac
 
 Logs, status output or error responses reveal credential data.
 
-- Mitigation: no secret, `secretData`, `credentialData` or identity provider token in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`).
-- Residual: the failed-dispatch and lost-batch log lines name user, session and revoked token IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced (`L-17`).
+- Mitigation: no secret, `secretData`, `credentialData`, identity provider token, single-use key or note in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`); the hold logs nothing of the cookies and tokens it reads (`R-PRX-20`).
+- Residual: the failed-dispatch, unguarded-batch and lost-batch log lines name user, session and revoked token IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced (`L-17`).
 
 ### TM-14 Code inside Keycloak
 
@@ -157,5 +158,5 @@ The SPI runs inside every Keycloak node with Keycloak's privileges, so a flaw in
 
 A client sends a `KEYCLOAK_IDENTITY` cookie or a token whose unverified payload names a user or session with queued batches, so the per-request hold delays its request, or many such requests fill the proxy's held requests.
 
-- Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued (`R-PRX-19`, `R-PRX-20`); each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once (`R-PRX-21`); the status counts holds and timeouts (`R-PRX-22`).
+- Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued (`R-PRX-19`, `R-PRX-20`); it reads only bodies within the token body limit (`R-PRX-16`); each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once (`R-PRX-21`); the status counts holds and timeouts (`R-PRX-22`).
 - Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail as in `L-2`; accepted, user decision.
