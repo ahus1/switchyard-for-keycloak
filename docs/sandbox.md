@@ -1,0 +1,72 @@
+# Developer sandbox
+
+The sandbox starts switchyard with two Keycloak clusters on your machine, so you can log in with a browser, switch modes, watch the queue and roll back.
+It uses the same container environment as the end-to-end tests (`SwitchyardEnvironment` in `switchyard-e2e`).
+
+## Prerequisites
+
+- JDK 21 or later, with `JAVA_HOME` set.
+- A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
+- `curl` for the helper scripts.
+- Free ports 8080, 8081 and 8082 on `localhost`.
+
+The Maven wrapper provides Maven; the first start downloads the Keycloak, PostgreSQL and Java images.
+
+## Start and stop
+
+```shell
+dev/sandbox.sh
+```
+
+The script builds the project and runs the sandbox in the foreground.
+When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials and the shared secret.
+The file is git-ignored, readable only by you, and removed when the sandbox stops.
+
+| What | Where |
+|---|---|
+| Public URL (through the proxy, the `--hostname` of both clusters) | `http://localhost:8080` |
+| Admin console of `OLD`, directly | `http://localhost:8081/admin/` |
+| Admin console of `NEW`, directly, once started | `http://localhost:8082/admin/` |
+| Proxy management interface | `MANAGEMENT_URL` in the file, on a random port |
+
+Commands in the sandbox console:
+
+- `new` clones the `OLD` database and starts `NEW` on the clone; run it again, in mode `OLD`, to replace `NEW` with a fresh clone.
+- Enter or `stop` stops the sandbox and removes its containers and network; Ctrl+C does the same.
+
+To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports.
+
+Helper scripts, run from another terminal:
+
+- `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
+- `dev/cutover.sh <mode>` requests a mode: `OLD`, `DRAINING_TO_NEW`, `NEW` or `DRAINING_TO_OLD`.
+  The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
+
+## Walkthrough
+
+This follows the end-to-end scenario by hand.
+Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
+
+1. Run `dev/status.sh`: the mode is `OLD`, `OLD` is ready, `NEW` is not.
+2. Open `ACCOUNT_URL` (`http://localhost:8080/realms/switchyard/account/`) in a private browser window and log in as `TEST_USERNAME` with `TEST_PASSWORD`.
+   `OLD` serves the login.
+3. Run `dev/status.sh`: `NEW` has pending batches for the login, which wait, because `NEW` is not running.
+4. Type `new` in the sandbox console and wait for `NEW is running.`
+   `NEW` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
+   In `NEW`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
+5. Run `dev/cutover.sh DRAINING_TO_NEW`, then `dev/cutover.sh NEW`.
+6. Reload the account console: you are still logged in, now served by `NEW`.
+   Batches now flow from `NEW` to `OLD`.
+7. Roll back: run `dev/cutover.sh DRAINING_TO_OLD`, then `dev/cutover.sh OLD`, and reload the account console: you are still logged in, served by `OLD` again.
+8. Sign out in the account console; after delivery, the session also disappears from `NEW`'s admin console.
+9. Run `dev/status.sh`: no pending and no failed batches.
+
+The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
+This is for observation only: in production, all traffic, including admin traffic, goes through the proxy (`C-14`), and a later milestone may let the proxy block some admin APIs, which may change this.
+Admin changes are not replicated; the operational preconditions freeze them during a migration window (`C-14`).
+
+## Troubleshooting
+
+- Container logs: `docker ps` lists the containers, and `docker logs <id>` shows their output.
+- A port is in use: stop what uses it, or set `SANDBOX_PUBLIC_URL`.
+- The sandbox died without cleaning up: Testcontainers removes its containers shortly after the process ends.

@@ -189,6 +189,8 @@ keycloak-switchyard assumes the following during a migration window, and its doc
 - Refresh token rotation (`Revoke Refresh Token`) is off.
 - Periodic LDAP and user federation syncs run only on the active cluster.
 - Structural edits are frozen: realm settings, clients, client scopes, protocol mappers, roles, groups, identity providers, authentication flows and keys.
+- All traffic to the clusters goes through the proxy: front channel, back channel (token, introspection, userinfo, logout and other client-to-server calls), admin REST and the admin console.
+  Tests and the developer sandbox may reach a cluster directly to observe it.
 - Both clusters expose `/health/ready` on their management port.
 - The proxy's management interface and the Keycloak instances are reachable only on the internal network.
 

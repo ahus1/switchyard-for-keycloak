@@ -133,6 +133,10 @@
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>exec-maven-plugin</artifactId>
                     <version>${exec-plugin.version}</version>
+                    <configuration>
+                        <!-- dev/sandbox.sh runs exec:java across the reactor; only switchyard-e2e runs it (R-SBX-2) -->
+                        <skip>true</skip>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>io.quarkus.platform</groupId>

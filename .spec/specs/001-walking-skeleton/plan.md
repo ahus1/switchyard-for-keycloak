@@ -230,11 +230,18 @@ A missing secret fails startup through config validation.
 
 ## Developer sandbox
 
-- `SandboxMain` in `switchyard-e2e` starts `SwitchyardEnvironment` in sandbox mode, writes `dev/.generated/sandbox.env` (shell `KEY=value` format), prints URLs and the file path, and waits for `Enter` or a signal.
-  A second command in the same console clones the database and starts `NEW` (`R-SBX-4`).
+- `SandboxMain` in `switchyard-e2e` starts `SwitchyardEnvironment` in sandbox mode, writes `dev/.generated/sandbox.env` (shell `KEY=value` format, readable by the owner only, removed on stop), prints URLs and the file path, and waits for `Enter`, `stop` or a signal.
+  A second command, `new`, in the same console clones the database and starts `NEW`, or replaces a running `NEW` while the mode is `OLD` (`R-SBX-4`).
+  `SANDBOX_PUBLIC_URL` (default `http://localhost:8080`) and `SANDBOX_ENV_FILE` configure it.
+- Sandbox mode differs from the test environment only where `R-SBX-7` and `D-11` require it: the proxy's public port binds a fixed host port, the SPI keeps its default dispatch timeout, the images have no time offset provider, and container logs are not forwarded to the console.
+  A loopback host binds to `127.0.0.1` only.
+- The admin consoles of `OLD` and `NEW` bind the next two ports, and each cluster gets `--hostname-admin` with that URL.
+  Why: through the proxy, the admin console would follow the mode, so a developer could not watch both clusters at once.
 - A JVM shutdown hook stops all containers; Testcontainers' Ryuk removes them if the JVM dies (`R-SBX-6`).
-- Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` through `./mvnw -q exec:java`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env` (`R-SBX-5`).
-- `SandboxIT` runs `SandboxMain` non-interactively: start, check the file and the status endpoint, stop (`R-SBX-9`).
+- Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` with one `./mvnw -q package exec:java` over the reactor; `exec:java` is skipped in every module except `switchyard-e2e`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env`, and pass the secret through a file descriptor, so it doesn't show in the process list (`R-SBX-5`).
+- `SandboxIT` runs `SandboxMain` in the test JVM on free ports with its own sandbox file: start, check the file, run `dev/status.sh`, check the issuer on the public URL, the admin console and that no secret was printed, stop, and check that the containers, the network and the file are gone (`R-SBX-9`).
+  It doesn't run `new`, because `EndToEndIT` covers the clone and the late start of `NEW`, and the walkthrough in `docs/sandbox.md` covers the command; this keeps it at about 36 seconds.
+- `switchyard-e2e` declares `slf4j-api` 2.x itself, because Testcontainers brings 1.7, which can't bind `slf4j-simple` 2.x, so nothing was logged; failsafe writes test output to `target/failsafe-reports/*-output.txt`.
 
 ## Requirement → test mapping
 
@@ -260,7 +267,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-CFG-1`, `R-CFG-2`, `R-CFG-4`, `R-CFG-5` | `ConfigTest`, `SecretTest`, and the store tests |
 | `R-CFG-3`, `R-CFG-6` | `CaptureIT`, `ApplyIT` |
 | `R-E2E-1`, `R-E2E-2` | `EndToEndIT`, `DrainingIT` |
-| `R-SBX-1` … `R-SBX-9` | `SandboxIT`; `R-SBX-8` by review of `docs/sandbox.md` |
+| `R-SBX-1` … `R-SBX-9` | `SandboxIT`; `R-SBX-4` through `EndToEndIT` (clone and late start) and the walkthrough; `R-SBX-8` by review of `docs/sandbox.md` |
 
 ## Risks
 

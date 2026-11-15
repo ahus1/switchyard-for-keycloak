@@ -102,9 +102,14 @@ Every task:
 - [x] **T-17 Draining test.**
   Done when: `DrainingIT` covers the draining split of `R-E2E-2`.
 
-- [ ] **T-18 Developer sandbox.**
+- [x] **T-18 Developer sandbox.**
   `SandboxMain`, `dev/sandbox.sh`, `dev/status.sh`, `dev/cutover.sh`, `dev/.generated/sandbox.env`, port 8080 by default, and `docs/sandbox.md` (`R-SBX-1` … `R-SBX-9`).
   Done when: `SandboxIT` starts the sandbox non-interactively, checks the generated file and the status endpoint, and stops it with no containers left; and a manual walkthrough of `docs/sandbox.md` with a browser works.
+
+- [ ] **T-18a Rename the clusters to `BLUE` and `GREEN` (`D-15`).**
+  Rename `OLD`/`NEW` everywhere: the enum and modes, configuration keys, cookie and code markers (`D-9`), the wire field `cluster`, status, scripts, the constitution, spec, plan, docs and tests; add each cluster's Keycloak version to the status.
+  `BLUE` takes the role of `OLD` in the scenarios.
+  Done when: no `OLD`/`NEW` cluster names remain outside `attic/` and the decision log's history, and `./mvnw -B verify` is green.
 
 - [ ] **T-19 Close the milestone.**
   Check that every requirement in the plan's mapping has its test, remove tests that only repeat what another test covers, and report the duration of `./mvnw -B verify`; set the spec, plan and tasks status to implemented, and update `docs/prfaq.md` and `AGENTS.md` where the result differs from what they describe.

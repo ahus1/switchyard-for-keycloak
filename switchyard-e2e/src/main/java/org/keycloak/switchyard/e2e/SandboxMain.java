@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.e2e;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+/**
+ * The developer sandbox: the end-to-end environment in one foreground process (R-SBX-1 … R-SBX-7).
+ * <p>
+ * It starts the proxy and {@code OLD}, writes URLs and credentials to the sandbox file, prints the URLs and the
+ * file's path without secrets (C-11), and then reads commands from the console: {@code new} clones the {@code OLD}
+ * database and (re)starts {@code NEW} on the clone; an empty line, {@code stop} or a signal stops the sandbox and
+ * removes its containers.
+ * <p>
+ * Configuration, from environment variables: {@code SANDBOX_PUBLIC_URL} (default {@code http://localhost:8080}; the
+ * admin consoles of {@code OLD} and {@code NEW} use the next two ports) and {@code SANDBOX_ENV_FILE} (default
+ * {@code dev/.generated/sandbox.env}).
+ */
+public final class SandboxMain {
+
+    public static final Path DEFAULT_ENV_FILE = Path.of("dev", ".generated", "sandbox.env");
+
+    private SandboxMain() {
+    }
+
+    public static void main(String[] args) {
+        System.setProperty("org.slf4j.simpleLogger.log.org.testcontainers", "warn");
+        System.setProperty("org.slf4j.simpleLogger.log.tc", "warn");
+        System.setProperty("org.slf4j.simpleLogger.log.com.github.dockerjava", "warn");
+        String publicUrl = System.getenv().getOrDefault("SANDBOX_PUBLIC_URL", SandboxAddress.DEFAULT_PUBLIC_URL);
+        Path envFile = Path.of(System.getenv().getOrDefault("SANDBOX_ENV_FILE", DEFAULT_ENV_FILE.toString()));
+        run(SandboxAddress.of(publicUrl), envFile, new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)), System.out);
+    }
+
+    /**
+     * Runs the sandbox until the console asks it to stop; at the end of the input it waits for a signal instead, so the
+     * sandbox can also run in the background.
+     */
+    public static void run(SandboxAddress address, Path envFile, BufferedReader console, PrintStream out) {
+        run(address, envFile, console, out, environment -> {
+        });
+    }
+
+    static void run(SandboxAddress address, Path envFile, BufferedReader console, PrintStream out, Consumer<SwitchyardEnvironment> started) {
+        out.println("Starting the sandbox at " + address.publicUrl() + " …");
+        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address);
+        AtomicBoolean closed = new AtomicBoolean();
+        CountDownLatch stopped = new CountDownLatch(1);
+        Runnable stop = () -> {
+            if (closed.compareAndSet(false, true)) {
+                environment.close();
+                deleteQuietly(envFile);
+                out.println("Sandbox stopped.");
+            }
+            stopped.countDown();
+        };
+        Runtime.getRuntime().addShutdownHook(new Thread(stop, "sandbox-shutdown"));
+        try {
+            started.accept(environment);
+            writeEnvFile(environment, address, envFile);
+            out.println("Public URL:        " + address.publicUrl());
+            out.println("Management URL:    " + environment.proxy().managementUrl());
+            out.println("OLD admin console: " + address.adminUrl("OLD") + "/admin/");
+            out.println("NEW admin console: " + address.adminUrl("NEW") + "/admin/ (after 'new')");
+            out.println("Credentials:       " + envFile.toAbsolutePath());
+            out.println("Commands: 'new' clones the OLD database and starts NEW; Enter or 'stop' stops the sandbox.");
+            if (commands(environment, console, out)) {
+                stopped.await();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            stop.run();
+        }
+    }
+
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            // the file holds the secrets of containers that no longer exist
+        }
+    }
+
+    /** Returns {@code true} when the input ended without a stop command. */
+    private static boolean commands(SwitchyardEnvironment environment, BufferedReader console, PrintStream out) {
+        try {
+            String line;
+            while ((line = console.readLine()) != null) {
+                switch (line.strip()) {
+                    case "", "stop" -> {
+                        return false;
+                    }
+                    case "new" -> startNew(environment, out);
+                    default -> out.println("Unknown command '" + line.strip() + "'; use 'new' or 'stop'.");
+                }
+            }
+            out.println("Console closed; stop the sandbox with a signal (Ctrl+C).");
+            return true;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void startNew(SwitchyardEnvironment environment, PrintStream out) {
+        String mode = environment.proxy().status().path("mode").asText();
+        if (!"OLD".equals(mode)) {
+            out.println("The proxy is in mode " + mode + "; switch back to OLD before replacing NEW.");
+            return;
+        }
+        try {
+            if (environment.newNode() != null) {
+                out.println("Stopping NEW …");
+                environment.stopNew();
+            }
+            out.println("Cloning the OLD database and starting NEW …");
+            environment.cloneOldDatabase();
+            environment.startNew();
+            out.println("NEW is running.");
+        } catch (RuntimeException e) {
+            out.println("Starting NEW failed: " + e.getMessage());
+        }
+    }
+
+    /** Writes the sandbox file in shell {@code KEY=value} format, readable by the owner only (R-SBX-3). */
+    static void writeEnvFile(SwitchyardEnvironment environment, SandboxAddress address, Path file) {
+        Secrets secrets = environment.secrets();
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("PUBLIC_URL", address.publicUrl());
+        values.put("MANAGEMENT_URL", environment.proxy().managementUrl());
+        values.put("OLD_ADMIN_URL", address.adminUrl("OLD") + "/admin/");
+        values.put("NEW_ADMIN_URL", address.adminUrl("NEW") + "/admin/");
+        values.put("ADMIN_USERNAME", "admin");
+        values.put("ADMIN_PASSWORD", secrets.adminPassword());
+        values.put("REALM", SwitchyardEnvironment.REALM);
+        values.put("ACCOUNT_URL", address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/account/");
+        values.put("TEST_USERNAME", SwitchyardEnvironment.USERNAME);
+        values.put("TEST_PASSWORD", secrets.userPassword());
+        values.put("CLIENT_ID", SwitchyardEnvironment.CLIENT_ID);
+        values.put("CLIENT_SECRET", secrets.clientSecret());
+        values.put("SWITCHYARD_SECRET", secrets.switchyardSecret());
+        StringBuilder content = new StringBuilder("# Generated by the sandbox; contains secrets, do not commit (C-11).\n");
+        values.forEach((key, value) -> content.append(key).append("='").append(value).append("'\n"));
+        try {
+            Files.createDirectories(file.toAbsolutePath().getParent());
+            Files.deleteIfExists(file);
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            Files.writeString(file, content);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

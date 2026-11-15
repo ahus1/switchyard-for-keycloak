@@ -47,6 +47,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private final E2eSettings settings;
     private final Secrets secrets;
+    private final SandboxAddress sandbox;
     private String publicUrl;
     private String ingestionUrl;
     private String dispatchTimeout;
@@ -61,9 +62,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private KeycloakNode oldNode;
     private KeycloakNode newNode;
 
-    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets) {
+    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
         this.settings = settings;
         this.secrets = secrets;
+        this.sandbox = sandbox;
     }
 
     /**
@@ -79,10 +81,22 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * proxy are slower than that default, and the tests expect each batch to arrive before the login completes.
      */
     public static SwitchyardEnvironment startWithProxy() {
-        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate());
+        return start(new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null));
+    }
+
+    /**
+     * Starts the same environment for the developer sandbox (R-SBX-1): the proxy's public listener and the clusters'
+     * admin consoles bind fixed host ports (R-SBX-7), the SPI keeps its default dispatch timeout, the Keycloak images
+     * have no time offset provider (D-11), and container logs are not forwarded to the console.
+     */
+    public static SwitchyardEnvironment startSandbox(SandboxAddress address) {
+        return start(new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), address));
+    }
+
+    private static SwitchyardEnvironment start(SwitchyardEnvironment environment) {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
-            environment.dispatchTimeout = "2s";
+            environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
             Future<String> oldImage = environment.keycloakImage(environment.settings.keycloakOldVersion());
             environment.newImage = environment.keycloakImage(environment.settings.keycloakNewVersion());
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
@@ -94,7 +108,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             }, executor);
             CompletableFuture.allOf(proxy, oldDatabase, newDatabase, images).join();
             environment.proxy = proxy.join();
-            environment.publicUrl = environment.proxy.publicUrl();
+            environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
             environment.oldDatabase = oldDatabase.join();
             environment.newDatabase = newDatabase.join();
             environment.oldNode = environment.startKeycloak("OLD", oldImage, "db-old", true);
@@ -169,6 +183,17 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return exec(oldDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-tA", "-c", sql);
     }
 
+    /** The IDs of the containers that are running, so a test can check that closing removes them (R-SBX-6). */
+    public List<String> containerIds() {
+        synchronized (containers) {
+            return containers.stream().map(GenericContainer::getContainerId).toList();
+        }
+    }
+
+    public String networkId() {
+        return network.getId();
+    }
+
     /**
      * The proxy status and the last log lines of every container that is running, for the report of a failed test.
      */
@@ -216,8 +241,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("SWITCHYARD_CLUSTERS_NEW_URL", "http://kc-new:8080")
                 .withEnv("SWITCHYARD_CLUSTERS_NEW_MANAGEMENT_URL", "http://kc-new:9000")
                 .withExposedPorts(8080, 9000)
-                .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("proxy")).withSeparateOutputStreams())
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
+        if (sandbox != null) {
+            container.setPortBindings(List.of(sandbox.binding(sandbox.publicPort(), 8080)));
+        }
+        forwardLogs(container, "proxy");
         start(container);
         return new ProxyNode(container, secrets.switchyardSecret());
     }
@@ -234,19 +262,23 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * A Keycloak image with the SPI and the time offset provider (D-11), built for PostgreSQL and health checks, so the
-     * container starts with {@code --optimized}; the build runs when the returned future is first read.
+     * A Keycloak image with the SPI and, for tests only, the time offset provider (D-11), built for PostgreSQL and health
+     * checks, so the container starts with {@code --optimized}; the build runs when the returned future is first read.
      */
     private Future<String> keycloakImage(String version) {
-        return new ImageFromDockerfile("switchyard-keycloak-e2e-" + version, true)
-                .withFileFromPath("switchyard-spi.jar", settings.spiJar())
-                .withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version))
-                .withDockerfileFromBuilder(builder -> builder
-                        .from("quay.io/keycloak/keycloak:" + version)
-                        .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
-                        .copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/")
-                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true")
-                        .build());
+        ImageFromDockerfile image = new ImageFromDockerfile("switchyard-keycloak-" + (sandbox == null ? "e2e-" : "sandbox-") + version, true)
+                .withFileFromPath("switchyard-spi.jar", settings.spiJar());
+        if (sandbox == null) {
+            image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
+        }
+        return image.withDockerfileFromBuilder(builder -> {
+            builder.from("quay.io/keycloak/keycloak:" + version)
+                    .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
+            if (sandbox == null) {
+                builder.copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/");
+            }
+            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true");
+        });
     }
 
     private KeycloakNode startKeycloak(String name, Future<String> image, String databaseAlias, boolean importRealm) {
@@ -265,8 +297,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
                 .withExposedPorts(8080, 9000)
-                .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("keycloak-" + name)).withSeparateOutputStreams())
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
+        if (sandbox != null) {
+            int adminPort = "OLD".equals(name) ? sandbox.oldAdminPort() : sandbox.newAdminPort();
+            container.setPortBindings(List.of(sandbox.binding(adminPort, 8080)));
+            container.withEnv("KC_HOSTNAME_ADMIN", sandbox.adminUrl(name));
+        }
+        forwardLogs(container, "keycloak-" + name);
         if (dispatchTimeout != null) {
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DISPATCH_TIMEOUT", dispatchTimeout);
         }
@@ -281,6 +318,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
         start(container);
         return new KeycloakNode(name, container, secrets.adminPassword());
+    }
+
+    private void forwardLogs(GenericContainer<?> container, String logger) {
+        if (sandbox == null) {
+            container.withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger(logger)).withSeparateOutputStreams());
+        }
     }
 
     private void start(GenericContainer<?> container) {

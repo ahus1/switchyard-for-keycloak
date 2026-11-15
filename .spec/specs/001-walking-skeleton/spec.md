@@ -47,7 +47,7 @@ Out of scope (not scheduled):
 - Switchover per realm, and possibly per user, instead of for the whole deployment, so the target can be tried with a subset of the traffic first.
   Switchover per client is not planned, because one user session spans several clients and would be split between the clusters.
 - A configuration freeze that the proxy enforces: during the migration window it rejects public admin REST requests that change realms, clients, roles, groups, identity providers or flows with `409`, while reads and an allowlist of replicated changes pass.
-  It complements, not replaces, the operational precondition, because admins who reach a cluster directly bypass the proxy; operators need a deliberate override for emergency fixes.
+  It relies on admin traffic going through the proxy (`C-14`) and complements, not replaces, the operational precondition; operators need a deliberate override for emergency fixes.
 - A phase-out mode that takes the proxy out of the loop gracefully after the final cutover: it stops adding cookie and code markers (`D-9`) but keeps stripping them, until no marked cookies remain and a regular load balancer can replace the proxy.
 
 Out of scope (Milestone 3):
@@ -57,6 +57,11 @@ Out of scope (Milestone 3):
 - JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart until then.
   It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts and is ready for several instances (`C-12`).
   Milestone 2 doesn't need it, because only a proxy restart loses the queue, and its race guards stamp batches on the source cluster rather than with the proxy's `seqId`.
+- A recording and a sleeping mode per cluster, so the proxy can stay in the path permanently, for example for patch releases or releases of internal extensions, with no SPI overhead while no upgrade is running (`D-14`).
+  The proxy keeps the desired mode and an epoch per cluster, not per node, and pushes it to the cluster; the receiving node stores it in Keycloak's server configuration table with a compare-and-set and broadcasts a cluster event.
+  Nodes cache the mode, read it before they report ready and re-read it periodically.
+  The proxy counts a cluster as recording only after a grace period that covers event propagation, the re-read interval and open transactions, and the A-11 copy must carry that recording epoch.
+  Cookie and code markers stay on in both modes, so recording can start at any time.
 
 Out of scope (Phase 2):
 
@@ -224,6 +229,7 @@ It is built on the end-to-end test environment so that what a developer explores
 - **R-SBX-1** THE SYSTEM SHALL start the sandbox from the same environment definition (containers, realm, configuration, secret generation, database clone) as the end-to-end tests, shared as code and not copied.
 - **R-SBX-2** WHEN a developer runs the sandbox start script, THE SYSTEM SHALL build what is needed, start PostgreSQL for `OLD`, `OLD` and the proxy in mode `OLD`, and keep them running in one foreground process until the developer stops it.
 - **R-SBX-3** WHEN the sandbox is ready, THE SYSTEM SHALL write the public URL, the management URL, the `OLD` and `NEW` admin console URLs, the admin and test user credentials and the shared secret to a git-ignored file under `dev/.generated/`, and print the URLs and the file's path, but no secrets, to the console (`C-11`).
+  The admin consoles are reached directly, not through the proxy, so each shows its own cluster; this is the observation exception of `C-14` and may change once the proxy blocks admin APIs (`CA-2`).
 - **R-SBX-4** WHEN the developer requests it from the running sandbox, THE SYSTEM SHALL clone the `OLD` database and start `NEW` on the clone, so the buffered catch-up of the end-to-end scenario can be observed.
 - **R-SBX-5** THE SYSTEM SHALL provide scripts under `dev/` that start the sandbox and, using `curl` and the generated file, show the proxy status and request a cutover mode.
 - **R-SBX-6** WHEN the sandbox process stops, THE SYSTEM SHALL remove every container and network it started.
@@ -255,6 +261,10 @@ It is built on the end-to-end test environment so that what a developer explores
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
   The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
 - **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman and a JDK, which the build needs anyway; the scripts hide the Maven wrapper invocation.
+- **A-11** Any consistent copy of the `OLD` database can be the starting point of `NEW`: `pg_dump` and `pg_restore` as in the tests, a storage or cloud snapshot, or a promoted streaming replica.
+  The copy must be taken after the switchyard event listener was enabled (`C-14`) and while the proxy is accepting batches, which it queues for `NEW` whether `NEW` is running or not; then every change missing from the copy is in the queue.
+  Batches whose changes the copy already contains are applied again, which is harmless: items are state snapshots applied in `seqId` order, so the last one wins, and `NEW` serves no traffic before the queue has drained (`R-PRX-12`).
+  The copy can therefore be taken well before the upgrade, so its cost is off the critical path; the queue holds the changes meanwhile, and a proxy restart in between loses them and requires a new copy (`L-4`).
 
 ## Known limitations
 

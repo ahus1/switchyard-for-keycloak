@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.e2e;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.github.dockerjava.api.DockerClient;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.DockerClientFactory;
+
+/**
+ * Runs the developer sandbox without interaction: start, check the sandbox file, the scripts and the URLs, stop, and
+ * check that its containers and network are gone (R-SBX-9).
+ */
+class SandboxIT {
+
+    private static final Duration STARTUP = Duration.ofMinutes(5);
+
+    @Test
+    void sandboxStartsServesAndStopsWithoutLeftovers() throws Exception {
+        SandboxAddress address = SandboxAddress.of("http://localhost:" + freePorts());
+        Path envFile = Path.of("target", "sandbox", "sandbox.env").toAbsolutePath();
+        Files.deleteIfExists(envFile);
+        PipedOutputStream console = new PipedOutputStream();
+        BufferedReader input = new BufferedReader(new InputStreamReader(new PipedInputStream(console), StandardCharsets.UTF_8));
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        AtomicReference<SwitchyardEnvironment> environment = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread sandbox = Thread.ofPlatform().name("sandbox").start(() -> {
+            try {
+                SandboxMain.run(address, envFile, input, new PrintStream(output, true, StandardCharsets.UTF_8), environment::set);
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        List<String> containers;
+        String network;
+        try {
+            Await.until(STARTUP, "the sandbox file", () -> Files.exists(envFile) || !sandbox.isAlive());
+            if (failure.get() != null) {
+                throw new AssertionError("The sandbox failed to start", failure.get());
+            }
+            containers = environment.get().containerIds();
+            network = environment.get().networkId();
+
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(envFile)));
+            Properties values = read(envFile);
+            assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
+            for (String key : List.of("MANAGEMENT_URL", "OLD_ADMIN_URL", "NEW_ADMIN_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
+                    "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
+                assertFalse(values.getProperty(key, "").isEmpty(), key);
+            }
+
+            String statusOutput = runScript("status.sh", envFile);
+            assertTrue(statusOutput.contains("\"mode\":\"OLD\""), statusOutput);
+
+            String issuer = address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
+            HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");
+            assertEquals(200, discovery.statusCode());
+            assertTrue(discovery.body().contains("\"issuer\":\"" + issuer + "\""), discovery.body());
+            assertEquals(200, get(values.getProperty("OLD_ADMIN_URL") + "master/console/").statusCode());
+
+            String printed = output.toString(StandardCharsets.UTF_8);
+            assertTrue(printed.contains(envFile.toString()), printed);
+            for (String key : List.of("ADMIN_PASSWORD", "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
+                assertFalse(printed.contains(values.getProperty(key)), key + " printed to the console");
+            }
+        } finally {
+            console.write("stop\n".getBytes(StandardCharsets.UTF_8));
+            console.flush();
+            sandbox.join(Duration.ofMinutes(2));
+        }
+        assertFalse(sandbox.isAlive(), "the sandbox did not stop");
+        if (failure.get() != null) {
+            throw new AssertionError("The sandbox failed", failure.get());
+        }
+
+        DockerClient docker = DockerClientFactory.instance().client();
+        assertTrue(docker.listContainersCmd().withShowAll(true).withIdFilter(containers).exec().isEmpty(), "containers left");
+        assertTrue(docker.listNetworksCmd().withIdFilter(network).exec().isEmpty(), "network left");
+        assertFalse(Files.exists(envFile), "the sandbox file outlived the sandbox");
+    }
+
+    private static String runScript(String script, Path envFile) throws IOException, InterruptedException {
+        ProcessBuilder builder = new ProcessBuilder(Path.of("..", "dev", script).toString()).redirectErrorStream(true);
+        builder.environment().put("SANDBOX_ENV_FILE", envFile.toString());
+        Process process = builder.start();
+        String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor(), out);
+        return out;
+    }
+
+    private static HttpResponse<String> get(String url) {
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Reads the shell {@code KEY='value'} file. */
+    private static Properties read(Path file) throws IOException {
+        Properties values = new Properties();
+        for (String line : Files.readAllLines(file)) {
+            int equals = line.indexOf('=');
+            if (!line.startsWith("#") && equals > 0) {
+                values.setProperty(line.substring(0, equals), line.substring(equals + 1).replaceAll("^'|'$", ""));
+            }
+        }
+        return values;
+    }
+
+    /** A free port whose next two ports are free as well, for the admin consoles. */
+    private static int freePorts() throws IOException {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            int port;
+            try (ServerSocket socket = new ServerSocket(0)) {
+                port = socket.getLocalPort();
+            }
+            if (port < 65533 && free(port + 1) && free(port + 2)) {
+                return port;
+            }
+        }
+        throw new IllegalStateException("No three consecutive free ports");
+    }
+
+    private static boolean free(int port) {
+        try (ServerSocket ignored = new ServerSocket(port)) {
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+}
