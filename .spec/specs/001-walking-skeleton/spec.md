@@ -17,25 +17,36 @@ In scope:
 - One Testcontainers end-to-end test that runs the scenario in [End-to-end scenario](#end-to-end-scenario).
 - A developer sandbox that starts the same environment for manual exploration, with a README and helper scripts (see [Developer sandbox](#developer-sandbox)).
 
-Out of scope (Milestone 2):
+Out of scope (Milestone 2), split by value and risk (`D-18`):
 
+Milestone 2a, correct for one real upgrade:
+
+- An option to trust the `Forwarded` header from an upstream proxy or load balancer (see `R-PRX-1`).
+- `USER_DELETE`, and capture of user changes from admin events and user self-service events (profile, password or credential updates).
 - User fields beyond those in `R-SPI-6`: OTP and WebAuthn credentials, federation links, identity provider links, client roles, groups, required actions, custom attributes.
   With several credentials, the item lists them in the user's order, and apply restores that order with `moveStoredCredentialTo`.
   Keycloak's model has no numeric credential priority, only this order, which users change in the admin console or through the admin API.
-- Apply compares the item with the target's current state and writes only what differs, so unchanged items cause no cache invalidations or session updates.
-  In Keycloak 26.8 the cached user adapter already skips unchanged user fields and role mappings, but the credential manager always invalidates the user, and the client session setters (redirect URI, action, notes) always queue an update.
-- `USER_DELETE`, admin events, user self-service events (profile, password or credential updates) and invalidation-based dirty tracking.
-- Multi-node race guards: cluster sequence or hybrid logical clock stamps, stale-write rejection, logout tombstones.
+- Offline sessions.
 - Manual resync after a batch that Keycloak could not send to the proxy (`D-13`).
   The SPI's error log names the realm, user ID and session ID of every item in the lost batch, without secrets.
   An admin who finds such an entry triggers a resync per user or per session on the cluster that logged it.
   The resync sends the current state: the user snapshot, the session, or a logout if the session no longer exists.
   The proxy accepts a resync batch only while the sending cluster is the active one in a steady mode (`BLUE` or `GREEN`), and rejects it in the draining modes and after a switch, because the other cluster may have newer writes by then.
-- Offline sessions, transient (non-persistent) sessions, service-account (`CLIENT_LOGIN`) sessions.
+- A spike that measures how often same-user writes on different nodes of one cluster reach the proxy out of order, to size the race guards of Milestone 2b.
+
+Milestone 2b, high risk:
+
+- Multi-node race guards: cluster sequence or hybrid logical clock stamps, stale-write rejection, logout tombstones.
+- Invalidation-based dirty tracking.
 - Cluster stickiness for protocol steps other than browser authentication flows and authorization code redemption, for example the device flow, CIBA, SAML artifact resolution and action tokens.
   These follow the mode's default routing in Milestone 1.
 - A per-request check that holds a request while batches it depends on are still queued.
-- An option to trust the `Forwarded` header from an upstream proxy or load balancer (see `R-PRX-1`).
+
+Milestone 2c, can wait:
+
+- Apply compares the item with the target's current state and writes only what differs, so unchanged items cause no cache invalidations or session updates.
+  In Keycloak 26.8 the cached user adapter already skips unchanged user fields and role mappings, but the credential manager always invalidates the user, and the client session setters (redirect URI, action, notes) always queue an update.
+- Transient (non-persistent) sessions and service-account (`CLIENT_LOGIN`) sessions.
 - Mirroring of stored Keycloak events (the login and admin event history kept when event persistence is enabled).
 - OpenTelemetry tracing of every step, from capture in the SPI through ingestion, queueing and delivery in the proxy to the user and session upserts on the target, so the full replication latency shows in one trace.
   Trace context propagates with W3C Trace Context and is stored with queued batches; the wire contract leaves room for it (`C-6`).

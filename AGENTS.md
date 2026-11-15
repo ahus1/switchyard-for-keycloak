@@ -26,7 +26,10 @@ Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1, implemented, 
 ## Milestones
 
 - Milestone 1, walking skeleton: in-memory queue, cutover routing, minimal user and session sync, an end-to-end Testcontainers test, and a developer sandbox built on the same Testcontainers environment.
-- Milestone 2, hardening: full user fidelity, multi-node race guards, manual resync of batches Keycloak could not send, OpenTelemetry tracing of every replication step.
+- Milestone 2, hardening, in three parts:
+  - 2a, correct for one real upgrade: trusted `Forwarded`, `USER_DELETE` and event-based user changes, full user fidelity, offline sessions, manual resync of batches Keycloak could not send, and a spike measuring the multi-node race.
+  - 2b, high risk: multi-node race guards, dirty tracking, stickiness for other flows, a per-request hold.
+  - 2c, can wait: diff-based apply, OpenTelemetry tracing, transient and service-account sessions, stored event mirroring.
 - Milestone 3, proxy high availability: JDBC queue, rolling updates and several proxy instances on shared state, and a recording and sleeping mode per cluster so the proxy can stay in place between upgrades.
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
