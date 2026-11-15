@@ -50,7 +50,7 @@ class DrainingIT {
             String location = browser.submitLoginForm(user.username(), user.password());
             String code = Browser.codeOf(location);
             assertNotNull(code, "BLUE completes the flow it started: " + location);
-            assertTrue(code.startsWith("sy-blue~"), "the code names BLUE: " + code);
+            assertTrue(code.endsWith("~sy-blue"), "the code names BLUE: " + code);
 
             // Without cookies, only the code's marker routes the request; BLUE accepts the code only without the marker.
             JsonNode tokens = new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret);

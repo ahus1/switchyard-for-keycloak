@@ -154,7 +154,7 @@ Requirements use EARS.
   The marker follows a separator that is neither part of the base64url alphabet nor `.`, which Keycloak uses for its own route suffix.
   Browser authentication flow steps always run in the browser, so this works for every client type.
 - **R-PRX-4** WHEN a public request carries an `AUTH_SESSION_ID` cookie with a known marker, THE PROXY SHALL remove the marker before forwarding, in every mode.
-- **R-PRX-5** WHEN an upstream redirect response carries an authorization `code` in the `Location` query or fragment, and carries neither an `id_token` nor a `response` (JARM) parameter, THE PROXY SHALL prefix the code with a marker that names the upstream.
+- **R-PRX-5** WHEN an upstream redirect response carries an authorization `code` in the `Location` query or fragment, and carries neither an `id_token` nor a `response` (JARM) parameter, THE PROXY SHALL append a marker that names the upstream to the code.
   Hybrid flows bind the original code through `c_hash`, and JARM responses are signed, so these and `form_post` responses stay unchanged and fall back to the mode's default routing.
 - **R-PRX-6** WHEN a token request with `grant_type=authorization_code` carries a code that starts with a known marker, THE PROXY SHALL remove the marker before forwarding, in every mode.
 - **R-PRX-7** WHILE the mode is draining, THE PROXY SHALL route a request to the drained-from cluster when it is a flow continuation request whose `AUTH_SESSION_ID` cookie marker names that cluster, or when it is a token request whose code marker names that cluster, and route every other request to the drained-to cluster.

@@ -22,10 +22,6 @@ final class Markers {
         return "~sy-" + cluster.name().toLowerCase();
     }
 
-    private static String prefix(ClusterName cluster) {
-        return "sy-" + cluster.name().toLowerCase() + "~";
-    }
-
     /** Strips the markers of every {@code AUTH_SESSION_ID} cookie in a {@code Cookie} header; other cookies stay byte for byte. */
     static Stripped stripCookieHeader(String header) {
         ClusterName marker = null;
@@ -75,7 +71,7 @@ final class Markers {
         return setCookie.substring(0, insertAt) + suffix(upstream) + setCookie.substring(insertAt);
     }
 
-    /** Prefixes the authorization code of a redirect {@code Location} unless it is a hybrid or JARM response (R-PRX-5). */
+    /** Appends the marker to the authorization code of a redirect {@code Location} unless it is a hybrid or JARM response (R-PRX-5). */
     static String markLocation(String location, ClusterName upstream) {
         int hash = location.indexOf('#');
         String beforeFragment = hash < 0 ? location : location.substring(0, hash);
@@ -123,7 +119,7 @@ final class Markers {
         for (int i = 0; i < pairs.length; i++) {
             int equals = pairs[i].indexOf('=');
             if (equals > 0 && equals < pairs[i].length() - 1 && decode(pairs[i].substring(0, equals)).equals("code")) {
-                pairs[i] = pairs[i].substring(0, equals + 1) + prefix(upstream) + pairs[i].substring(equals + 1);
+                pairs[i] = pairs[i] + suffix(upstream);
                 return String.join("&", pairs);
             }
         }
@@ -151,8 +147,8 @@ final class Markers {
             }
             String code = decode(valueOf(pairs[i]));
             for (ClusterName cluster : ClusterName.values()) {
-                if (code.startsWith(prefix(cluster))) {
-                    String rest = code.substring(prefix(cluster).length());
+                if (code.endsWith(suffix(cluster))) {
+                    String rest = code.substring(0, code.length() - suffix(cluster).length());
                     pairs[i] = nameOf(pairs[i]) + "=" + URLEncoder.encode(rest, StandardCharsets.UTF_8);
                     return new Stripped(String.join("&", pairs), cluster);
                 }

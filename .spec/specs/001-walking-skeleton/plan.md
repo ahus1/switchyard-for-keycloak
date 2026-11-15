@@ -156,7 +156,7 @@ It has no REST framework; all endpoints are Vert.x routes.
 ### Routing
 
 - `HttpProxy.reverseProxy(client)` with an `originRequestProvider` that picks the upstream per request, and a `ProxyInterceptor` for header rewriting.
-- **D-9** Marker formats: cookie suffix `~sy-blue` or `~sy-green` on the `AUTH_SESSION_ID` value, code prefix `sy-blue~` or `sy-green~` on the authorization code.
+- **D-9** Marker formats: suffix `~sy-blue` or `~sy-green` on the `AUTH_SESSION_ID` value and on the authorization code (`D-17`).
   `~` is a valid cookie octet (RFC 6265), unreserved in URIs (RFC 3986), outside base64url and different from Keycloak's `.` route separator.
   Only exact known markers are recognized and stripped; any other value passes unchanged.
 - Request path:
@@ -166,7 +166,7 @@ It has no REST framework; all endpoints are Vert.x routes.
   4. Pick the upstream from the mode store and the markers (`R-PRX-2`, `R-PRX-7`).
      **D-16** While draining, the cookie marker counts only on flow continuation paths, matched on the raw path with `^/realms/[^/]+/(login-actions|broker)/`; an unusual spelling of such a path falls back to the drained-to cluster, which at worst restarts that login.
   5. Replace `Forwarded` and remove `X-Forwarded-*` (`R-PRX-1`).
-- Response path: append the cookie marker to `Set-Cookie: AUTH_SESSION_ID=…` (`R-PRX-3`) and prefix the code in a `Location` header whose query or fragment has `code` and neither `id_token` nor `response` (`R-PRX-5`).
+- Response path: append the cookie marker to `Set-Cookie: AUTH_SESSION_ID=…` (`R-PRX-3`) and append the code marker in a `Location` header whose query or fragment has `code` and neither `id_token` nor `response` (`R-PRX-5`).
 - The mode is read once when a request arrives, so a mode change only affects later requests (`R-PRX-14`).
 
 ### Management endpoints

@@ -195,13 +195,13 @@ class MarkerTest {
     }
 
     @Test
-    void prefixesTheCodeInTheLocationQueryOrFragment() throws Exception {
-        assertEquals("https://app.example/cb?state=s%2F1&code=sy-blue~a.b-c_d&session_state=x",
+    void marksTheCodeInTheLocationQueryOrFragment() throws Exception {
+        assertEquals("https://app.example/cb?state=s%2F1&code=a.b-c_d~sy-blue&session_state=x",
                 redirect(Mode.BLUE, "https://app.example/cb?state=s%2F1&code=a.b-c_d&session_state=x").headers().firstValue("Location").get());
-        assertEquals("/cb#state=s&code=sy-green~a.b&iss=https%3A%2F%2Fkc",
+        assertEquals("/cb#state=s&code=a.b~sy-green&iss=https%3A%2F%2Fkc",
                 redirect(Mode.DRAINING_TO_GREEN, "/cb#state=s&code=a.b&iss=https%3A%2F%2Fkc").headers().firstValue("Location").get());
         reset();
-        assertEquals("https://app.example/cb?%63ode=sy-blue~a%2Fb&x=1",
+        assertEquals("https://app.example/cb?%63ode=a%2Fb~sy-blue&x=1",
                 redirect(Mode.BLUE, "https://app.example/cb?%63ode=a%2Fb&x=1").headers().firstValue("Location").get());
     }
 
@@ -226,26 +226,28 @@ class MarkerTest {
 
     @Test
     void stripsTheCodeMarkerOfAnAuthorizationCodeRequestAndFixesTheContentLength() throws Exception {
-        assertEquals("blue", token("grant_type=authorization_code&client_id=c&code=sy-blue~abc.def%7Eg&redirect_uri=https%3A%2F%2Fa%2Fcb").body());
+        assertEquals("blue", token("grant_type=authorization_code&client_id=c&code=abc.def%7Eg~sy-blue&redirect_uri=https%3A%2F%2Fa%2Fcb").body());
         assertEquals("grant_type=authorization_code&client_id=c&code=abc.def%7Eg&redirect_uri=https%3A%2F%2Fa%2Fcb", seen.get(0).body());
         assertEquals(Integer.toString(seen.get(0).body().length()), seen.get(0).contentLength());
         seen.clear();
-        token("code=sy-green~x%2By&grant_type=authorization_code");
-        token("grant_type=authorization_code&code=sy-other~abc");
+        token("code=x%2By~sy-green&grant_type=authorization_code");
+        token("grant_type=authorization_code&code=abc%7Esy-blue");
+        token("grant_type=authorization_code&code=abc~sy-other");
         token("grant_type=authorization_code&code=abc");
-        token("grant_type=refresh_token&code=sy-blue~abc");
-        send("POST", TOKEN + "x", "grant_type=authorization_code&code=sy-blue~abc", "Content-Type", FORM);
-        send("POST", TOKEN, "grant_type=authorization_code&code=sy-blue~abc", "Content-Type", "application/json");
-        assertEquals(List.of("code=x%2By&grant_type=authorization_code", "grant_type=authorization_code&code=sy-other~abc",
-                "grant_type=authorization_code&code=abc", "grant_type=refresh_token&code=sy-blue~abc",
-                "grant_type=authorization_code&code=sy-blue~abc", "grant_type=authorization_code&code=sy-blue~abc"),
+        token("grant_type=refresh_token&code=abc~sy-blue");
+        send("POST", TOKEN + "x", "grant_type=authorization_code&code=abc~sy-blue", "Content-Type", FORM);
+        send("POST", TOKEN, "grant_type=authorization_code&code=abc~sy-blue", "Content-Type", "application/json");
+        assertEquals(List.of("code=x%2By&grant_type=authorization_code", "grant_type=authorization_code&code=abc",
+                "grant_type=authorization_code&code=abc~sy-other",
+                "grant_type=authorization_code&code=abc", "grant_type=refresh_token&code=abc~sy-blue",
+                "grant_type=authorization_code&code=abc~sy-blue", "grant_type=authorization_code&code=abc~sy-blue"),
                 seen.stream().map(Seen::body).toList());
     }
 
     @Test
     void streamsATokenBodyOverTheLimitUnchangedAndRoutesByTheMode() throws Exception {
         String padding = "&padding=" + "x".repeat(64 * 1024);
-        String body = "grant_type=authorization_code&code=sy-blue~abc" + padding;
+        String body = "grant_type=authorization_code&code=abc~sy-blue" + padding;
         drain(Mode.DRAINING_TO_GREEN);
         assertEquals("green", token(body).body());
         assertEquals(body, seen.get(0).body());
@@ -266,12 +268,12 @@ class MarkerTest {
         assertEquals("green", send("GET", "/realms/master/protocol/openid-connect/auth?client_id=c", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("green", send("GET", "/realms/master/account/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("green", send("GET", "/realms/master/x/login-actions/authenticate", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
-        assertEquals("blue", token("grant_type=authorization_code&code=sy-blue~abc").body());
-        assertEquals("green", token("grant_type=authorization_code&code=sy-green~abc").body());
+        assertEquals("blue", token("grant_type=authorization_code&code=abc~sy-blue").body());
+        assertEquals("green", token("grant_type=authorization_code&code=abc~sy-green").body());
         assertEquals("green", token("grant_type=authorization_code&code=abc").body());
-        assertEquals("blue", send("POST", TOKEN, "grant_type=authorization_code&code=sy-blue~abc", "Content-Type", FORM,
+        assertEquals("blue", send("POST", TOKEN, "grant_type=authorization_code&code=abc~sy-blue", "Content-Type", FORM,
                 "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
-        assertEquals("green", send("GET", "/?code=sy-blue~abc", null).body());
+        assertEquals("green", send("GET", "/?code=abc~sy-blue", null).body());
     }
 
     @Test
@@ -283,18 +285,18 @@ class MarkerTest {
         assertEquals("blue", send("GET", "/realms/master/protocol/openid-connect/auth", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
         assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("blue", send("GET", "/", null).body());
-        assertEquals("green", token("grant_type=authorization_code&code=sy-green~abc").body());
-        assertEquals("blue", token("grant_type=authorization_code&code=sy-blue~abc").body());
+        assertEquals("green", token("grant_type=authorization_code&code=abc~sy-green").body());
+        assertEquals("blue", token("grant_type=authorization_code&code=abc~sy-blue").body());
         assertEquals("blue", token("grant_type=authorization_code&code=abc").body());
     }
 
     @Test
     void ignoresMarkersOutsideDraining() throws Exception {
         assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
-        assertEquals("blue", token("grant_type=authorization_code&code=sy-green~abc").body());
+        assertEquals("blue", token("grant_type=authorization_code&code=abc~sy-green").body());
         assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
         assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
         assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
-        assertEquals("green", token("grant_type=authorization_code&code=sy-blue~abc").body());
+        assertEquals("green", token("grant_type=authorization_code&code=abc~sy-blue").body());
     }
 }
