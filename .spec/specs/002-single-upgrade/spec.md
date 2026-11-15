@@ -193,6 +193,9 @@ It also checks that the proxy rejects a resync while draining, and one whose sou
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target; `R-RSY-3` restricts resyncs to the case where the target cannot have one.
 - **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same time can deliver their snapshots in the opposite order; the spike measures how often this happens.
 - **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
+- **L-9** A refresh that Keycloak rejects as a reused refresh token detaches the client session only on the cluster that rejected it, because Keycloak reports it with a `REFRESH_TOKEN` error event and the SPI captures successful events only (`TokenManager.validateTokenReuseForRefresh` in 26.6.4).
+  The other cluster keeps the client session, so the newest refresh token of that client session, which Keycloak revoked on one cluster after detecting the reuse, still works on the other.
+  Follow-up: capture that error event and replicate the detached client session; the apply of `SESSION_SYNC` then has to remove client sessions that the item no longer lists.
 
 ## Traceability
 
