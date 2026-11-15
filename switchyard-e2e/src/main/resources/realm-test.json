@@ -65,12 +65,21 @@
       "publicClient": false,
       "secret": "@CLIENT_SECRET@",
       "consentRequired": true,
+      "fullScopeAllowed": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
         "https://app.example/callback"
       ],
       "protocol": "openid-connect",
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "roles",
+        "web-origins",
+        "acr"
+      ],
       "optionalClientScopes": [
         "offline_access"
       ]

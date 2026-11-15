@@ -9,13 +9,17 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -40,6 +44,8 @@ final class Browser {
     private final Map<String, String> cookies = new LinkedHashMap<>();
     private Element loginForm;
     private String scope = "openid";
+    private String clientId = SwitchyardEnvironment.CLIENT_ID;
+    private String otpSecret;
 
     Browser(String publicUrl, String targetUrl) {
         this.publicUrl = publicUrl;
@@ -53,6 +59,18 @@ final class Browser {
     /** Sets the {@code scope} of later authorization requests; the default is {@code openid}. */
     Browser scope(String scope) {
         this.scope = scope;
+        return this;
+    }
+
+    /** Sets the client of later authorization and token requests; the default is {@link SwitchyardEnvironment#CLIENT_ID}. */
+    Browser client(String clientId) {
+        this.clientId = clientId;
+        return this;
+    }
+
+    /** Sets the secret of the user's OTP credential, from which later logins compute the code; Keycloak uses its UTF-8 bytes. */
+    Browser otpSecret(String otpSecret) {
+        this.otpSecret = otpSecret;
         return this;
     }
 
@@ -83,6 +101,7 @@ final class Browser {
     /**
      * Submits the login form that {@link #openLoginForm()} kept and returns the {@code Location} of the redirect.
      * With organizations, the realm asks for the username first and then shows a password form, which this submits too.
+     * The pages that follow, an OTP form, a required action and a consent, are submitted as {@link #complete} describes.
      */
     String submitLoginForm(String username, String password) {
         Element current = loginForm;
@@ -94,9 +113,69 @@ final class Browser {
                 submitted = submit(passwordForm, username, password);
             }
         }
-        HttpResponse<String> response = submitted;
-        return response.headers().firstValue("Location")
-                .orElseThrow(() -> new IllegalStateException("Login returned " + response.statusCode() + ": " + response.body()));
+        return complete(submitted);
+    }
+
+    /**
+     * Follows Keycloak's pages until it redirects to the client and returns that {@code Location}.
+     * It enters the OTP code, submits a required action's form with its values unchanged, and grants a consent.
+     */
+    private String complete(HttpResponse<String> response) {
+        for (int hops = 0; hops < 10; hops++) {
+            String location = response.headers().firstValue("Location").orElse(null);
+            if (location != null) {
+                if (location.startsWith(SwitchyardEnvironment.REDIRECT_URI)) {
+                    return location;
+                }
+                response = send(HttpRequest.newBuilder(uri(response.uri().resolve(location).toString())).GET());
+                continue;
+            }
+            Document page = response.statusCode() == 200 ? Jsoup.parse(response.body()) : null;
+            Element form = null;
+            Map<String, String> extra = new LinkedHashMap<>();
+            if (page != null && (form = page.selectFirst("form#kc-otp-login-form")) != null) {
+                if (otpSecret == null) {
+                    throw new IllegalStateException("Keycloak asks for an OTP code, and the browser has no OTP secret");
+                }
+                extra.put("otp", totp(otpSecret, System.currentTimeMillis()));
+            } else if (page != null && (form = page.selectFirst("form#kc-update-profile-form")) == null) {
+                form = page.selectFirst("form:has(input[name=code]):has([name=accept])");
+                extra.put("accept", "Yes");
+            }
+            if (form == null) {
+                HttpResponse<String> unexpected = response;
+                throw new IllegalStateException("Login returned " + unexpected.statusCode() + ": " + unexpected.body());
+            }
+            Map<String, String> fields = fields(form);
+            fields.putAll(extra);
+            response = send(HttpRequest.newBuilder(uri(response.uri().resolve(form.attr("action")).toString()))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(form(fields))));
+        }
+        throw new IllegalStateException("Login did not redirect to the client after 10 pages");
+    }
+
+    // The values of a form's named fields, without its buttons.
+    private static Map<String, String> fields(Element form) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (Element input : form.select("input[name]:not([type=submit]):not([type=button])")) {
+            fields.put(input.attr("name"), input.attr("value"));
+        }
+        return fields;
+    }
+
+    /** The TOTP code (RFC 6238, HmacSHA1, 6 digits, 30 seconds) of a secret's UTF-8 bytes at a time, as Keycloak's default OTP policy computes it. */
+    static String totp(String secret, long millis) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA1");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA1"));
+            byte[] hash = mac.doFinal(ByteBuffer.allocate(Long.BYTES).putLong(millis / 1000 / 30).array());
+            int offset = hash[hash.length - 1] & 0xf;
+            int binary = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
+            return String.format("%06d", binary % 1_000_000);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private HttpResponse<String> submit(Element loginForm, String username, String password) {
@@ -124,11 +203,10 @@ final class Browser {
     /**
      * Starts a new authorization request with the cookies of an earlier login and returns the {@code Location} it answers with,
      * which holds the code when Keycloak recognizes the session and shows no login form.
+     * A consent page for scopes not granted yet is granted.
      */
     String authorizeWithSso() {
-        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(authorizeUrl())).GET());
-        return response.headers().firstValue("Location")
-                .orElseThrow(() -> new IllegalStateException("Authorization returned " + response.statusCode() + ": " + response.body()));
+        return complete(send(HttpRequest.newBuilder(uri(authorizeUrl())).GET()));
     }
 
     /**
@@ -176,6 +254,17 @@ final class Browser {
         }
     }
 
+    /** Removes a credential of the logged-in user through the account REST API, which emits {@code REMOVE_CREDENTIAL}. */
+    void removeCredential(String accessToken, String credentialId) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(accountUrl() + "/credentials/" + credentialId))
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Accept", "application/json")
+                .DELETE());
+        if (response.statusCode() != 204) {
+            throw new IllegalStateException("Credential removal returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
     private String accountUrl() {
         return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/account";
     }
@@ -187,7 +276,7 @@ final class Browser {
 
     private String authorizeUrl() {
         return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?"
-                + form(Map.of("client_id", SwitchyardEnvironment.CLIENT_ID, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
+                + form(Map.of("client_id", clientId, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
                         "response_type", "code", "scope", scope, "state", "s1"));
     }
 
@@ -225,7 +314,7 @@ final class Browser {
     }
 
     private HttpRequest.Builder clientRequest(String endpoint, String clientSecret) {
-        String basic = Base64.getEncoder().encodeToString((SwitchyardEnvironment.CLIENT_ID + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
+        String basic = Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
         return HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/" + endpoint))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .header("Authorization", "Basic " + basic);
