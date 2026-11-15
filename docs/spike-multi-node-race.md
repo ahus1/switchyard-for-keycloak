@@ -11,14 +11,15 @@ Its conclusion becomes a decision in `.spec/decisions.md` after review.
 - After the queue has drained, the spike compares on `BLUE` and `GREEN` the user's representation, its credentials, its online sessions with their clients, and the sessions' start and last access times (`R-SPK-3`).
 - Each scenario and variant ran 50 times, once with the guard off and once with it on.
 
-To run it:
+The spike's code was removed in T-46.
+Its scenarios run on as `MultiNodeIT` in the Maven profile `extended`, with the guard of `D-38`:
 
 ```shell
 ./mvnw -B install -DskipTests -q
-./mvnw -B -o verify -Pspike -pl switchyard-e2e -Dspike.runs=50 -Dspike.guard=true -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+./mvnw -B -o verify -Pextended -pl switchyard-e2e -Dmultinode.runs=50 -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-The results go to `switchyard-e2e/target/spike/multi-node-race-guard-{on|off}.txt`.
+The report goes to `switchyard-e2e/target/multi-node/report.txt`.
 
 ### The clone and JGroups
 

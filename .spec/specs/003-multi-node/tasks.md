@@ -51,7 +51,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Remove the prepare hook, `UserLocks` and its test, and the system property `switchyard.spike.guard`.
   Done when: `GuardIT` holds a user's row lock from the test and shows the retries, the release before the timeout, and the unguarded send with its `WARN` line after it; `ResyncIT` covers a resync that fails on a held lock; `FlowsIT` passes step 6, enabled again.
 
-- [ ] **T-46 Multi-node test.**
+- [x] **T-46 Multi-node test.**
   The `extended` profile and `MultiNodeIT`, promoted from `MultiNodeRaceSpike`, which is removed with any spike code of T-39 no later task needs (`R-E2E-5`, `D-50`).
   Done when: `./mvnw -B verify -Pextended` shows no difference in any scenario over 20 runs each, and the default build does not run it.
 

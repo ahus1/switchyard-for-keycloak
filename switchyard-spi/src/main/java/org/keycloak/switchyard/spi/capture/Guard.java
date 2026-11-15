@@ -2,7 +2,9 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -13,6 +15,8 @@ import jakarta.persistence.PessimisticLockException;
 import org.jboss.logging.Logger;
 import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.jpa.entities.UserEntity;
+import org.keycloak.models.jpa.session.PersistentUserSessionEntity;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 
@@ -27,10 +31,30 @@ class Guard {
     private static final long FIRST_BACKOFF_MILLIS = 5;
     private static final long MAX_BACKOFF_MILLIS = 50;
 
-    /** The work in the guard's transaction; {@code withoutRows} tells that none of the rows exists, so nothing is locked (R-SPI-29). */
+    /** The work in the guard's transaction; {@code rows} is {@code null} when it runs without the lock. */
     @FunctionalInterface
     interface Work {
-        void run(KeycloakSession session, RealmModel realm, boolean withoutRows);
+        void run(KeycloakSession session, RealmModel realm, Rows rows);
+    }
+
+    /**
+     * The rows that the guard locked: user IDs, and session IDs with their form.
+     * Under A-2, a session without a row is gone, even if a node's cache still has it (R-SPI-32).
+     */
+    record Rows(Set<String> users, Set<String> sessions) {
+
+        static String key(String sessionId, boolean offline) {
+            return (offline ? "1:" : "0:") + sessionId;
+        }
+
+        boolean session(String sessionId, boolean offline) {
+            return sessions.contains(key(sessionId, offline));
+        }
+
+        /** None of the batch's users and sessions has a row, so nothing is locked (R-SPI-29). */
+        boolean isEmpty() {
+            return users.isEmpty() && sessions.isEmpty();
+        }
     }
 
     /** A lock that another transaction holds. */
@@ -51,9 +75,9 @@ class Guard {
         for (int attempt = 1; ; attempt++) {
             try {
                 transaction(origin, realmId, (session, realm) -> {
-                    boolean withoutRows = lock(session, userIds, sessionIds) == 0;
+                    Rows rows = lock(session, userIds, sessionIds);
                     if (realm != null) {
-                        work.run(session, realm, withoutRows);
+                        work.run(session, realm, rows);
                     }
                 });
                 if (attempt > 1) {
@@ -84,7 +108,7 @@ class Guard {
     void unguarded(KeycloakSession origin, String realmId, Work work) {
         transaction(origin, realmId, (session, realm) -> {
             if (realm != null) {
-                work.run(session, realm, false);
+                work.run(session, realm, null);
             }
         });
     }
@@ -106,27 +130,30 @@ class Guard {
         });
     }
 
-    /** Locks the rows that exist without waiting, users first, each kind in ID order; returns how many it locked. */
-    int lock(KeycloakSession session, List<String> users, List<String> sessions) {
+    /** Locks the rows that exist without waiting, users first, each kind in ID order. */
+    Rows lock(KeycloakSession session, List<String> users, List<String> sessions) {
         EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
         try {
-            int rows = 0;
+            Set<String> lockedUsers = new HashSet<>();
+            Set<String> lockedSessions = new HashSet<>();
             if (!users.isEmpty()) {
-                rows += em.createQuery("SELECT u FROM UserEntity u WHERE u.id IN :ids ORDER BY u.id")
+                em.createQuery("SELECT u FROM UserEntity u WHERE u.id IN :ids ORDER BY u.id", UserEntity.class)
                         .setParameter("ids", users)
                         .setLockMode(LockModeType.PESSIMISTIC_WRITE)
                         .setHint("jakarta.persistence.lock.timeout", 0)
-                        .getResultList().size();
+                        .getResultList()
+                        .forEach(user -> lockedUsers.add(user.getId()));
             }
             if (!sessions.isEmpty()) {
-                rows += em.createQuery("SELECT s FROM PersistentUserSessionEntity s WHERE s.userSessionId IN :ids"
-                                + " ORDER BY s.userSessionId, s.offline")
+                em.createQuery("SELECT s FROM PersistentUserSessionEntity s WHERE s.userSessionId IN :ids"
+                                + " ORDER BY s.userSessionId, s.offline", PersistentUserSessionEntity.class)
                         .setParameter("ids", sessions)
                         .setLockMode(LockModeType.PESSIMISTIC_WRITE)
                         .setHint("jakarta.persistence.lock.timeout", 0)
-                        .getResultList().size();
+                        .getResultList()
+                        .forEach(row -> lockedSessions.add(Rows.key(row.getUserSessionId(), "1".equals(row.getOffline()))));
             }
-            return rows;
+            return new Rows(lockedUsers, lockedSessions);
         } catch (LockTimeoutException | PessimisticLockException e) {
             // 26.6.4 throws the first, 26.8.2 the second (T-39)
             throw new LockFailed(e);

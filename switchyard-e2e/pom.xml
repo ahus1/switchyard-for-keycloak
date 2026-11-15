@@ -145,6 +145,11 @@
                 <configuration>
                     <!-- Container logs go to target/failsafe-reports/*-output.txt instead of the console. -->
                     <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                    <!-- D-50: only the profile extended runs these -->
+                    <excludes>
+                        <exclude>**/MultiNodeIT.java</exclude>
+                        <exclude>**/StatelessIT.java</exclude>
+                    </excludes>
                 </configuration>
                 <executions>
                     <execution>
@@ -160,8 +165,8 @@
 
     <profiles>
         <profile>
-            <!-- R-SPK-1: runs only the multi-node race spike, for example with -Dspike.runs=50 -Dspike.guard=true -->
-            <id>spike</id>
+            <!-- D-50: runs only the long tests that the default build excludes, for example with -Dmultinode.runs=50 -->
+            <id>extended</id>
             <build>
                 <plugins>
                     <plugin>
@@ -169,8 +174,10 @@
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <configuration>
                             <includes>
-                                <include>**/*Spike.java</include>
+                                <include>**/MultiNodeIT.java</include>
+                                <include>**/StatelessIT.java</include>
                             </includes>
+                            <excludes combine.self="override"/>
                         </configuration>
                     </plugin>
                 </plugins>

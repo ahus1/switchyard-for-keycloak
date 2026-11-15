@@ -13,8 +13,10 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -64,6 +66,7 @@ class CaptureContextTest {
     private final AtomicInteger lockFailures = new AtomicInteger();
     private final AtomicInteger lockedRows = new AtomicInteger(1);
     private final AtomicInteger attempts = new AtomicInteger();
+    private volatile boolean sessionRowsGone;
     private HttpServer ingestion;
     private Dispatcher dispatcher;
 
@@ -75,12 +78,22 @@ class CaptureContextTest {
         }
 
         @Override
-        int lock(KeycloakSession session, List<String> users, List<String> sessions) {
+        Rows lock(KeycloakSession session, List<String> users, List<String> sessions) {
             attempts.incrementAndGet();
             if (lockFailures.getAndDecrement() > 0) {
                 throw new LockFailed(new IllegalStateException("held"));
             }
-            return lockedRows.get();
+            if (lockedRows.get() == 0) {
+                return new Rows(Set.of(), Set.of());
+            }
+            Set<String> sessionRows = new HashSet<>();
+            if (!sessionRowsGone) {
+                sessions.forEach(id -> {
+                    sessionRows.add(Rows.key(id, false));
+                    sessionRows.add(Rows.key(id, true));
+                });
+            }
+            return new Rows(Set.copyOf(users), sessionRows);
         }
     }
 
@@ -177,6 +190,30 @@ class CaptureContextTest {
         assertEquals(1, batch.items().size());
         assertInstanceOf(SessionSync.class, batch.items().get(0));
         assertEquals(List.of("user-2"), batch.userIds());
+    }
+
+    @Test
+    void sessionWithoutARowUnderTheLockIsDroppedEvenIfTheCacheStillHasIt() {
+        sessionRowsGone = true;
+        UserModel user = stub(UserModel.class, (name, args) -> name.equals("getId") ? "user-2" : null);
+        UserSessionModel cached = stub(UserSessionModel.class, (name, args) -> switch (name) {
+            case "getId" -> "session-2";
+            case "getUser" -> user;
+            case "getNotes", "getAuthenticatedClientSessions" -> Map.of();
+            default -> null;
+        });
+        UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) -> name.equals("getUserSession") ? cached : null);
+        UserProvider localUsers = stub(UserProvider.class, (name, args) -> null);
+        Transaction committed = record(EventType.REFRESH_TOKEN, "user-2", "session-2", (session, name, args) -> switch (name) {
+            case "getProvider" -> args[0] == DatastoreProvider.class ? new DefaultDatastoreProvider(null, session)
+                    : args[0] == UserProvider.class ? localUsers : null;
+            case "sessions" -> sessions;
+            default -> throw new UnsupportedOperationException(name);
+        });
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        assertEquals(1, attempts.get());
+        assertEquals(0, received.get(), "the other node's logout removed the row, so the refresh sends nothing");
     }
 
     @Test

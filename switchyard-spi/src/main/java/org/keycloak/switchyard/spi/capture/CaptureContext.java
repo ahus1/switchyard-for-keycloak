@@ -308,10 +308,10 @@ public final class CaptureContext {
         Guard guard = dispatcher.guard();
         try {
             if (users.isEmpty() && sessions.isEmpty()) {
-                guard.unguarded(session, realmId, (guarded, realm, withoutRows) -> send(guarded, realm, Mode.GUARDED));
+                guard.unguarded(session, realmId, (guarded, realm, rows) -> send(guarded, realm, null, Mode.GUARDED));
             } else if (!guard.run(session, realmId, users, sessions, deadline,
-                    (guarded, realm, withoutRows) -> send(guarded, realm, withoutRows ? Mode.WITHOUT_ROWS : Mode.GUARDED))) {
-                guard.unguarded(session, realmId, (guarded, realm, withoutRows) -> send(guarded, realm, Mode.TIMED_OUT));
+                    (guarded, realm, rows) -> send(guarded, realm, rows, rows.isEmpty() ? Mode.WITHOUT_ROWS : Mode.GUARDED))) {
+                guard.unguarded(session, realmId, (guarded, realm, rows) -> send(guarded, realm, null, Mode.TIMED_OUT));
             }
         } catch (RuntimeException e) {
             dispatcher.captureFailed(realmId, targets.keySet().toString(), e);
@@ -320,9 +320,10 @@ public final class CaptureContext {
 
     private enum Mode { GUARDED, WITHOUT_ROWS, TIMED_OUT }
 
-    private void send(KeycloakSession guarded, RealmModel realm, Mode mode) {
+    // Without rows, nothing is locked, so the session reads fall back to the session provider.
+    private void send(KeycloakSession guarded, RealmModel realm, Guard.Rows rows, Mode mode) {
         try {
-            List<SwitchyardPayload> items = read(guarded, realm);
+            List<SwitchyardPayload> items = read(guarded, realm, mode == Mode.GUARDED ? rows : null);
             if (items.isEmpty()) {
                 return;
             }
@@ -366,7 +367,8 @@ public final class CaptureContext {
     }
 
     // Emits a USER_UPSERT ahead of the first SESSION_SYNC of its user (R-SPI-9).
-    private List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm) {
+    // R-SPI-32: under the lock, a session without a row is gone
+    private List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm, Guard.Rows rows) {
         List<SwitchyardPayload> items = new ArrayList<>();
         Set<String> emittedUsers = new HashSet<>();
         for (Target target : targets.values()) {
@@ -379,7 +381,8 @@ public final class CaptureContext {
                     if (targets.containsKey("user:" + target.userId())) {
                         addUser(session, realm, target.userId(), emittedUsers, items);
                     }
-                    UserSessionModel userSession = target.offline()
+                    UserSessionModel userSession = rows != null && !rows.session(target.sessionId(), target.offline()) ? null
+                            : target.offline()
                             ? session.sessions().getOfflineUserSession(realm, target.sessionId())
                             : session.sessions().getUserSession(realm, target.sessionId());
                     if (userSession != null) {

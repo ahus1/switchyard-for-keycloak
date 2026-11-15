@@ -12,7 +12,6 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
-import org.keycloak.switchyard.spi.spike.SpikeProbe;
 
 /**
  * The {@code switchyard} event listener, global for all realms; it also holds the configuration that the apply endpoint uses (R-CFG-3, R-CFG-6).
@@ -32,7 +31,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         return config;
     }
 
-    /** The node's dispatcher, which the resync endpoint shares for its user locks (R-RSY-2); empty without a configuration. */
+    /** The node's dispatcher, which the resync endpoint shares for its guard (R-RSY-2); empty without a configuration. */
     public Optional<Dispatcher> dispatcher() {
         return Optional.ofNullable(dispatcher);
     }
@@ -42,7 +41,6 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         return new EventListenerProvider() {
             @Override
             public void onEvent(Event event) {
-                SpikeProbe.onEvent(session, event);
                 // Without a complete configuration, capture nothing (R-SPI-16).
                 if (dispatcher != null) {
                     CaptureContext.record(session, dispatcher, event);
@@ -58,7 +56,6 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
             @Override
             public void close() {
-                SpikeProbe.onClose(session);
             }
         };
     }

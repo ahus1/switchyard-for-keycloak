@@ -82,7 +82,7 @@ public final class Resync {
         long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
         AtomicReference<Outcome> outcome = new AtomicReference<>();
         boolean locked = dispatcher.guard().run(session, realm.getId(), lockedUsers, lockedSessions, deadline,
-                (guarded, guardedRealm, withoutRows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, withoutRows)));
+                (guarded, guardedRealm, rows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, rows)));
         if (!locked) {
             LOG.infof("Resync in realm %s: the guard timed out for users %s and sessions %s", realm.getName(), lockedUsers, lockedSessions);
             return error(503, "locked", "the rows of the users or sessions stayed locked for the dispatch timeout; retry the request");
@@ -91,9 +91,10 @@ public final class Resync {
     }
 
     private static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, List<String> users,
-            List<ResyncRequest.Session> sessions, boolean withoutRows) {
+            List<ResyncRequest.Session> sessions, Guard.Rows rows) {
+        boolean withoutRows = rows.isEmpty();
         try {
-            List<SwitchyardPayload> items = read(session, realm, users, sessions);
+            List<SwitchyardPayload> items = read(session, realm, users, sessions, withoutRows ? null : rows);
             UUID batchId = UUID.randomUUID();
             byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows));
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
@@ -114,7 +115,9 @@ public final class Resync {
     }
 
     // R-RSY-1: users with all their sessions first, then each session in both forms, a session's user ahead of its first SESSION_SYNC
-    private static List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm, List<String> users, List<ResyncRequest.Session> sessions) {
+    // R-SPI-32: under the lock, a session without a row is gone
+    private static List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm, List<String> users, List<ResyncRequest.Session> sessions,
+            Guard.Rows rows) {
         List<SwitchyardPayload> items = new ArrayList<>();
         Set<String> emittedUsers = new HashSet<>();
         Set<String> emittedSessions = new HashSet<>();
@@ -130,7 +133,8 @@ public final class Resync {
                 if (emittedSessions.contains(key(requested.id(), offline))) {
                     continue;
                 }
-                UserSessionModel userSession = offline
+                UserSessionModel userSession = rows != null && !rows.session(requested.id(), offline) ? null
+                        : offline
                         ? session.sessions().getOfflineUserSession(realm, requested.id())
                         : session.sessions().getUserSession(realm, requested.id());
                 if (userSession == null) {

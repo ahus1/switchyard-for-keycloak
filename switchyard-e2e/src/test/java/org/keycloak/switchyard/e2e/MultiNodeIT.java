@@ -29,16 +29,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * The multi-node race spike (R-SPK-1 … R-SPK-3): two {@code BLUE} nodes in one Keycloak cluster change the same user or
- * session at the same moment, and after the queue has drained, the spike compares each touched user and session on
- * {@code BLUE} and {@code GREEN}.
+ * Two {@code BLUE} nodes in one Keycloak cluster change the same user or session at the same moment, and after the queue has
+ * drained, {@code GREEN} shows the same users and sessions as {@code BLUE} (R-E2E-5, R-SPK-2).
  * <p>
- * Only the Maven profile {@code spike} runs it. {@code -Dspike.runs} sets the runs per scenario and variant, and
- * {@code -Dspike.guard=true} enables the candidate guard's prototype in the SPI of both {@code BLUE} nodes (R-SPK-5).
- * Each scenario runs its two actions released together by a latch, and again one after the other as a control.
- * The results go to the test output and to {@code target/spike/}.
+ * Only the Maven profile {@code extended} runs it (D-50); {@code -Dmultinode.runs} sets the runs per scenario.
+ * The report goes to the test output and to {@code target/multi-node/report.txt}.
  */
-class MultiNodeRaceSpike {
+class MultiNodeIT {
 
     private static final Pattern TWO_MEMBERS = Pattern.compile("ISPN000094: Received new cluster view .*\\(2\\)");
     private static final Pattern SEVERAL_MEMBERS = Pattern.compile("ISPN000094: Received new cluster view .*\\([2-9]\\)");
@@ -47,13 +44,10 @@ class MultiNodeRaceSpike {
     private static KeycloakNode first;
     private static KeycloakNode second;
     private static String clientSecret;
-    private static boolean guard;
 
     @BeforeAll
     static void start() {
-        guard = Boolean.getBoolean("spike.guard");
-        Map<String, String> blueEnv = guard ? Map.of("JAVA_OPTS_APPEND", "-Dswitchyard.spike.guard=true") : Map.of();
-        environment = SwitchyardEnvironment.startForSpike(blueEnv);
+        environment = SwitchyardEnvironment.startWithProxy();
         first = environment.blueNode();
         second = environment.startSecondBlueNode();
         Await.until(TIMEOUT, "both BLUE nodes form one cluster", () -> TWO_MEMBERS.matcher(second.logs()).find());
@@ -80,7 +74,7 @@ class MultiNodeRaceSpike {
 
     @Test
     void concurrentChangesOnTwoNodesOfOneCluster() {
-        int runs = Integer.getInteger("spike.runs", 20);
+        int runs = Integer.getInteger("multinode.runs", 20);
         Map<String, Scenario> scenarios = new LinkedHashMap<>();
         scenarios.put("profile update on both nodes", this::profileOnBoth);
         scenarios.put("password change on one node, profile update on the other", this::passwordAndProfile);
@@ -88,20 +82,27 @@ class MultiNodeRaceSpike {
         scenarios.put("logout on one node, refresh on the other", this::logoutAndRefresh);
 
         StringBuilder report = new StringBuilder();
-        report.append("Multi-node race spike: Keycloak ").append(E2eSettings.load().keycloakLatestVersion())
-                .append(", ").append(runs).append(" runs per scenario and variant, guard ").append(guard ? "on" : "off").append('\n');
+        report.append("Multi-node test: BLUE on Keycloak ").append(E2eSettings.load().keycloakBaselineVersion())
+                .append(", ").append(runs).append(" concurrent runs per scenario\n");
+        List<String> failures = new ArrayList<>();
         for (Map.Entry<String, Scenario> scenario : scenarios.entrySet()) {
-            for (boolean concurrent : new boolean[] {true, false}) {
-                report.append(run(scenario.getKey(), scenario.getValue(), runs, concurrent));
+            Result result = run(scenario.getKey(), scenario.getValue(), runs);
+            report.append(result.report());
+            if (result.differing() > 0 || result.failed() > 0) {
+                failures.add(scenario.getKey() + ": " + result.differing() + " runs with differences, " + result.failed() + " failed batches");
             }
         }
         System.out.println(report);
         write(report.toString());
+        assertEquals(List.of(), failures, report.toString());
         assertEquals("BLUE", environment.proxy().status().get("mode").asText());
         assertFalse(SEVERAL_MEMBERS.matcher(environment.greenNode().logs()).find(), "GREEN joined BLUE's Infinispan cluster");
     }
 
-    private String run(String name, Scenario scenario, int runs, boolean concurrent) {
+    private record Result(int differing, long failed, String report) {
+    }
+
+    private Result run(String name, Scenario scenario, int runs) {
         long failedBefore = failed();
         List<String> users = new ArrayList<>();
         Map<String, Integer> outcomes = new TreeMap<>();
@@ -109,15 +110,11 @@ class MultiNodeRaceSpike {
             for (int i = 0; i < runs; i++) {
                 Run run = scenario.prepare();
                 users.add(run.userId());
-                if (concurrent) {
-                    CountDownLatch latch = new CountDownLatch(1);
-                    Future<String> a = executor.submit(() -> outcome(latch, run.onFirst()));
-                    Future<String> b = executor.submit(() -> outcome(latch, run.onSecond()));
-                    latch.countDown();
-                    outcomes.merge("first " + a.get() + ", second " + b.get(), 1, Integer::sum);
-                } else {
-                    outcomes.merge("first " + outcome(null, run.onFirst()) + ", second " + outcome(null, run.onSecond()), 1, Integer::sum);
-                }
+                CountDownLatch latch = new CountDownLatch(1);
+                Future<String> a = executor.submit(() -> outcome(latch, run.onFirst()));
+                Future<String> b = executor.submit(() -> outcome(latch, run.onSecond()));
+                latch.countDown();
+                outcomes.merge("first " + a.get() + ", second " + b.get(), 1, Integer::sum);
             }
         } catch (Exception e) {
             throw new IllegalStateException(name, e);
@@ -144,19 +141,18 @@ class MultiNodeRaceSpike {
                 differing++;
             }
         }
-        StringBuilder out = new StringBuilder("\n").append(name).append(concurrent ? " (concurrent)" : " (sequential)").append('\n');
+        long failed = failed() - failedBefore;
+        StringBuilder out = new StringBuilder("\n").append(name).append('\n');
         out.append("  runs: ").append(runs).append(", runs with differences: ").append(differing)
-                .append(", failed batches: ").append(failed() - failedBefore).append('\n');
+                .append(", failed batches: ").append(failed).append('\n');
         out.append("  differences by kind: ").append(differences.isEmpty() ? "none" : differences).append('\n');
         out.append("  outcomes: ").append(outcomes).append('\n');
         examples.forEach(example -> out.append("  example: ").append(example).append('\n'));
-        return out.toString();
+        return new Result(differing, failed, out.toString());
     }
 
     private static String outcome(CountDownLatch latch, Runnable action) throws InterruptedException {
-        if (latch != null) {
-            latch.await();
-        }
+        latch.await();
         try {
             action.run();
             return "ok";
@@ -262,7 +258,7 @@ class MultiNodeRaceSpike {
 
     private static void write(String report) {
         try {
-            Path file = Path.of("target", "spike", "multi-node-race-guard-" + (guard ? "on" : "off") + ".txt");
+            Path file = Path.of("target", "multi-node", "report.txt");
             Files.createDirectories(file.getParent());
             Files.writeString(file, report);
         } catch (IOException e) {

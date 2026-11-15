@@ -45,7 +45,7 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <!-- only for the spike's guard prototype (R-SPK-5) -->
+            <!-- the guard's row locks (D-38) -->
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-model-jpa</artifactId>
             <version>${keycloak.baseline.version}</version>
