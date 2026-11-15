@@ -93,6 +93,17 @@ public final class AdminClient {
         return location.substring(location.lastIndexOf('/') + 1);
     }
 
+    /**
+     * Sends a JSON body to a path below {@code /admin/realms} and returns the response, whatever its status.
+     */
+    public HttpResponse<String> send(String method, String path, String json) {
+        return send(HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms" + path))
+                .header("Authorization", "Bearer " + token())
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(30))
+                .method(method, HttpRequest.BodyPublishers.ofString(json)).build());
+    }
+
     private HttpRequest jsonPost(String path, Object body) {
         return json("POST", path, body);
     }

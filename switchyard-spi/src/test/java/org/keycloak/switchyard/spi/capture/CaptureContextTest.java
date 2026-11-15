@@ -73,7 +73,7 @@ class CaptureContextTest {
         });
         ingestion.start();
         dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofSeconds(2)));
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES));
     }
 
     @AfterEach

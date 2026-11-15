@@ -302,15 +302,18 @@ public final class CaptureContext {
                 return;
             }
             UUID batchId = UUID.randomUUID();
-            SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), realm.getName(),
-                    System.currentTimeMillis(), userIds(items), sessionIds(items), items, null);
-            body = MAPPER.writeValueAsBytes(batch);
+            body = MAPPER.writeValueAsBytes(batch(batchId, dispatcher, realm, items, null));
             summary = BatchSummary.of(batchId, realm.getName(), items);
         } catch (RuntimeException | JsonProcessingException e) {
             release();
             dispatcher.captureFailed(realm.getName(), targets.keySet().toString(),
                     e instanceof RuntimeException r ? r : new IllegalStateException(e));
         }
+    }
+
+    static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, Boolean resync) {
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), realm.getName(),
+                System.currentTimeMillis(), userIds(items), sessionIds(items), items, resync);
     }
 
     private static List<String> userIds(List<SwitchyardPayload> items) {

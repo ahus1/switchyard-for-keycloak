@@ -53,7 +53,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Done when: `CaptureIT` covers each removal on `GREEN`, including an admin's removal of an online and of an offline session with the user ID in the batch (`A-20`), on both versions as the source; `CaptureContextTest` covers a removal without a stored row, which declares only the session ID.
   If the stored row is not readable before the commit, stop and report.
 
-- [ ] **T-28 Resync.**
+- [x] **T-28 Resync.**
   The `switchyard` admin realm resource, its validation and the `resync-max-entries` option, and the resync body in the `R-SPI-25` `WARN` line (`R-RSY-1`, `R-RSY-2`, `R-RSY-4`, `R-CFG-3`).
   Done when: `ResyncIT` runs `R-E2E-4`, and `SwitchyardConfigTest` covers the new option.
 

@@ -16,9 +16,10 @@ import org.keycloak.switchyard.common.ClusterName;
 /**
  * The SPI options {@code --spi-events-listener--switchyard--*} (R-CFG-3).
  */
-public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String secret, Duration dispatchTimeout) {
+public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries) {
 
     public static final Duration DEFAULT_DISPATCH_TIMEOUT = Duration.ofMillis(300);
+    public static final int DEFAULT_RESYNC_MAX_ENTRIES = 100;
     static final String OPTION_PREFIX = "--spi-events-listener--switchyard--";
 
     private static final Logger LOG = Logger.getLogger(SwitchyardConfig.class);
@@ -50,8 +51,18 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
             return Optional.empty();
         }
         String timeout = blankToNull(options.apply("dispatch-timeout"));
+        String maxEntries = blankToNull(options.apply("resync-max-entries"));
         return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), URI.create(ingestionUrl), secret,
-                timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout)));
+                timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
+                maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive("resync-max-entries", maxEntries)));
+    }
+
+    private static int positive(String option, String value) {
+        int parsed = Integer.parseInt(value);
+        if (parsed < 1) {
+            throw new IllegalArgumentException(OPTION_PREFIX + option + " must be at least 1: " + value);
+        }
+        return parsed;
     }
 
     /** Parses {@code 300ms}, {@code 2s} or a plain number of milliseconds. */
@@ -72,6 +83,6 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
 
     @Override
     public String toString() {
-        return "SwitchyardConfig[cluster=" + cluster + ", ingestionUrl=" + ingestionUrl + ", dispatchTimeout=" + dispatchTimeout + "]";
+        return "SwitchyardConfig[cluster=" + cluster + ", ingestionUrl=" + ingestionUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries + "]";
     }
 }

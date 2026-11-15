@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jboss.logging.Logger;
@@ -19,6 +20,8 @@ import org.keycloak.switchyard.spi.UserLocks;
 public final class Dispatcher {
 
     private static final Logger LOG = Logger.getLogger(Dispatcher.class);
+    // The administrator waits for the proxy's outcome, which includes the delivery attempt (R-RSY-2, R-ING-1).
+    static final Duration RESYNC_TIMEOUT = Duration.ofSeconds(10);
 
     private final SwitchyardConfig config;
     private final UserLocks locks = new UserLocks();
@@ -43,15 +46,8 @@ public final class Dispatcher {
      * Sends the batch and waits at most the dispatch timeout; never throws, so the end-user request completes (C-5).
      */
     void send(BatchSummary summary, byte[] body) {
-        HttpRequest request = HttpRequest.newBuilder(config.ingestionUrl())
-                .timeout(config.dispatchTimeout())
-                .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer " + config.secret())
-                .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-                .build();
         try {
-            HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
+            HttpResponse<Void> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
             } else {
@@ -65,9 +61,27 @@ public final class Dispatcher {
         }
     }
 
+    /**
+     * Sends a resync batch and returns the proxy's response; unlike {@link #send}, a failure reaches the caller (R-RSY-2).
+     */
+    HttpResponse<String> resync(byte[] body) throws IOException, InterruptedException {
+        return http.send(request(body, RESYNC_TIMEOUT), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(byte[] body, Duration timeout) {
+        return HttpRequest.newBuilder(config.ingestionUrl())
+                .timeout(timeout)
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + config.secret())
+                .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                .build();
+    }
+
+    // R-SPI-25: the line carries the resync request that heals the batch
     private void dispatchFailed(BatchSummary summary, String reason) {
         long failures = dispatchFailures.incrementAndGet();
-        LOG.warnf("Dispatch failed for %s: %s", summary, reason);
+        LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, summary.resyncBody());
         LOG.debugf("Dispatch failures: %d", failures);
     }
 

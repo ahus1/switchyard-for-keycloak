@@ -31,6 +31,11 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         return config;
     }
 
+    /** The node's dispatcher, which the resync endpoint shares for its user locks (R-RSY-2); empty without a configuration. */
+    public Optional<Dispatcher> dispatcher() {
+        return Optional.ofNullable(dispatcher);
+    }
+
     @Override
     public EventListenerProvider create(KeycloakSession session) {
         return new EventListenerProvider() {
