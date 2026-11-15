@@ -125,6 +125,28 @@ Keycloak detaches the client session only on the cluster that rejected the token
 Turning rotation off avoids this, at a cost: an older refresh token stays valid until the session ends.
 With rotation on, the cost is smaller: after a lost or late update, the previous refresh token may still work on the other cluster until the update arrives.
 
+### Size the queue
+
+The proxy queues the changes for `GREEN` from the moment you clone `BLUE`'s database until `GREEN` is ready and has caught up, so the queue must hold at least the changes made while you clone the database and start `GREEN`.
+A full queue rejects further changes, which you then resync (see [Failed dispatches and resync](#failed-dispatches-and-resync)).
+
+`switchyard.queue.max-size` counts the JSON size of the queued changes.
+One MB of queue holds about:
+
+| Change | Size | Per MB |
+|---|---|---|
+| Login (two batches: login and code exchange) | 4.7 KB | 220 logins |
+| Token refresh | 1.3 KB | 780 refreshes |
+| Logout | 0.4 KB | 2,700 logouts |
+
+These sizes come from a user with a password, two realm roles and one client.
+Attributes, more credentials, groups, client roles and sessions with several clients make the batches larger, so plan with a margin, for example half these numbers.
+
+To estimate the time the queue can bridge, divide the limit by the rate of changes.
+For example, 10 logins and 100 refreshes per second need 10 × 4.7 KB + 100 × 1.3 KB ≈ 180 KB per second, so the default `64M` lasts about 6 minutes, or 3 minutes with the margin.
+If your clone takes longer, raise the limit.
+The proxy keeps the queued batches as Java objects, which take more memory than their JSON, so give the proxy a heap well above the limit.
+
 ## Cutover
 
 The proxy has four modes:
