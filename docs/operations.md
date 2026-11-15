@@ -42,6 +42,7 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | `switchyard.token-body-limit` | `SWITCHYARD_TOKEN_BODY_LIMIT` | The largest token request body the proxy reads to route a code; default `64K`. |
 | `switchyard.trusted-proxies` | `SWITCHYARD_TRUSTED_PROXIES` | Upstream proxies whose forwarding headers name the client; none by default. |
 | `switchyard.trusted-proxy-headers` | `SWITCHYARD_TRUSTED_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
+| `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](#failed-dispatches-and-resync). |
 | `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The public port; default `8080`. |
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
 
@@ -81,7 +82,28 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
 - Expose `/health/ready` on both clusters' management port; the proxy delivers to a cluster and switches to it only while it is ready.
 - Keep the proxy's management port and the Keycloak instances on the internal network.
+- Use TLS between the components, see [Protect the replicated data](#protect-the-replicated-data).
 - Keep `BLUE` and `GREEN` in separate Keycloak clusters: block the cluster traffic between them with network policies, and clean the clone as step 2 of the cutover describes.
+
+### Protect the replicated data
+
+The batches between the clusters carry credential material:
+
+- password hashes;
+- recovery codes, hashed with a weaker algorithm than passwords;
+- OTP secrets, which Keycloak stores and sends without hashing, so whoever reads them can generate valid codes;
+- WebAuthn credential data;
+- tokens stored for identity provider links;
+- session data.
+
+Configure TLS for every call between the components:
+
+- The SPI: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`; Keycloak makes it the JVM's trust store, which the SPI uses.
+- The proxy's management port: set `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files`.
+  Your own calls to the status and cutover endpoints then use `https` as well.
+- The proxy's calls to the clusters: set the cluster URLs and management URLs to `https` URLs, and give the proxy a trust store with the clusters' CA certificate through `JAVA_OPTS`, for example `-Djavax.net.ssl.trustStore=/opt/truststore.p12 -Djavax.net.ssl.trustStorePassword=…`.
+
+switchyard's tests and the sandbox use plain HTTP; TLS between the components is not tested yet.
 
 ## Recommendations
 
@@ -182,6 +204,10 @@ If that fails, the user's request still succeeds, and the SPI logs a `WARN` line
 WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Dispatch failed for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…]: HttpTimeoutException: request timed out; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
+The SPI logs this line also when the proxy rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
+The proxy then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
+A full queue usually means the other cluster has not been ready for a long time; resync once its queue drains.
+
 The body names users and sessions by ID only, without credentials or other personal data.
 A resync makes the SPI read the current state of these users and sessions and send it to the other cluster.
 It sends a user that no longer exists as a removal, and a session that no longer exists as a sign-out.
@@ -256,6 +282,9 @@ Delivery and switching:
 - **L-4** The proxy runs as a single instance and keeps the mode and the queue in memory; a restart loses the queue, and only a graceful stop logs what it lost.
   After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
   Milestone 3 adds a persistent queue and several proxy instances.
+- **L-15** One shared secret guards all switchyard endpoints in both directions, and the batches are not signed; whoever holds the secret can change users and sessions on either cluster.
+  Changing the secret needs a restart of the proxy and of every Keycloak node.
+  Accepted; not planned.
 
 Events and history:
 

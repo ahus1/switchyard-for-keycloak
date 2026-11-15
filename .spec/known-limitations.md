@@ -75,3 +75,6 @@ Operators plan around a constraint or do extra work.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; accepted, by design and bounded by `R-RSY-3`; not planned.
 - **L-14** With an external Infinispan (`RemoteInfinispanClusterProvider`), the embedded `work` cache does not exist, so the tracking of user changes without events that removes `L-13` does not apply, and the operator resyncs the users such changes touched (`R-RSY-1`).
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; accepted, user decision; not planned.
+- **L-15** One shared secret guards the ingestion, apply, status, cutover and resync paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.
+  Whoever holds the secret can create users, set credentials and create sessions on either cluster ([threat model](../docs/threat-model.md) `TM-1`).
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; accepted, user decision; not planned.

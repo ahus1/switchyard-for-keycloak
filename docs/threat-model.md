@@ -42,7 +42,7 @@ Out of scope:
 
 ## Threats
 
-Each threat names its mitigation, and the limitation or open point that leaves a residual risk.
+Each threat names its mitigation, and the limitation or decision that leaves a residual risk.
 
 ### TM-1 Forged batches with a leaked secret
 
@@ -51,15 +51,14 @@ An attacker with the shared secret posts batches to the ingestion endpoint or to
 - Mitigation: no default secret, and neither component runs without one (`C-11`); constant-time comparison and no secret in logs, status or errors (`R-CFG-4`); the management interface and the Keycloak instances are reachable only on the internal network (`C-14`); the public listener answers `404` for the apply path (`R-PRX-8`).
 - Residual: one secret guards all paths and both directions, and changing it needs a restart of the proxy and of every node.
   The batches are not signed, so the target cannot tell a batch of the proxy from one of another holder of the secret.
-  Open point `OP-1`.
+  Accepted as `L-15`.
 
 ### TM-2 Eavesdropping between the components
 
 An attacker on the internal network reads the secret or the replicated credential data on the ingestion or apply calls.
 
-- Mitigation: the components are on the internal network (`C-14`); both clients accept `https` URLs, and the proxy's management interface can be configured with TLS through Quarkus.
-- Residual: neither TLS between the components nor the configuration of the trust stores is documented or tested.
-  Open point `OP-2`.
+- Mitigation: the components are on the internal network, and the calls between them use TLS (`C-14`, `CA-7`); `docs/operations.md` lists the replicated credential material and describes the TLS configuration of each call.
+- Residual: TLS between the components is not tested yet.
 
 ### TM-3 Bypassing the proxy
 
@@ -81,17 +80,15 @@ During a draining mode, a client puts the drained-from cluster's marker on its `
 The client can choose the old version, for example to use a vulnerability that the new version fixes.
 
 - Mitigation: the markers route only flow continuations and token requests, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode (`R-PRX-2`, `R-PRX-4`, `R-PRX-6`); the operator ends the draining mode once the started logins have finished.
-- Residual: the window is as long as the operator stays in a draining mode.
-  Open point `OP-3`.
+- Residual: the window is as long as the operator stays in a draining mode; accepted, user decision.
 
 ### TM-6 Memory exhaustion of the proxy
 
 Public traffic creates batches with every login, refresh and logout; while the target is not ready, the proxy queues them in memory without a bound.
 An attacker, or simply a long outage of the target, can fill the proxy's memory; a restart then loses the queue (`L-4`).
 
-- Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB (`R-PRX-16`); the status shows the pending batches.
-- Residual: the queue has no size limit and no alert threshold.
-  Open point `OP-4`.
+- Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB (`R-PRX-16`); the queue per target is limited by `switchyard.queue.max-size`, and a full queue rejects further batches, which the SPI logs with their resync requests (`R-DLV-10`, `D-30`); the status shows the pending and rejected batches.
+- Residual: an attacker who fills the queue makes the proxy reject changes until it drains, and the operator resyncs them; there is no alert threshold beyond the status.
 
 ### TM-7 Abuse of the cutover
 
@@ -149,12 +146,3 @@ The SPI runs inside every Keycloak node with Keycloak's privileges, so a flaw in
 
 - Mitigation: the SPI bundles only `switchyard-common` and uses the libraries Keycloak provides otherwise (`C-1`); it fails open on the request path, so an error in it does not block a login (`C-5`).
 - Residual: the SPI relies on Keycloak's internal classes, which can change between versions (`C-2`).
-
-## Open points
-
-These residual risks have no entry in the known limitations yet; each needs a decision whether to accept it or plan it.
-
-- **OP-1** One secret for all paths and both directions, unsigned batches, and no rotation without restarts (`TM-1`, `TM-7`).
-- **OP-2** TLS between the components and its trust stores are neither documented nor tested (`TM-2`).
-- **OP-3** A client can choose the drained-from cluster during a draining mode (`TM-5`).
-- **OP-4** The proxy's queue has no size limit (`TM-6`).

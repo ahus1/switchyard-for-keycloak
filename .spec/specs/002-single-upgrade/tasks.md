@@ -86,7 +86,11 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The guard prototype behind its system property, a second run of `T-31`'s scenarios with it, and `docs/spike-multi-node-race.md` (`R-SPK-4`, `R-SPK-5`).
   Done when: the user has reviewed the report; its conclusion then goes into `decisions.md`.
 
-- [ ] **T-34 Threat model.**
+- [x] **T-38 Queue limit.**
+  Requested during the review of T-34 (open point OP-4): the proxy rejects batches for a target whose queue reached `switchyard.queue.max-size` while the SPI logs each with its resync body (`R-DLV-10`, `D-30`).
+  Done when: `InMemoryEventStoreTest` and `DeliveryTest` cover the rejection and the full verify passes.
+
+- [x] **T-34 Threat model.**
   A threat model of the proxy, the SPI's ingestion and apply endpoints, the replicated data and the migration window, in `docs/threat-model.md`, with each threat's mitigation or the limitation that leaves it open ([known limitations](../../known-limitations.md), [Keycloak follow-ups](../../keycloak-follow-ups.md)).
   A short `SECURITY.md` at the repository root says how to report a vulnerability and links to the threat model and the known limitations; later milestones update the threat model when they add trust paths.
   Runs before T-33.

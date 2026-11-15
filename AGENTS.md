@@ -65,6 +65,8 @@ Don't implement anything from a later milestone while working on an earlier one.
   Coding and testing sub-agents always use Sonnet, currently `claude-sonnet-5.5`.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
   Well-specified tasks with fast tests, such as the Quarkus and Vert.x proxy tasks, go to Sonnet sub-agents, in parallel when they do not depend on each other; the coordinator reviews and commits.
+- Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
+  Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
 - Commits are signed off (`git commit -s`).
 - Never commit `attic/` additions or IDE files (`.idea/`).
 - No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).

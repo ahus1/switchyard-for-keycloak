@@ -194,6 +194,9 @@ keycloak-switchyard assumes the following during a migration window, and its doc
   Tests and the developer sandbox may reach a cluster directly to observe it.
 - Both clusters expose `/health/ready` on their management port.
 - The proxy's management interface and the Keycloak instances are reachable only on the internal network.
+- The calls between the components use TLS: the SPI's ingestion calls, the proxy's apply and readiness calls, and the operator's calls to the management interface (`CA-7`).
+  Batches carry credential material, and OTP secrets travel in the form Keycloak stores them, which is not hashed.
+  Tests and the developer sandbox may use plain HTTP.
 - `BLUE` and `GREEN` never form one Keycloak cluster.
   Network policies block the cluster traffic between them, and, as defence in depth, the clone drops `BLUE`'s JGroups discovery rows and certificate before `GREEN` starts.
 

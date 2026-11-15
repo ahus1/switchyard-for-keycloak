@@ -183,6 +183,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 | `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` | `ApplyIT` (one batch per item type and per not-applicable reference) |
 | `R-DLV-2`, `R-DLV-5` | `InMemoryEventStoreTest`, `DeliveryTest` with shared session IDs |
 | `R-DLV-9` | `ShutdownReportTest` (proxy, unit) |
+| `R-DLV-10` | `InMemoryEventStoreTest`, `DeliveryTest` (proxy, unit) |
 | `R-PRX-1`, `R-PRX-17`, `R-PRX-18`, `R-CFG-1` | `RoutingTest`, `TrustedProxiesTest`, `ForwardedParserTest` |
 | `R-CFG-3` | `SwitchyardConfigTest` |
 | `R-E2E-3`, `R-E2E-4` | `FullFidelityIT`, `ResyncIT` |
