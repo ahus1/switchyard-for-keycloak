@@ -130,7 +130,7 @@ Verified differences across the range that touch this milestone:
   - a stored entry's batch is replaced by a copy without the dropped items; its ordering keys and size stay as they were, which only orders more conservatively;
   - matching follows `R-PRX-24`: a `SESSION_LOGOUT` matches the session ID and form, a `USER_LOGOUT` the user's online `SESSION_SYNC`s, a `GRANT_REVOKE` the user's offline `SESSION_SYNC`s that list the client;
   - `R-PRX-25` checks the open entries of the other queue, claimed ones included;
-  - while draining, the echo of `R-PRX-27` is a new batch with a new `batchId`, the logout's realm, its `SESSION_LOGOUT` items and the target cluster as source, so it lands in the origin cluster's queue with a later `seqId` than every batch already queued there.
+  - while draining, the echo of `R-PRX-27` is a new batch with a new `batchId`, the logout's realm, its `SESSION_LOGOUT`, `USER_LOGOUT` and `GRANT_REVOKE` items (`D-55`) and the target cluster as source, so it lands in the origin cluster's queue with a later `seqId` than every batch already queued there.
   `Ingestion` passes the draining flag from the mode store.
 - An empty batch is delivered and applied like any other; the apply endpoint already accepts an empty list of items (`R-PRX-26`).
 - `TargetStats` and the status gain `droppedItems` and `echoedLogouts` per target.

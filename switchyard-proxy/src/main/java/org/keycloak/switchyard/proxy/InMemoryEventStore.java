@@ -174,14 +174,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return withItems(batch, kept);
     }
 
-    /** R-PRX-27: queues the session logouts for the cluster they came from, after every batch already queued there. */
+    /** R-PRX-27, D-55: queues all logouts (session, user, grant) for the cluster they came from, after every batch already queued there. */
     private void echo(Queue origin, SwitchyardBatch batch) {
-        List<SwitchyardPayload> logouts = batch.items().stream().filter(SessionLogout.class::isInstance).toList();
+        List<SwitchyardPayload> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
         if (logouts.isEmpty()) {
             return;
         }
         List<String> userIds = logouts.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
-        List<String> sessionIds = logouts.stream().map(l -> ((SessionLogout) l).sessionId()).distinct().toList();
+        List<String> sessionIds = logouts.stream().filter(SessionLogout.class::isInstance)
+                .map(l -> ((SessionLogout) l).sessionId()).distinct().toList();
         SwitchyardBatch echo = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), batch.sourceCluster().peer(),
                 batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
         long seqId = sequencer.next();

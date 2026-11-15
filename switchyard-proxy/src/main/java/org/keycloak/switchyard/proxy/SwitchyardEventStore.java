@@ -28,7 +28,7 @@ public interface SwitchyardEventStore {
      * counted by the {@code size} given for each (R-DLV-10); then it stores nothing, counts the rejection and returns empty.
      * The batch's logouts drop the sessions they supersede from queued batches, and a stored session snapshot that
      * an open logout supersedes is dropped (R-PRX-24, R-PRX-25); the dropped items are counted per target (R-PRX-26).
-     * If {@code draining}, each session logout is also queued for the source cluster (R-PRX-27).
+     * If {@code draining}, each logout (session, user or grant revoke) is also queued for the source cluster (R-PRX-27, D-55).
      */
     OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining);
 

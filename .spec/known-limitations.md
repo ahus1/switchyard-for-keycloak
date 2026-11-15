@@ -31,9 +31,6 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   For example, Keycloak marks a HOTP or recovery code as used when it validates it, so in a login that the user then abandons or fails, the code works once more on the other cluster.
   A login that completes sends the used code with its `LOGIN` event.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; planned for Milestone 2d for credential writes, the wrapped `UserProvider` (`D-54`).
-- **L-22** While draining, a `USER_LOGOUT` or `GRANT_REVOKE` on one cluster while a `SESSION_SYNC` of one of the affected sessions is being applied there can bring that session back on that cluster, because the proxy cannot send these logouts back without removing sessions that started later (`R-PRX-27`).
-  The status counts the dropped and echoed items, and a resync of the session heals it.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 
 ## Users
 
@@ -51,6 +48,9 @@ Users see an error, log in again, or see outdated data.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-19** A request that names neither a user nor a session, for example a device poll or a CIBA poll, is not held, so during a backlog it can still fail as if the session did not exist.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
+- **L-22** While draining, the echo of a sign-out of all of a user's sessions (`USER_LOGOUT`) or a revoked grant (`GRANT_REVOKE`) to the cluster it came from (`R-PRX-27`) also removes the user's online sessions, or the offline sessions with the client, that started on that cluster after the logout and before the echo was applied there, so the user logs in again.
+  The window is the delivery latency of the echo, and the status counts the echoed items.
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted, user decision (`D-55`); not planned.
 
 ## Operators and administrators
 

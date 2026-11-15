@@ -268,8 +268,8 @@ Every other step goes to the drained-to cluster, where it works because switchya
 ### Sign-outs while draining
 
 A sign-out on one cluster can race with a session update that the other cluster read before the sign-out reached it.
-The proxy drops such session updates from the queue (`droppedItems`), and while draining it also sends a single session's sign-out back to the cluster it came from, after every batch for that cluster that names the session (`echoedLogouts`).
-A sign-out of all of a user's sessions, or a revoked offline grant, is not sent back, so a session can come back on one cluster in a narrow window (`L-22`); a resync of the session heals it.
+The proxy drops such session updates from the queue (`droppedItems`), and while draining it also sends each sign-out and revoked grant back to the cluster it came from, after every batch for that cluster that names the session or the user (`echoedLogouts`).
+For a sign-out of all of a user's sessions or a revoked grant, this also removes the sessions that the user started on that cluster in the moment before the echo arrived, and the user logs in again (`L-22`).
 
 ## Failed dispatches and resync
 
@@ -466,9 +466,8 @@ Sign-outs, revocations and single-use records:
 - **L-17** Single-use records of a batch that could not be delivered are not resynced, because the logs show only the hash of their keys.
   Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
   Not planned.
-- **L-22** While draining, a sign-out of all of a user's sessions or a revoked offline grant on one cluster, at the moment that cluster applies an update of one of these sessions, can bring that session back there, see [Sign-outs while draining](#sign-outs-while-draining).
-  The status counts the dropped and echoed items, and a resync of the session heals it.
-  Not planned.
+- **L-22** While draining, a sign-out of all of a user's sessions or a revoked grant also removes the sessions that the user started a moment later on the cluster where it happened, see [Sign-outs while draining](#sign-outs-while-draining).
+  The user logs in again.
 
 Changes that need a resync:
 

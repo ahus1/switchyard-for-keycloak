@@ -93,7 +93,7 @@ The queue remains the fallback when the peer is slow or down.
 
 **What could make this fail?**
 Ignoring the operational preconditions, especially key rotation and structural edits.
-The multi-node edge cases accepted in the known limitations, for example a session that comes back after a sign-out of all of a user's sessions.
+The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
 Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 

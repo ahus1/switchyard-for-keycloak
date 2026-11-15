@@ -81,7 +81,7 @@ class IngestionTest {
                 last = body.seqId();
                 assertEquals(DeliveryOutcome.QUEUED, body.outcome());
                 assertEquals(pendingBefore + 1, pending(source.peer()));
-                assertEquals(othersBefore + (mode.draining() ? 1 : 0), pending(source), "the echo of the session logout while draining (R-PRX-27)");
+                assertEquals(othersBefore + (mode.draining() ? 1 : 0), pending(source), "the echo of the logout while draining (R-PRX-27)");
             }
         }
         modes.compareAndSet(modes.current(), Mode.BLUE);

@@ -81,6 +81,10 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   `docs/operations.md` as the plan describes (`R-DOC-2`), the known limitations, `CA-8` and `CA-9` in the constitution, and the threat model's entries of the plan.
   Done when: the user has reviewed it.
 
+- [x] **T-54 Echo all logouts.**
+  The echo of `USER_LOGOUT` and `GRANT_REVOKE` while draining (`R-PRX-27`, `D-55`), and `L-22` in the documentation.
+  Done when: `InMemoryEventStoreTest` shows the echo of both while draining.
+
 - [ ] **T-53 Close the milestone.**
   As T-33: check the requirement → test mapping, remove redundant tests, run `./mvnw -B verify -Pextended`, report the duration of both builds, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.

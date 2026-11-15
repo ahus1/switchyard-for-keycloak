@@ -476,7 +476,7 @@ class InMemoryEventStoreTest {
     }
 
     @Test
-    void whileDrainingASessionLogoutIsAlsoQueuedForItsSourceAfterEveryBatchNamingTheSession() {
+    void whileDrainingLogoutsAreAlsoQueuedForItsSourceAfterEveryBatchNamingTheSession() {
         long earlier = store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", true)));
         SessionLogout logout = new SessionLogout("s1", "u");
 
@@ -488,22 +488,35 @@ class InMemoryEventStoreTest {
         assertTrue(echo.seqId() > original);
         assertEquals(ClusterName.GREEN, echo.batch().sourceCluster());
         assertEquals("realm", echo.batch().realm());
-        assertEquals(List.of(logout), echo.batch().items());
-        assertEquals(List.of("u"), echo.batch().userIds());
+        assertEquals(List.of(logout, new UserLogout("v")), echo.batch().items());
+        assertEquals(List.of("u", "v"), echo.batch().userIds());
         assertEquals(List.of("s1"), echo.batch().sessionIds());
-        assertEquals(1, store.stats(ClusterName.BLUE).echoedLogouts());
+        assertEquals(2, store.stats(ClusterName.BLUE).echoedLogouts());
         assertEquals(0, store.stats(ClusterName.GREEN).echoedLogouts());
         assertEquals(List.of(earlier), ids(store.claimNext(ClusterName.BLUE, 5)), "the echo waits for the batch that names the session");
         assertEquals(List.of(original), ids(store.claimNext(ClusterName.GREEN, 5)));
     }
 
     @Test
-    void noEchoInSteadyModesAndNoneForUserLogoutOrGrantRevoke() {
+    void noEchoInSteadyModes() {
         store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")));
         assertEquals(List.of(), store.open(ClusterName.BLUE));
 
-        storeDraining(itemBatch(ClusterName.BLUE, new UserLogout("u"), new GrantRevoke("u", "app", null)));
-        assertEquals(List.of(), store.open(ClusterName.BLUE));
         assertEquals(0, store.stats(ClusterName.BLUE).echoedLogouts());
+    }
+
+    @Test
+    void whileDrainingAGrantRevokeAloneIsEchoedWithoutSessionIds() {
+        GrantRevoke revoke = new GrantRevoke("u", "app", null);
+
+        long original = storeDraining(itemBatch(ClusterName.BLUE, revoke));
+
+        List<QueuedBatch> source = store.open(ClusterName.BLUE);
+        assertEquals(1, source.size());
+        assertTrue(source.get(0).seqId() > original);
+        assertEquals(List.of(revoke), source.get(0).batch().items());
+        assertEquals(List.of("u"), source.get(0).batch().userIds());
+        assertEquals(List.of(), source.get(0).batch().sessionIds());
+        assertEquals(1, store.stats(ClusterName.BLUE).echoedLogouts());
     }
 }
