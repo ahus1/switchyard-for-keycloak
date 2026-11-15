@@ -164,6 +164,7 @@ It has no REST framework; all endpoints are Vert.x routes.
   2. Read the `AUTH_SESSION_ID` marker from the `Cookie` header and strip it (`R-PRX-4`).
   3. For `POST /realms/*/protocol/openid-connect/token` with `application/x-www-form-urlencoded` and a `Content-Length` up to the body limit (64 KiB), buffer the body, read `grant_type` and `code`, strip a code marker and fix `Content-Length` (`R-PRX-6`); otherwise stream the body.
   4. Pick the upstream from the mode store and the markers (`R-PRX-2`, `R-PRX-7`).
+     **D-16** While draining, the cookie marker counts only on flow continuation paths, matched on the raw path with `^/realms/[^/]+/(login-actions|broker)/`; an unusual spelling of such a path falls back to the drained-to cluster, which at worst restarts that login.
   5. Replace `Forwarded` and remove `X-Forwarded-*` (`R-PRX-1`).
 - Response path: append the cookie marker to `Set-Cookie: AUTH_SESSION_ID=…` (`R-PRX-3`) and prefix the code in a `Location` header whose query or fragment has `code` and neither `id_token` nor `response` (`R-PRX-5`).
 - The mode is read once when a request arrives, so a mode change only affects later requests (`R-PRX-14`).

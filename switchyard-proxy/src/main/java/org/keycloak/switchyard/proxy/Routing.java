@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import java.util.regex.Pattern;
+
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
@@ -8,6 +10,8 @@ import org.keycloak.switchyard.common.ClusterName;
  * The mode is passed in, so it is read once per request by the caller (R-PRX-14).
  */
 final class Routing {
+
+    private static final Pattern FLOW_CONTINUATION = Pattern.compile("/realms/[^/]+/(?:login-actions|broker)/");
 
     private Routing() {
     }
@@ -21,18 +25,28 @@ final class Routing {
     }
 
     /**
-     * While draining, a request goes to the drained-from cluster when a marker names it, otherwise to the drained-to cluster (R-PRX-7).
+     * While draining, a request goes to the drained-from cluster when it continues a flow that cluster started, otherwise to the
+     * drained-to cluster (R-PRX-7): a token request whose code marker names it, or a flow continuation request whose
+     * {@code AUTH_SESSION_ID} marker names it.
+     * The cookie outlives the flow, so it doesn't pin requests that start a new flow, such as the authorization endpoint.
      * Markers are ignored in the other modes.
      *
+     * @param path the request path
      * @param cookieMarker the cluster named by the {@code AUTH_SESSION_ID} marker, or {@code null}
      * @param codeMarker the cluster named by the code marker of a token request, or {@code null}
      */
-    static ClusterName route(Mode mode, ClusterName cookieMarker, ClusterName codeMarker) {
+    static ClusterName route(Mode mode, String path, ClusterName cookieMarker, ClusterName codeMarker) {
         ClusterName drainedTo = defaultCluster(mode);
         boolean draining = mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE;
-        if (draining && (cookieMarker != null && cookieMarker != drainedTo || codeMarker != null && codeMarker != drainedTo)) {
+        boolean pinnedByCookie = cookieMarker != null && cookieMarker != drainedTo && continuesFlow(path);
+        if (draining && (pinnedByCookie || codeMarker != null && codeMarker != drainedTo)) {
             return drainedTo == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
         }
         return drainedTo;
+    }
+
+    /** Login forms, required actions and flow restarts below {@code login-actions}, and returns from identity providers below {@code broker}. */
+    static boolean continuesFlow(String path) {
+        return path != null && FLOW_CONTINUATION.matcher(path).lookingAt();
     }
 }

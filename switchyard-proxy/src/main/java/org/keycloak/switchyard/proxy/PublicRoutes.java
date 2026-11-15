@@ -86,7 +86,7 @@ public class PublicRoutes {
         Mode mode = modes.current();
         ClusterName cookieMarker = stripCookieMarkers(request);
         return stripCodeMarker(request).map(codeMarker -> {
-            context.set(CLUSTER_KEY, Routing.route(mode, cookieMarker, codeMarker));
+            context.set(CLUSTER_KEY, Routing.route(mode, pathOf(request.getURI()), cookieMarker, codeMarker));
             forwardHeaders(request);
             return null;
         });

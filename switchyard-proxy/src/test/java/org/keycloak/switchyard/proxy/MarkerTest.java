@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 class MarkerTest {
 
     private static final String TOKEN = "/realms/master/protocol/openid-connect/token";
+    private static final String LOGIN_ACTIONS = "/realms/master/login-actions/authenticate?session_code=s&tab_id=t";
     private static final String FORM = "application/x-www-form-urlencoded";
 
     private static final String FORM_POST_PAGE = """
@@ -254,11 +255,17 @@ class MarkerTest {
     @Test
     void routesByMarkerWhileDrainingToGreen() throws Exception {
         drain(Mode.DRAINING_TO_GREEN);
-        assertEquals("blue", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
-        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
-        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-unknown").body());
-        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a").body());
-        assertEquals("green", send("GET", "/", null).body());
+        assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("blue", send("GET", "/realms/master/login-actions/restart?skip_logout=true", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("blue", send("GET", "/realms/master/broker/idp/endpoint?state=s", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-unknown").body());
+        assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a").body());
+        assertEquals("green", send("POST", LOGIN_ACTIONS, "").body());
+        // the cookie outlives the flow, so it doesn't pin requests that start a new flow or aren't part of one
+        assertEquals("green", send("GET", "/realms/master/protocol/openid-connect/auth?client_id=c", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", send("GET", "/realms/master/account/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", send("GET", "/realms/master/x/login-actions/authenticate", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("blue", token("grant_type=authorization_code&code=sy-blue~abc").body());
         assertEquals("green", token("grant_type=authorization_code&code=sy-green~abc").body());
         assertEquals("green", token("grant_type=authorization_code&code=abc").body());
@@ -272,8 +279,9 @@ class MarkerTest {
         drain(Mode.DRAINING_TO_GREEN);
         assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
         assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
-        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
-        assertEquals("blue", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("blue", send("GET", "/realms/master/protocol/openid-connect/auth", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("blue", send("GET", "/", null).body());
         assertEquals("green", token("grant_type=authorization_code&code=sy-green~abc").body());
         assertEquals("blue", token("grant_type=authorization_code&code=sy-blue~abc").body());
@@ -282,11 +290,11 @@ class MarkerTest {
 
     @Test
     void ignoresMarkersOutsideDraining() throws Exception {
-        assertEquals("blue", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
         assertEquals("blue", token("grant_type=authorization_code&code=sy-green~abc").body());
         assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
         assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
-        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("green", token("grant_type=authorization_code&code=sy-blue~abc").body());
     }
 }

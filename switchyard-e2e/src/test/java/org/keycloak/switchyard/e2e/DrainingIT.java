@@ -16,7 +16,7 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
  * The draining split (R-E2E-2): while in {@code DRAINING_TO_GREEN}, a flow started on {@code BLUE} completes there, and
- * everything else reaches {@code GREEN}.
+ * everything else, including a new flow with that flow's cookie, reaches {@code GREEN}.
  */
 class DrainingIT {
 
@@ -41,6 +41,8 @@ class DrainingIT {
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         browser.openLoginForm();
         assertTrue(browser.cookie(AUTH_SESSION_ID).endsWith("~sy-blue"), "the flow cookie names BLUE: " + browser.cookie(AUTH_SESSION_ID));
+        Browser stale = new Browser(proxy.publicUrl(), proxy.publicUrl());
+        stale.openLoginForm();
 
         awaitNoBacklog();
         proxy.cutover("DRAINING_TO_GREEN");
@@ -58,6 +60,10 @@ class DrainingIT {
             Browser other = new Browser(proxy.publicUrl(), proxy.publicUrl());
             other.openLoginForm();
             assertTrue(other.cookie(AUTH_SESSION_ID).endsWith("~sy-green"), "a request without flow cookies reaches GREEN: " + other.cookie(AUTH_SESSION_ID));
+
+            // The cookie outlives its flow, so a new flow with the cookie of a flow started on BLUE reaches GREEN.
+            stale.openLoginForm();
+            assertTrue(stale.cookie(AUTH_SESSION_ID).endsWith("~sy-green"), "a new flow reaches GREEN: " + stale.cookie(AUTH_SESSION_ID));
         } finally {
             awaitNoBacklog();
             proxy.cutover("BLUE");

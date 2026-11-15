@@ -72,7 +72,7 @@ Out of scope (Phase 2):
 In addition to the constitution terms:
 
 - **Peer**: for a cluster, the other cluster.
-- **Flow request**: a public request that belongs to an authentication flow started on a specific cluster, as defined in `R-PRX-7`.
+- **Flow request**: a public request that belongs to an authentication flow started on a specific cluster, as defined in `R-PRX-7`: a flow continuation request or a token request.
 - **Drained-from cluster** and **drained-to cluster**: in `DRAINING_TO_GREEN`, `BLUE` and `GREEN`; in `DRAINING_TO_BLUE`, `GREEN` and `BLUE`.
 - **Not-applicable rejection**: an apply response with HTTP status `422` and a JSON body whose `error` is `not_applicable`.
   Any other non-success response, including `404`, is a transient failure.
@@ -157,7 +157,9 @@ Requirements use EARS.
 - **R-PRX-5** WHEN an upstream redirect response carries an authorization `code` in the `Location` query or fragment, and carries neither an `id_token` nor a `response` (JARM) parameter, THE PROXY SHALL prefix the code with a marker that names the upstream.
   Hybrid flows bind the original code through `c_hash`, and JARM responses are signed, so these and `form_post` responses stay unchanged and fall back to the mode's default routing.
 - **R-PRX-6** WHEN a token request with `grant_type=authorization_code` carries a code that starts with a known marker, THE PROXY SHALL remove the marker before forwarding, in every mode.
-- **R-PRX-7** WHILE the mode is draining, THE PROXY SHALL route a request to the drained-from cluster when its `AUTH_SESSION_ID` cookie marker names that cluster, or when it is a token request whose code marker names that cluster, and route every other request to the drained-to cluster.
+- **R-PRX-7** WHILE the mode is draining, THE PROXY SHALL route a request to the drained-from cluster when it is a flow continuation request whose `AUTH_SESSION_ID` cookie marker names that cluster, or when it is a token request whose code marker names that cluster, and route every other request to the drained-to cluster.
+  A flow continuation request is a request whose path starts with `/realms/{realm}/login-actions/` or `/realms/{realm}/broker/`.
+  The cookie outlives the flow, so it does not pin a request that starts a new flow, such as one to the authorization endpoint.
 - **R-PRX-8** WHEN a public request targets a path under `/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream (`C-11`).
 - **R-PRX-9** THE PROXY SHALL expose no switchyard endpoint on the public listener.
 - **R-PRX-10** WHEN the proxy receives `POST /q/switchyard/cutover?mode=<mode>` on the management interface with a valid secret and an allowed transition, THE PROXY SHALL switch to that mode for requests arriving afterwards and respond `200` with the new mode.
@@ -219,6 +221,7 @@ Every step waits for an observable condition with a bounded timeout.
 
 A second, smaller test (`R-E2E-2`) covers the draining split.
 While in `DRAINING_TO_GREEN`, an authentication flow started on `BLUE` before the switch completes on `BLUE`, routed by its marked `AUTH_SESSION_ID` cookie.
+A new flow started after the switch with the same stale cookie reaches `GREEN`, and the cookie it receives names `GREEN`.
 The confidential client then redeems the marked code on the back channel, without cookies, and the request reaches `BLUE` with the marker removed.
 A request without flow cookies reaches `GREEN`.
 
