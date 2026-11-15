@@ -37,6 +37,7 @@ final class Browser {
     private final String targetUrl;
     private final HttpClient http;
     private final Map<String, String> cookies = new LinkedHashMap<>();
+    private Element loginForm;
 
     Browser(String publicUrl, String targetUrl) {
         this.publicUrl = publicUrl;
@@ -49,15 +50,30 @@ final class Browser {
 
     /** Logs in with the authorization code flow and returns the token response. */
     JsonNode login(String username, String password, String clientSecret) {
+        openLoginForm();
+        String location = submitLoginForm(username, password);
+        String code = codeOf(location);
+        if (code == null) {
+            throw new IllegalStateException("No code in " + location);
+        }
+        return redeem(code, clientSecret);
+    }
+
+    /** Starts an authorization request and keeps the login form it answers with. */
+    void openLoginForm() {
         HttpResponse<String> page = send(HttpRequest.newBuilder(uri(authorizeUrl())).GET());
         if (page.statusCode() != 200) {
             throw new IllegalStateException("Login page returned " + page.statusCode() + ": " + page.body());
         }
         Document document = Jsoup.parse(page.body());
-        Element loginForm = document.selectFirst("form#kc-form-login");
+        loginForm = document.selectFirst("form#kc-form-login");
         if (loginForm == null) {
             throw new IllegalStateException("No login form: " + page.body());
         }
+    }
+
+    /** Submits the login form that {@link #openLoginForm()} kept and returns the {@code Location} of the redirect. */
+    String submitLoginForm(String username, String password) {
         Map<String, String> fields = new LinkedHashMap<>();
         for (Element input : loginForm.select("input[name]")) {
             fields.put(input.attr("name"), input.attr("value"));
@@ -67,13 +83,19 @@ final class Browser {
         HttpResponse<String> submitted = send(HttpRequest.newBuilder(uri(loginForm.attr("action")))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form(fields))));
-        String location = submitted.headers().firstValue("Location")
+        loginForm = null;
+        return submitted.headers().firstValue("Location")
                 .orElseThrow(() -> new IllegalStateException("Login returned " + submitted.statusCode() + ": " + submitted.body()));
-        String code = query(URI.create(location)).get("code");
-        if (code == null) {
-            throw new IllegalStateException("No code in " + location);
-        }
+    }
+
+    /** Redeems an authorization code as the confidential client and returns the token response. */
+    JsonNode redeem(String code, String clientSecret) {
         return token(Map.of("grant_type", "authorization_code", "code", code, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI), clientSecret);
+    }
+
+    /** The value of a cookie this browser holds, or {@code null}. */
+    String cookie(String name) {
+        return cookies.get(name);
     }
 
     /**

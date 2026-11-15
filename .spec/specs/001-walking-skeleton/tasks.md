@@ -99,7 +99,7 @@ Every task:
   One environment per test JVM with prebuilt Keycloak images and a parallel database start (`D-12`); `CaptureIT`, `ApplyIT` and `EndToEndIT` move onto it, and `IngestionStub` is replaced by observing batches through the proxy.
   Done when: all container tests pass on the shared environment, the full verify reports its duration, and starting the environment counts once per run, plus one fresh `NEW` for the end-to-end scenario.
 
-- [ ] **T-17 Draining test.**
+- [x] **T-17 Draining test.**
   Done when: `DrainingIT` covers the draining split of `R-E2E-2`.
 
 - [ ] **T-18 Developer sandbox.**
