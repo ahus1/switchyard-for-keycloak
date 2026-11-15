@@ -120,7 +120,8 @@ final class SnapshotReader {
         }
         Map<String, String> notes = new HashMap<>(userSession.getNotes());
         return new SessionSync(userSession.getId(), userSession.getUser().getId(), userSession.getLoginUsername(), userSession.getIpAddress(),
-                userSession.getAuthMethod(), userSession.isRememberMe(), userSession.getStarted(), userSession.getLastSessionRefresh(), notes, clients);
+                userSession.getAuthMethod(), userSession.isRememberMe(), userSession.getStarted(), userSession.getLastSessionRefresh(), notes, clients,
+                userSession.isOffline() ? Boolean.TRUE : null);
     }
 
     // DV-1: the only deprecated Keycloak API the SPI uses.

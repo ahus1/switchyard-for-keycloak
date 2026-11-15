@@ -11,6 +11,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.time.Duration;
@@ -88,6 +89,37 @@ class CaptureIT {
         assertEquals(1, accepted("GREEN") - before, "logout");
         awaitNoBacklog();
         assertNull(session(greenNode, user.id(), sid), "the session is gone from GREEN");
+    }
+
+    @Test
+    void offlineSessionAndItsRefreshAreCaptured() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blueNode);
+        Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl()).scope("openid offline_access");
+        JsonNode tokens = browser.login(user.username(), user.password(), clientSecret);
+        JsonNode claims = Browser.claims(tokens.get("refresh_token").asText());
+        assertEquals("Offline", claims.get("typ").asText());
+        String sid = claims.get("sid").asText();
+        awaitNoBacklog();
+        JsonNode source = offlineSession(blueNode, user.id(), sid);
+        JsonNode copied = offlineSession(greenNode, user.id(), sid);
+        assertNotNull(copied, "the offline session on GREEN");
+        assertEquals(source.get("start"), copied.get("start"));
+        assertEquals(source.get("clients"), copied.get("clients"));
+        assertNotNull(session(greenNode, user.id(), sid), "the online session on GREEN");
+
+        blueNode.setTimeOffset(60);
+        try {
+            browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
+        } finally {
+            blueNode.setTimeOffset(0);
+        }
+        awaitNoBacklog();
+        JsonNode refreshed = offlineSession(blueNode, user.id(), sid);
+        assertTrue(refreshed.get("lastAccess").asLong() > source.get("lastAccess").asLong(), "the refresh on BLUE");
+        assertEquals(refreshed.get("lastAccess"), offlineSession(greenNode, user.id(), sid).get("lastAccess"), "the refresh time on GREEN");
     }
 
     @Test

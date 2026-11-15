@@ -31,38 +31,43 @@ final class BatchApplier {
     void apply(SwitchyardPayload item) {
         switch (item) {
             case UserUpsert upsert -> users.upsert(upsert);
-            case SessionSync sync -> syncSession(onlineOnly(sync.offline(), sync));
-            case SessionLogout logout -> logout(onlineOnly(logout.offline(), logout));
+            case SessionSync sync -> syncSession(sync);
+            case SessionLogout logout -> logout(logout);
             case UserDelete delete -> users.delete(delete);
             case UserLogout logout -> throw notYetSupported(logout);
             case GrantRevoke revoke -> throw notYetSupported(revoke);
         }
     }
 
-    // T-21 defines these items on the wire; T-26 and T-27 apply them.
-    private static <T extends SwitchyardPayload> T onlineOnly(Boolean offline, T item) {
-        if (Boolean.TRUE.equals(offline)) {
-            throw notYetSupported(item);
-        }
-        return item;
-    }
-
+    // T-21 defines these items on the wire; T-27 applies them.
     private static NotApplicableException notYetSupported(SwitchyardPayload item) {
         return new NotApplicableException("this version does not apply " + item.getClass().getSimpleName() + " items yet");
     }
 
+    // R-APL-13: the offline flag selects the session form; the other form with the same ID stays unchanged
+    private UserSessionModel find(String sessionId, boolean offline) {
+        return offline ? session.sessions().getOfflineUserSession(realm, sessionId) : session.sessions().getUserSession(realm, sessionId);
+    }
+
     private void syncSession(SessionSync item) {
-        UserSessionModel userSession = session.sessions().getUserSession(realm, item.sessionId());
+        boolean offline = Boolean.TRUE.equals(item.offline());
+        UserSessionModel userSession = find(item.sessionId(), offline);
         if (userSession == null) {
-            sessions.create(session, realm, item, false);
+            sessions.create(session, realm, item, offline);
         } else {
             sessions.update(session, realm, userSession, item);
         }
     }
 
     private void logout(SessionLogout item) {
-        UserSessionModel userSession = session.sessions().getUserSession(realm, item.sessionId());
-        if (userSession != null) {
+        boolean offline = Boolean.TRUE.equals(item.offline());
+        UserSessionModel userSession = find(item.sessionId(), offline);
+        if (userSession == null) {
+            return;
+        }
+        if (offline) {
+            session.sessions().removeOfflineUserSession(realm, userSession);
+        } else {
             session.sessions().removeUserSession(realm, userSession);
         }
     }

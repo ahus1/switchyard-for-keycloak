@@ -4,12 +4,14 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.post;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -219,6 +221,37 @@ class ApplyIT {
         assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode());
         assertFalse(hasSession(userId, sid));
         assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode(), "absent session");
+    }
+
+    @Test
+    void onlineAndOfflineFormsAreAppliedIndependently() {
+        String secret = environment.secrets().switchyardSecret();
+        String userId = userId(target, SwitchyardEnvironment.USERNAME);
+        String sid = UUID.randomUUID().toString();
+        int now = (int) (System.currentTimeMillis() / 1000);
+        SessionSync online = sessionForm(sid, userId, now, now, null);
+        SessionSync offline = sessionForm(sid, userId, now, now + 30, true);
+        assertEquals(204, apply(target, secret, batch(online)).statusCode());
+        assertEquals(204, apply(target, secret, batch(offline)).statusCode());
+        assertEquals(now * 1000L, session(target, userId, sid).get("lastAccess").asLong(), "the online session keeps its refresh time");
+        assertEquals((now + 30) * 1000L, offlineSession(target, userId, sid).get("lastAccess").asLong(), "the offline session");
+
+        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
+        assertNull(offlineSession(target, userId, sid), "the offline session is gone");
+        assertTrue(hasSession(userId, sid), "the online session remains");
+
+        assertEquals(204, apply(target, secret, batch(offline)).statusCode());
+        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId))).statusCode());
+        assertFalse(hasSession(userId, sid), "the online session is gone");
+        assertNotNull(offlineSession(target, userId, sid), "the offline session remains");
+        assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
+    }
+
+    private static SessionSync sessionForm(String sid, String userId, int started, int lastRefresh, Boolean offline) {
+        Map<String, String> clientNotes = Map.of("startedAt", Integer.toString(started), "userSessionStartedAt", Integer.toString(started));
+        return new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, started, lastRefresh, Map.of(),
+                List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI, "AUTHENTICATE", started,
+                        lastRefresh, clientNotes)), offline);
     }
 
     @Test

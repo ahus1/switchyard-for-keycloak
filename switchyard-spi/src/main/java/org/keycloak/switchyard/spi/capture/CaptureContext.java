@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
@@ -37,6 +38,7 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.UserLocks;
+import org.keycloak.util.TokenUtil;
 
 /**
  * The capture targets of one realm in one transaction, and the hooks that turn them into one batch (C-3, C-4).
@@ -46,7 +48,7 @@ public final class CaptureContext {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private enum Kind { USER, SESSION, LOGOUT, DELETE }
+    private enum Kind { USER, SESSION, OFFLINE_SESSION, LOGOUT, DELETE }
 
     // R-SPI-18
     private static final Set<EventType> USER_CHANGES = EnumSet.of(EventType.REGISTER, EventType.UPDATE_PROFILE, EventType.UPDATE_EMAIL,
@@ -99,8 +101,10 @@ public final class CaptureContext {
             return;
         }
         switch (event.getType()) {
-            case LOGIN, CODE_TO_TOKEN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION);
-            case REFRESH_TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION);
+            case LOGIN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION);
+            case CODE_TO_TOKEN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION)
+                    .captureOffline(event);
+            case REFRESH_TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
             case LOGOUT -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.LOGOUT);
             default -> {
             }
@@ -192,6 +196,14 @@ public final class CaptureContext {
         return this;
     }
 
+    // R-SPI-23: the token endpoint names the type of the refresh token it issued
+    private CaptureContext captureOffline(Event event) {
+        if (event.getDetails() != null && TokenUtil.TOKEN_TYPE_OFFLINE.equals(event.getDetails().get(Details.REFRESH_TOKEN_TYPE))) {
+            targets.put("offline:" + event.getSessionId(), new Target(Kind.OFFLINE_SESSION, event.getUserId(), event.getSessionId()));
+        }
+        return this;
+    }
+
     private void prepare() {
         Set<String> userIds = new LinkedHashSet<>();
         targets.values().forEach(target -> userIds.add(target.userId()));
@@ -251,6 +263,12 @@ public final class CaptureContext {
                         addUser(realm, target.userId(), emittedUsers, items);
                     }
                     UserSessionModel userSession = session.sessions().getUserSession(realm, target.sessionId());
+                    if (userSession != null) {
+                        items.add(SnapshotReader.session(userSession));
+                    }
+                }
+                case OFFLINE_SESSION -> {
+                    UserSessionModel userSession = session.sessions().getOfflineUserSession(realm, target.sessionId());
                     if (userSession != null) {
                         items.add(SnapshotReader.session(userSession));
                     }

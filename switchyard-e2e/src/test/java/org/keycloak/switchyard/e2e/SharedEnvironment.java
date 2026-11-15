@@ -94,7 +94,16 @@ final class SharedEnvironment {
 
     /** The user session with the given ID on a node, or {@code null}. */
     static JsonNode session(KeycloakNode node, String userId, String sid) {
-        JsonNode sessions = node.admin().get(REALM_PATH + "/users/" + userId + "/sessions");
+        return find(node.admin().get(REALM_PATH + "/users/" + userId + "/sessions"), sid);
+    }
+
+    /** The offline session with the given ID and a client session of the test client on a node, or {@code null}. */
+    static JsonNode offlineSession(KeycloakNode node, String userId, String sid) {
+        String client = node.admin().get(REALM_PATH + "/clients?clientId=" + SwitchyardEnvironment.CLIENT_ID).get(0).get("id").asText();
+        return find(node.admin().get(REALM_PATH + "/users/" + userId + "/offline-sessions/" + client), sid);
+    }
+
+    private static JsonNode find(JsonNode sessions, String sid) {
         if (sessions == null) {
             return null;
         }

@@ -44,7 +44,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Remove the spike resource and `OfflineSessionSpikeIT` of T-20, and make `SnapshotReader` package-private again.
   Done when: `CaptureIT` makes one change per trigger row on `BLUE`, including adding an organization member and removing a managed one, and finds the change on `GREEN` after delivery; and a deleted user is gone on `GREEN` with its sessions.
 
-- [ ] **T-26 Offline sessions.**
+- [x] **T-26 Offline sessions.**
   Capture of the offline session on `CODE_TO_TOKEN` and `REFRESH_TOKEN` with an offline refresh token, and apply of both session forms by the `offline` flag (`R-SPI-23`, `R-APL-13`).
   Done when: `CaptureIT` shows the offline session on `GREEN` after an `offline_access` login and its later refresh time after a refresh, and `ApplyIT` shows that applying one form leaves the other unchanged.
 
