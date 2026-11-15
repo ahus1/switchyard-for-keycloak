@@ -2,6 +2,7 @@
 
 This document lists the threats that keycloak-switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
 It covers Milestone 2a; later milestones update it when they add trust paths.
+`TM-15` and the single-use records under the assets come from the draft of the [003 spec](../.spec/specs/003-multi-node/spec.md) and follow its review.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
 ## Scope
@@ -25,6 +26,7 @@ Out of scope:
   Whoever holds it can write any user, credential and session into either cluster, read the status, and switch the traffic.
 - **The replicated data.**
   Batches carry password hashes, OTP and WebAuthn credential data, stored identity provider tokens, user attributes and session data, including the session IDs that tokens and cookies refer to.
+  With Milestone 2b, they also carry single-use records, whose notes can hold pending device, CIBA and pushed authorization requests.
 - **The routing decision.**
   The mode decides which cluster, and so which Keycloak version, serves every request.
 - **The consistency of the clusters.**
@@ -148,3 +150,10 @@ The SPI runs inside every Keycloak node with Keycloak's privileges, so a flaw in
 
 - Mitigation: the SPI bundles only `switchyard-common` and uses the libraries Keycloak provides otherwise (`C-1`); it fails open on the request path, so an error in it does not block a login (`C-5`).
 - Residual: the SPI relies on Keycloak's internal classes, which can change between versions (`C-2`).
+
+### TM-15 Delaying requests with forged names
+
+A client sends a `KEYCLOAK_IDENTITY` cookie or a token whose unverified payload names a user or session with queued batches, so the per-request hold delays its request, or many such requests fill the proxy's held requests.
+
+- Mitigation: the hold only delays, it never changes where a request goes or what it carries (`R-PRX-19`, `R-PRX-20`); each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once (`R-PRX-21`); the status counts holds and timeouts (`R-PRX-22`).
+- Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail as in `L-2`; proposed, awaiting review of the 003 spec.
