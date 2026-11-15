@@ -73,7 +73,13 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration, and enlist the capture in the transaction of the Keycloak session that writes the record, including sessions that Keycloak opens with `runJobInTransaction`.
 - **R-SPI-41** WHEN a Keycloak transaction adds an entry to `RevokedTokenProvider` and the entry is new, THE SPI SHALL add a `TOKEN_REVOKE` with the entry's ID and expiry time to that transaction's batch, by wrapping the provider that Keycloak would otherwise select, with or without the `stateless` feature (`A-31`, `D-33`).
 - **R-APL-17** WHEN applying a `SINGLE_USE_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `SINGLE_USE_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success; WHEN applying a `TOKEN_REVOKE`, THE SPI SHALL add the entry to `RevokedTokenProvider` with the lifespan left until its expiry time, skip it if the expiry time has passed, and treat an existing entry as success.
-- **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, and the single-use key hashes and expiry times of its single-use records and revoked tokens, without credential material, single-use keys or notes.
+- **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`, `R-RSY-5`) that covers every user, session and revoked token of the batch, and the single-use key hashes and expiry times of its single-use records, without credential material, single-use keys or notes.
+
+### Resync of revoked tokens
+
+- **R-RSY-5** WHEN a resync request (`R-RSY-1`) also lists revoked token IDs with their expiry times, THE SPI SHALL add to the resync batch a `TOKEN_REVOKE` for each ID that `RevokedTokenProvider` on the source cluster contains and whose expiry time has not passed, and skip the other IDs; the IDs count towards the maximum of `R-RSY-4` (`D-36`).
+- **R-RSY-4** (restated) IF a resync request is not authorized, names no users, sessions or revoked tokens, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without building a batch.
+- **R-DLV-9** (restated) WHEN the proxy shuts down gracefully, THE PROXY SHALL log, for each batch still queued or being delivered, a `WARN` line with its `seqId`, its source and target cluster, the identifiers of `R-SPI-25` and the request body of a resync that covers every user, session and revoked token of the batch, without credential material, single-use keys or notes.
 
 ### Tracking of user changes without events
 
@@ -174,7 +180,7 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 ## Known limitations
 
 - **L-16** An action token that is bound to an authentication session (`asid`) works only on the cluster that holds that session; on the other cluster it starts a new flow or fails as for an expired session.
-- **L-17** A single-use record of a batch that the SPI could not send is not resynced, because it lives at most its short lifespan; until then, the other cluster accepts the record's token, code or proof once more (`R-SPI-25`).
+- **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`); until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
 - **L-18** An unguarded batch (`R-SPI-29`, `R-SPI-31`) can still deliver an older snapshot after a newer one, as in `L-7`, also for two batches of one node, because the JVM-local locks are gone (`D-31`); the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations, so user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
@@ -193,6 +199,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 - The SPI does not replicate authorization code records and refresh locks (`D-32`, `A-30`).
 - Without the user cache, a refresh also sends the user, as a stop-gap (`R-SPI-42`, `D-35`).
 - User changes without events are tracked by wrapping `ClusterProvider` instead of listening on the embedded `work` cache, which also covers an external Infinispan (`D-34`).
+- Revoked tokens can be resynced like users and sessions, while they exist on the source; single-use records cannot, because their keys can be bearer secrets (`R-RSY-5`, `L-17`, `D-36`).
 - Revoked tokens are captured at `RevokedTokenProvider`, so they replicate with and without Keycloak's `stateless` feature (`D-33`).
 - The hold reads unverified token payloads and is active only while draining; a forged name delays only the request that carries it (`TM-15`).
 
@@ -201,11 +208,11 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 | Constitution | Requirements |
 |---|---|
 | `C-3` (`CA-8`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-37`, `R-SPI-42` |
-| `C-5` | `R-SPI-25`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
+| `C-5` | `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19` |
 | `C-10` | `R-PRX-23`, [routing table](#routing-of-protocol-steps-while-draining) |
-| `C-11` | `R-CFG-4`, `R-PRX-20`, `R-PRX-21` |
+| `C-11` | `R-CFG-4`, `R-RSY-4`, `R-RSY-5`, `R-PRX-20`, `R-PRX-21` |
 | `C-14` | `R-DOC-2` |
 | `C-15` | `R-E2E-5`, `R-E2E-6`, `R-E2E-7` |

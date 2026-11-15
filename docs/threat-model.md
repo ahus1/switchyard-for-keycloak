@@ -105,7 +105,7 @@ An attacker with the secret switches the traffic, for example back to the old ve
 
 An administrator overwrites a newer change on the target with the source's state, or removes sessions on the target (`L-6`).
 
-- Mitigation: the endpoint needs `manage-users` of the realm, which already allows changing these users directly (`R-RSY-1`); resyncs are restricted to the cases where the target cannot have a newer change (`R-RSY-3`).
+- Mitigation: the endpoint needs `manage-users` of the realm, which already allows changing these users directly (`R-RSY-1`); resyncs are restricted to the cases where the target cannot have a newer change (`R-RSY-3`); a resync of revoked tokens sends only IDs that the source still contains, so it only adds denials on the target, and a short expiry time from the administrator leaves the target no weaker than without the resync (`R-RSY-5`).
 - Residual: accepted in `L-6`.
 
 ### TM-9 Security decisions that do not reach the other cluster
@@ -142,7 +142,7 @@ An applied batch is captured again and sent back, and the clusters overwrite eac
 Logs, status output or error responses reveal credential data.
 
 - Mitigation: no secret, `secretData`, `credentialData` or identity provider token in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`).
-- Residual: the failed-dispatch and lost-batch log lines name user and session IDs, which the operator needs for a resync.
+- Residual: the failed-dispatch and lost-batch log lines name user, session and revoked token IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced (`L-17`).
 
 ### TM-14 Code inside Keycloak
 
