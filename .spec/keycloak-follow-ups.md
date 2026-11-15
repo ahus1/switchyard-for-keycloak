@@ -45,9 +45,9 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: send the online session of an offline token event as a `SESSION_LOGOUT` when it no longer exists (`R-SPI-23`, `A-23`).
   - Proposal: a detail on the event that the online session was removed, or the session-removed model event of `KF-9`.
   - Status: open, not filed upstream.
-- **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per online session, although it detaches only that client and removes a session only when no client is left; offline sessions get no event.
+- **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per affected session, online or offline, although it detaches only that client and removes a session only when no client is left; the event names the session ID, which both forms share, and not the form.
   - Workaround: none; the other cluster removes the whole online session and keeps the offline sessions (`L-10`).
-  - Proposal: a dedicated event type, or a detail that names the detached client, and an event per affected offline session.
+  - Proposal: a dedicated event type, or a detail that says whether the session was removed or only the client detached, and whether it was online or offline.
   - Status: open, not filed upstream.
 - **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
   - Workaround: none; the other cluster keeps the client session (`L-9`).

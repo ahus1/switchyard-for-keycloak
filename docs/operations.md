@@ -258,7 +258,7 @@ Sign-outs and revocations:
   This matters only with refresh token rotation on.
   Milestone 2b replicates the detached client session; Keycloak follow-up `KF-12` would make that simpler.
 - **L-10** In Keycloak 26.8, ending a user's sessions of one application in the account console removes the user's whole online sessions on the other cluster, including other applications' client sessions, and keeps the application's offline sessions there.
-  Milestone 2b fixes the online sessions with `L-9`; only Keycloak follow-up `KF-11` fixes the offline sessions.
+  Keycloak follow-up `KF-11` would tell the session's form and whether it was removed.
 - **L-11** Revoking one application's refresh token in a session that other applications share keeps that application's client session on the other cluster until the session ends.
   Milestone 2b fixes it with `L-9`.
 - **L-12** Single-use records stay on the cluster that wrote them: on the other cluster, a revoked access token stays valid until it expires, a used action token such as a password reset link works once more, a used OTP code works once more within its 30 seconds, and a client assertion or DPoP proof can be replayed within its short lifespan.
