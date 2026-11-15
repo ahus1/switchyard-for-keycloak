@@ -204,6 +204,26 @@ final class Browser {
         }
     }
 
+    /** Revokes a refresh token at the token revocation endpoint, which emits {@code REVOKE_GRANT}. */
+    void revoke(String refreshToken, String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("revoke", clientSecret)
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of("token", refreshToken, "token_type_hint", "refresh_token")))));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Revocation returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /** Revokes the grant of the logged-in user to a client through the account REST API, which emits {@code REVOKE_GRANT}. */
+    void revokeConsent(String accessToken, String clientId) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(accountUrl() + "/applications/" + clientId + "/consent"))
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Accept", "application/json")
+                .DELETE());
+        if (response.statusCode() != 204) {
+            throw new IllegalStateException("Consent revocation returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
     private HttpRequest.Builder clientRequest(String endpoint, String clientSecret) {
         String basic = Base64.getEncoder().encodeToString((SwitchyardEnvironment.CLIENT_ID + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
         return HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/" + endpoint))

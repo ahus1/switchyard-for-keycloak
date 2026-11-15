@@ -48,7 +48,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Capture of the offline session on `CODE_TO_TOKEN` and `REFRESH_TOKEN` with an offline refresh token, and apply of both session forms by the `offline` flag (`R-SPI-23`, `R-APL-13`).
   Done when: `CaptureIT` shows the offline session on `GREEN` after an `offline_access` login and its later refresh time after a refresh, and `ApplyIT` shows that applying one form leaves the other unchanged.
 
-- [ ] **T-27 Session removals and revocations.**
+- [x] **T-27 Session removals and revocations.**
   Admin sign-out, admin session removal with the user lookup, grant revocation with the `online` flag, and token revocation (`R-SPI-20` … `R-SPI-22`, `R-SPI-26`, `R-APL-12`, `R-APL-14`, `D-21`, `D-23`).
   Done when: `CaptureIT` covers each removal on `GREEN`, including an admin's removal of an online and of an offline session with the user ID in the batch (`A-20`), on both versions as the source; `CaptureContextTest` covers a removal without a stored row, which declares only the session ID.
   If the stored row is not readable before the commit, stop and report.

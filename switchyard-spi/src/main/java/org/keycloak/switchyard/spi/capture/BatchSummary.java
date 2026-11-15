@@ -25,7 +25,8 @@ record BatchSummary(UUID batchId, String realm, List<String> items) {
         return switch (payload) {
             case UserUpsert u -> "USER_UPSERT " + u.userId();
             case SessionSync s -> "SESSION_SYNC " + s.sessionId() + offline(s.offline());
-            case SessionLogout l -> "SESSION_LOGOUT " + l.sessionId() + offline(l.offline());
+            // R-SPI-21: the user, if the source found it
+            case SessionLogout l -> "SESSION_LOGOUT " + l.sessionId() + offline(l.offline()) + (l.userId() == null ? "" : " of " + l.userId());
             case UserDelete d -> "USER_DELETE " + d.userId();
             case UserLogout l -> "USER_LOGOUT " + l.userId();
             case GrantRevoke g -> "GRANT_REVOKE " + g.userId() + " " + g.clientId();

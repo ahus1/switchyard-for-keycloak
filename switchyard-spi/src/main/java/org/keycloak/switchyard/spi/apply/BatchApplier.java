@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.apply;
 
+import org.keycloak.models.AuthenticatedClientSessionModel;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.services.managers.UserSessionManager;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -34,14 +38,9 @@ final class BatchApplier {
             case SessionSync sync -> syncSession(sync);
             case SessionLogout logout -> logout(logout);
             case UserDelete delete -> users.delete(delete);
-            case UserLogout logout -> throw notYetSupported(logout);
-            case GrantRevoke revoke -> throw notYetSupported(revoke);
+            case UserLogout logout -> logoutUser(logout);
+            case GrantRevoke revoke -> revokeGrant(revoke);
         }
-    }
-
-    // T-21 defines these items on the wire; T-27 applies them.
-    private static NotApplicableException notYetSupported(SwitchyardPayload item) {
-        return new NotApplicableException("this version does not apply " + item.getClass().getSimpleName() + " items yet");
     }
 
     // R-APL-13: the offline flag selects the session form; the other form with the same ID stays unchanged
@@ -57,6 +56,39 @@ final class BatchApplier {
         } else {
             sessions.update(session, realm, userSession, item);
         }
+    }
+
+    // R-APL-12, D-23: removes the online sessions without backchannel logouts, which the source already sent
+    private void logoutUser(UserLogout item) {
+        UserModel user = user(item.userId());
+        session.sessions().getUserSessionsStream(realm, user).toList()
+                .forEach(userSession -> session.sessions().removeUserSession(realm, userSession));
+    }
+
+    // R-APL-14
+    private void revokeGrant(GrantRevoke item) {
+        UserModel user = user(item.userId());
+        ClientModel client = realm.getClientByClientId(item.clientId());
+        if (client == null) {
+            throw new NotApplicableException("client " + item.clientId() + " does not exist");
+        }
+        new UserSessionManager(session).revokeOfflineToken(user, client);
+        if (Boolean.TRUE.equals(item.online())) {
+            session.sessions().getUserSessionsStream(realm, user).toList().forEach(userSession -> {
+                AuthenticatedClientSessionModel clientSession = userSession.getAuthenticatedClientSessionByClient(client.getId());
+                if (clientSession != null) {
+                    clientSession.detachFromUserSession();
+                }
+            });
+        }
+    }
+
+    private UserModel user(String userId) {
+        UserModel user = session.users().getUserById(realm, userId);
+        if (user == null) {
+            throw new NotApplicableException("user " + userId + " does not exist");
+        }
+        return user;
     }
 
     private void logout(SessionLogout item) {

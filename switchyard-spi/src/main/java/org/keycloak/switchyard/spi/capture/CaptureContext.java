@@ -21,6 +21,7 @@ import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
 import org.keycloak.models.AbstractKeycloakTransaction;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.FederatedIdentityModel;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
@@ -29,13 +30,16 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.RoleModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.provider.ProviderEvent;
 import org.keycloak.storage.UserStoragePrivateUtil;
+import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.UserLocks;
 import org.keycloak.util.TokenUtil;
@@ -48,7 +52,7 @@ public final class CaptureContext {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private enum Kind { USER, SESSION, OFFLINE_SESSION, LOGOUT, DELETE }
+    private enum Kind { USER, SESSION, LOGOUT, DELETE, USER_LOGOUT, GRANT_REVOKE }
 
     // R-SPI-18
     private static final Set<EventType> USER_CHANGES = EnumSet.of(EventType.REGISTER, EventType.UPDATE_PROFILE, EventType.UPDATE_EMAIL,
@@ -62,7 +66,16 @@ public final class CaptureContext {
     private static final Set<ResourceType> USER_RESOURCES = EnumSet.of(ResourceType.USER, ResourceType.GROUP_MEMBERSHIP,
             ResourceType.REALM_ROLE_MAPPING, ResourceType.CLIENT_ROLE_MAPPING);
 
-    private record Target(Kind kind, String userId, String sessionId) {
+    // A SESSION target with orLogout becomes a SESSION_LOGOUT when the session is absent (R-SPI-26).
+    private record Target(Kind kind, String userId, String sessionId, boolean offline, boolean orLogout, String clientId) {
+
+        static Target user(Kind kind, String userId) {
+            return new Target(kind, userId, null, false, false, null);
+        }
+
+        static Target session(Kind kind, String userId, String sessionId, boolean offline, boolean orLogout) {
+            return new Target(kind, userId, sessionId, offline, orLogout, null);
+        }
     }
 
     private final KeycloakSession session;
@@ -97,6 +110,10 @@ public final class CaptureContext {
             of(session, dispatcher, event.getRealmId()).captureDelete(event.getUserId());
             return;
         }
+        if (event.getType() == EventType.REVOKE_GRANT) {
+            revokeGrant(session, dispatcher, event);
+            return;
+        }
         if (event.getSessionId() == null) {
             return;
         }
@@ -111,23 +128,76 @@ public final class CaptureContext {
         }
     }
 
+    // R-SPI-22 for a revoked grant, which names the client; R-SPI-26 for a revoked refresh token, which also names its ID
+    private static void revokeGrant(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        Map<String, String> details = event.getDetails() == null ? Map.of() : event.getDetails();
+        if (details.get(Details.REFRESH_TOKEN_ID) != null) {
+            if (event.getSessionId() != null) {
+                CaptureContext context = of(session, dispatcher, event.getRealmId());
+                context.captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), false, true));
+                context.captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), true, true));
+            }
+        } else if (details.get(Details.REVOKED_CLIENT) != null) {
+            of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureGrantRevoke(event.getUserId(), details.get(Details.REVOKED_CLIENT));
+        }
+    }
+
     /**
-     * Records the user of a successful admin event on {@code users/{id}} or below (R-SPI-17, R-SPI-19).
+     * Records the targets of a successful admin event on {@code users/{id}} or below, or on {@code sessions/{id}}
+     * (R-SPI-17, R-SPI-19 … R-SPI-22).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, AdminEvent event) {
         if (mirrored(session) || event.getError() != null || event.getRealmId() == null || event.getOperationType() == null
-                || !USER_RESOURCES.contains(event.getResourceType()) || event.getResourcePath() == null) {
+                || event.getResourcePath() == null) {
             return;
         }
         String[] segments = event.getResourcePath().split("/");
-        if (segments.length < 2 || !segments[0].equals("users") || segments[1].isEmpty()) {
+        if (segments.length < 2 || segments[1].isEmpty()) {
             return;
         }
+        if (event.getResourceType() == ResourceType.USER_SESSION && event.getOperationType() == OperationType.DELETE && segments.length == 2
+                && segments[0].equals("sessions")) {
+            removeSession(session, dispatcher, event, segments[1]);
+            return;
+        }
+        if (!USER_RESOURCES.contains(event.getResourceType()) || !segments[0].equals("users")) {
+            return;
+        }
+        String userId = segments[1];
         CaptureContext context = of(session, dispatcher, event.getRealmId());
-        if (event.getResourceType() == ResourceType.USER && event.getOperationType() == OperationType.DELETE && segments.length == 2) {
-            context.captureDelete(segments[1]);
-        } else {
-            context.captureUser(segments[1]);
+        boolean userAction = event.getResourceType() == ResourceType.USER;
+        if (userAction && event.getOperationType() == OperationType.DELETE && segments.length == 2) {
+            context.captureDelete(userId);
+            return;
+        }
+        context.captureUser(userId);
+        if (userAction && event.getOperationType() == OperationType.ACTION) {
+            if (segments.length == 3 && segments[2].equals("logout")) {
+                context.targets.putIfAbsent("logout:" + userId, Target.user(Kind.USER_LOGOUT, userId));
+            } else if (segments.length == 4 && segments[2].equals("consents")) {
+                context.captureGrantRevoke(userId, segments[3]);
+            }
+        }
+    }
+
+    // D-21: the admin event names only the session; its stored row still names the user until the commit (A-20)
+    private static void removeSession(KeycloakSession session, Dispatcher dispatcher, AdminEvent event, String sessionId) {
+        boolean offline = offline(event.getRepresentation());
+        RealmModel realm = session.realms().getRealm(event.getRealmId());
+        UserSessionPersisterProvider persister = session.getProvider(UserSessionPersisterProvider.class);
+        UserSessionModel stored = realm == null || persister == null ? null : persister.loadUserSession(realm, sessionId, offline);
+        String userId = stored == null || stored.getUser() == null ? null : stored.getUser().getId();
+        of(session, dispatcher, event.getRealmId()).captureSession(Target.session(Kind.LOGOUT, userId, sessionId, offline, false));
+    }
+
+    private static boolean offline(String representation) {
+        if (representation == null) {
+            return false;
+        }
+        try {
+            return MAPPER.readTree(representation).path("offline").asBoolean(false);
+        } catch (JsonProcessingException e) {
+            return false;
         }
     }
 
@@ -181,32 +251,42 @@ public final class CaptureContext {
     }
 
     private CaptureContext captureUser(String userId) {
-        targets.putIfAbsent("user:" + userId, new Target(Kind.USER, userId, null));
+        targets.putIfAbsent("user:" + userId, Target.user(Kind.USER, userId));
         return this;
     }
 
     // R-SPI-19: the delete takes the user's place, and the user's other items are dropped when reading
     private void captureDelete(String userId) {
         deletedUsers.add(userId);
-        targets.put("user:" + userId, new Target(Kind.DELETE, userId, null));
+        targets.put("user:" + userId, Target.user(Kind.DELETE, userId));
     }
 
     private CaptureContext captureSession(Event event, Kind kind) {
-        targets.put("session:" + event.getSessionId(), new Target(kind, event.getUserId(), event.getSessionId()));
+        return captureSession(Target.session(kind, event.getUserId(), event.getSessionId(), false, false));
+    }
+
+    // One target per session form, so a later capture replaces an earlier one of the same form.
+    private CaptureContext captureSession(Target target) {
+        targets.put((target.offline() ? "offline:" : "session:") + target.sessionId(), target);
         return this;
     }
 
     // R-SPI-23: the token endpoint names the type of the refresh token it issued
     private CaptureContext captureOffline(Event event) {
         if (event.getDetails() != null && TokenUtil.TOKEN_TYPE_OFFLINE.equals(event.getDetails().get(Details.REFRESH_TOKEN_TYPE))) {
-            targets.put("offline:" + event.getSessionId(), new Target(Kind.OFFLINE_SESSION, event.getUserId(), event.getSessionId()));
+            captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), true, false));
         }
         return this;
     }
 
+    private void captureGrantRevoke(String userId, String clientId) {
+        targets.putIfAbsent("grant:" + userId + ":" + clientId, new Target(Kind.GRANT_REVOKE, userId, null, false, false, clientId));
+    }
+
     private void prepare() {
         Set<String> userIds = new LinkedHashSet<>();
-        targets.values().forEach(target -> userIds.add(target.userId()));
+        // A removed session without a stored row has no user (R-SPI-21).
+        targets.values().stream().map(Target::userId).filter(Objects::nonNull).forEach(userIds::add);
         held = dispatcher.locks().acquire(userIds, dispatcher.config().dispatchTimeout());
         RealmModel realm = session.realms().getRealm(realmId);
         if (realm == null) {
@@ -262,22 +342,38 @@ public final class CaptureContext {
                     if (targets.containsKey("user:" + target.userId())) {
                         addUser(realm, target.userId(), emittedUsers, items);
                     }
-                    UserSessionModel userSession = session.sessions().getUserSession(realm, target.sessionId());
+                    UserSessionModel userSession = target.offline()
+                            ? session.sessions().getOfflineUserSession(realm, target.sessionId())
+                            : session.sessions().getUserSession(realm, target.sessionId());
                     if (userSession != null) {
                         items.add(SnapshotReader.session(userSession));
+                    } else if (target.orLogout()) {
+                        items.add(logout(target));
                     }
                 }
-                case OFFLINE_SESSION -> {
-                    UserSessionModel userSession = session.sessions().getOfflineUserSession(realm, target.sessionId());
-                    if (userSession != null) {
-                        items.add(SnapshotReader.session(userSession));
-                    }
-                }
-                case LOGOUT -> items.add(new SessionLogout(target.sessionId(), target.userId()));
+                case LOGOUT -> items.add(logout(target));
                 case DELETE -> items.add(new UserDelete(target.userId()));
+                case USER_LOGOUT -> items.add(new UserLogout(target.userId()));
+                case GRANT_REVOKE -> items.add(new GrantRevoke(target.userId(), target.clientId(), online(realm, target)));
             }
         }
         return items;
+    }
+
+    private static SessionLogout logout(Target target) {
+        return new SessionLogout(target.sessionId(), target.userId(), target.offline() ? Boolean.TRUE : null);
+    }
+
+    // R-SPI-22: the source detached the client's online client sessions only if it revoked a consent
+    private Boolean online(RealmModel realm, Target target) {
+        ClientModel client = realm.getClientByClientId(target.clientId());
+        UserModel user = session.users().getUserById(realm, target.userId());
+        if (client == null || user == null) {
+            return null;
+        }
+        boolean attached = session.sessions().getUserSessionsStream(realm, user)
+                .anyMatch(userSession -> userSession.getAuthenticatedClientSessionByClient(client.getId()) != null);
+        return attached ? null : Boolean.TRUE;
     }
 
     private void addUser(RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {

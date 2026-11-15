@@ -28,7 +28,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.ConsentSnapshot;
 import org.keycloak.switchyard.common.IdentityProviderLink;
 import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -36,7 +39,7 @@ import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
- * Capture and dispatch of the SPI (T-7, T-25), observed through the proxy's status and the state of the other cluster (D-12).
+ * Capture and dispatch of the SPI (T-7, T-25 … T-27), observed through the proxy's status and the state of the other cluster (D-12).
  * Dispatch is synchronous, so the proxy has accepted a batch when the request that produced it returns.
  */
 class CaptureIT {
@@ -283,6 +286,140 @@ class CaptureIT {
         assertNull(environment.blueNode().admin().get(REALM_PATH + "/users/" + userId), "Keycloak deletes a managed member it removes");
         awaitNoBacklog();
         assertNull(environment.greenNode().admin().get(REALM_PATH + "/users/" + userId), "the user is gone from GREEN");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void adminSessionRemovalsAreCaptured(ClusterName source) {
+        KeycloakNode sourceNode = node(source);
+        KeycloakNode targetNode = node(source == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE);
+        TestUser user = createUser(sourceNode);
+        String sid = Browser.claims(offlineLogin(new Browser(environment.publicUrl(), sourceNode.baseUrl()), user).get("refresh_token").asText())
+                .get("sid").asText();
+        awaitNoBacklog();
+        assertNotNull(session(targetNode, user.id(), sid), "the online session on " + targetNode.name());
+        assertNotNull(offlineSession(targetNode, user.id(), sid), "the offline session on " + targetNode.name());
+
+        sourceNode.admin().delete(REALM_PATH + "/sessions/" + sid);
+        awaitNoBacklog();
+        assertNull(session(targetNode, user.id(), sid), "the online session is gone");
+        assertNotNull(offlineSession(targetNode, user.id(), sid), "the offline session stays");
+
+        sourceNode.admin().delete(REALM_PATH + "/sessions/" + sid + "?isOffline=true");
+        awaitNoBacklog();
+        assertNull(offlineSession(targetNode, user.id(), sid), "the offline session is gone");
+        String logs = sourceNode.logs();
+        assertTrue(logs.contains("SESSION_LOGOUT " + sid + " of " + user.id()), "the user of the online session in the batch");
+        assertTrue(logs.contains("SESSION_LOGOUT " + sid + " offline of " + user.id()), "the user of the offline session in the batch");
+    }
+
+    @Test
+    void adminSignOutIsCaptured() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(blueNode);
+        String path = REALM_PATH + "/users/" + user.id();
+        String sid = Browser.claims(new Browser(environment.publicUrl(), blueNode.baseUrl())
+                .login(user.username(), user.password(), environment.secrets().clientSecret()).get("refresh_token").asText()).get("sid").asText();
+        awaitNoBacklog();
+        assertNotNull(session(greenNode, user.id(), sid), "the session on GREEN");
+
+        blueNode.admin().post(path + "/logout", Map.of());
+        awaitNoBacklog();
+        assertNull(session(greenNode, user.id(), sid), "the session is gone from GREEN");
+        JsonNode notBefore = blueNode.admin().get(path).get("notBefore");
+        assertTrue(notBefore.asInt() > 0, "the sign-out sets not-before on BLUE");
+        assertEquals(notBefore, greenNode.admin().get(path).get("notBefore"), "not-before on GREEN");
+    }
+
+    @Test
+    void revokingTheOfflineTokenRemovesBothSessionFormsOnTheOtherCluster() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blueNode);
+        Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl());
+        String refreshToken = offlineLogin(browser, user).get("refresh_token").asText();
+        String sid = Browser.claims(refreshToken).get("sid").asText();
+        awaitNoBacklog();
+        assertNotNull(offlineSession(greenNode, user.id(), sid), "the offline session on GREEN");
+
+        browser.revoke(refreshToken, clientSecret);
+        assertNull(offlineSession(blueNode, user.id(), sid), "the revocation removes the offline session on BLUE");
+        assertNull(session(blueNode, user.id(), sid), "and the online session it no longer needs");
+        awaitNoBacklog();
+        assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
+        assertNull(session(greenNode, user.id(), sid), "the online session is gone from GREEN");
+    }
+
+    @Test
+    void revokingTheGrantInTheAccountConsoleRemovesTheOfflineSessionOnTheOtherCluster() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(blueNode);
+        Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl());
+        JsonNode tokens = offlineLogin(browser, user);
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+        awaitNoBacklog();
+        assertNotNull(offlineSession(greenNode, user.id(), sid), "the offline session on GREEN");
+
+        browser.revokeConsent(tokens.get("access_token").asText(), SwitchyardEnvironment.CLIENT_ID);
+        assertNull(offlineSession(blueNode, user.id(), sid), "the revocation removes the offline session on BLUE");
+        awaitNoBacklog();
+        assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
+        assertNotNull(session(greenNode, user.id(), sid), "without a consent, the online session stays");
+        assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the online client sessions");
+    }
+
+    @Test
+    void adminConsentRevocationDetachesTheClientOnTheOtherCluster() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(blueNode);
+        String path = REALM_PATH + "/users/" + user.id();
+        String sid = Browser.claims(offlineLogin(new Browser(environment.publicUrl(), blueNode.baseUrl()), user).get("refresh_token").asText())
+                .get("sid").asText();
+        awaitNoBacklog();
+        UserUpsert consent = new UserUpsert(user.id(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, List.of(new ConsentSnapshot(SwitchyardEnvironment.CLIENT_ID, List.of("profile"))));
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
+                System.currentTimeMillis(), List.of(user.id()), List.of(), List.of(consent), null);
+        for (KeycloakNode node : List.of(blueNode, greenNode)) {
+            assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
+        }
+
+        blueNode.admin().delete(path + "/consents/" + SwitchyardEnvironment.CLIENT_ID);
+        assertFalse(clients(blueNode, user.id(), sid).contains(SwitchyardEnvironment.CLIENT_ID), "the revoked consent detaches the client on BLUE");
+        awaitNoBacklog();
+        assertEquals(List.of(), texts(greenNode.admin().get(path + "/consents"), "clientId"), "no consent and no offline token on GREEN");
+        assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
+        assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the online client sessions");
+    }
+
+    /**
+     * Logs in online and then requests an offline token with the SSO session, so that both session forms exist on the source.
+     * A login that requests the offline token right away makes Keycloak remove the online session in the code exchange.
+     */
+    private static JsonNode offlineLogin(Browser browser, TestUser user) {
+        String clientSecret = environment.secrets().clientSecret();
+        browser.login(user.username(), user.password(), clientSecret);
+        JsonNode tokens = browser.scope("openid offline_access").redeem(Browser.codeOf(browser.authorizeWithSso()), clientSecret);
+        assertEquals("Offline", Browser.claims(tokens.get("refresh_token").asText()).get("typ").asText());
+        return tokens;
+    }
+
+    private static KeycloakNode node(ClusterName name) {
+        return name == ClusterName.BLUE ? environment.blueNode() : environment.greenNode();
+    }
+
+    // The client IDs of an online session on a node; none if the session is gone.
+    private static List<String> clients(KeycloakNode node, String userId, String sid) {
+        JsonNode session = session(node, userId, sid);
+        List<String> clients = new ArrayList<>();
+        if (session != null) {
+            session.get("clients").forEach(client -> clients.add(client.asText()));
+        }
+        return clients.stream().sorted().toList();
     }
 
     private static void enableDeleteAccount(KeycloakNode node) {

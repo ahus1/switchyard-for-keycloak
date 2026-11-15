@@ -38,11 +38,13 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.UserSessionProvider;
+import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.storage.DatastoreProvider;
 import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
@@ -147,6 +149,32 @@ class CaptureContextTest {
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
         assertEquals(List.of(new UserDelete("user-1")), batch.items());
         assertEquals(List.of(), batch.sessionIds());
+    }
+
+    @Test
+    void removalWithoutAStoredRowDeclaresOnlyTheSession() throws IOException {
+        UserSessionPersisterProvider persister = stub(UserSessionPersisterProvider.class, (name, args) -> null);
+        Transaction committed = record(EventType.LOGIN, null, null, (session, name, args) -> {
+            if (name.equals("getProvider") && args[0] == UserSessionPersisterProvider.class) {
+                return persister;
+            }
+            throw new UnsupportedOperationException(name);
+        }, session -> {
+            AdminEvent removal = new AdminEvent();
+            removal.setRealmId("realm-1");
+            removal.setResourceType(ResourceType.USER_SESSION);
+            removal.setOperationType(OperationType.DELETE);
+            removal.setResourcePath("sessions/session-1");
+            removal.setRepresentation("{\"offline\":true}");
+            CaptureContext.record(session, dispatcher, removal);
+        });
+        committed.prepare.forEach(KeycloakTransaction::commit);
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of(new SessionLogout("session-1", null, true)), batch.items());
+        assertEquals(List.of(), batch.userIds());
+        assertEquals(List.of("session-1"), batch.sessionIds());
     }
 
     private record Transaction(List<KeycloakTransaction> prepare, List<KeycloakTransaction> afterCompletion) {
