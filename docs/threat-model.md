@@ -1,0 +1,160 @@
+# Threat model
+
+This document lists the threats that keycloak-switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
+It covers Milestone 2a; later milestones update it when they add trust paths.
+The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
+
+## Scope
+
+In scope:
+
+- the proxy's public listener, which carries all Keycloak traffic;
+- the proxy's management interface, with the ingestion, status and cutover endpoints;
+- the SPI inside each Keycloak node: its capture, its apply endpoint and its resync endpoint;
+- the data that the SPI replicates, and how the two clusters can disagree during the migration window.
+
+Out of scope:
+
+- Keycloak's own threats, for which Keycloak's security policy and documentation apply;
+- changes made directly in the database, which neither Keycloak nor keycloak-switchyard supports (`L-13`);
+- the infrastructure: the network, the container platform, the database and the operators' workstations.
+
+## Assets
+
+- **The shared secret.**
+  Whoever holds it can write any user, credential and session into either cluster, read the status, and switch the traffic.
+- **The replicated data.**
+  Batches carry password hashes, OTP and WebAuthn credential data, stored identity provider tokens, user attributes and session data, including the session IDs that tokens and cookies refer to.
+- **The routing decision.**
+  The mode decides which cluster, and so which Keycloak version, serves every request.
+- **The consistency of the clusters.**
+  Security decisions on the inactive cluster, such as a disabled user, a changed password or a revoked session, must hold after a switch or a rollback.
+
+## Trust boundaries
+
+| Boundary | Callers | Authentication |
+|---|---|---|
+| Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none |
+| Management interface (`:9000/q/switchyard/*`) | The SPI (ingestion), operators (status, cutover) | Shared secret as a bearer token |
+| SPI apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
+| SPI resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators | Keycloak admin token with `manage-users` of the realm |
+| Clone of `BLUE`'s database | Operators | Database access |
+
+## Threats
+
+Each threat names its mitigation, and the limitation or open point that leaves a residual risk.
+
+### TM-1 Forged batches with a leaked secret
+
+An attacker with the shared secret posts batches to the ingestion endpoint or to an apply endpoint, and creates users, sets passwords or creates sessions on either cluster, which amounts to taking over any account.
+
+- Mitigation: no default secret, and neither component runs without one (`C-11`); constant-time comparison and no secret in logs, status or errors (`R-CFG-4`); the management interface and the Keycloak instances are reachable only on the internal network (`C-14`); the public listener answers `404` for the apply path (`R-PRX-8`).
+- Residual: one secret guards all paths and both directions, and changing it needs a restart of the proxy and of every node.
+  The batches are not signed, so the target cannot tell a batch of the proxy from one of another holder of the secret.
+  Open point `OP-1`.
+
+### TM-2 Eavesdropping between the components
+
+An attacker on the internal network reads the secret or the replicated credential data on the ingestion or apply calls.
+
+- Mitigation: the components are on the internal network (`C-14`); both clients accept `https` URLs, and the proxy's management interface can be configured with TLS through Quarkus.
+- Residual: neither TLS between the components nor the configuration of the trust stores is documented or tested.
+  Open point `OP-2`.
+
+### TM-3 Bypassing the proxy
+
+A client reaches a Keycloak node directly and skips the proxy's routing, its marker handling and its block of the apply path.
+
+- Mitigation: the precondition that all traffic goes through the proxy and that the Keycloak instances are reachable only on the internal network (`C-14`); the apply endpoint still needs the secret (`R-APL-2`).
+- Residual: none beyond the precondition.
+
+### TM-4 Spoofed client address
+
+A client sends `Forwarded` or `X-Forwarded-*` headers to make Keycloak log, or rate-limit by, another address.
+
+- Mitigation: the proxy takes the client from these headers only when the peer is a configured trusted proxy, matched by IP literal or CIDR range, and otherwise uses the peer; it removes the received headers and sends its own `Forwarded` header (`R-PRX-1`, `R-PRX-17`, `R-PRX-18`).
+- Residual: none.
+
+### TM-5 Forced routing to the drained-from cluster
+
+During a draining mode, a client puts the drained-from cluster's marker on its `AUTH_SESSION_ID` cookie or on an authorization code, and the proxy routes the request to that cluster (`R-PRX-7`).
+The client can choose the old version, for example to use a vulnerability that the new version fixes.
+
+- Mitigation: the markers route only flow continuations and token requests, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode (`R-PRX-2`, `R-PRX-4`, `R-PRX-6`); the operator ends the draining mode once the started logins have finished.
+- Residual: the window is as long as the operator stays in a draining mode.
+  Open point `OP-3`.
+
+### TM-6 Memory exhaustion of the proxy
+
+Public traffic creates batches with every login, refresh and logout; while the target is not ready, the proxy queues them in memory without a bound.
+An attacker, or simply a long outage of the target, can fill the proxy's memory; a restart then loses the queue (`L-4`).
+
+- Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB (`R-PRX-16`); the status shows the pending batches.
+- Residual: the queue has no size limit and no alert threshold.
+  Open point `OP-4`.
+
+### TM-7 Abuse of the cutover
+
+An attacker with the secret switches the traffic, for example back to the old version.
+
+- Mitigation: the secret (`R-PRX-13`); only the transitions of `R-PRX-11`, and none to a cluster that is not ready or has pending batches (`R-PRX-12`).
+- Residual: as for `TM-1`.
+
+### TM-8 Abuse of the resync
+
+An administrator overwrites a newer change on the target with the source's state, or removes sessions on the target (`L-6`).
+
+- Mitigation: the endpoint needs `manage-users` of the realm, which already allows changing these users directly (`R-RSY-1`); resyncs are restricted to the cases where the target cannot have a newer change (`R-RSY-3`).
+- Residual: accepted in `L-6`.
+
+### TM-9 Security decisions that do not reach the other cluster
+
+During the window, a change that should restrict access happens on one cluster but not on the other, and holds no longer after a switch or a rollback: a revoked session or client session that lives on, a single-use record that can be used again, a user that a federation sync disabled, or an older snapshot that overwrites a password change or a disabled user.
+
+- Mitigation: the SPI replicates users, credentials, sessions and logouts; the proxy delivers each user's and session's batches in `seqId` order (`C-8`).
+- Residual: `L-7` (concurrent changes on two nodes; the [spike](spike-multi-node-race.md) measured it and a guard removed it), `L-9`, `L-10`, `L-11`, `L-12` and `L-13`.
+  All are planned for Milestone 2b, and none may remain after it.
+
+### TM-10 Stale or missing changes at a switch
+
+A request reaches the new cluster before a batch it depends on, for example a refresh before the session's last update.
+
+- Mitigation: the proxy refuses a switch to a cluster with pending batches (`R-PRX-12`), and delivers synchronously when the target is ready (`R-DLV-8`).
+- Residual: `L-2`; the request fails as if the session did not exist, so the effect is a new login, not wider access.
+
+### TM-11 The clone joins `BLUE`'s cluster
+
+`GREEN`, started on a clone, finds `BLUE`'s nodes through the cloned JGroups discovery rows, holds the certificate they trust, and joins their Infinispan cluster, where it reads and writes `BLUE`'s caches.
+
+- Mitigation: the precondition that `BLUE` and `GREEN` never form one cluster: network policies block the cluster traffic, and the clone drops the discovery rows and the certificate before `GREEN` starts (`C-14`, [operations](operations.md)).
+- Residual: none beyond the precondition.
+
+### TM-12 Replication loops
+
+An applied batch is captured again and sent back, and the clusters overwrite each other without end.
+
+- Mitigation: the apply flags its Keycloak session, and the SPI captures nothing in a flagged session (`C-7`).
+- Residual: none.
+
+### TM-13 Credential material in logs and status
+
+Logs, status output or error responses reveal credential data.
+
+- Mitigation: no secret, `secretData`, `credentialData` or identity provider token in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`).
+- Residual: the failed-dispatch and lost-batch log lines name user and session IDs, which the operator needs for a resync.
+
+### TM-14 Code inside Keycloak
+
+The SPI runs inside every Keycloak node with Keycloak's privileges, so a flaw in it, or in a library it bundles, affects Keycloak itself.
+
+- Mitigation: the SPI bundles only `switchyard-common` and uses the libraries Keycloak provides otherwise (`C-1`); it fails open on the request path, so an error in it does not block a login (`C-5`).
+- Residual: the SPI relies on Keycloak's internal classes, which can change between versions (`C-2`).
+
+## Open points
+
+These residual risks have no entry in the known limitations yet; each needs a decision whether to accept it or plan it.
+
+- **OP-1** One secret for all paths and both directions, unsigned batches, and no rotation without restarts (`TM-1`, `TM-7`).
+- **OP-2** TLS between the components and its trust stores are neither documented nor tested (`TM-2`).
+- **OP-3** A client can choose the drained-from cluster during a draining mode (`TM-5`).
+- **OP-4** The proxy's queue has no size limit (`TM-6`).
