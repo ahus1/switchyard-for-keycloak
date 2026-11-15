@@ -119,12 +119,12 @@
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>
                                     <artifactId>keycloak-test-framework-remote-providers</artifactId>
-                                    <version>${keycloak.old.version}</version>
+                                    <version>${keycloak.baseline.version}</version>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>
                                     <artifactId>keycloak-test-framework-remote-providers</artifactId>
-                                    <version>${keycloak.new.version}</version>
+                                    <version>${keycloak.latest.version}</version>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>

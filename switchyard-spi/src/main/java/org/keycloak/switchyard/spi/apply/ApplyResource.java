@@ -22,12 +22,14 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import org.jboss.logging.Logger;
+import org.keycloak.common.Version;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
@@ -64,6 +66,10 @@ final class ApplyResource implements RealmResourceProvider {
         if (!authorized(authorization)) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
+        return Response.fromResponse(applyBatch(body)).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
+    }
+
+    private Response applyBatch(byte[] body) {
         session.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
         RealmModel realm = session.getContext().getRealm();
         SwitchyardBatch batch;

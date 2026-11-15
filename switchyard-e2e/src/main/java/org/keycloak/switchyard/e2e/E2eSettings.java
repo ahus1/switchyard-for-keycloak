@@ -10,7 +10,7 @@ import java.util.Properties;
 /**
  * Versions and build output locations, filtered in by Maven from the parent POM.
  */
-public record E2eSettings(String keycloakOldVersion, String keycloakNewVersion, String postgresImage, Path spiJar, Path proxyApp,
+public record E2eSettings(String keycloakBaselineVersion, String keycloakLatestVersion, String postgresImage, Path spiJar, Path proxyApp,
         Path testProviders) {
 
     public static E2eSettings load() {
@@ -21,8 +21,8 @@ public record E2eSettings(String keycloakOldVersion, String keycloakNewVersion, 
             throw new UncheckedIOException(e);
         }
         return new E2eSettings(
-                properties.getProperty("keycloak.old.version"),
-                properties.getProperty("keycloak.new.version"),
+                properties.getProperty("keycloak.baseline.version"),
+                properties.getProperty("keycloak.latest.version"),
                 properties.getProperty("postgres.image"),
                 Path.of(properties.getProperty("switchyard.spi.jar")).normalize(),
                 Path.of(properties.getProperty("switchyard.proxy.app")).normalize(),

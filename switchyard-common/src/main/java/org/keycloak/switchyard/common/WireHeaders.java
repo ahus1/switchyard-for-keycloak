@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.common;
+
+/** HTTP headers of the wire contract (R-WIRE-6). */
+public final class WireHeaders {
+
+    /** The Keycloak version of the cluster that sends a batch to the proxy or answers an apply request. */
+    public static final String KEYCLOAK_VERSION = "Switchyard-Keycloak-Version";
+
+    private WireHeaders() {
+    }
+}

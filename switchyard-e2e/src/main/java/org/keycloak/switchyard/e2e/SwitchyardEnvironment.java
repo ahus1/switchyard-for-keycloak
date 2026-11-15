@@ -30,8 +30,8 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * The container environment shared by the end-to-end tests and the developer sandbox (D-3, D-12, R-SBX-1).
  * <p>
- * It starts the proxy, a PostgreSQL database and {@code OLD} on a private network, clones the {@code OLD} database on
- * request, and starts {@code NEW} on the clone.
+ * It starts the proxy, a PostgreSQL database and {@code BLUE} on a private network, clones the {@code BLUE} database on
+ * request, and starts {@code GREEN} on the clone.
  */
 public final class SwitchyardEnvironment implements AutoCloseable {
 
@@ -54,13 +54,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private final Network network = Network.newNetwork();
     private final List<GenericContainer<?>> containers = new ArrayList<>();
 
-    private PostgreSQLContainer oldDatabase;
-    private PostgreSQLContainer newDatabase;
-    private Future<String> newImage;
+    private PostgreSQLContainer blueDatabase;
+    private PostgreSQLContainer greenDatabase;
+    private Future<String> greenImage;
     private boolean cloned;
     private ProxyNode proxy;
-    private KeycloakNode oldNode;
-    private KeycloakNode newNode;
+    private KeycloakNode blueNode;
+    private KeycloakNode greenNode;
 
     private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
         this.settings = settings;
@@ -69,10 +69,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * Starts the proxy in mode {@code OLD}, the databases for both clusters, and {@code OLD} with the test realm (D-10).
+     * Starts the proxy in mode {@code BLUE}, the databases for both clusters, and {@code BLUE} with the test realm (D-10).
      * <p>
      * Both clusters use the proxy's public URL as seen from the test JVM as {@code --hostname}, and their SPI sends batches
-     * to its management port on the private network. {@code NEW} is not started.
+     * to its management port on the private network. {@code GREEN} is not started.
      * <p>
      * The proxy, the databases and the Keycloak images start in parallel; the images are built with {@code kc.sh build},
      * so Keycloak starts with {@code --optimized} (D-12).
@@ -97,21 +97,21 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
-            Future<String> oldImage = environment.keycloakImage(environment.settings.keycloakOldVersion());
-            environment.newImage = environment.keycloakImage(environment.settings.keycloakNewVersion());
+            Future<String> blueImage = environment.keycloakImage(environment.settings.keycloakBaselineVersion());
+            environment.greenImage = environment.keycloakImage(environment.settings.keycloakLatestVersion());
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
-            CompletableFuture<PostgreSQLContainer> oldDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-old"), executor);
-            CompletableFuture<PostgreSQLContainer> newDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-new"), executor);
+            CompletableFuture<PostgreSQLContainer> blueDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-blue"), executor);
+            CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
             CompletableFuture<Void> images = CompletableFuture.runAsync(() -> {
-                get(oldImage);
-                get(environment.newImage);
+                get(blueImage);
+                get(environment.greenImage);
             }, executor);
-            CompletableFuture.allOf(proxy, oldDatabase, newDatabase, images).join();
+            CompletableFuture.allOf(proxy, blueDatabase, greenDatabase, images).join();
             environment.proxy = proxy.join();
             environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
-            environment.oldDatabase = oldDatabase.join();
-            environment.newDatabase = newDatabase.join();
-            environment.oldNode = environment.startKeycloak("OLD", oldImage, "db-old", true);
+            environment.blueDatabase = blueDatabase.join();
+            environment.greenDatabase = greenDatabase.join();
+            environment.blueNode = environment.startKeycloak("BLUE", blueImage, "db-blue", true);
             return environment;
         } catch (RuntimeException e) {
             environment.close();
@@ -131,56 +131,56 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return proxy;
     }
 
-    public KeycloakNode oldNode() {
-        return oldNode;
+    public KeycloakNode blueNode() {
+        return blueNode;
     }
 
-    /** {@code NEW}, or {@code null} while it is not running. */
-    public KeycloakNode newNode() {
-        return newNode;
+    /** {@code GREEN}, or {@code null} while it is not running. */
+    public KeycloakNode greenNode() {
+        return greenNode;
     }
 
     /**
-     * Replaces the database of {@code NEW} with a copy of the {@code OLD} database, made with {@code pg_dump} and
-     * {@code pg_restore}; {@code NEW} must not be running.
+     * Replaces the database of {@code GREEN} with a copy of the {@code BLUE} database, made with {@code pg_dump} and
+     * {@code pg_restore}; {@code GREEN} must not be running.
      */
-    public void cloneOldDatabase() {
-        if (newNode != null) {
-            throw new IllegalStateException("Stop NEW before cloning the database");
+    public void cloneBlueDatabase() {
+        if (greenNode != null) {
+            throw new IllegalStateException("Stop GREEN before cloning the database");
         }
-        exec(oldDatabase, "pg_dump", "-Fc", "-U", DATABASE, "-f", DUMP, DATABASE);
-        byte[] dump = oldDatabase.copyFileFromContainer(DUMP, InputStream::readAllBytes);
-        exec(newDatabase, "psql", "-U", DATABASE, "-d", "postgres", "-c", "DROP DATABASE " + DATABASE + " WITH (FORCE)");
-        exec(newDatabase, "createdb", "-U", DATABASE, DATABASE);
-        newDatabase.copyFileToContainer(Transferable.of(dump), DUMP);
-        exec(newDatabase, "pg_restore", "-U", DATABASE, "-d", DATABASE, "--no-owner", DUMP);
+        exec(blueDatabase, "pg_dump", "-Fc", "-U", DATABASE, "-f", DUMP, DATABASE);
+        byte[] dump = blueDatabase.copyFileFromContainer(DUMP, InputStream::readAllBytes);
+        exec(greenDatabase, "psql", "-U", DATABASE, "-d", "postgres", "-c", "DROP DATABASE " + DATABASE + " WITH (FORCE)");
+        exec(greenDatabase, "createdb", "-U", DATABASE, DATABASE);
+        greenDatabase.copyFileToContainer(Transferable.of(dump), DUMP);
+        exec(greenDatabase, "pg_restore", "-U", DATABASE, "-d", DATABASE, "--no-owner", DUMP);
         cloned = true;
     }
 
     /**
-     * Starts {@code NEW} on the cloned database; it migrates the database on startup.
+     * Starts {@code GREEN} on the cloned database; it migrates the database on startup.
      */
-    public KeycloakNode startNew() {
+    public KeycloakNode startGreen() {
         if (!cloned) {
-            throw new IllegalStateException("Clone the OLD database first");
+            throw new IllegalStateException("Clone the BLUE database first");
         }
         cloned = false;
-        newNode = startKeycloak("NEW", newImage, "db-new", false);
-        return newNode;
+        greenNode = startKeycloak("GREEN", greenImage, "db-green", false);
+        return greenNode;
     }
 
-    /** Stops {@code NEW}; its database stays until the next clone. */
-    public void stopNew() {
-        if (newNode != null) {
-            containers.remove(newNode.container());
-            newNode.container().stop();
-            newNode = null;
+    /** Stops {@code GREEN}; its database stays until the next clone. */
+    public void stopGreen() {
+        if (greenNode != null) {
+            containers.remove(greenNode.container());
+            greenNode.container().stop();
+            greenNode = null;
         }
     }
 
-    /** Runs a query on the {@code OLD} database and returns its rows, one per line, with {@code |} between columns. */
-    public String queryOldDatabase(String sql) {
-        return exec(oldDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-tA", "-c", sql);
+    /** Runs a query on the {@code BLUE} database and returns its rows, one per line, with {@code |} between columns. */
+    public String queryBlueDatabase(String sql) {
+        return exec(blueDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-tA", "-c", sql);
     }
 
     /** The IDs of the containers that are running, so a test can check that closing removes them (R-SBX-6). */
@@ -208,11 +208,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             }
             out.append('\n').append(tail("proxy", proxy.logs()));
         }
-        if (oldNode != null) {
-            out.append(tail("OLD", oldNode.logs()));
+        if (blueNode != null) {
+            out.append(tail("BLUE", blueNode.logs()));
         }
-        if (newNode != null) {
-            out.append(tail("NEW", newNode.logs()));
+        if (greenNode != null) {
+            out.append(tail("GREEN", greenNode.logs()));
         }
         return out.toString();
     }
@@ -235,11 +235,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withNetwork(network)
                 .withNetworkAliases(PROXY_ALIAS)
                 .withEnv("SWITCHYARD_SECRET", secrets.switchyardSecret())
-                .withEnv("SWITCHYARD_INITIAL_MODE", "OLD")
-                .withEnv("SWITCHYARD_CLUSTERS_OLD_URL", "http://kc-old:8080")
-                .withEnv("SWITCHYARD_CLUSTERS_OLD_MANAGEMENT_URL", "http://kc-old:9000")
-                .withEnv("SWITCHYARD_CLUSTERS_NEW_URL", "http://kc-new:8080")
-                .withEnv("SWITCHYARD_CLUSTERS_NEW_MANAGEMENT_URL", "http://kc-new:9000")
+                .withEnv("SWITCHYARD_INITIAL_MODE", "BLUE")
+                .withEnv("SWITCHYARD_CLUSTERS_BLUE_URL", "http://kc-blue:8080")
+                .withEnv("SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL", "http://kc-blue:9000")
+                .withEnv("SWITCHYARD_CLUSTERS_GREEN_URL", "http://kc-green:8080")
+                .withEnv("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL", "http://kc-green:9000")
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
         if (sandbox != null) {
@@ -299,7 +299,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
         if (sandbox != null) {
-            int adminPort = "OLD".equals(name) ? sandbox.oldAdminPort() : sandbox.newAdminPort();
+            int adminPort = "BLUE".equals(name) ? sandbox.blueAdminPort() : sandbox.greenAdminPort();
             container.setPortBindings(List.of(sandbox.binding(adminPort, 8080)));
             container.withEnv("KC_HOSTNAME_ADMIN", sandbox.adminUrl(name));
         }

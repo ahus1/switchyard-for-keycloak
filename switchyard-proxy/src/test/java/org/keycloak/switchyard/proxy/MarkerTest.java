@@ -51,8 +51,8 @@ class MarkerTest {
 
     private static final List<Seen> seen = new CopyOnWriteArrayList<>();
     private static Vertx vertx;
-    private static HttpServer oldStub;
-    private static HttpServer newStub;
+    private static HttpServer blueStub;
+    private static HttpServer greenStub;
     private static HttpClient vertxClient;
 
     @Inject
@@ -66,16 +66,16 @@ class MarkerTest {
     @BeforeAll
     static void startStubs() throws Exception {
         vertx = Vertx.vertx();
-        oldStub = listen(18081, "old");
-        newStub = listen(18082, "new");
+        blueStub = listen(18081, "blue");
+        greenStub = listen(18082, "green");
         vertxClient = vertx.createHttpClient();
     }
 
     @AfterAll
     static void stopStubs() throws Exception {
         vertxClient.close();
-        CompletableFuture.allOf(oldStub.close().toCompletionStage().toCompletableFuture(),
-                newStub.close().toCompletionStage().toCompletableFuture()).get(20, TimeUnit.SECONDS);
+        CompletableFuture.allOf(blueStub.close().toCompletionStage().toCompletableFuture(),
+                greenStub.close().toCompletionStage().toCompletableFuture()).get(20, TimeUnit.SECONDS);
         vertx.close().toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 
@@ -83,7 +83,7 @@ class MarkerTest {
     @AfterEach
     void reset() {
         for (Mode mode : Mode.values()) {
-            modes.compareAndSet(mode, Mode.OLD);
+            modes.compareAndSet(mode, Mode.BLUE);
         }
         seen.clear();
     }
@@ -127,7 +127,7 @@ class MarkerTest {
     }
 
     private HttpResponse<String> redirect(Mode mode, String location) throws Exception {
-        assertTrue(modes.compareAndSet(Mode.OLD, mode));
+        assertTrue(modes.compareAndSet(Mode.BLUE, mode));
         HttpResponse<String> response = send("GET", "/redirect?to=" + URLEncoder.encode(location, StandardCharsets.UTF_8), null);
         assertEquals(302, response.statusCode());
         return response;
@@ -138,7 +138,7 @@ class MarkerTest {
     }
 
     private void drain(Mode mode) {
-        assertTrue(modes.compareAndSet(Mode.OLD, mode));
+        assertTrue(modes.compareAndSet(Mode.BLUE, mode));
     }
 
     @Test
@@ -150,12 +150,12 @@ class MarkerTest {
                 "KC_RESTART=x~y; HttpOnly",
                 "AUTH_SESSION_ID=; Max-Age=0",
                 "AUTH_SESSION_ID=last");
-        assertEquals(List.of("AUTH_SESSION_ID=abc.def~sy-old; Version=1; Path=/realms/master/; Secure; HttpOnly; SameSite=None",
-                "AUTH_SESSION_ID=\"quoted.value~sy-old\"; Max-Age=60", "AUTH_SESSION_ID_LEGACY=abc; Path=/", "KC_RESTART=x~y; HttpOnly",
-                "AUTH_SESSION_ID=; Max-Age=0", "AUTH_SESSION_ID=last~sy-old"),
+        assertEquals(List.of("AUTH_SESSION_ID=abc.def~sy-blue; Version=1; Path=/realms/master/; Secure; HttpOnly; SameSite=None",
+                "AUTH_SESSION_ID=\"quoted.value~sy-blue\"; Max-Age=60", "AUTH_SESSION_ID_LEGACY=abc; Path=/", "KC_RESTART=x~y; HttpOnly",
+                "AUTH_SESSION_ID=; Max-Age=0", "AUTH_SESSION_ID=last~sy-blue"),
                 send("GET", "/", null, "X-Set-Cookie", cookies).headers().allValues("Set-Cookie"));
-        drain(Mode.DRAINING_TO_NEW);
-        assertEquals("AUTH_SESSION_ID=abc.def~sy-new; Version=1; Path=/realms/master/; Secure; HttpOnly; SameSite=None",
+        drain(Mode.DRAINING_TO_GREEN);
+        assertEquals("AUTH_SESSION_ID=abc.def~sy-green; Version=1; Path=/realms/master/; Secure; HttpOnly; SameSite=None",
                 send("GET", "/", null, "X-Set-Cookie", cookies).headers().allValues("Set-Cookie").get(0));
     }
 
@@ -163,18 +163,18 @@ class MarkerTest {
     void stripsKnownCookieMarkersInEveryModeAndLeavesUnknownOnesAndOtherCookies() throws Exception {
         for (Mode mode : Mode.values()) {
             reset();
-            if (mode != Mode.OLD) {
-                drain(mode == Mode.NEW ? Mode.DRAINING_TO_NEW : mode);
-                if (mode == Mode.NEW) {
-                    assertTrue(modes.compareAndSet(Mode.DRAINING_TO_NEW, Mode.NEW));
+            if (mode != Mode.BLUE) {
+                drain(mode == Mode.GREEN ? Mode.DRAINING_TO_GREEN : mode);
+                if (mode == Mode.GREEN) {
+                    assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
                 }
             }
-            send("GET", "/", null, "Cookie", "A=1; AUTH_SESSION_ID=abc.def~sy-old; B=\"x~sy-new\"");
-            send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=\"abc~sy-new\"");
-            send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=abc~sy-other; AUTH_SESSION_ID_LEGACY=x~sy-old");
-            send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=~sy-old.route~sy-old~sy-new");
-            assertEquals(List.of("A=1; AUTH_SESSION_ID=abc.def; B=\"x~sy-new\"", "AUTH_SESSION_ID=\"abc\"",
-                    "AUTH_SESSION_ID=abc~sy-other; AUTH_SESSION_ID_LEGACY=x~sy-old", "AUTH_SESSION_ID=~sy-old.route~sy-old"),
+            send("GET", "/", null, "Cookie", "A=1; AUTH_SESSION_ID=abc.def~sy-blue; B=\"x~sy-green\"");
+            send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=\"abc~sy-green\"");
+            send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=abc~sy-other; AUTH_SESSION_ID_LEGACY=x~sy-blue");
+            send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=~sy-blue.route~sy-blue~sy-green");
+            assertEquals(List.of("A=1; AUTH_SESSION_ID=abc.def; B=\"x~sy-green\"", "AUTH_SESSION_ID=\"abc\"",
+                    "AUTH_SESSION_ID=abc~sy-other; AUTH_SESSION_ID_LEGACY=x~sy-blue", "AUTH_SESSION_ID=~sy-blue.route~sy-blue"),
                     seen.stream().map(Seen::cookie).toList(), mode.name());
         }
     }
@@ -184,7 +184,7 @@ class MarkerTest {
         var done = new CompletableFuture<Integer>();
         vertxClient.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setURI("/"))
                 .compose(request -> {
-                    request.headers().add("Cookie", "A=1; B=2").add("Cookie", "AUTH_SESSION_ID=abc~sy-old").add("Cookie", "C=3")
+                    request.headers().add("Cookie", "A=1; B=2").add("Cookie", "AUTH_SESSION_ID=abc~sy-blue").add("Cookie", "C=3")
                             .add("X-Repeat", "one").add("X-Repeat", "two");
                     return request.send();
                 }).onSuccess(response -> done.complete(response.statusCode())).onFailure(done::completeExceptionally);
@@ -195,13 +195,13 @@ class MarkerTest {
 
     @Test
     void prefixesTheCodeInTheLocationQueryOrFragment() throws Exception {
-        assertEquals("https://app.example/cb?state=s%2F1&code=sy-old~a.b-c_d&session_state=x",
-                redirect(Mode.OLD, "https://app.example/cb?state=s%2F1&code=a.b-c_d&session_state=x").headers().firstValue("Location").get());
-        assertEquals("/cb#state=s&code=sy-new~a.b&iss=https%3A%2F%2Fkc",
-                redirect(Mode.DRAINING_TO_NEW, "/cb#state=s&code=a.b&iss=https%3A%2F%2Fkc").headers().firstValue("Location").get());
+        assertEquals("https://app.example/cb?state=s%2F1&code=sy-blue~a.b-c_d&session_state=x",
+                redirect(Mode.BLUE, "https://app.example/cb?state=s%2F1&code=a.b-c_d&session_state=x").headers().firstValue("Location").get());
+        assertEquals("/cb#state=s&code=sy-green~a.b&iss=https%3A%2F%2Fkc",
+                redirect(Mode.DRAINING_TO_GREEN, "/cb#state=s&code=a.b&iss=https%3A%2F%2Fkc").headers().firstValue("Location").get());
         reset();
-        assertEquals("https://app.example/cb?%63ode=sy-old~a%2Fb&x=1",
-                redirect(Mode.OLD, "https://app.example/cb?%63ode=a%2Fb&x=1").headers().firstValue("Location").get());
+        assertEquals("https://app.example/cb?%63ode=sy-blue~a%2Fb&x=1",
+                redirect(Mode.BLUE, "https://app.example/cb?%63ode=a%2Fb&x=1").headers().firstValue("Location").get());
     }
 
     @Test
@@ -211,7 +211,7 @@ class MarkerTest {
                 "https://app.example/cb?session_code=a&error=access_denied", "https://app.example/cb?code=", "https://app.example/cb?state=s",
                 "https://app.example/cb?code")) {
             reset();
-            assertEquals(location, redirect(Mode.OLD, location).headers().firstValue("Location").get(), location);
+            assertEquals(location, redirect(Mode.BLUE, location).headers().firstValue("Location").get(), location);
         }
         HttpResponse<String> formPost = send("GET", "/form-post", null);
         assertEquals(200, formPost.statusCode());
@@ -225,68 +225,68 @@ class MarkerTest {
 
     @Test
     void stripsTheCodeMarkerOfAnAuthorizationCodeRequestAndFixesTheContentLength() throws Exception {
-        assertEquals("old", token("grant_type=authorization_code&client_id=c&code=sy-old~abc.def%7Eg&redirect_uri=https%3A%2F%2Fa%2Fcb").body());
+        assertEquals("blue", token("grant_type=authorization_code&client_id=c&code=sy-blue~abc.def%7Eg&redirect_uri=https%3A%2F%2Fa%2Fcb").body());
         assertEquals("grant_type=authorization_code&client_id=c&code=abc.def%7Eg&redirect_uri=https%3A%2F%2Fa%2Fcb", seen.get(0).body());
         assertEquals(Integer.toString(seen.get(0).body().length()), seen.get(0).contentLength());
         seen.clear();
-        token("code=sy-new~x%2By&grant_type=authorization_code");
+        token("code=sy-green~x%2By&grant_type=authorization_code");
         token("grant_type=authorization_code&code=sy-other~abc");
         token("grant_type=authorization_code&code=abc");
-        token("grant_type=refresh_token&code=sy-old~abc");
-        send("POST", TOKEN + "x", "grant_type=authorization_code&code=sy-old~abc", "Content-Type", FORM);
-        send("POST", TOKEN, "grant_type=authorization_code&code=sy-old~abc", "Content-Type", "application/json");
+        token("grant_type=refresh_token&code=sy-blue~abc");
+        send("POST", TOKEN + "x", "grant_type=authorization_code&code=sy-blue~abc", "Content-Type", FORM);
+        send("POST", TOKEN, "grant_type=authorization_code&code=sy-blue~abc", "Content-Type", "application/json");
         assertEquals(List.of("code=x%2By&grant_type=authorization_code", "grant_type=authorization_code&code=sy-other~abc",
-                "grant_type=authorization_code&code=abc", "grant_type=refresh_token&code=sy-old~abc",
-                "grant_type=authorization_code&code=sy-old~abc", "grant_type=authorization_code&code=sy-old~abc"),
+                "grant_type=authorization_code&code=abc", "grant_type=refresh_token&code=sy-blue~abc",
+                "grant_type=authorization_code&code=sy-blue~abc", "grant_type=authorization_code&code=sy-blue~abc"),
                 seen.stream().map(Seen::body).toList());
     }
 
     @Test
     void streamsATokenBodyOverTheLimitUnchangedAndRoutesByTheMode() throws Exception {
         String padding = "&padding=" + "x".repeat(64 * 1024);
-        String body = "grant_type=authorization_code&code=sy-old~abc" + padding;
-        drain(Mode.DRAINING_TO_NEW);
-        assertEquals("new", token(body).body());
+        String body = "grant_type=authorization_code&code=sy-blue~abc" + padding;
+        drain(Mode.DRAINING_TO_GREEN);
+        assertEquals("green", token(body).body());
         assertEquals(body, seen.get(0).body());
-        assertEquals("new", seen.get(0).cluster());
+        assertEquals("green", seen.get(0).cluster());
     }
 
     @Test
-    void routesByMarkerWhileDrainingToNew() throws Exception {
-        drain(Mode.DRAINING_TO_NEW);
-        assertEquals("old", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-old").body());
-        assertEquals("new", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-new").body());
-        assertEquals("new", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-unknown").body());
-        assertEquals("new", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a").body());
-        assertEquals("new", send("GET", "/", null).body());
-        assertEquals("old", token("grant_type=authorization_code&code=sy-old~abc").body());
-        assertEquals("new", token("grant_type=authorization_code&code=sy-new~abc").body());
-        assertEquals("new", token("grant_type=authorization_code&code=abc").body());
-        assertEquals("old", send("POST", TOKEN, "grant_type=authorization_code&code=sy-old~abc", "Content-Type", FORM,
-                "Cookie", "AUTH_SESSION_ID=a~sy-new").body());
-        assertEquals("new", send("GET", "/?code=sy-old~abc", null).body());
+    void routesByMarkerWhileDrainingToGreen() throws Exception {
+        drain(Mode.DRAINING_TO_GREEN);
+        assertEquals("blue", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-unknown").body());
+        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a").body());
+        assertEquals("green", send("GET", "/", null).body());
+        assertEquals("blue", token("grant_type=authorization_code&code=sy-blue~abc").body());
+        assertEquals("green", token("grant_type=authorization_code&code=sy-green~abc").body());
+        assertEquals("green", token("grant_type=authorization_code&code=abc").body());
+        assertEquals("blue", send("POST", TOKEN, "grant_type=authorization_code&code=sy-blue~abc", "Content-Type", FORM,
+                "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("green", send("GET", "/?code=sy-blue~abc", null).body());
     }
 
     @Test
-    void routesByMarkerWhileDrainingToOld() throws Exception {
-        drain(Mode.DRAINING_TO_NEW);
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_NEW, Mode.NEW));
-        assertTrue(modes.compareAndSet(Mode.NEW, Mode.DRAINING_TO_OLD));
-        assertEquals("new", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-new").body());
-        assertEquals("old", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-old").body());
-        assertEquals("old", send("GET", "/", null).body());
-        assertEquals("new", token("grant_type=authorization_code&code=sy-new~abc").body());
-        assertEquals("old", token("grant_type=authorization_code&code=sy-old~abc").body());
-        assertEquals("old", token("grant_type=authorization_code&code=abc").body());
+    void routesByMarkerWhileDrainingToBlue() throws Exception {
+        drain(Mode.DRAINING_TO_GREEN);
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
+        assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
+        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("blue", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("blue", send("GET", "/", null).body());
+        assertEquals("green", token("grant_type=authorization_code&code=sy-green~abc").body());
+        assertEquals("blue", token("grant_type=authorization_code&code=sy-blue~abc").body());
+        assertEquals("blue", token("grant_type=authorization_code&code=abc").body());
     }
 
     @Test
     void ignoresMarkersOutsideDraining() throws Exception {
-        assertEquals("old", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-new").body());
-        assertEquals("old", token("grant_type=authorization_code&code=sy-new~abc").body());
-        assertTrue(modes.compareAndSet(Mode.OLD, Mode.DRAINING_TO_NEW));
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_NEW, Mode.NEW));
-        assertEquals("new", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-old").body());
-        assertEquals("new", token("grant_type=authorization_code&code=sy-old~abc").body());
+        assertEquals("blue", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
+        assertEquals("blue", token("grant_type=authorization_code&code=sy-green~abc").body());
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
+        assertEquals("green", send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
+        assertEquals("green", token("grant_type=authorization_code&code=sy-blue~abc").body());
     }
 }

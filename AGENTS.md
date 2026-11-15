@@ -1,7 +1,7 @@
 # Agent instructions
 
 keycloak-switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x with bidirectional rollback.
-Two independent clusters, `OLD` and `NEW`, stay synchronized for users and sessions through a Keycloak SPI and a Quarkus proxy.
+Two independent clusters, `BLUE` and `GREEN`, stay synchronized for users and sessions through a Keycloak SPI and a Quarkus proxy.
 The proxy also switches public traffic between them.
 
 This repository is developed spec-driven, following the GitHub Spec Kit flow: constitution → specification → technical plan → tasks → implementation.
@@ -76,7 +76,7 @@ Don't implement anything from a later milestone while working on an earlier one.
 - Watch the test runtime and report it after each full verify.
   Raise it with the user when the full verify exceeds 5 minutes, or a single test class runs longer than a minute beyond its environment startup.
   Most of the runtime is starting the container environment, which all container test classes share (`D-12`, about 40 seconds once per run).
-  New container tests use their own users and sessions on it and leave the proxy in mode `OLD` with both clusters running.
+  New container tests use their own users and sessions on it and leave the proxy in mode `BLUE` with both clusters running.
 - Don't keep working files in `/tmp`.
 
 ## Style

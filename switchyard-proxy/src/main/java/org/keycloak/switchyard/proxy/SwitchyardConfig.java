@@ -16,7 +16,7 @@ public interface SwitchyardConfig {
     /** Shared secret for machine-to-machine and management calls; there is no default (R-CFG-2). */
     String secret();
 
-    @WithDefault("OLD")
+    @WithDefault("BLUE")
     Mode initialMode();
 
     @WithDefault("200ms")
@@ -62,14 +62,14 @@ public interface SwitchyardConfig {
     }
 
     interface Clusters {
-        @WithName("old")
-        Cluster oldCluster();
+        @WithName("blue")
+        Cluster blueCluster();
 
-        @WithName("new")
-        Cluster newCluster();
+        @WithName("green")
+        Cluster greenCluster();
 
         default Cluster of(ClusterName name) {
-            return name == ClusterName.OLD ? oldCluster() : newCluster();
+            return name == ClusterName.BLUE ? blueCluster() : greenCluster();
         }
     }
 

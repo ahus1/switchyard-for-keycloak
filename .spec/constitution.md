@@ -7,8 +7,8 @@ A rule changes only through an explicit amendment (see [Governance](#governance)
 ## Purpose
 
 keycloak-switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x across minor and major versions, where two versions cannot share a database or an Infinispan cluster.
-It keeps two independent clusters, `OLD` and `NEW`, synchronized for users and sessions.
-It lets an operator switch live traffic `OLD` → `NEW` and roll back `NEW` → `OLD` without logging users out.
+It keeps two independent clusters, `BLUE` and `GREEN`, synchronized for users and sessions.
+It lets an operator switch live traffic `BLUE` → `GREEN` and roll back `GREEN` → `BLUE` without logging users out.
 
 Its main purpose is seamless switchover and rollback.
 Differential analysis (token claim diffing, HTTP shadow diffing) is a future extension and must not shape or slow down the core.
@@ -47,7 +47,7 @@ Neither module duplicates its contracts.
 - `switchyard-spi` compiles against the oldest supported Keycloak 26.x version.
   The same SPI JAR must load and work on every supported 26.x version.
 - Both clusters run the same keycloak-switchyard version during a migration window.
-- The test suite exercises at least one pair of Keycloak 26.x versions with different minor versions as `OLD` and `NEW`.
+- The test suite exercises at least one pair of Keycloak 26.x versions with different minor versions as `BLUE` and `GREEN`.
 
 ## C-3 Transaction safety
 
@@ -120,7 +120,7 @@ Neither module duplicates its contracts.
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
   The proxy retries it with backoff before any later batch that shares a user ID with it.
-- Delivery to `OLD` and delivery to `NEW` are independent of each other.
+- Delivery to `BLUE` and delivery to `GREEN` are independent of each other.
 - When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the per-user order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
   So in the normal case a change is applied on the peer before the source cluster answers the client.
   If the forward timeout expires, the batch stays queued and the proxy answers anyway.
@@ -135,8 +135,8 @@ Neither module duplicates its contracts.
 ## C-10 Cutover state machine
 
 - The proxy is the only component that decides where public traffic goes.
-- Its modes are `OLD`, `DRAINING_TO_NEW`, `NEW` and `DRAINING_TO_OLD`.
-  Every switch between `OLD` and `NEW`, in either direction, passes through the matching draining mode.
+- Its modes are `BLUE`, `DRAINING_TO_GREEN`, `GREEN` and `DRAINING_TO_BLUE`.
+  Every switch between `BLUE` and `GREEN`, in either direction, passes through the matching draining mode.
 - While draining, every step of an authentication flow that started on one cluster completes on that cluster, including redemption of the authorization code that cluster issued.
   All other traffic goes to the cluster being drained to.
 - Stickiness must work for back-channel requests from confidential clients, so it must not rely only on browser cookies.
@@ -183,7 +183,7 @@ Neither module duplicates its contracts.
 
 keycloak-switchyard assumes the following during a migration window, and its documentation requires them:
 
-- `NEW` starts from a database clone of `OLD` taken after the switchyard event listener was enabled on the synchronized realms.
+- `GREEN` starts from a database clone of `BLUE` taken after the switchyard event listener was enabled on the synchronized realms.
 - Realm keys (signing, HMAC and encryption keys, which the clone already shares) are not rotated, added or reprioritized.
 - Both clusters see the same public hostname, so `iss` and cookie settings are identical.
 - Refresh token rotation (`Revoke Refresh Token`) is off.
@@ -199,7 +199,7 @@ keycloak-switchyard assumes the following during a migration window, and its doc
 - Every requirement in a specification is covered by at least one automated test.
   The feature's plan records the mapping from requirement to test.
 - SPI behavior is verified against real Keycloak containers (Testcontainers), not against mocks of Keycloak internals.
-- The end-to-end suite runs `OLD`, `NEW`, their databases and `switchyard-proxy` on a private network, and uses only secrets generated at runtime.
+- The end-to-end suite runs `BLUE`, `GREEN`, their databases and `switchyard-proxy` on a private network, and uses only secrets generated at runtime.
 - Tests must not depend on fixed sleeps for correctness.
   They wait for observable conditions (readiness, queue drained) with bounded timeouts.
 

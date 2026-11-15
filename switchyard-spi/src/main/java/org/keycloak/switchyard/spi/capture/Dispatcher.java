@@ -8,6 +8,8 @@ import java.net.http.HttpResponse;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jboss.logging.Logger;
+import org.keycloak.common.Version;
+import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.UserLocks;
 
@@ -45,6 +47,7 @@ public final class Dispatcher {
                 .timeout(config.dispatchTimeout())
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + config.secret())
+                .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();
         try {

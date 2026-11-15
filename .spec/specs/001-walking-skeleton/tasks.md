@@ -21,15 +21,15 @@ Every task:
   Done when: `./mvnw -B verify` builds all modules with no tests, and adding a forbidden dependency to `switchyard-common` fails the build (checked once by hand, not committed).
 
 - [x] **T-2 Container environment without the proxy.**
-  `SwitchyardEnvironment` in `switchyard-e2e` `src/main`: private network, PostgreSQL for `OLD`, `OLD` Keycloak 26.6.4 with the SPI JAR and the options of the plan, `cloneOldDatabase()` with `pg_dump -Fc` and `pg_restore`, `startNew()` with Keycloak 26.8.2 on the clone, generated secrets and admin passwords, and `realm-test.json` (`R-SBX-1` groundwork).
+  `SwitchyardEnvironment` in `switchyard-e2e` `src/main`: private network, PostgreSQL for `BLUE`, `BLUE` Keycloak 26.6.4 with the SPI JAR and the options of the plan, `cloneBlueDatabase()` with `pg_dump -Fc` and `pg_restore`, `startGreen()` with Keycloak 26.8.2 on the clone, generated secrets and admin passwords, and `realm-test.json` (`R-SBX-1` groundwork).
   `--hostname` points to a placeholder URL until T-16 adds the proxy.
-  Done when: an `EnvironmentIT` starts `OLD`, clones its database, starts `NEW`, and both report `/health/ready` and the test realm through the admin API.
+  Done when: an `EnvironmentIT` starts `BLUE`, clones its database, starts `GREEN`, and both report `/health/ready` and the test realm through the admin API.
   `EnvironmentIT` is an exploration test; T-16 removes it.
 
 - [x] **T-3 Spike: session start time (D-7).**
   In `switchyard-spi`, a `SessionWriter` that creates a user session through `UserSessionPersisterProvider.createUserSession(model, false)` from a detached model with a given ID, start time, last refresh time and notes, loads it with `session.sessions().getUserSession(realm, id)`, and adds client sessions with `startedAt` and `userSessionStartedAt` notes.
   A temporary test-only realm resource drives it; it is removed in T-6, which reuses `SessionWriter`.
-  Done when: a `SessionStartSpikeIT` logs in on `OLD` directly (no proxy), copies that session to `NEW` through `SessionWriter` several seconds later, reads it back on `NEW` with its original start times, and refreshes the `OLD`-issued refresh token on `NEW` successfully, with `NEW` on 26.8.2 and, in a second run, `OLD` and `NEW` swapped so 26.6.4 is the target.
+  Done when: a `SessionStartSpikeIT` logs in on `BLUE` directly (no proxy), copies that session to `GREEN` through `SessionWriter` several seconds later, reads it back on `GREEN` with its original start times, and refreshes the `BLUE`-issued refresh token on `GREEN` successfully, with `GREEN` on 26.8.2 and, in a second run, `BLUE` and `GREEN` swapped so 26.6.4 is the target.
   If it fails, stop and report; the deprecated `importUserSessions` is not a fallback.
   On success, change `D-7` in the plan and in `decisions.md` from "spike" to "verified".
 
@@ -51,7 +51,7 @@ Every task:
 - [x] **T-7 Capture and dispatch.**
   `SwitchyardEventListenerProviderFactory`, `CaptureContext` with `enlistPrepare` and `enlistAfterCompletion`, de-duplication, synchronous `POST` with timeout, failure logging and counters (`R-SPI-1` … `R-SPI-3`, `R-SPI-5` … `R-SPI-15`).
   Done when: `CaptureIT`, with a stub ingestion endpoint in the test JVM, covers the batch contents for login, code-to-token, refresh and logout, no batch on a rolled-back login, a stalling and a rejecting stub that do not delay the login beyond the timeout or fail it, no secrets in the log, and concurrent refreshes of one user arriving in snapshot order.
-  `CaptureIT` sets a password on `OLD` through the admin API and checks that the captured hash logs the user in on `NEW`; then remove the password part of `ApplyIT` and the `OLD` database query it needs.
+  `CaptureIT` sets a password on `BLUE` through the admin API and checks that the captured hash logs the user in on `GREEN`; then remove the password part of `ApplyIT` and the `BLUE` database query it needs.
 
 ## Phase C: proxy
 
@@ -97,7 +97,7 @@ Every task:
 
 - [x] **T-16a Shared test environment.**
   One environment per test JVM with prebuilt Keycloak images and a parallel database start (`D-12`); `CaptureIT`, `ApplyIT` and `EndToEndIT` move onto it, and `IngestionStub` is replaced by observing batches through the proxy.
-  Done when: all container tests pass on the shared environment, the full verify reports its duration, and starting the environment counts once per run, plus one fresh `NEW` for the end-to-end scenario.
+  Done when: all container tests pass on the shared environment, the full verify reports its duration, and starting the environment counts once per run, plus one fresh `GREEN` for the end-to-end scenario.
 
 - [x] **T-17 Draining test.**
   Done when: `DrainingIT` covers the draining split of `R-E2E-2`.
@@ -106,7 +106,7 @@ Every task:
   `SandboxMain`, `dev/sandbox.sh`, `dev/status.sh`, `dev/cutover.sh`, `dev/.generated/sandbox.env`, port 8080 by default, and `docs/sandbox.md` (`R-SBX-1` … `R-SBX-9`).
   Done when: `SandboxIT` starts the sandbox non-interactively, checks the generated file and the status endpoint, and stops it with no containers left; and a manual walkthrough of `docs/sandbox.md` with a browser works.
 
-- [ ] **T-18a Rename the clusters to `BLUE` and `GREEN` (`D-15`).**
+- [x] **T-18a Rename the clusters to `BLUE` and `GREEN` (`D-15`).**
   Rename `OLD`/`NEW` everywhere: the enum and modes, configuration keys, cookie and code markers (`D-9`), the wire field `cluster`, status, scripts, the constitution, spec, plan, docs and tests; add each cluster's Keycloak version to the status.
   `BLUE` takes the role of `OLD` in the scenarios.
   Done when: no `OLD`/`NEW` cluster names remain outside `attic/` and the decision log's history, and `./mvnw -B verify` is green.

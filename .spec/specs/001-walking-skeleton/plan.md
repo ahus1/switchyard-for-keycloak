@@ -10,8 +10,8 @@ Facts marked "verified" were checked in the Keycloak source of the named version
 
 | Item | Version | Reason |
 |---|---|---|
-| `OLD` in tests and sandbox | Keycloak 26.6.4 | Newest 26.6 release with a community image on `quay.io` (26.6.5 and later have git tags but no community image). |
-| `NEW` in tests and sandbox | Keycloak 26.8.2 | Newest release; two minor versions apart from `OLD` (`C-2`, `A-1`). |
+| `BLUE` in tests and sandbox | Keycloak 26.6.4 | Newest 26.6 release with a community image on `quay.io` (26.6.5 and later have git tags but no community image). |
+| `GREEN` in tests and sandbox | Keycloak 26.8.2 | Newest release; two minor versions apart from `BLUE` (`C-2`, `A-1`). |
 | SPI compile baseline | Keycloak 26.6.4 | `C-2`: the oldest supported version. |
 | Proxy | Quarkus platform 3.40.1.2 | Quarkus 3.40 LTS; ships Vert.x 4.5.35. |
 | Reverse proxy library | `io.vertx:vertx-http-proxy` 4.5.35 | Same Vert.x version as Quarkus. |
@@ -27,7 +27,7 @@ Facts marked "verified" were checked in the Keycloak source of the named version
   - `UserSessionPersisterProvider.createUserSession(model, offline)` and `createClientSession(model, offline)` exist in all three versions.
   A second pair (26.7.5 → 26.8.2) can be added to the test matrix later without code changes.
   Why: 26.6 is a long-term support line, so many deployments upgrade from it, and 26.8 is the current release; the range covers the upgrades users run now.
-  The SPI compiles against the lowest version, so it cannot use an API that the old cluster lacks.
+  The SPI compiles against the lowest version, so it cannot use an API that the cluster on the older version lacks.
   Revisit with each new Keycloak minor release.
 
 ## Coordinates and layout
@@ -52,7 +52,7 @@ docs/sandbox.md
 ## switchyard-common
 
 - Java records, Jackson annotations only, as a `provided` dependency.
-- `SwitchyardBatch` (envelope, `R-WIRE-1`), `ClusterName` (`OLD`, `NEW`), sealed interface `SwitchyardPayload` with `UserUpsert`, `SessionSync`, `SessionLogout`.
+- `SwitchyardBatch` (envelope, `R-WIRE-1`), `ClusterName` (`BLUE`, `GREEN`), sealed interface `SwitchyardPayload` with `UserUpsert`, `SessionSync`, `SessionLogout`, and `WireHeaders` with the version header (`R-WIRE-6`).
 - Snapshots: `PasswordCredential`, `ClientSessionSnapshot`.
 - Polymorphism through `@JsonTypeInfo(use = NAME, property = "type")` and `@JsonSubTypes`; every record has `@JsonIgnoreProperties(ignoreUnknown = true)` (`R-WIRE-3`).
 - An unknown `type` makes Jackson throw `InvalidTypeIdException`, which the apply endpoint maps to a not-applicable rejection (`R-WIRE-4`).
@@ -155,7 +155,7 @@ It has no REST framework; all endpoints are Vert.x routes.
 ### Routing
 
 - `HttpProxy.reverseProxy(client)` with an `originRequestProvider` that picks the upstream per request, and a `ProxyInterceptor` for header rewriting.
-- **D-9** Marker formats: cookie suffix `~sy-old` or `~sy-new` on the `AUTH_SESSION_ID` value, code prefix `sy-old~` or `sy-new~` on the authorization code.
+- **D-9** Marker formats: cookie suffix `~sy-blue` or `~sy-green` on the `AUTH_SESSION_ID` value, code prefix `sy-blue~` or `sy-green~` on the authorization code.
   `~` is a valid cookie octet (RFC 6265), unreserved in URIs (RFC 3986), outside base64url and different from Keycloak's `.` route separator.
   Only exact known markers are recognized and stripped; any other value passes unchanged.
 - Request path:
@@ -176,19 +176,19 @@ It has no REST framework; all endpoints are Vert.x routes.
 
 ### Configuration (`R-CFG-1`, `R-CFG-2`)
 
-`@ConfigMapping(prefix = "switchyard")` with `switchyard.secret` (required, no default), `switchyard.initial-mode`, `switchyard.forward-timeout`, `switchyard.delivery.concurrency`, `switchyard.token-body-limit`, and per cluster `switchyard.clusters.old.url`, `…old.management-url` and the same for `new`.
+`@ConfigMapping(prefix = "switchyard")` with `switchyard.secret` (required, no default), `switchyard.initial-mode`, `switchyard.forward-timeout`, `switchyard.delivery.concurrency`, `switchyard.token-body-limit`, and per cluster `switchyard.clusters.blue.url`, `…blue.management-url` and the same for `green`.
 A missing secret fails startup through config validation.
 
 ## switchyard-e2e
 
-- `SwitchyardEnvironment` builds the private network, two PostgreSQL containers, `OLD`, `NEW` and the proxy, with generated secrets and admin passwords, and exposes typed handles (URLs, admin clients, `cloneOldDatabase()`, `startNew()`).
+- `SwitchyardEnvironment` builds the private network, two PostgreSQL containers, `BLUE`, `GREEN` and the proxy, with generated secrets and admin passwords, and exposes typed handles (URLs, admin clients, `cloneBlueDatabase()`, `startGreen()`).
 - Keycloak runs from `quay.io/keycloak/keycloak:<version>` with the SPI JAR copied into `/opt/keycloak/providers/` and `start --db=postgres --hostname=<public URL> --proxy-headers=forwarded --http-enabled=true --health-enabled=true --spi-events-listener--switchyard--…`.
 - The realm is imported from `src/main/resources/realm-test.json`: event listener `switchyard` enabled, refresh token rotation off, one user with password and realm role, one confidential client.
 - **D-10** The proxy runs as a container built with `ImageFromDockerfile` from `switchyard-proxy/target/quarkus-app` on `registry.access.redhat.com/ubi9/openjdk-21-runtime`, so all components share the private network (`C-15`).
   The proxy starts first, so the Keycloak `--hostname` can use its mapped port; the sandbox binds port 8080 instead (`R-SBX-7`).
   Why: on the private network, Keycloak reaches the proxy and the proxy reaches Keycloak by container name, as in a real deployment; a proxy in the test JVM would need host ports exposed in both directions and would not test the packaged application.
   Revisit if container image builds make the test cycle too slow.
-- The database clone runs `pg_dump -Fc` in the `OLD` database container and `pg_restore` in the `NEW` one, with the dump file copied between them.
+- The database clone runs `pg_dump -Fc` in the `BLUE` database container and `pg_restore` in the `GREEN` one, with the dump file copied between them.
 - The browser is simulated with the JDK `HttpClient`, a cookie jar by name and jsoup, without following redirects, so tests see every `Location` and `Set-Cookie`.
   The jar ignores domain, path and the secure flag, because the public host name never resolves on the host.
 - SPI tests (capture) count the batches the proxy accepted for the other cluster and check that cluster's state after delivery (`D-12`).
@@ -201,15 +201,15 @@ A missing secret fails startup through config validation.
   The stall test runs on this environment (`D-12`), so its time bound allows two dispatches of `2s` each.
   Revisit if a test needs to measure the default timeout on the proxy environment.
 - **D-12** The container tests share one environment per test JVM: one realm, with users and sessions unique to each test, so tests don't depend on each other.
-  `NEW` is cloned and started once; only a test that needs `NEW` to boot late (the end-to-end scenario) gets a fresh clone and a fresh `NEW`.
+  `GREEN` is cloned and started once; only a test that needs `GREEN` to boot late (the end-to-end scenario) gets a fresh clone and a fresh `GREEN`.
   Keycloak's ingestion URL is fixed at startup, so every class uses the proxy container; capture tests observe batches through the proxy's status and the target's state.
   A stalled proxy is simulated by pausing its container, so the proxy needs no test-only hooks.
   A rejecting proxy can't be produced on the shared environment, because the SPI's secret is fixed at startup; that case moves to a unit test of the SPI's `Dispatcher` against a stub.
-  Keycloak runs from images prebuilt with `kc.sh build` and starts with `--optimized`; the `NEW` database container starts while `OLD` starts.
+  Keycloak runs from images prebuilt with `kc.sh build` and starts with `--optimized`; the `GREEN` database container starts while `BLUE` starts.
   Tests that shift the clock (`D-11`) reset it afterwards and don't run in parallel with others.
-  The environment lives in the test-side `SharedEnvironment`; a test that stops or replaces `NEW` or changes the mode leaves the proxy in mode `OLD` with both clusters running.
-  Result: the environment starts once in about 40 seconds, and the end-to-end scenario's fresh `NEW` adds about 14 seconds.
-  Why: about 50 seconds of each container test class went to starting the environment (OLD 17 s, NEW 15 s, databases 13 s) and only 3–5 seconds to the tests, so every new class added almost a minute.
+  The environment lives in the test-side `SharedEnvironment`; a test that stops or replaces `GREEN` or changes the mode leaves the proxy in mode `BLUE` with both clusters running.
+  Result: the environment starts once in about 40 seconds, and the end-to-end scenario's fresh `GREEN` adds about 14 seconds.
+  Why: about 50 seconds of each container test class went to starting the environment (BLUE 17 s, GREEN 15 s, databases 13 s) and only 3–5 seconds to the tests, so every new class added almost a minute.
   Alternatives: Testcontainers reuse across runs (doesn't help CI, and custom networks can't be reused); a realm per class (works, but needs the realm on both clusters and buys little over unique users).
   Revisit if tests start interfering through shared state, or if a test needs a configuration the shared environment can't provide.
 - **D-11** Tests that need time to pass shift the Keycloak clock instead of waiting.
@@ -231,16 +231,16 @@ A missing secret fails startup through config validation.
 ## Developer sandbox
 
 - `SandboxMain` in `switchyard-e2e` starts `SwitchyardEnvironment` in sandbox mode, writes `dev/.generated/sandbox.env` (shell `KEY=value` format, readable by the owner only, removed on stop), prints URLs and the file path, and waits for `Enter`, `stop` or a signal.
-  A second command, `new`, in the same console clones the database and starts `NEW`, or replaces a running `NEW` while the mode is `OLD` (`R-SBX-4`).
+  A second command, `green`, in the same console clones the database and starts `GREEN`, or replaces a running `GREEN` while the mode is `BLUE` (`R-SBX-4`).
   `SANDBOX_PUBLIC_URL` (default `http://localhost:8080`) and `SANDBOX_ENV_FILE` configure it.
 - Sandbox mode differs from the test environment only where `R-SBX-7` and `D-11` require it: the proxy's public port binds a fixed host port, the SPI keeps its default dispatch timeout, the images have no time offset provider, and container logs are not forwarded to the console.
   A loopback host binds to `127.0.0.1` only.
-- The admin consoles of `OLD` and `NEW` bind the next two ports, and each cluster gets `--hostname-admin` with that URL.
+- The admin consoles of `BLUE` and `GREEN` bind the next two ports, and each cluster gets `--hostname-admin` with that URL.
   Why: through the proxy, the admin console would follow the mode, so a developer could not watch both clusters at once.
 - A JVM shutdown hook stops all containers; Testcontainers' Ryuk removes them if the JVM dies (`R-SBX-6`).
 - Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` with one `./mvnw -q package exec:java` over the reactor; `exec:java` is skipped in every module except `switchyard-e2e`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env`, and pass the secret through a file descriptor, so it doesn't show in the process list (`R-SBX-5`).
 - `SandboxIT` runs `SandboxMain` in the test JVM on free ports with its own sandbox file: start, check the file, run `dev/status.sh`, check the issuer on the public URL, the admin console and that no secret was printed, stop, and check that the containers, the network and the file are gone (`R-SBX-9`).
-  It doesn't run `new`, because `EndToEndIT` covers the clone and the late start of `NEW`, and the walkthrough in `docs/sandbox.md` covers the command; this keeps it at about 36 seconds.
+  It doesn't run `green`, because `EndToEndIT` covers the clone and the late start of `GREEN`, and the walkthrough in `docs/sandbox.md` covers the command; this keeps it at about 36 seconds.
 - `switchyard-e2e` declares `slf4j-api` 2.x itself, because Testcontainers brings 1.7, which can't bind `slf4j-simple` 2.x, so nothing was logged; failsafe writes test output to `target/failsafe-reports/*-output.txt`.
 
 ## Requirement → test mapping
@@ -251,6 +251,7 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 |---|---|
 | `R-WIRE-1` … `R-WIRE-4` | `WireContractTest` (common, unit) |
 | `R-WIRE-5` | Enforcer rule, checked by `./mvnw verify` |
+| `R-WIRE-6` | `EndToEndIT` checks both clusters' versions in the status: `BLUE` reports on ingestion, `GREEN` on its apply responses |
 | `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (batches the proxy accepted, and the user and session on the other cluster after delivery) |
 | `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `EndToEndIT` steps 7, 9, 11 |
 | `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (a batch has arrived when the request returns), `CaptureContextTest` (spi, unit: a batch that prepare serialized is dropped when the transaction then rolls back; a failed login emits `LOGIN_ERROR` and rolls back nothing that was captured, and Keycloak offers no way to roll back a successful login from outside) and `EndToEndIT` step 9 |
@@ -260,10 +261,10 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (after concurrent refreshes of one user, the other cluster has the latest state) |
 | `R-ING-1` … `R-ING-5` | `IngestionTest` |
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
-| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; `CaptureIT` checks that a password `OLD` hashed with its default algorithm (argon2) and capture sent logs the user in on `NEW` |
+| `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; `CaptureIT` checks that a password `BLUE` hashed with its default algorithm (argon2) and capture sent logs the user in on `GREEN` |
 | `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
 | `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
-| `R-STA-1` … `R-STA-3` | `StatusTest` |
+| `R-STA-1` … `R-STA-3` | `StatusTest`; the Keycloak versions: `EndToEndIT` |
 | `R-CFG-1`, `R-CFG-2`, `R-CFG-4`, `R-CFG-5` | `ConfigTest`, `SecretTest`, and the store tests |
 | `R-CFG-3`, `R-CFG-6` | `CaptureIT`, `ApplyIT` |
 | `R-E2E-1`, `R-E2E-2` | `EndToEndIT`, `DrainingIT` |

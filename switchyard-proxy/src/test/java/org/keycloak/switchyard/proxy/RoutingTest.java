@@ -39,8 +39,8 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 class RoutingTest {
 
-    private static final int OLD_PORT = 18081;
-    private static final int NEW_PORT = 18082;
+    private static final int BLUE_PORT = 18081;
+    private static final int GREEN_PORT = 18082;
     private static final int CHUNK = 64 * 1024;
     private static final long LARGE = 96L * 1024 * 1024;
 
@@ -54,8 +54,8 @@ class RoutingTest {
     private static final List<Seen> seen = new CopyOnWriteArrayList<>();
     private static final Map<String, Promise<Void>> gates = new ConcurrentHashMap<>();
     private static Vertx vertx;
-    private static HttpServer oldStub;
-    private static HttpServer newStub;
+    private static HttpServer blueStub;
+    private static HttpServer greenStub;
     private static HttpClient client;
 
     @Inject
@@ -69,16 +69,16 @@ class RoutingTest {
     @BeforeAll
     static void startStubs() throws Exception {
         vertx = Vertx.vertx();
-        oldStub = listen(OLD_PORT, "old");
-        newStub = listen(NEW_PORT, "new");
+        blueStub = listen(BLUE_PORT, "blue");
+        greenStub = listen(GREEN_PORT, "green");
         client = vertx.createHttpClient();
     }
 
     @AfterAll
     static void stopStubs() throws Exception {
         client.close();
-        await(CompletableFuture.allOf(oldStub.close().toCompletionStage().toCompletableFuture(),
-                newStub.close().toCompletionStage().toCompletableFuture()));
+        await(CompletableFuture.allOf(blueStub.close().toCompletionStage().toCompletableFuture(),
+                greenStub.close().toCompletionStage().toCompletableFuture()));
         await(vertx.close().toCompletionStage().toCompletableFuture());
     }
 
@@ -86,7 +86,7 @@ class RoutingTest {
     @AfterEach
     void resetMode() {
         for (Mode mode : Mode.values()) {
-            modes.compareAndSet(mode, Mode.OLD);
+            modes.compareAndSet(mode, Mode.BLUE);
         }
         seen.clear();
         gates.clear();
@@ -162,20 +162,20 @@ class RoutingTest {
     }
 
     private void switchTo(Mode target) {
-        assertTrue(modes.compareAndSet(Mode.OLD, target));
+        assertTrue(modes.compareAndSet(Mode.BLUE, target));
     }
 
     @Test
     void routesByModeAndDrainingDefaultsToTheDrainedToCluster() throws Exception {
-        assertEquals("old", send("GET", "/realms/master/account", null).body());
-        switchTo(Mode.DRAINING_TO_NEW);
-        assertEquals("new", send("GET", "/", null).body());
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_NEW, Mode.NEW));
-        assertEquals("new", send("GET", "/", null).body());
-        assertTrue(modes.compareAndSet(Mode.NEW, Mode.DRAINING_TO_OLD));
-        assertEquals("old", send("GET", "/", null).body());
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_OLD, Mode.OLD));
-        assertEquals("old", send("GET", "/", null).body());
+        assertEquals("blue", send("GET", "/realms/master/account", null).body());
+        switchTo(Mode.DRAINING_TO_GREEN);
+        assertEquals("green", send("GET", "/", null).body());
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
+        assertEquals("green", send("GET", "/", null).body());
+        assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
+        assertEquals("blue", send("GET", "/", null).body());
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_BLUE, Mode.BLUE));
+        assertEquals("blue", send("GET", "/", null).body());
     }
 
     @Test
@@ -217,7 +217,7 @@ class RoutingTest {
                 assertEquals(404, send(method, path, method.equals("POST") ? "{}" : null).statusCode(), method + " " + path);
             }
         }
-        switchTo(Mode.DRAINING_TO_NEW);
+        switchTo(Mode.DRAINING_TO_GREEN);
         assertEquals(404, send("POST", "/realms/master/switchyard/apply", "{}").statusCode());
         assertTrue(seen.isEmpty(), "no upstream was contacted");
         assertEquals(200, send("GET", "/realms/master/switchyardx", null).statusCode());
@@ -226,11 +226,11 @@ class RoutingTest {
 
     @Test
     void answers502WhenTheUpstreamIsDown() throws Exception {
-        await(oldStub.close().toCompletionStage().toCompletableFuture());
+        await(blueStub.close().toCompletionStage().toCompletableFuture());
         try {
             assertEquals(502, send("GET", "/", null).statusCode());
         } finally {
-            oldStub = listen(OLD_PORT, "old");
+            blueStub = listen(BLUE_PORT, "blue");
         }
     }
 
@@ -244,11 +244,11 @@ class RoutingTest {
             }
         });
         await(gate("slow-started").future().toCompletionStage().toCompletableFuture());
-        switchTo(Mode.DRAINING_TO_NEW);
-        assertEquals("new", send("GET", "/", null).body());
+        switchTo(Mode.DRAINING_TO_GREEN);
+        assertEquals("green", send("GET", "/", null).body());
         assertFalse(inFlight.isDone());
         gate("slow-release").complete();
-        assertEquals("old-done", await(inFlight).body());
+        assertEquals("blue-done", await(inFlight).body());
     }
 
     @Test

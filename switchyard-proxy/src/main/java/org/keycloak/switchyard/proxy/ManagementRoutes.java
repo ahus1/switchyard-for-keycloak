@@ -17,6 +17,7 @@ import java.util.Set;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
 @ApplicationScoped
@@ -27,10 +28,10 @@ public class ManagementRoutes {
 
     /** The transition table (R-PRX-11). */
     private static final Map<Mode, Set<Mode>> ALLOWED = Map.of(
-            Mode.OLD, Set.of(Mode.DRAINING_TO_NEW),
-            Mode.DRAINING_TO_NEW, Set.of(Mode.NEW, Mode.OLD),
-            Mode.NEW, Set.of(Mode.DRAINING_TO_OLD),
-            Mode.DRAINING_TO_OLD, Set.of(Mode.OLD, Mode.NEW));
+            Mode.BLUE, Set.of(Mode.DRAINING_TO_GREEN),
+            Mode.DRAINING_TO_GREEN, Set.of(Mode.GREEN, Mode.BLUE),
+            Mode.GREEN, Set.of(Mode.DRAINING_TO_BLUE),
+            Mode.DRAINING_TO_BLUE, Set.of(Mode.BLUE, Mode.GREEN));
 
     @Inject
     BearerAuth auth;
@@ -49,6 +50,9 @@ public class ManagementRoutes {
 
     @Inject
     ReadinessMonitor readiness;
+
+    @Inject
+    ClusterVersions versions;
 
     void register(@Observes ManagementInterface management) {
         var router = management.router();
@@ -81,6 +85,7 @@ public class ManagementRoutes {
             reject(ctx, problem);
             return;
         }
+        versions.record(batch.sourceCluster(), ctx.request().getHeader(WireHeaders.KEYCLOAK_VERSION));
         ingestion.ingest(batch).onSuccess(response -> {
             try {
                 ctx.response().setStatusCode(202)
@@ -99,7 +104,7 @@ public class ManagementRoutes {
             var failures = store.failed(cluster).stream()
                     .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason()))
                     .toList();
-            targets.put(cluster, new StatusResponse.Target(readiness.isReady(cluster), stats.pending(), stats.delivered(),
+            targets.put(cluster, new StatusResponse.Target(versions.get(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
                     stats.failed(), stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.inFlight(), stats.lastError(), failures));
         }

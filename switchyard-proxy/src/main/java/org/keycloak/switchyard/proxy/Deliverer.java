@@ -24,6 +24,7 @@ import java.util.function.Consumer;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * Sends one claimed batch to the target's apply endpoint and records the result in the store (R-DLV-3 … R-DLV-5).
@@ -38,6 +39,7 @@ public class Deliverer {
     private final SwitchyardConfig config;
     private final SwitchyardEventStore store;
     private final ObjectMapper mapper;
+    private final ClusterVersions versions;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final Map<Long, Integer> attempts = new ConcurrentHashMap<>();
@@ -45,11 +47,12 @@ public class Deliverer {
     private final List<Consumer<ClusterName>> finishedListeners = new CopyOnWriteArrayList<>();
 
     @Inject
-    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper) {
+    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;
         this.mapper = mapper;
+        this.versions = versions;
         this.client = WebClient.create(vertx);
         for (ClusterName name : ClusterName.values()) {
             slots.put(name, new AtomicInteger());
@@ -124,6 +127,9 @@ public class Deliverer {
         long seqId = queued.seqId();
         DeliveryOutcome outcome;
         try {
+            if (response != null && (response.statusCode() == 204 || response.statusCode() == 422)) {
+                versions.record(target, response.getHeader(WireHeaders.KEYCLOAK_VERSION));
+            }
             if (response != null && response.statusCode() == 204) {
                 store.complete(seqId, DeliveryOutcome.APPLIED, null);
                 attempts.remove(seqId);

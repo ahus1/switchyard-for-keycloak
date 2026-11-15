@@ -15,8 +15,8 @@ final class Routing {
     /** The cluster that serves requests without a marker: the drained-to cluster while draining. */
     static ClusterName defaultCluster(Mode mode) {
         return switch (mode) {
-            case OLD, DRAINING_TO_OLD -> ClusterName.OLD;
-            case NEW, DRAINING_TO_NEW -> ClusterName.NEW;
+            case BLUE, DRAINING_TO_BLUE -> ClusterName.BLUE;
+            case GREEN, DRAINING_TO_GREEN -> ClusterName.GREEN;
         };
     }
 
@@ -29,9 +29,9 @@ final class Routing {
      */
     static ClusterName route(Mode mode, ClusterName cookieMarker, ClusterName codeMarker) {
         ClusterName drainedTo = defaultCluster(mode);
-        boolean draining = mode == Mode.DRAINING_TO_NEW || mode == Mode.DRAINING_TO_OLD;
+        boolean draining = mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE;
         if (draining && (cookieMarker != null && cookieMarker != drainedTo || codeMarker != null && codeMarker != drainedTo)) {
-            return drainedTo == ClusterName.OLD ? ClusterName.NEW : ClusterName.OLD;
+            return drainedTo == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
         }
         return drainedTo;
     }

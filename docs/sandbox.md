@@ -25,13 +25,13 @@ The file is git-ignored, readable only by you, and removed when the sandbox stop
 | What | Where |
 |---|---|
 | Public URL (through the proxy, the `--hostname` of both clusters) | `http://localhost:8080` |
-| Admin console of `OLD`, directly | `http://localhost:8081/admin/` |
-| Admin console of `NEW`, directly, once started | `http://localhost:8082/admin/` |
+| Admin console of `BLUE`, directly | `http://localhost:8081/admin/` |
+| Admin console of `GREEN`, directly, once started | `http://localhost:8082/admin/` |
 | Proxy management interface | `MANAGEMENT_URL` in the file, on a random port |
 
 Commands in the sandbox console:
 
-- `new` clones the `OLD` database and starts `NEW` on the clone; run it again, in mode `OLD`, to replace `NEW` with a fresh clone.
+- `green` clones the `BLUE` database and starts `GREEN` on the clone; run it again, in mode `BLUE`, to replace `GREEN` with a fresh clone.
 - Enter or `stop` stops the sandbox and removes its containers and network; Ctrl+C does the same.
 
 To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports.
@@ -39,7 +39,7 @@ To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=ht
 Helper scripts, run from another terminal:
 
 - `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
-- `dev/cutover.sh <mode>` requests a mode: `OLD`, `DRAINING_TO_NEW`, `NEW` or `DRAINING_TO_OLD`.
+- `dev/cutover.sh <mode>` requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`.
   The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 
 ## Walkthrough
@@ -47,18 +47,18 @@ Helper scripts, run from another terminal:
 This follows the end-to-end scenario by hand.
 Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
 
-1. Run `dev/status.sh`: the mode is `OLD`, `OLD` is ready, `NEW` is not.
+1. Run `dev/status.sh`: the mode is `BLUE`, `BLUE` is ready, `GREEN` is not.
 2. Open `ACCOUNT_URL` (`http://localhost:8080/realms/switchyard/account/`) in a private browser window and log in as `TEST_USERNAME` with `TEST_PASSWORD`.
-   `OLD` serves the login.
-3. Run `dev/status.sh`: `NEW` has pending batches for the login, which wait, because `NEW` is not running.
-4. Type `new` in the sandbox console and wait for `NEW is running.`
-   `NEW` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
-   In `NEW`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
-5. Run `dev/cutover.sh DRAINING_TO_NEW`, then `dev/cutover.sh NEW`.
-6. Reload the account console: you are still logged in, now served by `NEW`.
-   Batches now flow from `NEW` to `OLD`.
-7. Roll back: run `dev/cutover.sh DRAINING_TO_OLD`, then `dev/cutover.sh OLD`, and reload the account console: you are still logged in, served by `OLD` again.
-8. Sign out in the account console; after delivery, the session also disappears from `NEW`'s admin console.
+   `BLUE` serves the login.
+3. Run `dev/status.sh`: `GREEN` has pending batches for the login, which wait, because `GREEN` is not running.
+4. Type `green` in the sandbox console and wait for `GREEN is running.`
+   `GREEN` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
+   In `GREEN`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
+5. Run `dev/cutover.sh DRAINING_TO_GREEN`, then `dev/cutover.sh GREEN`.
+6. Reload the account console: you are still logged in, now served by `GREEN`.
+   Batches now flow from `GREEN` to `BLUE`.
+7. Roll back: run `dev/cutover.sh DRAINING_TO_BLUE`, then `dev/cutover.sh BLUE`, and reload the account console: you are still logged in, served by `BLUE` again.
+8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
 9. Run `dev/status.sh`: no pending and no failed batches.
 
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.

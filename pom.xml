@@ -32,9 +32,9 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-        <!-- OLD in tests and the SPI compile baseline; NEW in tests (plan, Versions) -->
-        <keycloak.old.version>26.6.4</keycloak.old.version>
-        <keycloak.new.version>26.8.2</keycloak.new.version>
+        <!-- BLUE in tests and the SPI compile baseline; GREEN in tests (plan, Versions) -->
+        <keycloak.baseline.version>26.6.4</keycloak.baseline.version>
+        <keycloak.latest.version>26.8.2</keycloak.latest.version>
 
         <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
         <vertx.version>4.5.35</vertx.version>

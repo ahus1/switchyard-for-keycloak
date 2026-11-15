@@ -56,13 +56,13 @@ class StatusTest {
     }
 
     private long store(String realm, String user) {
-        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.OLD,
+        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE,
                 realm, 1L, List.of(user), List.of(new SessionLogout("secret-session-id", user))));
     }
 
     @Test
     void reportsModeCountsAndFailedBatchesWithoutContents() throws Exception {
-        JsonNode before = status().get("targets").get("NEW");
+        JsonNode before = status().get("targets").get("GREEN");
         long pendingBefore = before.get("pending").asLong();
         long deliveredBefore = before.get("delivered").asLong();
         long failedBefore = before.get("failed").asLong();
@@ -71,16 +71,16 @@ class StatusTest {
         long second = store("status-realm", "status-u2");
         long third = store("status-realm", "status-u3");
         long fourth = store("status-realm", "status-u4");
-        store.claim(ClusterName.NEW, first).orElseThrow();
+        store.claim(ClusterName.GREEN, first).orElseThrow();
         store.complete(first, DeliveryOutcome.APPLIED, null);
-        store.claim(ClusterName.NEW, second).orElseThrow();
+        store.claim(ClusterName.GREEN, second).orElseThrow();
         store.complete(second, DeliveryOutcome.FAILED, "unknown type");
-        store.claim(ClusterName.NEW, third).orElseThrow();
+        store.claim(ClusterName.GREEN, third).orElseThrow();
         store.release(third, Duration.ofHours(1), "connection refused");
 
         JsonNode root = status();
         assertEquals(modes.current().name(), root.get("mode").asText());
-        JsonNode target = root.get("targets").get("NEW");
+        JsonNode target = root.get("targets").get("GREEN");
         assertFalse(target.get("ready").asBoolean());
         assertEquals(pendingBefore + 2, target.get("pending").asLong());
         assertEquals(deliveredBefore + 1, target.get("delivered").asLong());
@@ -98,13 +98,13 @@ class StatusTest {
         }
         assertTrue(failure != null, "failed batch is listed");
         assertEquals("status-realm", failure.get("realm").asText());
-        assertEquals("OLD", failure.get("sourceCluster").asText());
+        assertEquals("BLUE", failure.get("sourceCluster").asText());
         assertEquals("unknown type", failure.get("reason").asText());
         assertTrue(failure.has("batchId"));
         assertEquals(5, failure.size());
         assertFalse(get("Bearer test-secret").body().contains("secret-session-id"));
 
-        assertTrue(root.get("targets").get("OLD").has("pending"));
+        assertTrue(root.get("targets").get("BLUE").has("pending"));
     }
 
     @Test

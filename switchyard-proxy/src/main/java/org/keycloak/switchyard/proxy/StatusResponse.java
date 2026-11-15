@@ -10,8 +10,12 @@ import org.keycloak.switchyard.common.ClusterName;
 /** Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents. */
 public record StatusResponse(Mode mode, Map<ClusterName, Target> targets) {
 
-    /** The state of the queue towards one target cluster; {@code oldestPendingSeqId} and {@code lastError} are null when there are none. */
+    /**
+     * The state of one cluster and the queue towards it; {@code oldestPendingSeqId} and {@code lastError} are null when there are none,
+     * and {@code keycloakVersion} until the cluster has reported its version.
+     */
     public record Target(
+            @JsonInclude(JsonInclude.Include.ALWAYS) String keycloakVersion,
             boolean ready,
             long pending,
             long delivered,

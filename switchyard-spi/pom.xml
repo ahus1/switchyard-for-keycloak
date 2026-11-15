@@ -23,25 +23,25 @@
         <dependency>
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-server-spi</artifactId>
-            <version>${keycloak.old.version}</version>
+            <version>${keycloak.baseline.version}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-server-spi-private</artifactId>
-            <version>${keycloak.old.version}</version>
+            <version>${keycloak.baseline.version}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-services</artifactId>
-            <version>${keycloak.old.version}</version>
+            <version>${keycloak.baseline.version}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-model-storage-private</artifactId>
-            <version>${keycloak.old.version}</version>
+            <version>${keycloak.baseline.version}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

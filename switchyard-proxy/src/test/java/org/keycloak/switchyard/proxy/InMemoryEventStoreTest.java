@@ -86,7 +86,7 @@ class InMemoryEventStoreTest {
                 futures.add(pool.submit(() -> {
                     List<Long> mine = new ArrayList<>();
                     for (int i = 0; i < perThread; i++) {
-                        mine.add(store.store(batch(ClusterName.OLD, user)));
+                        mine.add(store.store(batch(ClusterName.BLUE, user)));
                     }
                     return mine;
                 }));
@@ -105,101 +105,101 @@ class InMemoryEventStoreTest {
 
     @Test
     void storesForThePeerOfTheSource() {
-        store.store(batch(ClusterName.OLD, "a"));
-        assertEquals(1, store.stats(ClusterName.NEW).pending());
-        assertEquals(0, store.stats(ClusterName.OLD).pending());
+        store.store(batch(ClusterName.BLUE, "a"));
+        assertEquals(1, store.stats(ClusterName.GREEN).pending());
+        assertEquals(0, store.stats(ClusterName.BLUE).pending());
     }
 
     @Test
     void sameUserIsDeliveredOneAtATimeInSeqIdOrder() {
-        long first = store.store(batch(ClusterName.OLD, "a"));
-        long second = store.store(batch(ClusterName.OLD, "a"));
+        long first = store.store(batch(ClusterName.BLUE, "a"));
+        long second = store.store(batch(ClusterName.BLUE, "a"));
 
-        assertEquals(List.of(first), ids(store.claimNext(ClusterName.NEW, 10)));
-        assertTrue(store.claimNext(ClusterName.NEW, 10).isEmpty());
-        assertTrue(store.claim(ClusterName.NEW, second).isEmpty());
+        assertEquals(List.of(first), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertTrue(store.claimNext(ClusterName.GREEN, 10).isEmpty());
+        assertTrue(store.claim(ClusterName.GREEN, second).isEmpty());
 
         store.complete(first, DeliveryOutcome.APPLIED, null);
-        assertEquals(List.of(second), ids(store.claimNext(ClusterName.NEW, 10)));
+        assertEquals(List.of(second), ids(store.claimNext(ClusterName.GREEN, 10)));
     }
 
     @Test
     void skippedEntryBlocksLaterEntriesOfItsUsersOnly() {
-        long ab = store.store(batch(ClusterName.OLD, "a", "b"));
-        long a = store.store(batch(ClusterName.OLD, "a"));
-        long b = store.store(batch(ClusterName.OLD, "b"));
-        long c = store.store(batch(ClusterName.OLD, "c"));
-        long ac = store.store(batch(ClusterName.OLD, "a", "c"));
+        long ab = store.store(batch(ClusterName.BLUE, "a", "b"));
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        long c = store.store(batch(ClusterName.BLUE, "c"));
+        long ac = store.store(batch(ClusterName.BLUE, "a", "c"));
 
-        assertEquals(List.of(ab, c), ids(store.claimNext(ClusterName.NEW, 10)));
+        assertEquals(List.of(ab, c), ids(store.claimNext(ClusterName.GREEN, 10)));
         store.complete(c, DeliveryOutcome.APPLIED, null);
-        assertTrue(store.claimNext(ClusterName.NEW, 10).isEmpty());
-        assertTrue(store.claim(ClusterName.NEW, ac).isEmpty());
+        assertTrue(store.claimNext(ClusterName.GREEN, 10).isEmpty());
+        assertTrue(store.claim(ClusterName.GREEN, ac).isEmpty());
 
         store.complete(ab, DeliveryOutcome.APPLIED, null);
-        assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.NEW, 10)));
-        assertTrue(store.claim(ClusterName.NEW, ac).isEmpty());
+        assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertTrue(store.claim(ClusterName.GREEN, ac).isEmpty());
     }
 
     @Test
     void backedOffEntryBlocksItsUsersUntilTheBackoffElapses() {
-        long a1 = store.store(batch(ClusterName.OLD, "a"));
-        long a2 = store.store(batch(ClusterName.OLD, "a"));
-        long b = store.store(batch(ClusterName.OLD, "b"));
+        long a1 = store.store(batch(ClusterName.BLUE, "a"));
+        long a2 = store.store(batch(ClusterName.BLUE, "a"));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
 
-        assertEquals(List.of(a1, b), ids(store.claimNext(ClusterName.NEW, 10)));
+        assertEquals(List.of(a1, b), ids(store.claimNext(ClusterName.GREEN, 10)));
         store.release(a1, Duration.ofMillis(100), "boom");
         store.complete(b, DeliveryOutcome.APPLIED, null);
-        long b2 = store.store(batch(ClusterName.OLD, "b"));
+        long b2 = store.store(batch(ClusterName.BLUE, "b"));
 
-        assertEquals(List.of(b2), ids(store.claimNext(ClusterName.NEW, 10)));
-        assertEquals("boom", store.stats(ClusterName.NEW).lastError());
+        assertEquals(List.of(b2), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertEquals("boom", store.stats(ClusterName.GREEN).lastError());
 
         clock.advance(Duration.ofMillis(99));
-        assertTrue(store.claim(ClusterName.NEW, a1).isEmpty());
-        assertTrue(store.claim(ClusterName.NEW, a2).isEmpty());
+        assertTrue(store.claim(ClusterName.GREEN, a1).isEmpty());
+        assertTrue(store.claim(ClusterName.GREEN, a2).isEmpty());
 
         clock.advance(Duration.ofMillis(1));
-        assertEquals(List.of(a1), ids(store.claimNext(ClusterName.NEW, 10)));
-        assertTrue(store.claim(ClusterName.NEW, a2).isEmpty());
+        assertEquals(List.of(a1), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertTrue(store.claim(ClusterName.GREEN, a2).isEmpty());
     }
 
     @Test
     void claimNextHonorsTheLimit() {
-        long a = store.store(batch(ClusterName.OLD, "a"));
-        long b = store.store(batch(ClusterName.OLD, "b"));
-        long c = store.store(batch(ClusterName.OLD, "c"));
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        long c = store.store(batch(ClusterName.BLUE, "c"));
 
-        assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.NEW, 2)));
-        assertEquals(List.of(c), ids(store.claimNext(ClusterName.NEW, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, java.util.OptionalLong.of(a), null), store.stats(ClusterName.NEW));
+        assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
+        assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
+        assertEquals(new TargetStats(0, 3, 0, 0, java.util.OptionalLong.of(a), null), store.stats(ClusterName.GREEN));
     }
 
     @Test
     void claimOfASpecificBatchIsExclusiveAndNeedsNoLowerPendingOfItsUsers() {
-        long a = store.store(batch(ClusterName.OLD, "a"));
-        long b = store.store(batch(ClusterName.OLD, "b"));
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
 
-        assertTrue(store.claim(ClusterName.NEW, b).isPresent());
-        assertTrue(store.claim(ClusterName.NEW, b).isEmpty());
-        assertEquals(List.of(a), ids(store.claimNext(ClusterName.NEW, 10)));
-        assertTrue(store.claim(ClusterName.OLD, a).isEmpty());
+        assertTrue(store.claim(ClusterName.GREEN, b).isPresent());
+        assertTrue(store.claim(ClusterName.GREEN, b).isEmpty());
+        assertEquals(List.of(a), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertTrue(store.claim(ClusterName.BLUE, a).isEmpty());
     }
 
     @Test
     void failedBatchIsKeptVisibleAndDeliveryContinues() {
-        SwitchyardBatch rejected = batch(ClusterName.OLD, "a");
+        SwitchyardBatch rejected = batch(ClusterName.BLUE, "a");
         long first = store.store(rejected);
-        long second = store.store(batch(ClusterName.OLD, "a"));
+        long second = store.store(batch(ClusterName.BLUE, "a"));
 
-        store.claimNext(ClusterName.NEW, 10);
+        store.claimNext(ClusterName.GREEN, 10);
         store.complete(first, DeliveryOutcome.FAILED, "unknown role");
 
-        assertEquals(List.of(new FailedBatch(first, rejected.batchId(), "realm", ClusterName.OLD, "unknown role")),
-                store.failed(ClusterName.NEW));
-        assertEquals(List.of(second), ids(store.claimNext(ClusterName.NEW, 10)));
+        assertEquals(List.of(new FailedBatch(first, rejected.batchId(), "realm", ClusterName.BLUE, "unknown role")),
+                store.failed(ClusterName.GREEN));
+        assertEquals(List.of(second), ids(store.claimNext(ClusterName.GREEN, 10)));
         store.complete(second, DeliveryOutcome.APPLIED, null);
-        TargetStats stats = store.stats(ClusterName.NEW);
+        TargetStats stats = store.stats(ClusterName.GREEN);
         assertEquals(1, stats.failed());
         assertEquals(1, stats.delivered());
         assertEquals(0, stats.pending() + stats.inFlight());
@@ -208,29 +208,29 @@ class InMemoryEventStoreTest {
 
     @Test
     void completeAndReleaseRequireAClaim() {
-        long seqId = store.store(batch(ClusterName.OLD, "a"));
+        long seqId = store.store(batch(ClusterName.BLUE, "a"));
         assertThrows(IllegalStateException.class, () -> store.complete(seqId, DeliveryOutcome.APPLIED, null));
         assertThrows(IllegalStateException.class, () -> store.release(seqId, Duration.ZERO, "x"));
         assertThrows(IllegalStateException.class, () -> store.complete(seqId + 1, DeliveryOutcome.APPLIED, null));
-        store.claimNext(ClusterName.NEW, 1);
+        store.claimNext(ClusterName.GREEN, 1);
         assertThrows(IllegalArgumentException.class, () -> store.complete(seqId, DeliveryOutcome.QUEUED, null));
     }
 
     @Test
     void targetsAreIndependent() {
-        long toNew = store.store(batch(ClusterName.OLD, "a"));
-        long toOld = store.store(batch(ClusterName.NEW, "a"));
+        long toGreen = store.store(batch(ClusterName.BLUE, "a"));
+        long toBlue = store.store(batch(ClusterName.GREEN, "a"));
 
-        assertEquals(List.of(toNew), ids(store.claimNext(ClusterName.NEW, 10)));
-        assertEquals(List.of(toOld), ids(store.claimNext(ClusterName.OLD, 10)));
+        assertEquals(List.of(toGreen), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertEquals(List.of(toBlue), ids(store.claimNext(ClusterName.BLUE, 10)));
 
-        store.release(toNew, Duration.ofSeconds(10), "down");
-        assertEquals(1, store.stats(ClusterName.NEW).pending());
-        assertEquals(1, store.stats(ClusterName.OLD).inFlight());
-        store.complete(toOld, DeliveryOutcome.APPLIED, null);
-        assertEquals(1, store.stats(ClusterName.OLD).delivered());
-        assertEquals(0, store.stats(ClusterName.NEW).delivered());
-        assertEquals(null, store.stats(ClusterName.OLD).lastError());
+        store.release(toGreen, Duration.ofSeconds(10), "down");
+        assertEquals(1, store.stats(ClusterName.GREEN).pending());
+        assertEquals(1, store.stats(ClusterName.BLUE).inFlight());
+        store.complete(toBlue, DeliveryOutcome.APPLIED, null);
+        assertEquals(1, store.stats(ClusterName.BLUE).delivered());
+        assertEquals(0, store.stats(ClusterName.GREEN).delivered());
+        assertEquals(null, store.stats(ClusterName.BLUE).lastError());
     }
 
     @Test
@@ -239,7 +239,7 @@ class InMemoryEventStoreTest {
         int perUser = 20;
         for (int i = 0; i < perUser; i++) {
             for (int u = 0; u < users; u++) {
-                store.store(batch(ClusterName.OLD, "u" + u));
+                store.store(batch(ClusterName.BLUE, "u" + u));
             }
         }
         int workers = 8;
@@ -253,7 +253,7 @@ class InMemoryEventStoreTest {
                 futures.add(pool.submit(() -> {
                     start.await();
                     while (deliveryOrder.size() < users * perUser) {
-                        for (QueuedBatch claimed : store.claimNext(ClusterName.NEW, 3)) {
+                        for (QueuedBatch claimed : store.claimNext(ClusterName.GREEN, 3)) {
                             String user = claimed.batch().userIds().get(0);
                             assertTrue(inFlightUsers.add(user), "user delivered concurrently: " + user);
                             deliveryOrder.add(claimed.seqId());
@@ -277,19 +277,19 @@ class InMemoryEventStoreTest {
             List<Long> mine = deliveryOrder.stream().filter(id -> (id - 1) % users == user).toList();
             assertEquals(mine.stream().sorted().toList(), mine);
         }
-        assertEquals(users * perUser, store.stats(ClusterName.NEW).delivered());
+        assertEquals(users * perUser, store.stats(ClusterName.GREEN).delivered());
     }
 
     @Test
     void modeChangesOnlyByCompareAndSet() {
-        ModeStore modes = new InMemoryModeStore(Mode.OLD);
-        assertEquals(Mode.OLD, modes.current());
+        ModeStore modes = new InMemoryModeStore(Mode.BLUE);
+        assertEquals(Mode.BLUE, modes.current());
 
-        assertFalse(modes.compareAndSet(Mode.NEW, Mode.DRAINING_TO_OLD));
-        assertEquals(Mode.OLD, modes.current());
+        assertFalse(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
+        assertEquals(Mode.BLUE, modes.current());
 
-        assertTrue(modes.compareAndSet(Mode.OLD, Mode.DRAINING_TO_NEW));
-        assertFalse(modes.compareAndSet(Mode.OLD, Mode.DRAINING_TO_NEW));
-        assertEquals(Mode.DRAINING_TO_NEW, modes.current());
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
+        assertFalse(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current());
     }
 }

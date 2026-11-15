@@ -4,7 +4,7 @@ Status: approved.
 
 ## Goal
 
-Prove end to end, with the thinnest implementation across all three modules, that a user who logged in on `OLD` keeps the session when traffic switches to `NEW`, and keeps it again after a rollback to `OLD`.
+Prove end to end, with the thinnest implementation across all three modules, that a user who logged in on `BLUE` keeps the session when traffic switches to `GREEN`, and keeps it again after a rollback to `BLUE`.
 Every later milestone extends this slice without structural rework (constitution `C-1` … `C-15`).
 
 ## Scope
@@ -30,7 +30,7 @@ Out of scope (Milestone 2):
   The SPI's error log names the realm, user ID and session ID of every item in the lost batch, without secrets.
   An admin who finds such an entry triggers a resync per user or per session on the cluster that logged it.
   The resync sends the current state: the user snapshot, the session, or a logout if the session no longer exists.
-  The proxy accepts a resync batch only while the sending cluster is the active one in a steady mode (`OLD` or `NEW`), and rejects it in the draining modes and after a switch, because the other cluster may have newer writes by then.
+  The proxy accepts a resync batch only while the sending cluster is the active one in a steady mode (`BLUE` or `GREEN`), and rejects it in the draining modes and after a switch, because the other cluster may have newer writes by then.
 - Offline sessions, transient (non-persistent) sessions, service-account (`CLIENT_LOGIN`) sessions.
 - Cluster stickiness for protocol steps other than browser authentication flows and authorization code redemption, for example the device flow, CIBA, SAML artifact resolution and action tokens.
   These follow the mode's default routing in Milestone 1.
@@ -73,7 +73,7 @@ In addition to the constitution terms:
 
 - **Peer**: for a cluster, the other cluster.
 - **Flow request**: a public request that belongs to an authentication flow started on a specific cluster, as defined in `R-PRX-7`.
-- **Drained-from cluster** and **drained-to cluster**: in `DRAINING_TO_NEW`, `OLD` and `NEW`; in `DRAINING_TO_OLD`, `NEW` and `OLD`.
+- **Drained-from cluster** and **drained-to cluster**: in `DRAINING_TO_GREEN`, `BLUE` and `GREEN`; in `DRAINING_TO_BLUE`, `GREEN` and `BLUE`.
 - **Not-applicable rejection**: an apply response with HTTP status `422` and a JSON body whose `error` is `not_applicable`.
   Any other non-success response, including `404`, is a transient failure.
   A missing SPI on the target must not look like a rejected batch.
@@ -85,11 +85,12 @@ Requirements use EARS.
 
 ### Wire contract (`switchyard-common`)
 
-- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`OLD` or `NEW`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items touch) and an ordered list `items`.
+- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items touch) and an ordered list `items`.
 - **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `SESSION_SYNC` or `SESSION_LOGOUT` and a type-specific body.
 - **R-WIRE-3** WHEN a reader deserializes an envelope or item that contains unknown fields, THE SYSTEM SHALL ignore those fields.
 - **R-WIRE-4** WHEN a reader deserializes an item whose `type` is unknown, THE SYSTEM SHALL reject the whole batch as not applicable.
 - **R-WIRE-5** THE SYSTEM SHALL keep `switchyard-common` free of runtime dependencies other than the JDK (`C-1`), verified by the build.
+- **R-WIRE-6** THE SPI SHALL send its Keycloak version in the header `Switchyard-Keycloak-Version` on every ingestion request and on every authenticated apply response.
 
 ### Capture and dispatch (SPI on the source cluster)
 
@@ -148,7 +149,7 @@ Requirements use EARS.
 - **R-PRX-1** THE PROXY SHALL reverse-proxy every public request to exactly one cluster chosen by the current mode, and preserve the request's method, path, query, body, `Host` header and cookies, and send a `Forwarded` header (RFC 7239) with the `for`, `proto` and `host` parameters of the client connection.
   The proxy replaces any `Forwarded` and `X-Forwarded-*` headers it receives, because in Milestone 1 it is the trust boundary.
   Running behind an upstream proxy or load balancer is a valid deployment; a later milestone adds an option to trust its `Forwarded` header.
-- **R-PRX-2** WHILE the mode is `OLD`, THE PROXY SHALL route all public requests to `OLD`; WHILE the mode is `NEW`, to `NEW`.
+- **R-PRX-2** WHILE the mode is `BLUE`, THE PROXY SHALL route all public requests to `BLUE`; WHILE the mode is `GREEN`, to `GREEN`.
 - **R-PRX-3** WHEN an upstream response sets the `AUTH_SESSION_ID` cookie, THE PROXY SHALL append a marker that names that upstream to the cookie value and leave all cookie attributes unchanged, so the marker shares the cookie's lifecycle.
   The marker follows a separator that is neither part of the base64url alphabet nor `.`, which Keycloak uses for its own route suffix.
   Browser authentication flow steps always run in the browser, so this works for every client type.
@@ -160,13 +161,13 @@ Requirements use EARS.
 - **R-PRX-8** WHEN a public request targets a path under `/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream (`C-11`).
 - **R-PRX-9** THE PROXY SHALL expose no switchyard endpoint on the public listener.
 - **R-PRX-10** WHEN the proxy receives `POST /q/switchyard/cutover?mode=<mode>` on the management interface with a valid secret and an allowed transition, THE PROXY SHALL switch to that mode for requests arriving afterwards and respond `200` with the new mode.
-- **R-PRX-11** THE PROXY SHALL allow only these transitions: `OLD`→`DRAINING_TO_NEW`, `DRAINING_TO_NEW`→`NEW`, `DRAINING_TO_NEW`→`OLD`, `NEW`→`DRAINING_TO_OLD`, `DRAINING_TO_OLD`→`OLD`, `DRAINING_TO_OLD`→`NEW`.
+- **R-PRX-11** THE PROXY SHALL allow only these transitions: `BLUE`→`DRAINING_TO_GREEN`, `DRAINING_TO_GREEN`→`GREEN`, `DRAINING_TO_GREEN`→`BLUE`, `GREEN`→`DRAINING_TO_BLUE`, `DRAINING_TO_BLUE`→`BLUE`, `DRAINING_TO_BLUE`→`GREEN`.
 - **R-PRX-12** IF a cutover request names a disallowed transition, or would route regular traffic to a cluster that is not ready or has a backlog, THEN THE PROXY SHALL respond `409` with the reason and keep the current mode.
   A backlog is any queued batch for that cluster other than one that is being delivered under `R-DLV-8`.
   Such a batch's source request has not answered its client yet, so no request can depend on it.
 - **R-PRX-13** IF a cutover request has a missing or wrong secret, THEN THE PROXY SHALL respond `401` and keep the current mode.
 - **R-PRX-14** WHEN the mode changes, THE PROXY SHALL let requests already in progress finish on their original upstream (`C-10`).
-- **R-PRX-15** WHEN the proxy starts, THE PROXY SHALL start in the configured initial mode, `OLD` by default.
+- **R-PRX-15** WHEN the proxy starts, THE PROXY SHALL start in the configured initial mode, `BLUE` by default.
 - **R-PRX-16** THE PROXY SHALL, on a best-effort basis, handle requests without blocking the Vert.x event loop or holding a worker thread while it waits for an upstream, a synchronous forward (`R-DLV-8`) or a retry backoff, and SHALL stream public request and response bodies without buffering them.
   The exception is the form body of a token request with `grant_type=authorization_code`, which the proxy buffers up to a bounded size (default 64 KiB) to read and remove the code marker (`R-PRX-6`, `R-PRX-7`).
   A larger body is streamed unchanged and routed by the mode.
@@ -174,7 +175,7 @@ Requirements use EARS.
 
 ### Status (proxy management interface)
 
-- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode and, for each target cluster, its readiness, pending, delivered and failed counts, the oldest pending `seqId`, the number of batches in flight, and the last delivery error.
+- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode and, for each target cluster, the Keycloak version it last reported (`R-WIRE-6`), or null if none, its readiness, pending, delivered and failed counts, the oldest pending `seqId`, the number of batches in flight, and the last delivery error.
 - **R-STA-2** THE PROXY SHALL list failed batches in the status with `seqId`, `batchId`, realm, source cluster and rejection reason, without item contents.
 - **R-STA-3** IF a status request has a missing or wrong secret, THEN THE PROXY SHALL respond `401`.
 
@@ -182,7 +183,7 @@ Requirements use EARS.
 
 - **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, the token request body limit, and the initial mode.
 - **R-CFG-2** IF the proxy has no shared secret configured, THEN THE PROXY SHALL refuse to start.
-- **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`OLD` or `NEW`), the proxy ingestion URL, the shared secret and the dispatch timeout.
+- **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`BLUE` or `GREEN`), the proxy ingestion URL, the shared secret and the dispatch timeout.
 - **R-CFG-6** THE SPI SHALL register both its event listener, which administrators enable per realm, and its apply endpoint under the provider ID `switchyard`.
 - **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData` or `credentialData` to logs, status output or error responses (`C-11`).
 - **R-CFG-5** THE PROXY SHALL keep queued batches behind a `SwitchyardEventStore` interface, `seqId` assignment behind a sequencer interface, and the cutover mode behind a mode store interface that changes the mode only by compare-and-set, each with an in-memory implementation (`C-12`).
@@ -192,34 +193,34 @@ Requirements use EARS.
 One Testcontainers test (`R-E2E-1`) runs on a private network with generated secrets and no fixed sleeps (`C-15`).
 Every step waits for an observable condition with a bounded timeout.
 
-1. Start a PostgreSQL database and `OLD` (the older Keycloak version) with the SPI, `--hostname` set to the proxy's public URL, and a realm that has the switchyard event listener enabled, one user with a password and a realm role, and one confidential client using the authorization code flow, with refresh token rotation off.
-2. Start the proxy in mode `OLD`, with `NEW` not running.
-3. Clone the `OLD` database into a second PostgreSQL container with `pg_dump` and `pg_restore`.
-4. Through the proxy, log the user in on `OLD` with the authorization code flow, and keep the refresh token and the SSO cookies.
-   The status shows a pending batch for `NEW` that is not delivered, because `NEW` is not ready.
-5. Start `NEW` (the newer Keycloak version) with the SPI on the cloned database.
+1. Start a PostgreSQL database and `BLUE` (the older Keycloak version) with the SPI, `--hostname` set to the proxy's public URL, and a realm that has the switchyard event listener enabled, one user with a password and a realm role, and one confidential client using the authorization code flow, with refresh token rotation off.
+2. Start the proxy in mode `BLUE`, with `GREEN` not running.
+3. Clone the `BLUE` database into a second PostgreSQL container with `pg_dump` and `pg_restore`.
+4. Through the proxy, log the user in on `BLUE` with the authorization code flow, and keep the refresh token and the SSO cookies.
+   The status shows a pending batch for `GREEN` that is not delivered, because `GREEN` is not ready.
+5. Start `GREEN` (the newer Keycloak version) with the SPI on the cloned database.
    It migrates the database, becomes ready, and the proxy delivers the pending batch without operator action.
-   `NEW`'s admin API shows the user session with the original session ID.
-6. Switch to `DRAINING_TO_NEW`, then to `NEW`.
+   `GREEN`'s admin API shows the user session with the original session ID.
+6. Switch to `DRAINING_TO_GREEN`, then to `GREEN`.
    Both transitions succeed.
-7. Through the proxy, now served by `NEW`, refresh the token from step 4.
+7. Through the proxy, now served by `GREEN`, refresh the token from step 4.
    It succeeds, and the new tokens have the same `sid`.
    The client authenticates with its secret on this and every other token request.
 8. Through the proxy, start a second authorization request for the same client with the SSO cookies from step 4.
-   `NEW` issues a code without showing a login form.
-9. When the refresh response of step 7 arrives, `OLD`'s admin API already shows the session's later last refresh time, because the proxy delivered the batch synchronously.
-10. Switch to `DRAINING_TO_OLD`, then to `OLD`.
+   `GREEN` issues a code without showing a login form.
+9. When the refresh response of step 7 arrives, `BLUE`'s admin API already shows the session's later last refresh time, because the proxy delivered the batch synchronously.
+10. Switch to `DRAINING_TO_BLUE`, then to `BLUE`.
     Both transitions succeed.
-11. Through the proxy, now served by `OLD`, refresh the latest refresh token.
+11. Through the proxy, now served by `BLUE`, refresh the latest refresh token.
     It succeeds with the same `sid`.
-12. Log out through the proxy on `OLD`.
-    After delivery, `NEW`'s admin API no longer shows the session.
-13. The status shows no failed batches and no pending batches.
+12. Log out through the proxy on `BLUE`.
+    After delivery, `GREEN`'s admin API no longer shows the session.
+13. The status shows no failed batches and no pending batches, and each cluster's Keycloak version.
 
 A second, smaller test (`R-E2E-2`) covers the draining split.
-While in `DRAINING_TO_NEW`, an authentication flow started on `OLD` before the switch completes on `OLD`, routed by its marked `AUTH_SESSION_ID` cookie.
-The confidential client then redeems the marked code on the back channel, without cookies, and the request reaches `OLD` with the marker removed.
-A request without flow cookies reaches `NEW`.
+While in `DRAINING_TO_GREEN`, an authentication flow started on `BLUE` before the switch completes on `BLUE`, routed by its marked `AUTH_SESSION_ID` cookie.
+The confidential client then redeems the marked code on the back channel, without cookies, and the request reaches `BLUE` with the marker removed.
+A request without flow cookies reaches `GREEN`.
 
 ## Developer sandbox
 
@@ -227,10 +228,10 @@ The sandbox lets a developer explore the walking skeleton by hand: log in with a
 It is built on the end-to-end test environment so that what a developer explores is what the tests verify.
 
 - **R-SBX-1** THE SYSTEM SHALL start the sandbox from the same environment definition (containers, realm, configuration, secret generation, database clone) as the end-to-end tests, shared as code and not copied.
-- **R-SBX-2** WHEN a developer runs the sandbox start script, THE SYSTEM SHALL build what is needed, start PostgreSQL for `OLD`, `OLD` and the proxy in mode `OLD`, and keep them running in one foreground process until the developer stops it.
-- **R-SBX-3** WHEN the sandbox is ready, THE SYSTEM SHALL write the public URL, the management URL, the `OLD` and `NEW` admin console URLs, the admin and test user credentials and the shared secret to a git-ignored file under `dev/.generated/`, and print the URLs and the file's path, but no secrets, to the console (`C-11`).
+- **R-SBX-2** WHEN a developer runs the sandbox start script, THE SYSTEM SHALL build what is needed, start PostgreSQL for `BLUE`, `BLUE` and the proxy in mode `BLUE`, and keep them running in one foreground process until the developer stops it.
+- **R-SBX-3** WHEN the sandbox is ready, THE SYSTEM SHALL write the public URL, the management URL, the `BLUE` and `GREEN` admin console URLs, the admin and test user credentials and the shared secret to a git-ignored file under `dev/.generated/`, and print the URLs and the file's path, but no secrets, to the console (`C-11`).
   The admin consoles are reached directly, not through the proxy, so each shows its own cluster; this is the observation exception of `C-14` and may change once the proxy blocks admin APIs (`CA-2`).
-- **R-SBX-4** WHEN the developer requests it from the running sandbox, THE SYSTEM SHALL clone the `OLD` database and start `NEW` on the clone, so the buffered catch-up of the end-to-end scenario can be observed.
+- **R-SBX-4** WHEN the developer requests it from the running sandbox, THE SYSTEM SHALL clone the `BLUE` database and start `GREEN` on the clone, so the buffered catch-up of the end-to-end scenario can be observed.
 - **R-SBX-5** THE SYSTEM SHALL provide scripts under `dev/` that start the sandbox and, using `curl` and the generated file, show the proxy status and request a cutover mode.
 - **R-SBX-6** WHEN the sandbox process stops, THE SYSTEM SHALL remove every container and network it started.
 - **R-SBX-7** THE SYSTEM SHALL serve the sandbox's public URL at a configurable address, `http://localhost:8080` by default, which is also the `--hostname` of both clusters (`A-4`), so a browser on the developer's machine can use it.
@@ -239,7 +240,7 @@ It is built on the end-to-end test environment so that what a developer explores
 
 ## Assumptions
 
-- **A-1** The test uses Keycloak 26.6.x as `OLD` and 26.8.x as `NEW`, so the versions differ in their minor version and cover the supported range (`C-2`).
+- **A-1** The test uses Keycloak 26.6.x as `BLUE` and 26.8.x as `GREEN`, so the versions differ in their minor version and cover the supported range (`C-2`).
   The exact patch versions are pinned in the plan.
 - **A-2** Persistent user sessions (the default in Keycloak 26) are enabled on both clusters.
   The Keycloak 26.8.2 source shows that `UserSessionProvider.createUserSession` always sets the start time to the current time, and that `TokenManager` rejects a refresh token whose `iat + 1` is earlier than the user or client session's start time.
@@ -261,9 +262,9 @@ It is built on the end-to-end test environment so that what a developer explores
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
   The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
 - **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman and a JDK, which the build needs anyway; the scripts hide the Maven wrapper invocation.
-- **A-11** Any consistent copy of the `OLD` database can be the starting point of `NEW`: `pg_dump` and `pg_restore` as in the tests, a storage or cloud snapshot, or a promoted streaming replica.
-  The copy must be taken after the switchyard event listener was enabled (`C-14`) and while the proxy is accepting batches, which it queues for `NEW` whether `NEW` is running or not; then every change missing from the copy is in the queue.
-  Batches whose changes the copy already contains are applied again, which is harmless: items are state snapshots applied in `seqId` order, so the last one wins, and `NEW` serves no traffic before the queue has drained (`R-PRX-12`).
+- **A-11** Any consistent copy of the `BLUE` database can be the starting point of `GREEN`: `pg_dump` and `pg_restore` as in the tests, a storage or cloud snapshot, or a promoted streaming replica.
+  The copy must be taken after the switchyard event listener was enabled (`C-14`) and while the proxy is accepting batches, which it queues for `GREEN` whether `GREEN` is running or not; then every change missing from the copy is in the queue.
+  Batches whose changes the copy already contains are applied again, which is harmless: items are state snapshots applied in `seqId` order, so the last one wins, and `GREEN` serves no traffic before the queue has drained (`R-PRX-12`).
   The copy can therefore be taken well before the upgrade, so its cost is off the critical path; the queue holds the changes meanwhile, and a proxy restart in between loses them and requires a new copy (`L-4`).
 
 ## Known limitations
@@ -289,7 +290,7 @@ It is built on the end-to-end test environment so that what a developer explores
 | `C-3` | `R-SPI-8`, `R-SPI-10`, `R-SPI-11`, `R-SPI-13` … `R-SPI-15` |
 | `C-4` | `R-SPI-9`, `R-SPI-10`, `R-ING-2` |
 | `C-5` | `R-SPI-12`, `R-SPI-15` |
-| `C-6` | `R-WIRE-1` … `R-WIRE-4`, `R-APL-1`, `R-APL-3` … `R-APL-8` |
+| `C-6` | `R-WIRE-1` … `R-WIRE-4`, `R-WIRE-6`, `R-APL-1`, `R-APL-3` … `R-APL-8` |
 | `C-7` | `R-SPI-4`, `R-SPI-5`, `R-APL-4`, `R-APL-9`, `R-APL-10` |
 | `C-8` | `R-DLV-1` … `R-DLV-8` |
 | `C-9` | `R-ING-1`, `R-ING-5`, end-to-end steps 9–12 |

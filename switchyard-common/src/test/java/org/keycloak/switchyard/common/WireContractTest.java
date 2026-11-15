@@ -20,7 +20,7 @@ class WireContractTest {
 
     @Test
     void roundTripOfEveryItemType() throws Exception {
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.OLD, "switchyard",
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "switchyard",
                 1_700_000_000_000L, List.of("u1"), List.of(
                         new UserUpsert("u1", "alice", "alice@example.org", true, "Alice", "Example", true, 1_600_000_000_000L,
                                 new PasswordCredential("c1", "password", 1_600_000_000_000L, "{\"value\":\"h\"}", "{\"hashIterations\":5}"),
@@ -47,7 +47,7 @@ class WireContractTest {
     @Test
     void unknownFieldsAreIgnored() throws Exception {
         String json = """
-                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"NEW","realm":"r","createdAt":1,
+                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"GREEN","realm":"r","createdAt":1,
                  "future":{"x":1},"userIds":["u1"],
                  "items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1","future":true},
                           {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","clientSessions":[{"clientId":"c","future":1}]},
@@ -55,7 +55,7 @@ class WireContractTest {
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
-        assertEquals(ClusterName.NEW, batch.sourceCluster());
+        assertEquals(ClusterName.GREEN, batch.sourceCluster());
         assertInstanceOf(SessionLogout.class, batch.items().get(0));
         assertEquals("c", ((SessionSync) batch.items().get(1)).clientSessions().get(0).clientId());
         assertEquals("c1", ((UserUpsert) batch.items().get(2)).password().id());
@@ -64,7 +64,7 @@ class WireContractTest {
     @Test
     void unknownTypeFailsTheBatch() {
         String json = """
-                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"OLD","realm":"r","createdAt":1,
+                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
                  "userIds":["u1"],"items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1"},{"type":"USER_DELETE","userId":"u1"}]}""";
 
         assertThrows(InvalidTypeIdException.class, () -> mapper.readValue(json, SwitchyardBatch.class));

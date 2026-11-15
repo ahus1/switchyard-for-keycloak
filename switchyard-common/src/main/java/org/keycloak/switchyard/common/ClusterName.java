@@ -3,10 +3,10 @@ package org.keycloak.switchyard.common;
 
 /** The two clusters of a switchover. */
 public enum ClusterName {
-    OLD,
-    NEW;
+    BLUE,
+    GREEN;
 
     public ClusterName peer() {
-        return this == OLD ? NEW : OLD;
+        return this == BLUE ? GREEN : BLUE;
     }
 }

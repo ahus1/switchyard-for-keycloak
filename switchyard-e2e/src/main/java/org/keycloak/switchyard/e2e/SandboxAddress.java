@@ -5,9 +5,9 @@ import java.net.URI;
 
 /**
  * The host ports of the sandbox: the proxy's public listener, which is also the {@code --hostname} of both clusters,
- * and the direct listeners of {@code OLD} and {@code NEW} for their admin consoles (R-SBX-7).
+ * and the direct listeners of {@code BLUE} and {@code GREEN} for their admin consoles (R-SBX-7).
  */
-public record SandboxAddress(String host, int publicPort, int oldAdminPort, int newAdminPort) {
+public record SandboxAddress(String host, int publicPort, int blueAdminPort, int greenAdminPort) {
 
     public static final String DEFAULT_PUBLIC_URL = "http://localhost:8080";
 
@@ -25,7 +25,7 @@ public record SandboxAddress(String host, int publicPort, int oldAdminPort, int 
     }
 
     public String adminUrl(String cluster) {
-        return url("OLD".equals(cluster) ? oldAdminPort : newAdminPort);
+        return url("BLUE".equals(cluster) ? blueAdminPort : greenAdminPort);
     }
 
     /** A Docker port binding; a loopback host binds to the loopback interface only, so the sandbox is not exposed. */

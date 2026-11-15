@@ -19,13 +19,13 @@ import java.util.function.Consumer;
 /**
  * The developer sandbox: the end-to-end environment in one foreground process (R-SBX-1 … R-SBX-7).
  * <p>
- * It starts the proxy and {@code OLD}, writes URLs and credentials to the sandbox file, prints the URLs and the
- * file's path without secrets (C-11), and then reads commands from the console: {@code new} clones the {@code OLD}
- * database and (re)starts {@code NEW} on the clone; an empty line, {@code stop} or a signal stops the sandbox and
+ * It starts the proxy and {@code BLUE}, writes URLs and credentials to the sandbox file, prints the URLs and the
+ * file's path without secrets (C-11), and then reads commands from the console: {@code new} clones the {@code BLUE}
+ * database and (re)starts {@code GREEN} on the clone; an empty line, {@code stop} or a signal stops the sandbox and
  * removes its containers.
  * <p>
  * Configuration, from environment variables: {@code SANDBOX_PUBLIC_URL} (default {@code http://localhost:8080}; the
- * admin consoles of {@code OLD} and {@code NEW} use the next two ports) and {@code SANDBOX_ENV_FILE} (default
+ * admin consoles of {@code BLUE} and {@code GREEN} use the next two ports) and {@code SANDBOX_ENV_FILE} (default
  * {@code dev/.generated/sandbox.env}).
  */
 public final class SandboxMain {
@@ -72,10 +72,10 @@ public final class SandboxMain {
             writeEnvFile(environment, address, envFile);
             out.println("Public URL:        " + address.publicUrl());
             out.println("Management URL:    " + environment.proxy().managementUrl());
-            out.println("OLD admin console: " + address.adminUrl("OLD") + "/admin/");
-            out.println("NEW admin console: " + address.adminUrl("NEW") + "/admin/ (after 'new')");
+            out.println("BLUE admin console: " + address.adminUrl("BLUE") + "/admin/");
+            out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'new')");
             out.println("Credentials:       " + envFile.toAbsolutePath());
-            out.println("Commands: 'new' clones the OLD database and starts NEW; Enter or 'stop' stops the sandbox.");
+            out.println("Commands: 'new' clones the BLUE database and starts GREEN; Enter or 'stop' stops the sandbox.");
             if (commands(environment, console, out)) {
                 stopped.await();
             }
@@ -103,7 +103,7 @@ public final class SandboxMain {
                     case "", "stop" -> {
                         return false;
                     }
-                    case "new" -> startNew(environment, out);
+                    case "green" -> startGreen(environment, out);
                     default -> out.println("Unknown command '" + line.strip() + "'; use 'new' or 'stop'.");
                 }
             }
@@ -114,23 +114,23 @@ public final class SandboxMain {
         }
     }
 
-    private static void startNew(SwitchyardEnvironment environment, PrintStream out) {
+    private static void startGreen(SwitchyardEnvironment environment, PrintStream out) {
         String mode = environment.proxy().status().path("mode").asText();
-        if (!"OLD".equals(mode)) {
-            out.println("The proxy is in mode " + mode + "; switch back to OLD before replacing NEW.");
+        if (!"BLUE".equals(mode)) {
+            out.println("The proxy is in mode " + mode + "; switch back to BLUE before replacing GREEN.");
             return;
         }
         try {
-            if (environment.newNode() != null) {
-                out.println("Stopping NEW …");
-                environment.stopNew();
+            if (environment.greenNode() != null) {
+                out.println("Stopping GREEN …");
+                environment.stopGreen();
             }
-            out.println("Cloning the OLD database and starting NEW …");
-            environment.cloneOldDatabase();
-            environment.startNew();
-            out.println("NEW is running.");
+            out.println("Cloning the BLUE database and starting GREEN …");
+            environment.cloneBlueDatabase();
+            environment.startGreen();
+            out.println("GREEN is running.");
         } catch (RuntimeException e) {
-            out.println("Starting NEW failed: " + e.getMessage());
+            out.println("Starting GREEN failed: " + e.getMessage());
         }
     }
 
@@ -140,8 +140,8 @@ public final class SandboxMain {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("PUBLIC_URL", address.publicUrl());
         values.put("MANAGEMENT_URL", environment.proxy().managementUrl());
-        values.put("OLD_ADMIN_URL", address.adminUrl("OLD") + "/admin/");
-        values.put("NEW_ADMIN_URL", address.adminUrl("NEW") + "/admin/");
+        values.put("BLUE_ADMIN_URL", address.adminUrl("BLUE") + "/admin/");
+        values.put("GREEN_ADMIN_URL", address.adminUrl("GREEN") + "/admin/");
         values.put("ADMIN_USERNAME", "admin");
         values.put("ADMIN_PASSWORD", secrets.adminPassword());
         values.put("REALM", SwitchyardEnvironment.REALM);

@@ -74,7 +74,7 @@ class DispatcherTest {
 
     @Test
     void rejectedBatchIsCountedAndLoggedWithoutItsContents() {
-        Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.OLD,
+        Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), SECRET, Duration.ofSeconds(2)));
         BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "realm", List.of());
 

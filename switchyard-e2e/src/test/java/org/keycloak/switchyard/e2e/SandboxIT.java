@@ -69,19 +69,19 @@ class SandboxIT {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(envFile)));
             Properties values = read(envFile);
             assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
-            for (String key : List.of("MANAGEMENT_URL", "OLD_ADMIN_URL", "NEW_ADMIN_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
+            for (String key : List.of("MANAGEMENT_URL", "BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
                     "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
 
             String statusOutput = runScript("status.sh", envFile);
-            assertTrue(statusOutput.contains("\"mode\":\"OLD\""), statusOutput);
+            assertTrue(statusOutput.contains("\"mode\":\"BLUE\""), statusOutput);
 
             String issuer = address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
             HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");
             assertEquals(200, discovery.statusCode());
             assertTrue(discovery.body().contains("\"issuer\":\"" + issuer + "\""), discovery.body());
-            assertEquals(200, get(values.getProperty("OLD_ADMIN_URL") + "master/console/").statusCode());
+            assertEquals(200, get(values.getProperty("BLUE_ADMIN_URL") + "master/console/").statusCode());
 
             String printed = output.toString(StandardCharsets.UTF_8);
             assertTrue(printed.contains(envFile.toString()), printed);

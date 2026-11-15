@@ -9,10 +9,10 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * The one environment of the test JVM, with the proxy in mode {@code OLD} and both clusters running (D-12).
+ * The one environment of the test JVM, with the proxy in mode {@code BLUE} and both clusters running (D-12).
  * <p>
  * Tests create their own users and sessions, so they don't depend on each other.
- * A test that stops or replaces {@code NEW}, shifts a clock or changes the mode restores this state before it ends.
+ * A test that stops or replaces {@code GREEN}, shifts a clock or changes the mode restores this state before it ends.
  */
 final class SharedEnvironment {
 
@@ -37,8 +37,8 @@ final class SharedEnvironment {
             try {
                 SwitchyardEnvironment started = SwitchyardEnvironment.startWithProxy();
                 Runtime.getRuntime().addShutdownHook(new Thread(started::close));
-                started.cloneOldDatabase();
-                started.startNew();
+                started.cloneBlueDatabase();
+                started.startGreen();
                 environment = started;
             } catch (RuntimeException e) {
                 failure = e;
@@ -72,7 +72,7 @@ final class SharedEnvironment {
     static void awaitNoBacklog() {
         Await.until(TIMEOUT, "no pending or in-flight batches", () -> {
             JsonNode targets = environment.proxy().status().get("targets");
-            for (String target : new String[] {"OLD", "NEW"}) {
+            for (String target : new String[] {"BLUE", "GREEN"}) {
                 JsonNode stats = targets.get(target);
                 if (!stats.get("ready").asBoolean() || stats.get("pending").asLong() != 0 || stats.get("inFlight").asLong() != 0) {
                     return false;

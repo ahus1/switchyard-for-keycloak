@@ -40,18 +40,18 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class CutoverTest {
 
-    private static final int OLD_PORT = 19091;
-    private static final int NEW_PORT = 19092;
+    private static final int BLUE_PORT = 19091;
+    private static final int GREEN_PORT = 19092;
 
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
             return Map.of(
-                    "switchyard.initial-mode", "NEW",
-                    "switchyard.clusters.old.url", "http://localhost:" + OLD_PORT,
-                    "switchyard.clusters.new.url", "http://localhost:" + NEW_PORT,
-                    "switchyard.clusters.old.management-url", "http://localhost:" + OLD_PORT,
-                    "switchyard.clusters.new.management-url", "http://localhost:" + NEW_PORT,
+                    "switchyard.initial-mode", "GREEN",
+                    "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
+                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.clusters.blue.management-url", "http://localhost:" + BLUE_PORT,
+                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
                     "switchyard.readiness.interval", "20ms");
         }
     }
@@ -102,8 +102,8 @@ class CutoverTest {
     @BeforeAll
     static void startStubs() throws Exception {
         vertx = Vertx.vertx();
-        STUBS.put(ClusterName.OLD, new Stub(vertx, OLD_PORT));
-        STUBS.put(ClusterName.NEW, new Stub(vertx, NEW_PORT));
+        STUBS.put(ClusterName.BLUE, new Stub(vertx, BLUE_PORT));
+        STUBS.put(ClusterName.GREEN, new Stub(vertx, GREEN_PORT));
     }
 
     @AfterAll
@@ -124,10 +124,10 @@ class CutoverTest {
         return cutover("?mode=" + mode, "Bearer test-secret");
     }
 
-    private void setReady(boolean oldReady, boolean newReady) throws Exception {
-        STUBS.get(ClusterName.OLD).ready = oldReady;
-        STUBS.get(ClusterName.NEW).ready = newReady;
-        await(() -> readiness.isReady(ClusterName.OLD) == oldReady && readiness.isReady(ClusterName.NEW) == newReady);
+    private void setReady(boolean blueReady, boolean greenReady) throws Exception {
+        STUBS.get(ClusterName.BLUE).ready = blueReady;
+        STUBS.get(ClusterName.GREEN).ready = greenReady;
+        await(() -> readiness.isReady(ClusterName.BLUE) == blueReady && readiness.isReady(ClusterName.GREEN) == greenReady);
     }
 
     private void setMode(Mode mode) {
@@ -150,7 +150,7 @@ class CutoverTest {
     @Test
     @Order(1)
     void startsInTheConfiguredInitialMode() {
-        assertEquals(Mode.NEW, modes.current());
+        assertEquals(Mode.GREEN, modes.current());
     }
 
     @Test
@@ -159,12 +159,12 @@ class CutoverTest {
         record Step(Mode from, Mode to) {
         }
         for (Step step : List.of(
-                new Step(Mode.OLD, Mode.DRAINING_TO_NEW),
-                new Step(Mode.DRAINING_TO_NEW, Mode.NEW),
-                new Step(Mode.DRAINING_TO_NEW, Mode.OLD),
-                new Step(Mode.NEW, Mode.DRAINING_TO_OLD),
-                new Step(Mode.DRAINING_TO_OLD, Mode.OLD),
-                new Step(Mode.DRAINING_TO_OLD, Mode.NEW))) {
+                new Step(Mode.BLUE, Mode.DRAINING_TO_GREEN),
+                new Step(Mode.DRAINING_TO_GREEN, Mode.GREEN),
+                new Step(Mode.DRAINING_TO_GREEN, Mode.BLUE),
+                new Step(Mode.GREEN, Mode.DRAINING_TO_BLUE),
+                new Step(Mode.DRAINING_TO_BLUE, Mode.BLUE),
+                new Step(Mode.DRAINING_TO_BLUE, Mode.GREEN))) {
             setMode(step.from());
             var response = cutover(step.to());
             assertEquals(200, response.statusCode(), step.toString());
@@ -176,69 +176,69 @@ class CutoverTest {
     @Test
     void rejectsDisallowedTransitionsAndKeepsTheMode() throws Exception {
         setReady(true, true);
-        setMode(Mode.OLD);
-        for (Mode target : List.of(Mode.NEW, Mode.DRAINING_TO_OLD, Mode.OLD)) {
+        setMode(Mode.BLUE);
+        for (Mode target : List.of(Mode.GREEN, Mode.DRAINING_TO_BLUE, Mode.BLUE)) {
             var response = cutover(target);
             assertEquals(409, response.statusCode(), target.toString());
             assertTrue(response.body().contains("not allowed"));
-            assertEquals(Mode.OLD, modes.current());
+            assertEquals(Mode.BLUE, modes.current());
         }
     }
 
     @Test
     void rejectsATargetThatIsNotReady() throws Exception {
-        setMode(Mode.OLD);
+        setMode(Mode.BLUE);
         setReady(true, false);
-        var response = cutover(Mode.DRAINING_TO_NEW);
+        var response = cutover(Mode.DRAINING_TO_GREEN);
         assertEquals(409, response.statusCode());
-        assertTrue(response.body().contains("NEW is not ready"));
-        assertEquals(Mode.OLD, modes.current());
+        assertTrue(response.body().contains("GREEN is not ready"));
+        assertEquals(Mode.BLUE, modes.current());
 
-        setMode(Mode.DRAINING_TO_NEW);
+        setMode(Mode.DRAINING_TO_GREEN);
         setReady(false, true);
-        assertEquals(409, cutover(Mode.OLD).statusCode());
-        assertEquals(Mode.DRAINING_TO_NEW, modes.current());
-        assertEquals(200, cutover(Mode.NEW).statusCode());
+        assertEquals(409, cutover(Mode.BLUE).statusCode());
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current());
+        assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
     @Test
     void rejectsATargetWithABacklog() throws Exception {
-        setMode(Mode.OLD);
+        setMode(Mode.BLUE);
         setReady(true, true);
         Promise<Void> gate = Promise.promise();
-        STUBS.get(ClusterName.NEW).gate = gate;
+        STUBS.get(ClusterName.GREEN).gate = gate;
         try {
-            store.store(batchFrom(ClusterName.OLD));
-            await(() -> store.stats(ClusterName.NEW).inFlight() == 1);
-            var response = cutover(Mode.DRAINING_TO_NEW);
+            store.store(batchFrom(ClusterName.BLUE));
+            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
+            var response = cutover(Mode.DRAINING_TO_GREEN);
             assertEquals(409, response.statusCode());
             assertTrue(response.body().contains("backlog"));
-            assertEquals(Mode.OLD, modes.current());
+            assertEquals(Mode.BLUE, modes.current());
         } finally {
-            STUBS.get(ClusterName.NEW).gate = null;
+            STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
         }
-        await(() -> store.stats(ClusterName.NEW).inFlight() == 0 && store.stats(ClusterName.NEW).pending() == 0);
-        assertEquals(200, cutover(Mode.DRAINING_TO_NEW).statusCode());
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+        assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
     }
 
     @Test
     void aBatchUnderSynchronousDeliveryIsNoBacklog() throws Exception {
-        setMode(Mode.OLD);
+        setMode(Mode.BLUE);
         setReady(true, true);
         Promise<Void> gate = Promise.promise();
-        STUBS.get(ClusterName.NEW).gate = gate;
+        STUBS.get(ClusterName.GREEN).gate = gate;
         try {
-            var future = ingestion.ingest(batchFrom(ClusterName.OLD));
+            var future = ingestion.ingest(batchFrom(ClusterName.BLUE));
             long seqId = future.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).seqId();
             assertEquals(DeliveryOutcome.QUEUED, future.result().outcome());
             assertTrue(ingestion.synchronousSeqIds().contains(seqId));
-            assertEquals(1, store.stats(ClusterName.NEW).inFlight());
+            assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
 
-            assertEquals(200, cutover(Mode.DRAINING_TO_NEW).statusCode());
-            assertEquals(Mode.DRAINING_TO_NEW, modes.current());
+            assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current());
         } finally {
-            STUBS.get(ClusterName.NEW).gate = null;
+            STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
         }
         await(() -> ingestion.synchronousSeqIds().isEmpty());
@@ -247,10 +247,10 @@ class CutoverTest {
     @Test
     void rejectsAMissingOrWrongSecret() throws Exception {
         setReady(true, true);
-        setMode(Mode.OLD);
-        assertEquals(401, cutover("?mode=DRAINING_TO_NEW", null).statusCode());
-        assertEquals(401, cutover("?mode=DRAINING_TO_NEW", "Bearer wrong").statusCode());
-        assertEquals(Mode.OLD, modes.current());
+        setMode(Mode.BLUE);
+        assertEquals(401, cutover("?mode=DRAINING_TO_GREEN", null).statusCode());
+        assertEquals(401, cutover("?mode=DRAINING_TO_GREEN", "Bearer wrong").statusCode());
+        assertEquals(Mode.BLUE, modes.current());
     }
 
     @Test

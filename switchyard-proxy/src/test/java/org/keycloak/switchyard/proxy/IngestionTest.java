@@ -80,32 +80,32 @@ class IngestionTest {
                 assertEquals(othersBefore, pending(source));
             }
         }
-        modes.compareAndSet(modes.current(), Mode.OLD);
+        modes.compareAndSet(modes.current(), Mode.BLUE);
     }
 
     @Test
     void rejectsMissingOrWrongSecretAndStoresNothing() throws Exception {
-        long old = pending(ClusterName.OLD);
-        long neu = pending(ClusterName.NEW);
+        long blue = pending(ClusterName.BLUE);
+        long neu = pending(ClusterName.GREEN);
         for (String authorization : new String[] {null, "", "Bearer wrong", "test-secret", "Basic dGVzdC1zZWNyZXQ="}) {
-            assertEquals(401, post(authorization, envelope(ClusterName.OLD)).statusCode(), String.valueOf(authorization));
+            assertEquals(401, post(authorization, envelope(ClusterName.BLUE)).statusCode(), String.valueOf(authorization));
         }
-        assertEquals(old, pending(ClusterName.OLD));
-        assertEquals(neu, pending(ClusterName.NEW));
+        assertEquals(blue, pending(ClusterName.BLUE));
+        assertEquals(neu, pending(ClusterName.GREEN));
     }
 
     @Test
     void rejectsMalformedEnvelopesAndUnknownClustersAndStoresNothing() throws Exception {
-        long old = pending(ClusterName.OLD);
-        long neu = pending(ClusterName.NEW);
-        String valid = envelope(ClusterName.OLD);
+        long blue = pending(ClusterName.BLUE);
+        long neu = pending(ClusterName.GREEN);
+        String valid = envelope(ClusterName.BLUE);
         String[] bodies = {
                 "",
                 "not json",
                 "[]",
                 "{}",
-                valid.replace("\"OLD\"", "\"OTHER\""),
-                valid.replace("\"OLD\"", "null"),
+                valid.replace("\"BLUE\"", "\"OTHER\""),
+                valid.replace("\"BLUE\"", "null"),
                 valid.replace("\"schemaVersion\":1", "\"schemaVersion\":2"),
                 valid.replaceAll("\"batchId\":\"[^\"]*\"", "\"batchId\":\"nope\""),
                 valid.replaceAll("\"batchId\":\"[^\"]*\",", ""),
@@ -118,7 +118,7 @@ class IngestionTest {
         for (String body : bodies) {
             assertEquals(400, post(SECRET, body).statusCode(), body);
         }
-        assertEquals(old, pending(ClusterName.OLD));
-        assertEquals(neu, pending(ClusterName.NEW));
+        assertEquals(blue, pending(ClusterName.BLUE));
+        assertEquals(neu, pending(ClusterName.GREEN));
     }
 }

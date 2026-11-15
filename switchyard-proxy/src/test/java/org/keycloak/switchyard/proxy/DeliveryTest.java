@@ -97,8 +97,8 @@ class DeliveryTest {
         }
     }
 
-    private Stub oldStub;
-    private Stub newStub;
+    private Stub blueStub;
+    private Stub greenStub;
     private SwitchyardEventStore store;
     private ReadinessMonitor readiness;
     private Deliverer deliverer;
@@ -117,14 +117,14 @@ class DeliveryTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        oldStub = new Stub();
-        newStub = new Stub();
+        blueStub = new Stub();
+        greenStub = new Stub();
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.secret", "s3cret");
-        properties.put("switchyard.clusters.old.url", "http://localhost:" + oldStub.port());
-        properties.put("switchyard.clusters.old.management-url", "http://localhost:" + oldStub.port());
-        properties.put("switchyard.clusters.new.url", "http://localhost:" + newStub.port());
-        properties.put("switchyard.clusters.new.management-url", "http://localhost:" + newStub.port());
+        properties.put("switchyard.clusters.blue.url", "http://localhost:" + blueStub.port());
+        properties.put("switchyard.clusters.blue.management-url", "http://localhost:" + blueStub.port());
+        properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
+        properties.put("switchyard.clusters.green.management-url", "http://localhost:" + greenStub.port());
         properties.put("switchyard.forward-timeout", "150ms");
         properties.put("switchyard.delivery.concurrency", "3");
         properties.put("switchyard.delivery.initial-backoff", BACKOFF_MS + "ms");
@@ -135,7 +135,7 @@ class DeliveryTest {
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         readiness = new ReadinessMonitor(vertx, config);
-        deliverer = new Deliverer(vertx, config, store, MAPPER);
+        deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions());
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
         ingestion = new Ingestion(store, readiness, deliverer, vertx, config);
         readiness.start();
@@ -147,8 +147,8 @@ class DeliveryTest {
         worker.close();
         readiness.close();
         deliverer.close();
-        oldStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
-        newStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        blueStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        greenStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
@@ -156,12 +156,12 @@ class DeliveryTest {
                 List.of(new SessionLogout(label, user)));
     }
 
-    private Future<IngestResponse> toNew(String user, String label) {
-        return ingestion.ingest(batch(ClusterName.OLD, user, label));
+    private Future<IngestResponse> toGreen(String user, String label) {
+        return ingestion.ingest(batch(ClusterName.BLUE, user, label));
     }
 
-    private Future<IngestResponse> toOld(String user, String label) {
-        return ingestion.ingest(batch(ClusterName.NEW, user, label));
+    private Future<IngestResponse> toBlue(String user, String label) {
+        return ingestion.ingest(batch(ClusterName.GREEN, user, label));
     }
 
     private static void await(String what, BooleanSupplier condition) throws Exception {
@@ -180,104 +180,104 @@ class DeliveryTest {
 
     @Test
     void holdsBatchesWhileNotReadyAndDeliversThemInOrderOnceReady() throws Exception {
-        int probes = newStub.probes.get();
+        int probes = greenStub.probes.get();
         List<Long> seqIds = new ArrayList<>();
         for (String label : List.of("a1", "a2", "b1")) {
-            IngestResponse response = get(toNew(label.substring(0, 1), label));
+            IngestResponse response = get(toGreen(label.substring(0, 1), label));
             assertEquals(DeliveryOutcome.QUEUED, response.outcome());
             seqIds.add(response.seqId());
         }
-        await("further readiness probes", () -> newStub.probes.get() >= probes + 3);
-        assertTrue(newStub.arrivals.isEmpty(), "nothing may be sent to a cluster that is not ready");
-        assertEquals(3, store.stats(ClusterName.NEW).pending());
+        await("further readiness probes", () -> greenStub.probes.get() >= probes + 3);
+        assertTrue(greenStub.arrivals.isEmpty(), "nothing may be sent to a cluster that is not ready");
+        assertEquals(3, store.stats(ClusterName.GREEN).pending());
 
-        newStub.ready = true;
-        await("catch-up", () -> store.stats(ClusterName.NEW).delivered() == 3);
+        greenStub.ready = true;
+        await("catch-up", () -> store.stats(ClusterName.GREEN).delivered() == 3);
 
-        assertEquals(3, newStub.arrivals.size());
-        assertTrue(newStub.arrivals.indexOf("a1") < newStub.arrivals.indexOf("a2"));
-        assertEquals(0, store.stats(ClusterName.NEW).pending());
-        assertEquals(List.of("POST /realms/my%20realm/switchyard/apply"), newStub.requestLines.stream().distinct().toList());
-        assertEquals(List.of("Bearer s3cret"), newStub.authorizations.stream().distinct().toList());
+        assertEquals(3, greenStub.arrivals.size());
+        assertTrue(greenStub.arrivals.indexOf("a1") < greenStub.arrivals.indexOf("a2"));
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
+        assertEquals(List.of("POST /realms/my%20realm/switchyard/apply"), greenStub.requestLines.stream().distinct().toList());
+        assertEquals(List.of("Bearer s3cret"), greenStub.authorizations.stream().distinct().toList());
     }
 
     @Test
     void deliversSynchronouslyWhenTheTargetIsReady() throws Exception {
-        newStub.ready = true;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW));
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        IngestResponse response = get(toNew("u", "x"));
+        IngestResponse response = get(toGreen("u", "x"));
 
         assertEquals(DeliveryOutcome.APPLIED, response.outcome());
-        assertEquals(1, store.stats(ClusterName.NEW).delivered());
+        assertEquals(1, store.stats(ClusterName.GREEN).delivered());
         assertTrue(ingestion.synchronousSeqIds().isEmpty());
     }
 
     @Test
     void deliversOneUsersBatchesInOrderAndOtherUsersConcurrently() throws Exception {
-        newStub.ready = true;
-        newStub.auto = null;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW));
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        toNew("a", "a1");
-        toNew("a", "a2");
-        toNew("a", "a3");
-        toNew("b", "b1");
-        toNew("c", "c1");
-        toNew("d", "d1");
+        toGreen("a", "a1");
+        toGreen("a", "a2");
+        toGreen("a", "a3");
+        toGreen("b", "b1");
+        toGreen("c", "c1");
+        toGreen("d", "d1");
 
-        await("three users in flight", () -> newStub.arrivals.containsAll(List.of("a1", "b1", "c1")));
-        assertFalse(newStub.arrivals.contains("a2"), "a user's next batch waits for the previous one");
-        assertFalse(newStub.arrivals.contains("d1"), "the concurrency limit is 3");
+        await("three users in flight", () -> greenStub.arrivals.containsAll(List.of("a1", "b1", "c1")));
+        assertFalse(greenStub.arrivals.contains("a2"), "a user's next batch waits for the previous one");
+        assertFalse(greenStub.arrivals.contains("d1"), "the concurrency limit is 3");
 
-        newStub.gate("b1").complete(204);
-        await("d1 takes the free slot", () -> newStub.arrivals.contains("d1"));
-        assertFalse(newStub.arrivals.contains("a2"));
+        greenStub.gate("b1").complete(204);
+        await("d1 takes the free slot", () -> greenStub.arrivals.contains("d1"));
+        assertFalse(greenStub.arrivals.contains("a2"));
 
-        newStub.gate("a1").complete(204);
-        await("a2", () -> newStub.arrivals.contains("a2"));
-        assertFalse(newStub.arrivals.contains("a3"));
-        newStub.gate("a2").complete(204);
-        await("a3", () -> newStub.arrivals.contains("a3"));
-        newStub.gate("a3").complete(204);
-        newStub.gate("c1").complete(204);
-        newStub.gate("d1").complete(204);
-        await("all delivered", () -> store.stats(ClusterName.NEW).delivered() == 6);
+        greenStub.gate("a1").complete(204);
+        await("a2", () -> greenStub.arrivals.contains("a2"));
+        assertFalse(greenStub.arrivals.contains("a3"));
+        greenStub.gate("a2").complete(204);
+        await("a3", () -> greenStub.arrivals.contains("a3"));
+        greenStub.gate("a3").complete(204);
+        greenStub.gate("c1").complete(204);
+        greenStub.gate("d1").complete(204);
+        await("all delivered", () -> store.stats(ClusterName.GREEN).delivered() == 6);
     }
 
     @Test
     void marksRejectedBatchesFailedAndContinues() throws Exception {
-        newStub.ready = true;
-        newStub.auto = label -> label.equals("r1") ? 422 : 204;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW));
+        greenStub.ready = true;
+        greenStub.auto = label -> label.equals("r1") ? 422 : 204;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        assertEquals(DeliveryOutcome.FAILED, get(toNew("u", "r1")).outcome());
-        assertEquals(DeliveryOutcome.APPLIED, get(toNew("u", "r2")).outcome());
+        assertEquals(DeliveryOutcome.FAILED, get(toGreen("u", "r1")).outcome());
+        assertEquals(DeliveryOutcome.APPLIED, get(toGreen("u", "r2")).outcome());
 
-        assertEquals(1, newStub.arrivalsOf("r1"), "a rejection is final");
-        List<FailedBatch> failed = store.failed(ClusterName.NEW);
+        assertEquals(1, greenStub.arrivalsOf("r1"), "a rejection is final");
+        List<FailedBatch> failed = store.failed(ClusterName.GREEN);
         assertEquals(1, failed.size());
         assertEquals("item 1: nope", failed.get(0).reason());
-        assertEquals(1, store.stats(ClusterName.NEW).delivered());
+        assertEquals(1, store.stats(ClusterName.GREEN).delivered());
     }
 
     @Test
     void retriesWithBackoffAndBlocksOnlyTheAffectedUser() throws Exception {
-        newStub.ready = true;
+        greenStub.ready = true;
         AtomicInteger attempts = new AtomicInteger();
-        newStub.auto = label -> label.equals("a1") && attempts.incrementAndGet() <= 3 ? 500 : 204;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW));
+        greenStub.auto = label -> label.equals("a1") && attempts.incrementAndGet() <= 3 ? 500 : 204;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        assertEquals(DeliveryOutcome.QUEUED, get(toNew("a", "a1")).outcome());
-        toNew("a", "a2");
-        toNew("b", "b1");
+        assertEquals(DeliveryOutcome.QUEUED, get(toGreen("a", "a1")).outcome());
+        toGreen("a", "a2");
+        toGreen("b", "b1");
 
-        await("everything delivered", () -> store.stats(ClusterName.NEW).delivered() == 3);
+        await("everything delivered", () -> store.stats(ClusterName.GREEN).delivered() == 3);
 
-        assertEquals(4, newStub.arrivalsOf("a1"));
-        assertTrue(newStub.arrivals.indexOf("b1") < newStub.arrivals.lastIndexOf("a1"), "b1 is not held back by a1's retries");
-        assertTrue(newStub.arrivals.lastIndexOf("a1") < newStub.arrivals.indexOf("a2"), "a2 waits until a1 is applied");
-        List<Long> times = newStub.arrivalTimes.get("a1");
+        assertEquals(4, greenStub.arrivalsOf("a1"));
+        assertTrue(greenStub.arrivals.indexOf("b1") < greenStub.arrivals.lastIndexOf("a1"), "b1 is not held back by a1's retries");
+        assertTrue(greenStub.arrivals.lastIndexOf("a1") < greenStub.arrivals.indexOf("a2"), "a2 waits until a1 is applied");
+        List<Long> times = greenStub.arrivalTimes.get("a1");
         long[] minimumGapMs = {BACKOFF_MS, 2 * BACKOFF_MS, MAX_BACKOFF_MS};
         for (int i = 1; i < times.size(); i++) {
             long gapMs = TimeUnit.NANOSECONDS.toMillis(times.get(i) - times.get(i - 1));
@@ -287,54 +287,54 @@ class DeliveryTest {
 
     @Test
     void aBlockedTargetDoesNotBlockTheOther() throws Exception {
-        newStub.ready = true;
-        newStub.auto = label -> 500;
-        oldStub.ready = true;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW) && readiness.isReady(ClusterName.OLD));
+        greenStub.ready = true;
+        greenStub.auto = label -> 500;
+        blueStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN) && readiness.isReady(ClusterName.BLUE));
 
-        assertEquals(DeliveryOutcome.QUEUED, get(toNew("u", "n1")).outcome());
-        await("a retry", () -> newStub.arrivalsOf("n1") >= 2);
+        assertEquals(DeliveryOutcome.QUEUED, get(toGreen("u", "n1")).outcome());
+        await("a retry", () -> greenStub.arrivalsOf("n1") >= 2);
 
-        assertEquals(DeliveryOutcome.APPLIED, get(toOld("u", "o1")).outcome());
-        assertEquals(DeliveryOutcome.APPLIED, get(toOld("u", "o2")).outcome());
-        assertEquals(2, store.stats(ClusterName.OLD).delivered());
-        assertEquals(1, store.stats(ClusterName.NEW).pending() + store.stats(ClusterName.NEW).inFlight());
-        assertEquals(0, store.stats(ClusterName.NEW).delivered());
+        assertEquals(DeliveryOutcome.APPLIED, get(toBlue("u", "o1")).outcome());
+        assertEquals(DeliveryOutcome.APPLIED, get(toBlue("u", "o2")).outcome());
+        assertEquals(2, store.stats(ClusterName.BLUE).delivered());
+        assertEquals(1, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(0, store.stats(ClusterName.GREEN).delivered());
     }
 
     @Test
     void answersQueuedAfterTheForwardTimeoutAndTracksTheSynchronousDelivery() throws Exception {
-        newStub.ready = true;
-        newStub.auto = null;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW));
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        IngestResponse response = get(toNew("u", "slow"));
+        IngestResponse response = get(toGreen("u", "slow"));
 
         assertEquals(DeliveryOutcome.QUEUED, response.outcome());
-        assertEquals(1, newStub.arrivalsOf("slow"));
+        assertEquals(1, greenStub.arrivalsOf("slow"));
         assertEquals(java.util.Set.of(response.seqId()), ingestion.synchronousSeqIds());
-        assertEquals(1, store.stats(ClusterName.NEW).inFlight());
+        assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
 
-        newStub.gate("slow").complete(204);
-        await("the delivery to finish on its own", () -> store.stats(ClusterName.NEW).delivered() == 1);
+        greenStub.gate("slow").complete(204);
+        await("the delivery to finish on its own", () -> store.stats(ClusterName.GREEN).delivered() == 1);
         await("tracking to end", () -> ingestion.synchronousSeqIds().isEmpty());
-        assertEquals(1, newStub.arrivalsOf("slow"));
+        assertEquals(1, greenStub.arrivalsOf("slow"));
     }
 
     @Test
     void aBatchBehindAnInFlightOneOfTheSameUserStaysQueuedAndIsNotTracked() throws Exception {
-        newStub.ready = true;
-        newStub.auto = null;
-        await("readiness", () -> readiness.isReady(ClusterName.NEW));
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
-        toNew("u", "first");
-        IngestResponse second = get(toNew("u", "second"));
+        toGreen("u", "first");
+        IngestResponse second = get(toGreen("u", "second"));
 
         assertEquals(DeliveryOutcome.QUEUED, second.outcome());
         assertFalse(ingestion.synchronousSeqIds().contains(second.seqId()));
-        newStub.gate("first").complete(204);
-        await("second to follow", () -> newStub.arrivals.contains("second"));
-        newStub.gate("second").complete(204);
-        await("both delivered", () -> store.stats(ClusterName.NEW).delivered() == 2);
+        greenStub.gate("first").complete(204);
+        await("second to follow", () -> greenStub.arrivals.contains("second"));
+        greenStub.gate("second").complete(204);
+        await("both delivered", () -> store.stats(ClusterName.GREEN).delivered() == 2);
     }
 }

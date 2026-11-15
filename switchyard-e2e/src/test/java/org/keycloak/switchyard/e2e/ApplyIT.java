@@ -52,7 +52,7 @@ class ApplyIT {
     @BeforeAll
     static void start() {
         environment = SharedEnvironment.get();
-        target = environment.newNode();
+        target = environment.greenNode();
     }
 
     @AfterEach
@@ -63,13 +63,13 @@ class ApplyIT {
     @Test
     void sessionKeepsItsStartTimeAndItsRefreshTokenWorks() {
         Secrets secrets = environment.secrets();
-        TestUser user = createUser(environment.oldNode());
-        JsonNode tokens = new Browser(environment.publicUrl(), environment.oldNode().baseUrl())
+        TestUser user = createUser(environment.blueNode());
+        JsonNode tokens = new Browser(environment.publicUrl(), environment.blueNode().baseUrl())
                 .login(user.username(), user.password(), secrets.clientSecret());
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
         String userId = user.id();
-        JsonNode source = session(environment.oldNode(), userId, sid);
-        // The proxy has copied the session to NEW already; remove it there, so the apply below creates it.
+        JsonNode source = session(environment.blueNode(), userId, sid);
+        // The proxy has copied the session to GREEN already; remove it there, so the apply below creates it.
         awaitNoBacklog();
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new SessionLogout(sid, userId))).statusCode());
         assertFalse(hasSession(userId, sid));
@@ -81,7 +81,7 @@ class ApplyIT {
                         "AUTHENTICATE", started, lastAccess, clientNotes)));
         // The target's clock runs a minute ahead, so a start time set by the target would differ from the original (D-11).
         target.setTimeOffset(60);
-        long fromNewBefore = accepted("OLD");
+        long fromGreenBefore = accepted("BLUE");
 
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode(), "applying twice");
@@ -89,7 +89,7 @@ class ApplyIT {
         JsonNode copied = session(target, userId, sid);
         assertEquals(source.get("start").asLong(), copied.get("start").asLong(), "user session start time");
         assertEquals(source.get("clients"), copied.get("clients"), "client sessions");
-        assertEquals(fromNewBefore, accepted("OLD"), "an applied batch produces no batch");
+        assertEquals(fromGreenBefore, accepted("BLUE"), "an applied batch produces no batch");
         assertTrue(events(target, userId).isEmpty(), "no events on the target");
 
         JsonNode refreshed = new Browser(environment.publicUrl(), target.baseUrl()).refresh(tokens.get("refresh_token").asText(), secrets.clientSecret());
@@ -170,7 +170,7 @@ class ApplyIT {
     @Test
     void unknownItemTypeIsNotApplicable() {
         String body = """
-                {"schemaVersion":1,"batchId":"%s","sourceCluster":"OLD","realm":"%s","createdAt":0,"userIds":[],
+                {"schemaVersion":1,"batchId":"%s","sourceCluster":"BLUE","realm":"%s","createdAt":0,"userIds":[],
                  "items":[{"type":"FUTURE_THING","userId":"x"}]}""".formatted(UUID.randomUUID(), SwitchyardEnvironment.REALM);
         HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
         assertEquals(422, response.statusCode());
@@ -178,7 +178,7 @@ class ApplyIT {
     }
 
     private static SwitchyardBatch batch(SwitchyardPayload... items) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.OLD, SwitchyardEnvironment.REALM,
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
                 System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), List.of(items));
     }
 

@@ -14,10 +14,10 @@ class ConfigTest {
 
     static final Map<String, String> REQUIRED = Map.of(
             "switchyard.secret", "s3cret",
-            "switchyard.clusters.old.url", "http://old:8080",
-            "switchyard.clusters.old.management-url", "http://old:9000",
-            "switchyard.clusters.new.url", "http://new:8080",
-            "switchyard.clusters.new.management-url", "http://new:9000");
+            "switchyard.clusters.blue.url", "http://blue:8080",
+            "switchyard.clusters.blue.management-url", "http://blue:9000",
+            "switchyard.clusters.green.url", "http://green:8080",
+            "switchyard.clusters.green.management-url", "http://green:9000");
 
     static SwitchyardConfig map(Map<String, String> properties) {
         SmallRyeConfig config = new SmallRyeConfigBuilder()
@@ -32,25 +32,25 @@ class ConfigTest {
     @Test
     void defaults() {
         SwitchyardConfig config = map(REQUIRED);
-        assertEquals(Mode.OLD, config.initialMode());
+        assertEquals(Mode.BLUE, config.initialMode());
         assertEquals(Duration.ofMillis(200), config.forwardTimeout());
         assertEquals(64 * 1024, config.tokenBodyLimit().asLongValue());
         assertEquals(8, config.delivery().concurrency());
-        assertEquals(URI.create("http://old:8080"), config.clusters().oldCluster().url());
-        assertEquals(URI.create("http://old:9000"), config.clusters().oldCluster().managementUrl());
-        assertEquals(URI.create("http://new:8080"), config.clusters().newCluster().url());
-        assertEquals(URI.create("http://new:9000"), config.clusters().newCluster().managementUrl());
+        assertEquals(URI.create("http://blue:8080"), config.clusters().blueCluster().url());
+        assertEquals(URI.create("http://blue:9000"), config.clusters().blueCluster().managementUrl());
+        assertEquals(URI.create("http://green:8080"), config.clusters().greenCluster().url());
+        assertEquals(URI.create("http://green:9000"), config.clusters().greenCluster().managementUrl());
     }
 
     @Test
     void overrides() {
         var properties = new java.util.HashMap<>(REQUIRED);
-        properties.put("switchyard.initial-mode", "NEW");
+        properties.put("switchyard.initial-mode", "GREEN");
         properties.put("switchyard.forward-timeout", "150ms");
         properties.put("switchyard.delivery.concurrency", "3");
         properties.put("switchyard.token-body-limit", "16K");
         SwitchyardConfig config = map(properties);
-        assertEquals(Mode.NEW, config.initialMode());
+        assertEquals(Mode.GREEN, config.initialMode());
         assertEquals(Duration.ofMillis(150), config.forwardTimeout());
         assertEquals(3, config.delivery().concurrency());
         assertEquals(16 * 1024, config.tokenBodyLimit().asLongValue());

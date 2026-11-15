@@ -14,13 +14,13 @@ class SwitchyardConfigTest {
 
     @Test
     void missingOptionDisablesSwitchyard() {
-        assertTrue(SwitchyardConfig.read(Map.of("cluster", "old", "ingestion-url", "http://proxy/ingest", "secret", " ")::get).isEmpty());
+        assertTrue(SwitchyardConfig.read(Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest", "secret", " ")::get).isEmpty());
     }
 
     @Test
     void completeOptionsWithDefaultTimeout() {
-        SwitchyardConfig config = SwitchyardConfig.read(Map.of("cluster", "new", "ingestion-url", "http://proxy/ingest", "secret", "s")::get).orElseThrow();
-        assertEquals(ClusterName.NEW, config.cluster());
+        SwitchyardConfig config = SwitchyardConfig.read(Map.of("cluster", "green", "ingestion-url", "http://proxy/ingest", "secret", "s")::get).orElseThrow();
+        assertEquals(ClusterName.GREEN, config.cluster());
         assertEquals(Duration.ofMillis(300), config.dispatchTimeout());
     }
 }

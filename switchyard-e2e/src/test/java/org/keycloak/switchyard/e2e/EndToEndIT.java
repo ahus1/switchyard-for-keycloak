@@ -16,9 +16,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 /**
- * The end-to-end scenario of the walking skeleton (R-E2E-1): a session survives the switch to {@code NEW} and the rollback to {@code OLD}.
+ * The end-to-end scenario of the walking skeleton (R-E2E-1): a session survives the switch to {@code GREEN} and the rollback to {@code BLUE}.
  * <p>
- * {@code NEW} boots late, so the scenario replaces the shared {@code NEW} with a fresh clone (D-12); the fresh {@code NEW}
+ * {@code GREEN} boots late, so the scenario replaces the shared {@code GREEN} with a fresh clone (D-12); the fresh {@code GREEN}
  * stays for the following tests.
  */
 class EndToEndIT {
@@ -34,58 +34,58 @@ class EndToEndIT {
     }
 
     @Test
-    void sessionSurvivesTheSwitchToNewAndTheRollbackToOld() {
+    void sessionSurvivesTheSwitchToGreenAndTheRollbackToBlue() {
         ProxyNode proxy = environment.proxy();
-        KeycloakNode oldNode = environment.oldNode();
+        KeycloakNode blueNode = environment.blueNode();
         Secrets secrets = environment.secrets();
         String clientSecret = secrets.clientSecret();
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
 
-        // Steps 1 to 3: the proxy and OLD run, NEW does not, and the database clone is ready for it.
-        assertEquals("OLD", proxy.status().get("mode").asText());
-        environment.stopNew();
-        Await.until(TIMEOUT, "the proxy sees NEW as not ready", () -> !proxy.status().get("targets").get("NEW").get("ready").asBoolean());
-        environment.cloneOldDatabase();
+        // Steps 1 to 3: the proxy and BLUE run, GREEN does not, and the database clone is ready for it.
+        assertEquals("BLUE", proxy.status().get("mode").asText());
+        environment.stopGreen();
+        Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !proxy.status().get("targets").get("GREEN").get("ready").asBoolean());
+        environment.cloneBlueDatabase();
 
         // Step 4
         JsonNode tokens = browser.login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        JsonNode toNew = proxy.status().get("targets").get("NEW");
-        assertTrue(toNew.get("pending").asLong() > 0, "the login's batches are queued for NEW before the login completes");
-        assertFalse(toNew.get("ready").asBoolean(), "NEW is not running");
+        JsonNode toGreen = proxy.status().get("targets").get("GREEN");
+        assertTrue(toGreen.get("pending").asLong() > 0, "the login's batches are queued for GREEN before the login completes");
+        assertFalse(toGreen.get("ready").asBoolean(), "GREEN is not running");
 
         // Step 5
-        KeycloakNode newNode = environment.startNew();
-        String userId = oldNode.admin().get(REALM_PATH + "/users?exact=true&username=" + SwitchyardEnvironment.USERNAME).get(0).get("id").asText();
-        Await.until(TIMEOUT, "the session " + sid + " on NEW", () -> session(newNode, userId, sid) != null);
+        KeycloakNode greenNode = environment.startGreen();
+        String userId = blueNode.admin().get(REALM_PATH + "/users?exact=true&username=" + SwitchyardEnvironment.USERNAME).get(0).get("id").asText();
+        Await.until(TIMEOUT, "the session " + sid + " on GREEN", () -> session(greenNode, userId, sid) != null);
         awaitNoBacklog();
 
         // Step 6
-        proxy.cutover("DRAINING_TO_NEW");
-        proxy.cutover("NEW");
+        proxy.cutover("DRAINING_TO_GREEN");
+        proxy.cutover("GREEN");
 
-        // Steps 7 and 9: NEW's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
-        long lastAccessBefore = session(oldNode, userId, sid).get("lastAccess").asLong();
-        newNode.setTimeOffset(10);
+        // Steps 7 and 9: GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
+        long lastAccessBefore = session(blueNode, userId, sid).get("lastAccess").asLong();
+        greenNode.setTimeOffset(10);
         try {
             JsonNode refreshed = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
             assertEquals(sid, Browser.claims(refreshed.get("access_token").asText()).get("sid").asText());
             assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
             tokens = refreshed;
-            long lastAccessAfter = session(oldNode, userId, sid).get("lastAccess").asLong();
-            assertTrue(lastAccessAfter > lastAccessBefore, "OLD has the later last refresh time when the response arrives");
+            long lastAccessAfter = session(blueNode, userId, sid).get("lastAccess").asLong();
+            assertTrue(lastAccessAfter > lastAccessBefore, "BLUE has the later last refresh time when the response arrives");
 
             // Step 8
             String code = Browser.codeOf(browser.authorizeWithSso());
-            assertNotNull(code, "NEW issues a code without a login form");
+            assertNotNull(code, "GREEN issues a code without a login form");
         } finally {
-            newNode.setTimeOffset(0);
+            greenNode.setTimeOffset(0);
         }
 
         // Step 10
         awaitNoBacklog();
-        proxy.cutover("DRAINING_TO_OLD");
-        proxy.cutover("OLD");
+        proxy.cutover("DRAINING_TO_BLUE");
+        proxy.cutover("BLUE");
 
         // Step 11
         JsonNode rolledBack = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
@@ -93,12 +93,15 @@ class EndToEndIT {
 
         // Step 12
         browser.logout(rolledBack.get("refresh_token").asText(), clientSecret);
-        Await.until(TIMEOUT, "the session " + sid + " gone from NEW", () -> session(newNode, userId, sid) == null);
+        Await.until(TIMEOUT, "the session " + sid + " gone from GREEN", () -> session(greenNode, userId, sid) == null);
 
         // Step 13
         awaitNoBacklog();
-        for (String target : new String[] {"OLD", "NEW"}) {
+        for (String target : new String[] {"BLUE", "GREEN"}) {
             assertEquals(0, proxy.status().get("targets").get(target).get("failed").asLong(), "failed batches for " + target);
         }
+        E2eSettings settings = E2eSettings.load();
+        assertEquals(settings.keycloakBaselineVersion(), proxy.status().get("targets").get("BLUE").get("keycloakVersion").asText());
+        assertEquals(settings.keycloakLatestVersion(), proxy.status().get("targets").get("GREEN").get("keycloakVersion").asText());
     }
 }
