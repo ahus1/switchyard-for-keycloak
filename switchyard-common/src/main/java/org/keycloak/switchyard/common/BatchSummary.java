@@ -26,6 +26,7 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
             case SessionLogout l -> "SESSION_LOGOUT " + l.sessionId() + offline(l.offline()) + (l.userId() == null ? "" : " of " + l.userId());
             case UserDelete d -> "USER_DELETE " + d.userId();
             case UserLogout l -> "USER_LOGOUT " + l.userId();
+            case UserSessions s -> "USER_SESSIONS " + s.userId();
             case GrantRevoke g -> "GRANT_REVOKE " + g.userId() + " " + g.clientId();
         };
     }

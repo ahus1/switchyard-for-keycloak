@@ -25,6 +25,7 @@ import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.spi.UserLocks;
 
 /**
@@ -80,9 +81,6 @@ public final class Resync {
         UserLocks.Held held = dispatcher.locks().acquire(lockedUsers, dispatcher.config().dispatchTimeout());
         try {
             List<SwitchyardPayload> items = read(session, realm, users, sessions);
-            if (items.isEmpty()) {
-                return error(422, "nothing_to_send", "none of the named users has a local copy, so there is nothing to send");
-            }
             UUID batchId = UUID.randomUUID();
             byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE));
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
@@ -101,15 +99,23 @@ public final class Resync {
         }
     }
 
-    // R-RSY-1: users first, then each session in both forms, a session's user ahead of its first SESSION_SYNC
+    // R-RSY-1: users with all their sessions first, then each session in both forms, a session's user ahead of its first SESSION_SYNC
     private static List<SwitchyardPayload> read(KeycloakSession session, RealmModel realm, List<String> users, List<ResyncRequest.Session> sessions) {
         List<SwitchyardPayload> items = new ArrayList<>();
         Set<String> emittedUsers = new HashSet<>();
+        Set<String> emittedSessions = new HashSet<>();
         for (String userId : users) {
             addUser(session, realm, userId, emittedUsers, items);
+            UserModel user = session.users().getUserById(realm, userId);
+            if (user != null) {
+                addAllSessions(session, realm, user, emittedSessions, items);
+            }
         }
         for (ResyncRequest.Session requested : sessions) {
             for (boolean offline : new boolean[] {false, true}) {
+                if (emittedSessions.contains(key(requested.id(), offline))) {
+                    continue;
+                }
                 UserSessionModel userSession = offline
                         ? session.sessions().getOfflineUserSession(realm, requested.id())
                         : session.sessions().getUserSession(realm, requested.id());
@@ -125,6 +131,26 @@ public final class Resync {
             }
         }
         return items;
+    }
+
+    // D-28: the target removes the user's sessions that the USER_SESSIONS item does not list
+    private static void addAllSessions(KeycloakSession session, RealmModel realm, UserModel user, Set<String> emittedSessions, List<SwitchyardPayload> items) {
+        List<UserSessionModel> online = session.sessions().getUserSessionsStream(realm, user).toList();
+        List<UserSessionModel> offline = session.sessions().getOfflineUserSessionsStream(realm, user).toList();
+        for (UserSessionModel userSession : online) {
+            emittedSessions.add(key(userSession.getId(), false));
+            items.add(SnapshotReader.session(userSession));
+        }
+        for (UserSessionModel userSession : offline) {
+            emittedSessions.add(key(userSession.getId(), true));
+            items.add(SnapshotReader.session(userSession));
+        }
+        items.add(new UserSessions(user.getId(), online.stream().map(UserSessionModel::getId).toList(),
+                offline.stream().map(UserSessionModel::getId).toList()));
+    }
+
+    private static String key(String sessionId, boolean offline) {
+        return (offline ? "offline:" : "online:") + sessionId;
     }
 
     // R-SPI-24: a user without a local copy has nothing the target could store, but it still exists

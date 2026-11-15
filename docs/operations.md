@@ -212,18 +212,14 @@ The `admin-cli` token is valid for one minute by default; for a long list, get a
 | `400` | The body is not a valid resync request. |
 | `401`, `403` | The token is missing or expired, or the administrator lacks `manage-users` in the realm. |
 | `409` | The proxy refused it: the mode is draining, or the active cluster is not the one that sent it. |
-| `422` | Nothing to send: every user named exists on this cluster without a local copy, for example from user federation without import. |
 | `502` | The SPI could not reach the proxy; try again. |
 | `503` | The SPI is not configured on this cluster. |
 
 A resync sends the current state, so it heals lost changes but would overwrite a newer change on the other cluster.
+It also makes the other cluster's sessions match: a user's resync sends all the user's sessions and removes the user's other sessions there, and a session's resync removes the client sessions that this cluster no longer has.
+This heals a lost sign-out and a lost consent revocation as well.
 That is why the proxy accepts it only in a steady mode and only from the active cluster, where the other cluster cannot have a newer change.
 After a switch, the resync from the log of the previous cluster no longer applies: check those users on the now active cluster, correct them there if needed, and the correction replicates as usual.
-
-A resync does not restore everything a lost change did on the other cluster:
-
-- After a lost sign-out of all of a user's sessions (an administrator's **Sign out**), the resync updates the user but does not know which sessions to remove; remove them on the other cluster, or sign the user out again.
-- After a lost revocation of a consent, the resync removes the consent but leaves the client's online client sessions on the other cluster until the session ends.
 
 A `WARN` line that starts with `Capture failed in realm` means the SPI could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
 Resync those users and sessions with a body you write yourself, for example `{"users":["<user ID>"],"sessions":[{"id":"<session ID>","userId":"<user ID>"}]}`.

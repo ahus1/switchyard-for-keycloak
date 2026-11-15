@@ -55,9 +55,10 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 ### Wire contract (`switchyard-common`)
 
 - **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items name), `sessionIds` (the IDs of all sessions its items touch, where an absent list means none) and an ordered list `items` (`C-8`, `CA-4`).
-- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `SESSION_SYNC`, `SESSION_LOGOUT` or `GRANT_REVOKE` and a type-specific body.
+- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `USER_SESSIONS`, `SESSION_SYNC`, `SESSION_LOGOUT` or `GRANT_REVOKE` and a type-specific body.
 - **R-WIRE-7** THE SYSTEM SHALL carry an `offline` flag in `SESSION_SYNC` and `SESSION_LOGOUT`, where an absent flag means an online session, so Milestone 1 batches keep their meaning (`C-6`).
 - **R-WIRE-8** THE SYSTEM SHALL carry a `resync` flag in the envelope, where an absent flag means a batch captured from events.
+- **R-WIRE-9** THE SYSTEM SHALL carry in a `USER_SESSIONS` item the user ID and the IDs of all the user's online sessions and of all the user's offline sessions on the source (`D-28`).
 
 ### Capture (SPI on the source cluster)
 
@@ -87,11 +88,13 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 - **R-APL-13** WHEN applying a `SESSION_SYNC` or `SESSION_LOGOUT` with the offline flag, THE SPI SHALL apply `R-APL-4` … `R-APL-6` to the offline session with that ID and leave the online session with the same ID unchanged, and vice versa.
 - **R-APL-14** WHEN applying a `GRANT_REVOKE`, THE SPI SHALL remove the client's offline client sessions of that user, and remove the user's offline user sessions that have no client session left, as Keycloak does on the source.
   With the `online` flag, it also removes the client's client sessions from the user's online sessions.
+- **R-APL-15** WHEN applying a `USER_SESSIONS`, THE SPI SHALL remove the user's online sessions and offline sessions whose IDs the item does not list in the same form (`D-28`).
+- **R-APL-16** WHEN applying a `SESSION_SYNC` of a batch with the `resync` flag, THE SPI SHALL also remove the session's client sessions whose clients the item does not list (`D-28`).
 
 ### Manual resync
 
 - **R-RSY-1** WHEN an administrator with the `manage-users` role of a realm sends `POST /admin/realms/{realm}/switchyard/resync` with a list of user IDs and a list of session IDs with their user IDs, THE SPI SHALL build one batch with the `resync` flag from the current state:
-  - for each user, a `USER_UPSERT` if the user exists, otherwise a `USER_DELETE`;
+  - for each user, a `USER_UPSERT` if the user exists, followed by a `SESSION_SYNC` for each of the user's online and offline sessions and a `USER_SESSIONS` (`D-28`), otherwise a `USER_DELETE`;
   - for each session, in both its online and offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`, preceded by its user's `USER_UPSERT`.
 - **R-RSY-2** WHEN the SPI has built a resync batch, THE SPI SHALL send it to the proxy's ingestion endpoint under the user locks of `R-SPI-13`, and respond to the administrator with the proxy's outcome; unlike a captured batch, a failed resync dispatch fails the administrator's request.
 - **R-RSY-3** WHEN the proxy receives a batch with the `resync` flag, THE PROXY SHALL accept it under `R-ING-1` only while the mode is steady and names the batch's source cluster, and otherwise respond `409` with the reason and store nothing (`D-13`).
@@ -167,6 +170,7 @@ After each step, once the queue has drained, it checks that `GREEN`'s admin API 
 
 A second test (`R-E2E-4`) covers the resync.
 It makes one dispatch of a profile update fail, for example by pausing the proxy container, takes the resync request body from `BLUE`'s log, sends it through the proxy with the admin API, and checks that `GREEN` shows the update.
+It also gives `GREEN` what a lost sign-out and a lost consent revocation with the `online` flag leave behind, an online and an offline session that `BLUE` does not have and a client session that `BLUE`'s session does not have, resyncs the user, and checks that `GREEN` no longer shows them.
 It also checks that the proxy rejects a resync while draining, and one whose source is not the active cluster.
 
 ## Assumptions
@@ -200,8 +204,8 @@ This spec introduced `L-5` … `L-12`; their current status is in the [known lim
 | `C-3` | `R-SPI-17` … `R-SPI-23`, `R-SPI-26`, `R-RSY-2` |
 | `C-4` | `R-SPI-19`, `R-RSY-1` |
 | `C-5` | `R-SPI-25`, `R-DLV-9` |
-| `C-6` | `R-WIRE-2`, `R-SPI-22`, `R-WIRE-7`, `R-WIRE-8`, `R-SPI-6`, `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` |
-| `C-7` | `R-APL-11` … `R-APL-14`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
+| `C-6` | `R-WIRE-2`, `R-SPI-22`, `R-WIRE-7`, `R-WIRE-8`, `R-WIRE-9`, `R-SPI-6`, `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-16` |
+| `C-7` | `R-APL-11` … `R-APL-16`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-SPI-21` |
 | `C-9` | `R-E2E-3` steps 4–7 |
 | `C-10` | `R-RSY-3` |

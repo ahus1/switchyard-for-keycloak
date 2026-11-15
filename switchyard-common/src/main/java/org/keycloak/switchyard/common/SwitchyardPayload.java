@@ -16,9 +16,10 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = SessionLogout.class, name = SessionLogout.TYPE),
         @JsonSubTypes.Type(value = UserDelete.class, name = UserDelete.TYPE),
         @JsonSubTypes.Type(value = UserLogout.class, name = UserLogout.TYPE),
+        @JsonSubTypes.Type(value = UserSessions.class, name = UserSessions.TYPE),
         @JsonSubTypes.Type(value = GrantRevoke.class, name = GrantRevoke.TYPE)
 })
-public sealed interface SwitchyardPayload permits UserUpsert, SessionSync, SessionLogout, UserDelete, UserLogout, GrantRevoke {
+public sealed interface SwitchyardPayload permits UserUpsert, SessionSync, SessionLogout, UserDelete, UserLogout, UserSessions, GrantRevoke {
 
     String userId();
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.apply;
 
+import java.util.List;
+
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
@@ -14,6 +16,7 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
 
 /**
@@ -23,12 +26,14 @@ final class BatchApplier {
 
     private final KeycloakSession session;
     private final RealmModel realm;
+    private final boolean resync;
     private final SessionWriter sessions = new SessionWriter();
     private final UserWriter users;
 
-    BatchApplier(KeycloakSession session, RealmModel realm) {
+    BatchApplier(KeycloakSession session, RealmModel realm, boolean resync) {
         this.session = session;
         this.realm = realm;
+        this.resync = resync;
         this.users = new UserWriter(session, realm);
     }
 
@@ -39,6 +44,7 @@ final class BatchApplier {
             case SessionLogout logout -> logout(logout);
             case UserDelete delete -> users.delete(delete);
             case UserLogout logout -> logoutUser(logout);
+            case UserSessions all -> keepOnly(all);
             case GrantRevoke revoke -> revokeGrant(revoke);
         }
     }
@@ -52,9 +58,9 @@ final class BatchApplier {
         boolean offline = Boolean.TRUE.equals(item.offline());
         UserSessionModel userSession = find(item.sessionId(), offline);
         if (userSession == null) {
-            sessions.create(session, realm, item, offline);
+            sessions.create(session, realm, item, offline, resync);
         } else {
-            sessions.update(session, realm, userSession, item);
+            sessions.update(session, realm, userSession, item, resync);
         }
     }
 
@@ -63,6 +69,17 @@ final class BatchApplier {
         UserModel user = user(item.userId());
         session.sessions().getUserSessionsStream(realm, user).toList()
                 .forEach(userSession -> session.sessions().removeUserSession(realm, userSession));
+    }
+
+    // R-APL-15: the batch's SESSION_SYNC items have created the listed sessions
+    private void keepOnly(UserSessions item) {
+        UserModel user = user(item.userId());
+        List<String> online = item.online() == null ? List.of() : item.online();
+        List<String> offline = item.offline() == null ? List.of() : item.offline();
+        session.sessions().getUserSessionsStream(realm, user).filter(userSession -> !online.contains(userSession.getId())).toList()
+                .forEach(userSession -> session.sessions().removeUserSession(realm, userSession));
+        session.sessions().getOfflineUserSessionsStream(realm, user).filter(userSession -> !offline.contains(userSession.getId())).toList()
+                .forEach(userSession -> session.sessions().removeOfflineUserSession(realm, userSession));
     }
 
     // R-APL-14

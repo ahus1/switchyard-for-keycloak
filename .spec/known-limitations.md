@@ -26,7 +26,7 @@ Improvements to Keycloak that would remove a limitation are in [Keycloak follow-
 - **L-5** `USER_LOGOUT` removes every online session of the user on the target, including one created there in a draining mode after the source applied the sign-out.
   The window is the delivery latency of one batch.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; would be removed by `KF-5`.
-- **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target; `R-RSY-3` restricts resyncs to the case where the target cannot have one.
+- **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; by design, bounded by `R-RSY-3`.
 - **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same time can deliver their snapshots in the opposite order; the spike measures how often this happens.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; removed by the race guards in Milestone 2b.

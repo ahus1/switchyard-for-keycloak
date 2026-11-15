@@ -22,6 +22,7 @@ Verified differences across the range that touch this milestone:
 - New items: `UserDelete(userId)`, `UserLogout(userId)`, `GrantRevoke(userId, clientId, online)`.
 - `SessionSync` and `SessionLogout` gain `offline` (`R-WIRE-7`); `SessionLogout.userId` may be `null` (`R-SPI-21`).
 - The envelope gains `resync` (`R-WIRE-8`).
+- The new item `USER_SESSIONS` lists a user's online and offline session IDs (`R-WIRE-9`); only resync batches carry it.
 - `UserUpsert` gains the fields of `R-SPI-6`, each nullable, with records for the nested values: `CredentialSnapshot`, `IdentityProviderLink`, `OrganizationMembership`, `OrganizationGroupMembership`, `ConsentSnapshot`.
   Client roles are a map from client ID to role names.
 - **D-19** `UserUpsert.credentials` replaces the Milestone 1 field `password`, which is removed together with `PasswordCredential`.
@@ -112,6 +113,8 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 - `USER_LOGOUT` (`R-APL-12`): `removeUserSession` for each online session; no backchannel calls, because the source already made them.
 - `SESSION_SYNC` and `SESSION_LOGOUT` with `offline` (`R-APL-13`): the offline form uses `getOfflineUserSession`, and a new offline session is written with `createUserSession(model, true)` and its client sessions with `createClientSession(model, true)` of the persister, as `D-7` does for online sessions (verified by T-20 on both versions).
   A client session added later to an existing offline session uses `createOfflineClientSession`.
+- `USER_SESSIONS` (`R-APL-15`): `removeUserSession` and `removeOfflineUserSession` for each of the user's sessions the item does not list, after the batch's `SESSION_SYNC` items created the listed ones.
+- `SESSION_SYNC` of a resync batch (`R-APL-16`): `detachFromUserSession()` on each client session whose client the item does not list.
 - `GRANT_REVOKE` (`R-APL-14`): `new UserSessionManager(session).revokeOfflineToken(user, client)`; with `online`, `detachFromUserSession()` on the client's client session of each online session.
 - **D-26** `UserWriter` reads and writes the user in Keycloak's local storage (`UserStoragePrivateUtil.userLocalStorage`) and evicts it from the `UserCache` before and after, with the old and the new username and email.
   Why: the item carries the stored state, so it must reach the database rows, not a federation provider or a cached adapter; a cached adapter would keep the old values, and the old username and email would still resolve.
@@ -169,12 +172,13 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 
 | Requirements | Test |
 |---|---|
-| `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-7`, `R-WIRE-8` | `WireContractTest` (common, unit) |
+| `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-7` … `R-WIRE-9` | `WireContractTest` (common, unit) |
 | `R-SPI-6`, `R-SPI-17`, `R-SPI-18` | `FullFidelityIT` and `CaptureIT` (one change per trigger row) |
 | `R-SPI-19` … `R-SPI-23`, `R-SPI-26` | `FullFidelityIT` steps 4–7 and `CaptureIT` |
 | `R-SPI-21` without a stored row | `CaptureContextTest` (spi, unit) |
 | `R-SPI-24` | `CaptureContextTest` (spi, unit) |
 | `R-SPI-25`, `R-RSY-1` … `R-RSY-4` | `ResyncIT`, `IngestionTest` for `R-RSY-3` |
+| `R-APL-15`, `R-APL-16` | `ResyncIT` |
 | `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` | `ApplyIT` (one batch per item type and per not-applicable reference) |
 | `R-DLV-2`, `R-DLV-5` | `InMemoryEventStoreTest`, `DeliveryTest` with shared session IDs |
 | `R-DLV-9` | `ShutdownReportTest` (proxy, unit) |

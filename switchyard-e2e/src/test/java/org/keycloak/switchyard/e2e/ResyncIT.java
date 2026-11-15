@@ -3,11 +3,14 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.io.IOException;
 import java.net.URI;
@@ -15,17 +18,22 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
@@ -82,6 +90,53 @@ class ResyncIT {
         assertEquals(202, response.statusCode(), response.body());
         awaitNoBacklog();
         assertEquals("Healed", greenNode.admin().get(path).get("firstName").asText());
+    }
+
+    // R-E2E-4, D-28: GREEN in the state that a lost sign-out and a lost consent revocation with the online flag leave behind
+    @Test
+    void resyncOfAUserRemovesTheSessionsAndClientSessionsTheSourceNoLongerHas() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(blueNode);
+        String sid = Browser.claims(new Browser(environment.publicUrl(), blueNode.baseUrl())
+                .login(user.username(), user.password(), environment.secrets().clientSecret()).get("refresh_token").asText()).get("sid").asText();
+        awaitNoBacklog();
+        int now = (int) (System.currentTimeMillis() / 1000);
+        String signedOut = UUID.randomUUID().toString();
+        String offline = UUID.randomUUID().toString();
+        List<SessionSync> leftovers = List.of(
+                leftover(signedOut, user, SwitchyardEnvironment.CLIENT_ID, now, null),
+                leftover(offline, user, SwitchyardEnvironment.CLIENT_ID, now, Boolean.TRUE),
+                leftover(sid, user, "account", now, null));
+        assertEquals(204, apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION,
+                UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()),
+                List.of(signedOut, offline, sid), List.copyOf(leftovers), null)).statusCode());
+        assertNotNull(session(greenNode, user.id(), signedOut), "the session left by the lost sign-out");
+        assertNotNull(offlineSession(greenNode, user.id(), offline), "the offline session left by the lost sign-out");
+        assertEquals(List.of("account", SwitchyardEnvironment.CLIENT_ID), clients(greenNode, user.id(), sid), "the client session left by the lost revocation");
+
+        AdminClient throughProxy = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
+        HttpResponse<String> response = throughProxy.send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
+        assertEquals(202, response.statusCode(), response.body());
+        awaitNoBacklog();
+        assertNull(session(greenNode, user.id(), signedOut), "the resync removes the online session BLUE does not have");
+        assertNull(offlineSession(greenNode, user.id(), offline), "the resync removes the offline session BLUE does not have");
+        assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the resync removes the client session BLUE does not have");
+    }
+
+    private static SessionSync leftover(String sid, TestUser user, String clientId, int now, Boolean offline) {
+        return new SessionSync(sid, user.id(), user.username(), "127.0.0.1", "openid-connect", false, now, now, Map.of(),
+                List.of(new ClientSessionSnapshot(clientId, null, null, now, now, Map.of())), offline);
+    }
+
+    // The client IDs of an online session on a node; none if the session is gone.
+    private static List<String> clients(KeycloakNode node, String userId, String sid) {
+        JsonNode session = session(node, userId, sid);
+        List<String> clients = new ArrayList<>();
+        if (session != null) {
+            session.get("clients").forEach(client -> clients.add(client.asText()));
+        }
+        return clients.stream().sorted().toList();
     }
 
     @Test

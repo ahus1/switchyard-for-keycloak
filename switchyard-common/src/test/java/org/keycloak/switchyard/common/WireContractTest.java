@@ -39,6 +39,7 @@ class WireContractTest {
                         new SessionLogout("s1", "u1", true),
                         new SessionLogout("s1", null, false),
                         new UserLogout("u1"),
+                        new UserSessions("u1", List.of("s1"), List.of()),
                         new GrantRevoke("u1", "switchyard-app", true),
                         new UserDelete("u1")),
                 true);
@@ -46,7 +47,7 @@ class WireContractTest {
         String json = mapper.writeValueAsString(batch);
 
         assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
-        assertEquals(List.of("USER_UPSERT", "SESSION_SYNC", "SESSION_LOGOUT", "SESSION_LOGOUT", "USER_LOGOUT", "GRANT_REVOKE", "USER_DELETE"),
+        assertEquals(List.of("USER_UPSERT", "SESSION_SYNC", "SESSION_LOGOUT", "SESSION_LOGOUT", "USER_LOGOUT", "USER_SESSIONS", "GRANT_REVOKE", "USER_DELETE"),
                 mapper.readTree(json).get("items").valueStream().map(item -> item.get("type").asText()).toList());
     }
 
