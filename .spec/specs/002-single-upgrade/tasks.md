@@ -1,6 +1,6 @@
 # 002 Correct for one real upgrade: tasks
 
-Status: implemented; awaiting milestone review.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -96,6 +96,6 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Runs before T-33.
   Done when: the user has reviewed it.
 
-- [ ] **T-33 Close the milestone.**
+- [x] **T-33 Close the milestone.**
   As T-19: check the requirement → test mapping, remove redundant tests, report the duration of `./mvnw -B verify`, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.

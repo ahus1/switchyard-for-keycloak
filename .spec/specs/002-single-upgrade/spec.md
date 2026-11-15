@@ -1,6 +1,6 @@
 # 002 Correct for one real upgrade (Milestone 2a)
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 ## Goal
 
