@@ -70,7 +70,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 - [x] **T-29 Full fidelity end to end.**
   Done when: `FullFidelityIT` runs steps 1–7 of `R-E2E-3` with the state comparison of the plan after each step.
 
-- [ ] **T-30 Operations guide.**
+- [x] **T-30 Operations guide.**
   `docs/operations.md` as the plan describes (`R-DOC-1`), with every command checked against the sandbox.
   Done when: the user has reviewed it.
 
