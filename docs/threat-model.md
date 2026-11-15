@@ -155,5 +155,5 @@ The SPI runs inside every Keycloak node with Keycloak's privileges, so a flaw in
 
 A client sends a `KEYCLOAK_IDENTITY` cookie or a token whose unverified payload names a user or session with queued batches, so the per-request hold delays its request, or many such requests fill the proxy's held requests.
 
-- Mitigation: the hold only delays, it never changes where a request goes or what it carries (`R-PRX-19`, `R-PRX-20`); each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once (`R-PRX-21`); the status counts holds and timeouts (`R-PRX-22`).
-- Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail as in `L-2`; proposed, awaiting review of the 003 spec.
+- Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued (`R-PRX-19`, `R-PRX-20`); each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once (`R-PRX-21`); the status counts holds and timeouts (`R-PRX-22`).
+- Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail as in `L-2`; accepted, user decision.

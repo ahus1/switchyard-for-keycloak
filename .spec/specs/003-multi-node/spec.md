@@ -60,7 +60,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-SPI-30** THE SPI SHALL take the lock through JPA with a pessimistic write lock that does not wait, and retry it with backoff and jitter until the dispatch timeout has passed since the commit.
 - **R-SPI-31** IF the SPI cannot take the lock before the dispatch timeout, THEN THE SPI SHALL read the snapshots and send the batch without the lock, set the `unguarded` flag, log one `WARN` line with the identifiers and the resync request body of `R-SPI-25`, and count it (`C-5`).
 - **R-SPI-32** WHEN the SPI reads a snapshot under the guard and the user or session no longer exists, THE SPI SHALL drop that item, unless the item records a removal that the capturing transaction made, which it sends as captured.
-- **R-SPI-13** WHEN the SPI prepares a batch, THE SPI SHALL take a JVM-local lock for each of the batch's user IDs, in a fixed order, before it takes the guard, and release them only after the proxy has acknowledged the batch, the dispatch has failed or timed out, or the transaction has rolled back (`C-3`, `D-6`).
+- **R-SPI-13** Removed: the guard replaces the JVM-local user locks (`D-31`).
 
 ### Detached client sessions
 
@@ -69,7 +69,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Single-use records
 
-- **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `RECORD_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `RECORD_REMOVE`.
+- **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `RECORD_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `RECORD_REMOVE`, except for records whose key starts with `code:` or `refreshLock:` (`A-30`, `D-32`).
 - **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration.
 - **R-SPI-36** IF a single-use record is written outside a Keycloak transaction, THEN THE SPI SHALL not capture it, and SHALL log one `WARN` line with the record key hash and count it.
 - **R-APL-17** WHEN applying a `RECORD_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `RECORD_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success.
@@ -89,7 +89,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Per-request hold (proxy public listener)
 
-- **R-PRX-19** WHEN a public request names a user or a session that a batch still queued for the request's target cluster also names, THE PROXY SHALL hold the request until no such batch is queued or the hold timeout expires, and then forward it (`L-2`, `C-5`).
+- **R-PRX-19** WHILE the mode is draining, WHEN a public request names a user or a session that a batch still queued for the request's target cluster also names, THE PROXY SHALL hold the request until no such batch is queued or the hold timeout expires, and then forward it (`L-2`, `C-5`).
 - **R-PRX-20** THE PROXY SHALL take the names from the payload of the `KEYCLOAK_IDENTITY` cookie (`sub`, `sid`), and for token, revocation, introspection and logout requests from the payload of the `refresh_token`, `token` or `id_token_hint` parameter (`sub`, `sid`), without verifying signatures, because they serve only to delay a request.
 - **R-PRX-21** IF the number of held requests reaches the configured maximum, THEN THE PROXY SHALL forward further requests without holding them and count them.
 - **R-PRX-22** THE PROXY SHALL count held requests, and requests whose hold timed out, per target cluster in the status.
@@ -100,12 +100,12 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Cost of the guard
 
-- **R-PRF-1** THE SYSTEM SHALL provide an opt-in measurement with two `BLUE` nodes on one database, which reports the latency of logins and refreshes and the database lock waits with and without the guard, and record the results in `docs/spike-multi-node-race.md` before the guard is enabled by default.
+- **R-PRF-1** THE SYSTEM SHALL provide an opt-in measurement with two `BLUE` nodes on one database, which reports the latency of logins and refreshes and the database lock waits with and without the guard, and record the results in `docs/spike-multi-node-race.md`.
 
 ### Configuration
 
 - **R-CFG-1** THE PROXY SHALL take as configuration the settings of the [002 spec](../002-single-upgrade/spec.md#configuration), the hold timeout (`2s` by default) and the maximum number of held requests per target (`1000` by default).
-- **R-CFG-3** THE SPI SHALL take as Keycloak SPI options the settings of the [002 spec](../002-single-upgrade/spec.md#configuration) and a switch for the guard, on by default.
+- **R-CFG-3** THE SPI SHALL take as Keycloak SPI options the settings of the [002 spec](../002-single-upgrade/spec.md#configuration) and a switch for the guard, on by default, which exists for the measurement of `R-PRF-1` (`D-31`).
 - **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData`, `credentialData`, single-use record keys or notes to logs, status output or error responses (`C-11`).
 
 ### Documentation
@@ -132,7 +132,7 @@ A step that falls back works on the drained-to cluster when the state it needs h
 
 The areas are independent enough to ship one after another, each with its tests green, in decreasing order of risk:
 
-1. The race guard, behind its switch, with the cost measurement before it is on by default.
+1. The race guard, on by default, with the cost measurement.
 2. Detached client sessions, which rely on the guard: without it, an older snapshot could remove a client session that a later commit added.
 3. Single-use records, with the ordering key of `CA-9`.
 4. The per-request hold.
@@ -153,8 +153,8 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
    Introspecting it on `GREEN` reports it inactive.
 4. Change a user's first name with a Keycloak call that emits no event, for example through a test-only provider on `BLUE`.
    `GREEN` shows the new first name.
-5. Stop `GREEN`'s readiness so a batch for the user stays queued, then send a refresh through the proxy in mode `GREEN` once `GREEN` is ready again.
-   The proxy holds the refresh until the batch is delivered, and the refresh succeeds.
+5. In `DRAINING_TO_GREEN`, slow down `GREEN`'s apply beyond the forward timeout, for example with a test-only delay, so a batch for the user's session stays queued, and refresh the session's token through the proxy.
+   The proxy holds the refresh until the batch is delivered, and the refresh succeeds on `GREEN`.
 
 ## Assumptions
 
@@ -164,33 +164,35 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **A-27** A periodic user federation sync invalidates each user it changes by ID, not the whole realm; the end-to-end test verifies this for LDAP, and `R-SPI-39` covers the other case.
 - **A-28** The payloads of the `KEYCLOAK_IDENTITY` cookie and of refresh, access and ID tokens are JWTs whose `sub` and `sid` the proxy can read without a key (`AuthenticationManager` in 26.8.2); lightweight access tokens and some grants omit `sid`, and requests without these names are not held.
 - **A-29** The guard's lock waits behind Keycloak's own writes to the same user row, including its deletes, so a snapshot read under the guard includes every change that committed before it.
+- **A-30** Two kinds of single-use records matter only on the cluster that wrote them (`OAuth2CodeParser` and `AbstractRefreshTokenProvider` in 26.8.2):
+  - `code:` records hold an authorization code's data; the code marker routes its redemption to the issuing cluster while draining (`R-PRX-7`), and a cluster without the record rejects the code, so not replicating it allows no replay;
+  - `refreshLock:` records serialize concurrent refreshes of one client session on one cluster for at most 15 seconds, and Keycloak removes them in a transaction of their own.
 
 ## Known limitations
 
 - **L-16** An action token that is bound to an authentication session (`asid`) works only on the cluster that holds that session; on the other cluster it starts a new flow or fails as for an expired session.
 - **L-17** A single-use record of a batch that the SPI could not send is not resynced, because it lives at most its short lifespan; until then, the other cluster accepts the record's token, code or proof once more (`R-SPI-25`).
-- **L-18** An unguarded batch (`R-SPI-29`, `R-SPI-31`) can still deliver an older snapshot after a newer one, as in `L-7`; the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
+- **L-18** An unguarded batch (`R-SPI-29`, `R-SPI-31`) can still deliver an older snapshot after a newer one, as in `L-7`, also for two batches of one node, because the JVM-local locks are gone (`D-31`); the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
 
 This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`) and `L-13` (except `L-14` and `R-SPI-39`).
 
 ## Constitution amendments
 
-- **CA-8** `C-3` lets the SPI read the snapshots after the commit, in a new transaction that holds the lock on the users' rows while it sends the batch, instead of in the prepare hook of the triggering transaction; that transaction writes nothing, so no uncommitted data is shipped, and the wait for the lock is bounded by the dispatch timeout and fails open (`C-5`, `D-29`).
+- **CA-8** `C-3` lets the SPI read the snapshots after the commit, in a new transaction that holds the lock on the users' rows while it sends the batch, instead of in the prepare hook of the triggering transaction, and drops the JVM-local user locks (`D-31`); that transaction writes nothing, so no uncommitted data is shipped, and the wait for the lock is bounded by the dispatch timeout and fails open (`C-5`, `D-29`).
 - **CA-9** `C-8` orders batches by record key hash as well as by user ID and session ID, so the writes of one single-use record, for example a device code and its approval, are delivered in order.
 
-## Questions for review
+## Decisions from the review
 
-- The guard is on by default once `R-PRF-1` has measured its cost; should it stay off by default instead, as an option for clusters with more than one node?
-- The SPI keeps the JVM-local locks of `D-6` in front of the guard, because unguarded batches still need them and they shorten waits within one node; should they go?
-- All single-use records are replicated, including short-lived ones such as Keycloak's refresh lock, to keep the wrapper free of a list of key formats; is a list of excluded key prefixes preferred?
-- The hold uses unverified token payloads; the worst case is that a request is delayed by the hold timeout, and `R-PRX-21` bounds the held requests (a new threat model entry).
+- The guard is on by default, because production clusters with one node are rare, and the SPI drops the JVM-local user locks (`D-31`).
+- The SPI does not replicate authorization code records and refresh locks (`D-32`, `A-30`).
+- The hold reads unverified token payloads and is active only while draining; a forged name delays only the request that carries it (`TM-15`).
 
 ## Traceability
 
 | Constitution | Requirements |
 |---|---|
-| `C-3` (`CA-8`) | `R-SPI-13`, `R-SPI-28` … `R-SPI-32`, `R-SPI-37` |
+| `C-3` (`CA-8`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-37` |
 | `C-5` | `R-SPI-25`, `R-SPI-31`, `R-SPI-36`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
