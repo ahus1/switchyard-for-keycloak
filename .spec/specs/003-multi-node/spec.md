@@ -167,6 +167,8 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **A-30** Two kinds of single-use records matter only on the cluster that wrote them (`OAuth2CodeParser` and `AbstractRefreshTokenProvider` in 26.8.2):
   - `code:` records hold an authorization code's data; the code marker routes its redemption to the issuing cluster while draining (`R-PRX-7`), and a cluster without the record rejects the code, so not replicating it allows no replay;
   - `refreshLock:` records serialize concurrent refreshes of one client session on one cluster for at most 15 seconds, and Keycloak removes them in a transaction of their own.
+- **A-31** Keycloak records revoked tokens and used action tokens through `RevokedTokenProvider` (`TokenRevocationEndpoint`, `AuthenticationManager.finishedRequiredActions` and `Organizations` in 26.8.2).
+  Without the `stateless` feature, which is disabled by default, its only provider stores each entry in the single-use store, with `putIfAbsent` and the key suffix `.revoked`, through `session.getProvider(SingleUseObjectProvider.class)` (`InfinispanRevokedTokenProvider`), so `R-SPI-34` captures it.
 
 ## Known limitations
 
@@ -174,8 +176,9 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **L-17** A single-use record of a batch that the SPI could not send is not resynced, because it lives at most its short lifespan; until then, the other cluster accepts the record's token, code or proof once more (`R-SPI-25`).
 - **L-18** An unguarded batch (`R-SPI-29`, `R-SPI-31`) can still deliver an older snapshot after a newer one, as in `L-7`, also for two batches of one node, because the JVM-local locks are gone (`D-31`); the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
+- **L-20** With Keycloak's `stateless` feature, `RevokedTokenProvider` writes revoked tokens and used action tokens to its own table, bypassing the single-use store, so they are not replicated (`A-31`).
 
-This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`) and `L-13` (except `L-14` and `R-SPI-39`).
+This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17` and `L-20`) and `L-13` (except `L-14` and `R-SPI-39`).
 
 ## Constitution amendments
 
