@@ -191,6 +191,9 @@ public class ManagementRoutes {
         if (batch.sessionIds() != null && batch.sessionIds().contains(null)) {
             return "null in sessionIds";
         }
+        if (batch.singleUseKeys() != null && batch.singleUseKeys().contains(null)) {
+            return "null in singleUseKeys";
+        }
         if (batch.items() == null || batch.items().contains(null)) {
             return "missing items";
         }

@@ -123,6 +123,10 @@ class IngestionTest {
         for (String body : bodies) {
             assertEquals(400, post(SECRET, body).statusCode(), body);
         }
+        String withKeys = mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
+                ClusterName.BLUE, "master", 1L, List.of("u1"), List.of("s1"), List.of("h1"),
+                List.of(new SessionLogout("s1", "u1")), null, null));
+        assertEquals(400, post(SECRET, withKeys.replace("[\"h1\"]", "[\"h1\",null]")).statusCode());
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));
     }

@@ -28,7 +28,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   `singleUseKeys` and `unguarded` in the envelope, the items `SINGLE_USE_PUT` (with an optional expiry), `SINGLE_USE_REMOVE` and `TOKEN_REVOKE`, the key hash, `revokedTokens` in the resync request, and the single-use items in `BatchSummary` (`R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-CFG-4`).
   Done when: `WireContractTest` covers a round trip of each new item and field, a 2a batch without them, and the hash of a revoked token matching that of its `.revoked` key; `ShutdownReportTest` shows hashes and token IDs but no keys or notes.
 
-- [ ] **T-41 Ordering by single-use key.**
+- [x] **T-41 Ordering by single-use key.**
   The event store's key `k:<hash>`, and ingestion's rejection of a `singleUseKeys` list with `null` (`R-DLV-2`, `R-DLV-5`).
   Done when: `InMemoryEventStoreTest` and `DeliveryTest` cover two batches that share only a key hash, and `IngestionTest` covers the validation.
 

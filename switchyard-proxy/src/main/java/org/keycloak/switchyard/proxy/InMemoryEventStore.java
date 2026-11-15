@@ -44,12 +44,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             return keys.stream().anyMatch(others::contains);
         }
 
-        // D-25: the prefixes keep user and session IDs apart
+        // D-25: the prefixes keep user IDs, session IDs and single-use key hashes apart
         private static Set<String> keys(SwitchyardBatch batch) {
             Set<String> keys = new HashSet<>();
             batch.userIds().forEach(id -> keys.add("u:" + id));
             if (batch.sessionIds() != null) {
                 batch.sessionIds().forEach(id -> keys.add("s:" + id));
+            }
+            if (batch.singleUseKeys() != null) {
+                batch.singleUseKeys().forEach(hash -> keys.add("k:" + hash));
             }
             return Set.copyOf(keys);
         }

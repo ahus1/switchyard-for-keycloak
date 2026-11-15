@@ -64,6 +64,11 @@ class InMemoryEventStoreTest {
                 List.of(user), List.of(sessions), List.of(), null);
     }
 
+    static SwitchyardBatch keyBatch(String user, String... hashes) {
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "realm", 0L,
+                List.of(user), List.of(), List.of(hashes), List.of(), null, null);
+    }
+
     static List<Long> ids(List<QueuedBatch> batches) {
         return batches.stream().map(QueuedBatch::seqId).toList();
     }
@@ -153,6 +158,28 @@ class InMemoryEventStoreTest {
 
         store.complete(first, DeliveryOutcome.APPLIED, null);
         assertEquals(List.of(second), ids(store.claimNext(ClusterName.GREEN, 10)));
+    }
+
+    @Test
+    void batchesThatShareOnlyASingleUseKeyAreDeliveredOneAtATime() {
+        long first = store.store(keyBatch("a", "h1"));
+        long second = store.store(keyBatch("b", "h1", "h2"));
+        long other = store.store(keyBatch("c", "h3"));
+
+        assertEquals(List.of(first, other), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertTrue(store.claim(ClusterName.GREEN, second).isEmpty());
+
+        store.complete(first, DeliveryOutcome.APPLIED, null);
+        assertEquals(List.of(second), ids(store.claimNext(ClusterName.GREEN, 10)));
+    }
+
+    @Test
+    void singleUseKeysDoNotCollideWithUserOrSessionKeys() {
+        long user = store.store(sessionBatch("x"));
+        long session = store.store(sessionBatch("y", "x"));
+        long key = store.store(keyBatch("z", "x"));
+
+        assertEquals(List.of(user, session, key), ids(store.claimNext(ClusterName.GREEN, 10)));
     }
 
     @Test
