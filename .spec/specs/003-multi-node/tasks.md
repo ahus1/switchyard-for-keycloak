@@ -1,6 +1,6 @@
 # 003 Correct with many nodes and every flow: tasks
 
-Status: implemented; awaiting milestone review.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -85,6 +85,6 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The echo of `USER_LOGOUT` and `GRANT_REVOKE` while draining (`R-PRX-27`, `D-55`), and `L-22` in the documentation.
   Done when: `InMemoryEventStoreTest` shows the echo of both while draining.
 
-- [ ] **T-53 Close the milestone.**
+- [x] **T-53 Close the milestone.**
   As T-33: check the requirement → test mapping, remove redundant tests, run `./mvnw -B verify -Pextended`, report the duration of both builds, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.

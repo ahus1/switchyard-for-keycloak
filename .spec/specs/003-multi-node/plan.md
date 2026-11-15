@@ -1,6 +1,6 @@
 # 003 Correct with many nodes and every flow: technical plan
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [002 plan](../002-single-upgrade/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-38` and are collected in [decisions.md](../../decisions.md) once accepted.
