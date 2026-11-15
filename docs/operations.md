@@ -474,12 +474,12 @@ Changes that need a resync:
 
 - **L-6** A resync overwrites a newer change on the other cluster; the proxy's checks prevent that case, see above.
 - **L-8** Changing a credential's label or order, or disabling a credential type of a federated user, emits no event, so the other cluster gets the change with the user's next change or a resync.
-  Keycloak follow-up `KF-4` would emit events for them.
+  Keycloak follow-up `KF-4` would emit events for them; Milestone 2d captures them for users with a stored row.
 - **L-18** A batch sent without the lock of the [race guard](#the-race-guard), mostly one for a user of a user federation without import, can deliver an older state after a newer one, including a session after its sign-out.
   Resync the users and sessions of the `Guard timed out` lines, and the users without a stored row that two nodes changed at the same moment.
   Not planned.
 - **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
   A HOTP or recovery code used in a login that the user then abandons or fails works once more on the other cluster.
   Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
-  Not planned.
+  Milestone 2d captures credential writes.
 - An administrator's **Clear user cache** names no user, so the SPI logs a `WARN` line, and you resync the users changed without an event around that time (`R-SPI-39`).

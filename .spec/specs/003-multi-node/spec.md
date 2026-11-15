@@ -23,9 +23,9 @@ Out of scope (Milestone 2c, `D-53`):
 
 - A recording and sleeping mode per cluster, and OpenTelemetry tracing.
 
-Out of scope (Milestone 2d, `D-18`, `D-53`):
+Out of scope (Milestone 2d, `D-18`, `D-53`, `D-54`):
 
-- Diff-based apply, transient and service-account sessions, and mirroring of stored events.
+- Diff-based apply, transient and service-account sessions, mirroring of stored events, and capture of credential writes through a wrapped `UserProvider`.
 
 Out of scope (not scheduled):
 
