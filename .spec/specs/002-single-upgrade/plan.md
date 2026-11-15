@@ -24,9 +24,8 @@ Verified differences across the range that touch this milestone:
 - The envelope gains `resync` (`R-WIRE-8`).
 - `UserUpsert` gains the fields of `R-SPI-6`, each nullable, with records for the nested values: `CredentialSnapshot`, `IdentityProviderLink`, `OrganizationMembership`, `OrganizationGroupMembership`, `ConsentSnapshot`.
   Client roles are a map from client ID to role names.
-- **D-19** `UserUpsert.credentials` replaces `password` for batches of this milestone; the apply path still reads `password` when `credentials` is absent, so queued Milestone 1 batches keep their meaning (`C-6`).
-  Why: a password is one credential among others, and a separate field would need rules for which of the two wins; keeping the old field only on the read side avoids that.
-  Revisit when Milestone 1 batches can no longer be queued, that is after the first release.
+- **D-19** `UserUpsert.credentials` replaces the Milestone 1 field `password`, which is removed together with `PasswordCredential`.
+  Why: a password is one credential among others, and a separate field would need rules for which of the two wins; Milestone 1 was never released, so no queued batch carries the old field.
 - Every field of a `UserUpsert` is applied only when present (`R-APL-3`), so a later version can add fields without breaking an older target.
 
 ## switchyard-spi
@@ -165,7 +164,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 
 | Requirements | Test |
 |---|---|
-| `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-7`, `R-WIRE-8` | `WireContractTest` (common, unit), including Milestone 1 batches |
+| `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-7`, `R-WIRE-8` | `WireContractTest` (common, unit) |
 | `R-SPI-6`, `R-SPI-17`, `R-SPI-18` | `FullFidelityIT` and `CaptureIT` (one change per trigger row) |
 | `R-SPI-19` … `R-SPI-23`, `R-SPI-26` | `FullFidelityIT` steps 4–7 and `CaptureIT` |
 | `R-SPI-21` without a stored row | `CaptureContextTest` (spi, unit) |

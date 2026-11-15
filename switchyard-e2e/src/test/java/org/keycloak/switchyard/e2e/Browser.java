@@ -79,20 +79,35 @@ final class Browser {
         }
     }
 
-    /** Submits the login form that {@link #openLoginForm()} kept and returns the {@code Location} of the redirect. */
+    /**
+     * Submits the login form that {@link #openLoginForm()} kept and returns the {@code Location} of the redirect.
+     * With organizations, the realm asks for the username first and then shows a password form, which this submits too.
+     */
     String submitLoginForm(String username, String password) {
+        Element current = loginForm;
+        loginForm = null;
+        HttpResponse<String> submitted = submit(current, username, password);
+        if (submitted.statusCode() == 200) {
+            Element passwordForm = Jsoup.parse(submitted.body()).selectFirst("form#kc-form-login");
+            if (passwordForm != null && passwordForm.selectFirst("input[name=password]") != null) {
+                submitted = submit(passwordForm, username, password);
+            }
+        }
+        HttpResponse<String> response = submitted;
+        return response.headers().firstValue("Location")
+                .orElseThrow(() -> new IllegalStateException("Login returned " + response.statusCode() + ": " + response.body()));
+    }
+
+    private HttpResponse<String> submit(Element loginForm, String username, String password) {
         Map<String, String> fields = new LinkedHashMap<>();
         for (Element input : loginForm.select("input[name]")) {
             fields.put(input.attr("name"), input.attr("value"));
         }
         fields.put("username", username);
         fields.put("password", password);
-        HttpResponse<String> submitted = send(HttpRequest.newBuilder(uri(loginForm.attr("action")))
+        return send(HttpRequest.newBuilder(uri(loginForm.attr("action")))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form(fields))));
-        loginForm = null;
-        return submitted.headers().firstValue("Location")
-                .orElseThrow(() -> new IllegalStateException("Login returned " + submitted.statusCode() + ": " + submitted.body()));
     }
 
     /** Redeems an authorization code as the confidential client and returns the token response. */

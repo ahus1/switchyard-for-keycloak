@@ -21,7 +21,7 @@ class WireContractTest {
 
     @Test
     void roundTripOfEveryItemTypeAndField() throws Exception {
-        UserUpsert upsert = new UserUpsert("u1", "alice", "alice@example.org", true, "Alice", "Example", true, 1_600_000_000_000L, null,
+        UserUpsert upsert = new UserUpsert("u1", "alice", "alice@example.org", true, "Alice", "Example", true, 1_600_000_000_000L,
                 List.of("switchyard-user"), 1_700_000_100, "ldap-1", Map.of("department", List.of("a", "b")), List.of("VERIFY_EMAIL"),
                 List.of(new CredentialSnapshot("c1", "password", "my password", 1_600_000_000_000L, "{\"value\":\"h\"}", "{\"hashIterations\":5}"),
                         new CredentialSnapshot("c2", "otp", null, 1_600_000_000_001L, "{\"value\":\"k\"}", "{\"digits\":6}")),
@@ -51,12 +51,11 @@ class WireContractTest {
     }
 
     @Test
-    void milestoneOneBatchKeepsItsMeaning() throws Exception {
+    void absentFieldsAndFlagsKeepTheirMeaning() throws Exception {
         String json = """
                 {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
                  "userIds":["u1"],
-                 "items":[{"type":"USER_UPSERT","userId":"u1","username":"alice","realmRoles":["r1"],
-                           "password":{"id":"c1","type":"password","createdDate":1,"secretData":"{}","credentialData":"{}"}},
+                 "items":[{"type":"USER_UPSERT","userId":"u1","username":"alice","realmRoles":["r1"]},
                           {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","started":1,"clientSessions":[]},
                           {"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1"}]}""";
 
@@ -65,7 +64,6 @@ class WireContractTest {
         assertNull(batch.sessionIds(), "an absent list, which means none");
         assertNull(batch.resync(), "an absent flag, which means captured from events");
         UserUpsert upsert = (UserUpsert) batch.items().get(0);
-        assertEquals("c1", upsert.password().id(), "the target reads password when credentials is absent (D-19)");
         assertNull(upsert.credentials());
         assertNull(upsert.groups(), "an absent field is not managed by the item");
         assertNull(((SessionSync) batch.items().get(1)).offline(), "an online session");
@@ -77,7 +75,8 @@ class WireContractTest {
     void absentFieldsStayNull() throws Exception {
         UserUpsert upsert = (UserUpsert) mapper.readValue("{\"type\":\"USER_UPSERT\",\"userId\":\"u1\"}", SwitchyardPayload.class);
 
-        assertEquals(new UserUpsert("u1", null, null, null, null, null, null, null, null, null), upsert);
+        assertEquals(new UserUpsert("u1", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null), upsert);
     }
 
     @Test
@@ -87,14 +86,14 @@ class WireContractTest {
                  "future":{"x":1},"userIds":["u1"],
                  "items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1","future":true},
                           {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","clientSessions":[{"clientId":"c","future":1}]},
-                          {"type":"USER_UPSERT","userId":"u1","password":{"id":"c1","future":1}}]}""";
+                          {"type":"USER_UPSERT","userId":"u1","credentials":[{"id":"c1","future":1}]}]}""";
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
         assertEquals(ClusterName.GREEN, batch.sourceCluster());
         assertInstanceOf(SessionLogout.class, batch.items().get(0));
         assertEquals("c", ((SessionSync) batch.items().get(1)).clientSessions().get(0).clientId());
-        assertEquals("c1", ((UserUpsert) batch.items().get(2)).password().id());
+        assertEquals("c1", ((UserUpsert) batch.items().get(2)).credentials().get(0).id());
     }
 
     @Test
@@ -116,10 +115,9 @@ class WireContractTest {
 
     @Test
     void credentialMaterialIsNotInToString() {
-        PasswordCredential password = new PasswordCredential("c1", "password", 1L, "{\"value\":\"secret-hash\"}", "{}");
         CredentialSnapshot credential = new CredentialSnapshot("c2", "otp", "phone", 1L, "{\"value\":\"secret-seed\"}", "{}");
         IdentityProviderLink link = new IdentityProviderLink("idp", "idp-user", "alice", "{\"access_token\":\"secret-token\"}");
-        UserUpsert upsert = new UserUpsert("u1", null, null, null, null, null, null, null, password, null, null, null, null, null, List.of(credential),
+        UserUpsert upsert = new UserUpsert("u1", null, null, null, null, null, null, null, null, null, null, null, null, List.of(credential),
                 List.of(link), null, null, null, null, null);
 
         assertFalse(upsert.toString().contains("secret-"), upsert.toString());

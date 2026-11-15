@@ -3,11 +3,27 @@
   "enabled": true,
   "revokeRefreshToken": false,
   "eventsEnabled": true,
-  "eventsListeners": ["jboss-logging", "switchyard"],
+  "eventsListeners": [
+    "jboss-logging",
+    "switchyard"
+  ],
+  "organizationsEnabled": true,
   "roles": {
     "realm": [
-      { "name": "switchyard-user" }
-    ]
+      {
+        "name": "switchyard-user"
+      },
+      {
+        "name": "switchyard-auditor"
+      }
+    ],
+    "client": {
+      "switchyard-app": [
+        {
+          "name": "viewer"
+        }
+      ]
+    }
   },
   "users": [
     {
@@ -18,9 +34,16 @@
       "firstName": "Alice",
       "lastName": "Example",
       "credentials": [
-        { "type": "password", "value": "@USER_PASSWORD@", "temporary": false }
+        {
+          "type": "password",
+          "value": "@USER_PASSWORD@",
+          "temporary": false
+        }
       ],
-      "realmRoles": ["default-roles-switchyard", "switchyard-user"]
+      "realmRoles": [
+        "default-roles-switchyard",
+        "switchyard-user"
+      ]
     }
   ],
   "clients": [
@@ -31,8 +54,66 @@
       "secret": "@CLIENT_SECRET@",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
-      "redirectUris": ["https://app.example/callback"],
+      "redirectUris": [
+        "https://app.example/callback"
+      ],
       "protocol": "openid-connect"
+    },
+    {
+      "clientId": "switchyard-consent",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@CLIENT_SECRET@",
+      "consentRequired": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "https://app.example/callback"
+      ],
+      "protocol": "openid-connect",
+      "optionalClientScopes": [
+        "offline_access"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "staff",
+      "subGroups": [
+        {
+          "name": "leads"
+        }
+      ]
+    }
+  ],
+  "identityProviders": [
+    {
+      "alias": "partner-idp",
+      "providerId": "oidc",
+      "enabled": true,
+      "config": {
+        "clientId": "switchyard",
+        "clientAuthMethod": "client_secret_post",
+        "authorizationUrl": "https://idp.example/auth",
+        "tokenUrl": "https://idp.example/token"
+      }
+    }
+  ],
+  "organizations": [
+    {
+      "name": "Acme",
+      "alias": "acme",
+      "enabled": true,
+      "domains": [
+        {
+          "name": "acme.example"
+        }
+      ],
+      "groups": [
+        {
+          "name": "engineering"
+        }
+      ]
     }
   ]
 }

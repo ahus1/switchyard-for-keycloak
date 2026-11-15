@@ -3,6 +3,7 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
@@ -16,19 +17,31 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.ConsentSnapshot;
+import org.keycloak.switchyard.common.CredentialSnapshot;
+import org.keycloak.switchyard.common.IdentityProviderLink;
+import org.keycloak.switchyard.common.OrganizationGroupMembership;
+import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -37,12 +50,18 @@ import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
- * The apply endpoint on the new version (T-6), fed with batches built by the test; capture is covered by {@code CaptureIT}.
+ * The apply endpoint (T-6, T-24), fed with batches built by the test; capture is covered by {@code CaptureIT}.
  */
 class ApplyIT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final String IDP = "partner-idp";
+    private static final String ORGANIZATION = "acme";
+    private static final String CONSENT_CLIENT = "switchyard-consent";
+    // A pbkdf2-sha512 hash in the format Keycloak stores; the user never logs in with it.
+    private static final String PASSWORD_SECRET = "{\"value\":\"dGVzdC1oYXNoLXZhbHVl\",\"salt\":\"c2FsdA==\",\"additionalParameters\":{}}";
+    private static final String PASSWORD_DATA = "{\"hashIterations\":210000,\"algorithm\":\"pbkdf2-sha512\",\"additionalParameters\":{}}";
 
     private static SwitchyardEnvironment environment;
     private static KeycloakNode target;
@@ -102,7 +121,7 @@ class ApplyIT {
         Secrets secrets = environment.secrets();
         String userId = UUID.randomUUID().toString();
         String username = "bob-" + userId;
-        UserUpsert upsert = new UserUpsert(userId, username, username + "@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L, null,
+        UserUpsert upsert = basic(userId, username, username + "@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L,
                 List.of("switchyard-user"));
 
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode());
@@ -114,9 +133,79 @@ class ApplyIT {
         assertEquals(List.of("switchyard-user"), roleNames(userId));
         assertTrue(events(target, userId).isEmpty(), "no events on the target");
 
-        UserUpsert withoutRoles = new UserUpsert(userId, null, null, null, null, null, null, null, null, List.of());
+        UserUpsert withoutRoles = basic(userId, null, null, null, null, null, null, null, List.of());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
         assertEquals(List.of(), roleNames(userId), "role mappings are exactly the listed ones");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void fullUserUpsertMakesEveryFieldEqualToTheItem(ClusterName cluster) {
+        KeycloakNode node = node(cluster);
+        String secret = environment.secrets().switchyardSecret();
+        String userId = UUID.randomUUID().toString();
+        String username = "dora-" + userId;
+        CredentialSnapshot password = new CredentialSnapshot(UUID.randomUUID().toString(), "password", null, 1_700_000_000_000L, PASSWORD_SECRET,
+                PASSWORD_DATA);
+        CredentialSnapshot phone = otp("phone");
+        CredentialSnapshot tablet = otp("tablet");
+        UserUpsert created = full(userId, username, 1_700_000_100, List.of(password, phone, tablet), Map.of("department", List.of("R&D"),
+                        "tags", List.of("a", "b")), List.of("CONFIGURE_TOTP"), List.of("switchyard-user", "switchyard-auditor"), List.of("/staff"),
+                new IdentityProviderLink(IDP, "idp-" + userId, "dora@idp", "token-1"), "MANAGED", List.of("profile", "email"));
+
+        assertEquals(204, apply(node, secret, batch(created)).statusCode());
+        assertEquals(204, apply(node, secret, batch(created)).statusCode(), "applying twice");
+        assertUser(node, created);
+        assertTrue(events(node, userId).isEmpty(), "no events on the target");
+
+        CredentialSnapshot relabelled = new CredentialSnapshot(tablet.id(), "otp", "tablet (old)", tablet.createdDate(), tablet.secretData(),
+                tablet.credentialData());
+        UserUpsert updated = full(userId, username, 1_700_000_200, List.of(relabelled, password), Map.of("department", List.of("Sales")),
+                List.of(), List.of("switchyard-user"), List.of("/staff/leads"), new IdentityProviderLink(IDP, "idp-" + userId, "dora@partner", "token-2"),
+                "UNMANAGED", List.of("email"));
+        assertApplied(apply(node, secret, batch(updated)));
+        assertUser(node, updated);
+
+        assertApplied(apply(node, secret, batch(created)));
+        assertUser(node, created);
+
+        UserUpsert left = with(created, null, null, List.of(), List.of(), null, null, null, null);
+        assertApplied(apply(node, secret, batch(left)));
+        assertUser(node, left);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void missingReferencesAndForeignEmailsAreNotApplicable(ClusterName cluster) {
+        KeycloakNode node = node(cluster);
+        String secret = environment.secrets().switchyardSecret();
+        String userId = UUID.randomUUID().toString();
+        String username = "erin-" + userId;
+        UserUpsert valid = full(userId, username, 0, List.of(), Map.of(), List.of(), List.of(), List.of(), null, null, null);
+        String foreignEmail = createUser(node).username() + "@example.org";
+        Map<String, UserUpsert> rejected = new LinkedHashMap<>();
+        rejected.put("no-such-client", with(valid, Map.of("no-such-client", List.of("viewer")), null, null, null, null, null, null, null));
+        rejected.put("no-such-role", with(valid, Map.of(SwitchyardEnvironment.CLIENT_ID, List.of("no-such-role")), null, null, null, null, null, null,
+                null));
+        rejected.put("/no-such-group", with(valid, null, List.of("/no-such-group"), null, null, null, null, null, null));
+        rejected.put("no-such-org", with(valid, null, null, List.of(new OrganizationMembership("no-such-org", "MANAGED")), null, null, null, null,
+                null));
+        rejected.put("/no-such-org-group", with(valid, null, null, List.of(new OrganizationMembership(ORGANIZATION, "UNMANAGED")),
+                List.of(new OrganizationGroupMembership(ORGANIZATION, "/no-such-org-group")), null, null, null, null));
+        rejected.put("no-such-scope", with(valid, null, null, null, null, List.of(new ConsentSnapshot(CONSENT_CLIENT, List.of("no-such-scope"))),
+                null, null, null));
+        rejected.put("no-such-idp", with(valid, null, null, null, null, null, List.of(new IdentityProviderLink("no-such-idp", "x", "x", null)), null,
+                null));
+        rejected.put("no-such-federation", with(valid, null, null, null, null, null, null, "no-such-federation", null));
+        rejected.put(foreignEmail, with(valid, null, null, null, null, null, null, null, foreignEmail));
+
+        rejected.forEach((reference, upsert) -> {
+            HttpResponse<String> response = apply(node, secret, batch(upsert));
+            assertEquals(422, response.statusCode(), reference + ": " + response.body());
+            assertTrue(read(response.body()).get("reason").asText().contains(reference), response.body());
+            assertTrue(node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(),
+                    reference + ": nothing left behind");
+        });
     }
 
     @Test
@@ -141,7 +230,7 @@ class ApplyIT {
         String userId = UUID.randomUUID().toString();
         int now = (int) (System.currentTimeMillis() / 1000);
         String username = "carol-" + userId;
-        UserUpsert upsert = new UserUpsert(userId, username, null, null, null, null, true, null, null, List.of());
+        UserUpsert upsert = basic(userId, username, null, null, null, null, true, null, List.of());
         SessionSync sync = new SessionSync(UUID.randomUUID().toString(), userId, username, "127.0.0.1", "openid-connect", false, now, now, Map.of(),
                 List.of(new ClientSessionSnapshot("no-such-client", null, null, now, now, Map.of())));
 
@@ -154,7 +243,7 @@ class ApplyIT {
         assertTrue(body.get("reason").asText().contains("no-such-client"), body.toString());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
 
-        UserUpsert missingRole = new UserUpsert(userId, username, null, null, null, null, true, null, null, List.of("no-such-role"));
+        UserUpsert missingRole = basic(userId, username, null, null, null, null, true, null, List.of("no-such-role"));
         assertEquals(422, apply(target, secret, batch(missingRole)).statusCode());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
     }
@@ -162,7 +251,7 @@ class ApplyIT {
     @Test
     void wrongOrMissingSecretIsRejected() {
         String username = "mallory-" + UUID.randomUUID();
-        UserUpsert upsert = new UserUpsert(UUID.randomUUID().toString(), username, null, null, null, null, true, null, null, null);
+        UserUpsert upsert = basic(UUID.randomUUID().toString(), username, null, null, null, null, true, null, null);
         assertEquals(401, apply(target, "wrong", batch(upsert)).statusCode());
         assertEquals(401, apply(target, null, batch(upsert)).statusCode());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty());
@@ -182,6 +271,123 @@ class ApplyIT {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
                 System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), sessionIds(items), List.of(items),
                 null);
+    }
+
+    private static KeycloakNode node(ClusterName cluster) {
+        return cluster == ClusterName.BLUE ? environment.blueNode() : environment.greenNode();
+    }
+
+    private static CredentialSnapshot otp(String label) {
+        return new CredentialSnapshot(UUID.randomUUID().toString(), "otp", label, System.currentTimeMillis(),
+                "{\"value\":\"JBSWY3DPEHPK3PXP" + label.length() + "\"}",
+                "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}");
+    }
+
+    private static UserUpsert full(String userId, String username, int notBefore, List<CredentialSnapshot> credentials,
+            Map<String, List<String>> attributes, List<String> requiredActions, List<String> realmRoles, List<String> groups, IdentityProviderLink link,
+            String membershipType, List<String> consentScopes) {
+        return new UserUpsert(userId, username, username + "@example.org", true, "Dora", "Explorer", true, 1_700_000_000_000L, realmRoles,
+                notBefore, null, attributes, requiredActions, credentials, link == null ? List.of() : List.of(link),
+                membershipType == null ? Map.of() : Map.of(SwitchyardEnvironment.CLIENT_ID, List.of("viewer")), groups,
+                membershipType == null ? List.of() : List.of(new OrganizationMembership(ORGANIZATION, membershipType)),
+                membershipType == null ? List.of() : List.of(new OrganizationGroupMembership(ORGANIZATION, "/engineering")),
+                consentScopes == null ? List.of() : List.of(new ConsentSnapshot(CONSENT_CLIENT, consentScopes)));
+    }
+
+    // Only the scalar fields and realm roles; all other fields are absent.
+    private static UserUpsert basic(String userId, String username, String email, Boolean emailVerified, String firstName, String lastName,
+            Boolean enabled, Long createdTimestamp, List<String> realmRoles) {
+        return new UserUpsert(userId, username, email, emailVerified, firstName, lastName, enabled, createdTimestamp, realmRoles, null, null, null, null,
+                null, null, null, null, null, null, null);
+    }
+
+    private static UserUpsert with(UserUpsert base, Map<String, List<String>> clientRoles, List<String> groups,
+            List<OrganizationMembership> organizations, List<OrganizationGroupMembership> organizationGroups, List<ConsentSnapshot> consents,
+            List<IdentityProviderLink> links, String federationLink, String email) {
+        return new UserUpsert(base.userId(), base.username(), email == null ? base.email() : email, base.emailVerified(), base.firstName(),
+                base.lastName(), base.enabled(), base.createdTimestamp(), base.realmRoles(), base.notBefore(), federationLink, base.attributes(),
+                base.requiredActions(), base.credentials(), links == null ? base.identityProviderLinks() : links,
+                clientRoles == null ? base.clientRoles() : clientRoles, groups == null ? base.groups() : groups,
+                organizations == null ? base.organizations() : organizations, organizationGroups == null ? base.organizationGroups() : organizationGroups,
+                consents == null ? base.consents() : consents);
+    }
+
+    private static void assertUser(KeycloakNode node, UserUpsert expected) {
+        String path = "/" + SwitchyardEnvironment.REALM + "/users/" + expected.userId();
+        showUnmanagedAttributes(node);
+        JsonNode user = node.admin().get(path);
+        assertEquals(expected.username(), user.get("username").asText());
+        assertEquals(expected.email(), user.get("email").asText());
+        assertEquals(expected.createdTimestamp(), user.get("createdTimestamp").asLong());
+        assertEquals(expected.notBefore(), user.get("notBefore").asInt(), "not-before");
+        assertEquals(Set.copyOf(expected.requiredActions()), Set.copyOf(texts(user.get("requiredActions"), null)), "required actions");
+        assertEquals(expected.attributes(), MAPPER.convertValue(node.admin().get(path + "/unmanagedAttributes"),
+                new TypeReference<Map<String, List<String>>>() { }), "attributes");
+
+        List<String> credentials = new ArrayList<>();
+        for (JsonNode credential : node.admin().get(path + "/credentials")) {
+            credentials.add(credential.get("id").asText() + " " + credential.get("type").asText() + " " + credential.path("userLabel").asText(null) + " "
+                    + credential.get("createdDate").asLong());
+        }
+        assertEquals(expected.credentials().stream().map(c -> c.id() + " " + c.type() + " " + c.userLabel() + " " + c.createdDate()).toList(),
+                credentials, "credentials in order");
+
+        List<String> links = new ArrayList<>();
+        node.admin().get(path + "/federated-identity").forEach(link -> links.add(link.get("identityProvider").asText() + " "
+                + link.get("userId").asText() + " " + link.get("userName").asText()));
+        assertEquals(expected.identityProviderLinks().stream().map(l -> l.alias() + " " + l.userId() + " " + l.username()).toList(), links, "links");
+
+        assertEquals(Set.copyOf(expected.realmRoles()), Set.copyOf(texts(node.admin().get(path + "/role-mappings/realm"), "name")), "realm roles");
+        String appId = node.admin().get("/" + SwitchyardEnvironment.REALM + "/clients?clientId=" + SwitchyardEnvironment.CLIENT_ID).get(0).get("id")
+                .asText();
+        assertEquals(expected.clientRoles().getOrDefault(SwitchyardEnvironment.CLIENT_ID, List.of()),
+                texts(node.admin().get(path + "/role-mappings/clients/" + appId), "name"), "client roles");
+        assertEquals(Set.copyOf(expected.groups()), Set.copyOf(texts(node.admin().get(path + "/groups"), "path")), "groups");
+
+        String orgId = null;
+        for (JsonNode organization : node.admin().get("/" + SwitchyardEnvironment.REALM + "/organizations")) {
+            if (organization.get("alias").asText().equals(ORGANIZATION)) {
+                orgId = organization.get("id").asText();
+            }
+        }
+        assertNotNull(orgId, "organization " + ORGANIZATION);
+        JsonNode member = node.admin().get("/" + SwitchyardEnvironment.REALM + "/organizations/" + orgId + "/members/" + expected.userId());
+        assertEquals(expected.organizations().isEmpty() ? null : expected.organizations().get(0).membershipType(),
+                member == null ? null : member.get("membershipType").asText(), "membership type");
+        if (member != null) {
+            assertEquals(expected.organizationGroups().stream().map(OrganizationGroupMembership::groupPath).toList(), texts(node.admin().get(
+                    "/" + SwitchyardEnvironment.REALM + "/organizations/" + orgId + "/members/" + expected.userId() + "/groups"), "path"),
+                    "organization groups");
+        }
+
+        Map<String, Set<String>> consents = new HashMap<>();
+        node.admin().get(path + "/consents").forEach(consent -> consents.put(consent.get("clientId").asText(),
+                Set.copyOf(texts(consent.get("grantedClientScopes"), null))));
+        Map<String, Set<String>> expectedConsents = new HashMap<>();
+        expected.consents().forEach(consent -> expectedConsents.put(consent.clientId(), Set.copyOf(consent.clientScopes())));
+        assertEquals(expectedConsents, consents, "consents");
+    }
+
+    private static void assertApplied(HttpResponse<String> response) {
+        assertEquals(204, response.statusCode(), response.body());
+    }
+
+    // The admin API hides attributes outside the user profile unless the realm's policy shows them.
+    private static void showUnmanagedAttributes(KeycloakNode node) {
+        String path = "/" + SwitchyardEnvironment.REALM + "/users/profile";
+        ObjectNode profile = (ObjectNode) node.admin().get(path);
+        if (!profile.has("unmanagedAttributePolicy")) {
+            profile.put("unmanagedAttributePolicy", "ADMIN_VIEW");
+            node.admin().put(path, profile);
+        }
+    }
+
+    private static List<String> texts(JsonNode array, String field) {
+        List<String> texts = new ArrayList<>();
+        if (array != null) {
+            array.forEach(item -> texts.add(field == null ? item.asText() : item.get(field).asText()));
+        }
+        return texts;
     }
 
     private static List<String> sessionIds(SwitchyardPayload... items) {

@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -29,12 +30,20 @@ import org.keycloak.models.KeycloakTransaction;
 import org.keycloak.models.KeycloakTransactionManager;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.RealmProvider;
+import org.keycloak.models.UserModel;
+import org.keycloak.models.UserProvider;
+import org.keycloak.models.UserSessionModel;
+import org.keycloak.models.UserSessionProvider;
+import org.keycloak.storage.DatastoreProvider;
+import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
 /**
- * A batch that prepare already serialized is dropped when the triggering transaction then rolls back (R-SPI-11, R-SPI-13).
+ * A batch that prepare already serialized is dropped when the triggering transaction then rolls back (R-SPI-11, R-SPI-13),
+ * and a user without a local copy gets no {@code USER_UPSERT} (R-SPI-24).
  * Keycloak gives no way to roll back a successful login from outside, so this runs the transaction hooks directly.
  */
 class CaptureContextTest {
@@ -83,10 +92,47 @@ class CaptureContextTest {
         assertEquals(List.of("session-1"), batch.sessionIds());
     }
 
+    @Test
+    void userWithoutALocalCopyGetsNoUpsertButItsSessionIsCaptured() throws IOException {
+        UserModel user = stub(UserModel.class, (name, args) -> name.equals("getId") ? "user-2" : null);
+        UserSessionModel userSession = stub(UserSessionModel.class, (name, args) -> switch (name) {
+            case "getId" -> "session-2";
+            case "getUser" -> user;
+            case "getNotes", "getAuthenticatedClientSessions" -> Map.of();
+            default -> null;
+        });
+        UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) -> name.equals("getUserSession") ? userSession : null);
+        UserProvider localUsers = stub(UserProvider.class, (name, args) -> null);
+        Transaction committed = record(EventType.LOGIN, "user-2", "session-2", (session, name, args) -> switch (name) {
+            case "getProvider" -> args[0] == DatastoreProvider.class ? new DefaultDatastoreProvider(null, session)
+                    : args[0] == UserProvider.class ? localUsers : null;
+            case "sessions" -> sessions;
+            default -> throw new UnsupportedOperationException(name);
+        });
+        committed.prepare.forEach(KeycloakTransaction::commit);
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        assertEquals(1, received.get());
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(1, batch.items().size());
+        assertInstanceOf(SessionSync.class, batch.items().get(0));
+        assertEquals(List.of("user-2"), batch.userIds());
+    }
+
     private record Transaction(List<KeycloakTransaction> prepare, List<KeycloakTransaction> afterCompletion) {
     }
 
     private Transaction logout() {
+        return record(EventType.LOGOUT, "user-1", "session-1", (session, name, args) -> {
+            throw new UnsupportedOperationException(name);
+        });
+    }
+
+    private interface SessionHandler {
+        Object handle(KeycloakSession session, String name, Object[] args);
+    }
+
+    private Transaction record(EventType type, String userId, String sessionId, SessionHandler more) {
         Transaction transaction = new Transaction(new ArrayList<>(), new ArrayList<>());
         KeycloakTransactionManager manager = stub(KeycloakTransactionManager.class, (name, args) -> {
             KeycloakTransaction tx = (KeycloakTransaction) args[0];
@@ -97,18 +143,20 @@ class CaptureContextTest {
         RealmModel realm = stub(RealmModel.class, (name, args) -> name.equals("getName") ? "test" : null);
         RealmProvider realms = stub(RealmProvider.class, (name, args) -> name.equals("getRealm") ? realm : null);
         Map<String, Object> attributes = new HashMap<>();
+        AtomicReference<KeycloakSession> self = new AtomicReference<>();
         KeycloakSession session = stub(KeycloakSession.class, (name, args) -> switch (name) {
             case "getAttribute" -> attributes.get((String) args[0]);
             case "setAttribute" -> attributes.put((String) args[0], args[1]);
             case "getTransactionManager" -> manager;
             case "realms" -> realms;
-            default -> throw new UnsupportedOperationException(name);
+            default -> more.handle(self.get(), name, args);
         });
+        self.set(session);
         Event event = new Event();
-        event.setType(EventType.LOGOUT);
+        event.setType(type);
         event.setRealmId("realm-1");
-        event.setUserId("user-1");
-        event.setSessionId("session-1");
+        event.setUserId(userId);
+        event.setSessionId(sessionId);
         CaptureContext.record(session, dispatcher, event);
         return transaction;
     }
@@ -119,6 +167,15 @@ class CaptureContextTest {
 
     private static <T> T stub(Class<T> type, Handler handler) {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
-                (proxy, method, args) -> handler.handle(method.getName(), args)));
+                (proxy, method, args) -> {
+                    Object result = handler.handle(method.getName(), args);
+                    if (result != null || !method.getReturnType().isPrimitive()) {
+                        return result;
+                    }
+                    if (method.getReturnType() == boolean.class) {
+                        return false;
+                    }
+                    return method.getReturnType() == long.class ? (Object) 0L : (Object) 0;
+                }));
     }
 }

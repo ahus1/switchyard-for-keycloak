@@ -19,6 +19,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -157,9 +158,10 @@ public final class CaptureContext {
 
     private void addUser(RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
         if (emittedUsers.add(userId)) {
-            UserModel user = session.users().getUserById(realm, userId);
+            // R-SPI-24: a user without a local copy has nothing the target could store
+            UserModel user = UserStoragePrivateUtil.userLocalStorage(session).getUserById(realm, userId);
             if (user != null) {
-                items.add(SnapshotReader.user(user));
+                items.add(SnapshotReader.user(session, realm, user));
             }
         }
     }

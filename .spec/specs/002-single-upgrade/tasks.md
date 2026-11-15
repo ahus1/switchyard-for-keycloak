@@ -34,7 +34,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 ## Phase C: SPI
 
-- [ ] **T-24 Full user snapshot and apply.**
+- [x] **T-24 Full user snapshot and apply.**
   `SnapshotReader.user` with every field of `R-SPI-6`, and apply of `USER_UPSERT` field by field with exact sets, credential order, consents and organization memberships (`R-APL-3`, `R-APL-7`, `D-22`, `D-24`); a user without a local copy gets no `USER_UPSERT` (`R-SPI-24`).
   The test realm gains the objects of the plan's `switchyard-e2e` section.
   Done when: `ApplyIT` applies a full `USER_UPSERT` to a new and to an existing user and reads every field back through the admin API, including a credential reorder and a membership type change in both directions on both versions, and rejects each kind of missing reference; `CaptureContextTest` covers `R-SPI-24`.
