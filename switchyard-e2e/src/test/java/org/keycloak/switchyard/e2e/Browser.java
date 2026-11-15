@@ -38,6 +38,7 @@ final class Browser {
     private final HttpClient http;
     private final Map<String, String> cookies = new LinkedHashMap<>();
     private Element loginForm;
+    private String scope = "openid";
 
     Browser(String publicUrl, String targetUrl) {
         this.publicUrl = publicUrl;
@@ -46,6 +47,12 @@ final class Browser {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
+    }
+
+    /** Sets the {@code scope} of later authorization requests; the default is {@code openid}. */
+    Browser scope(String scope) {
+        this.scope = scope;
+        return this;
     }
 
     /** Logs in with the authorization code flow and returns the token response. */
@@ -116,7 +123,7 @@ final class Browser {
     private String authorizeUrl() {
         return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?"
                 + form(Map.of("client_id", SwitchyardEnvironment.CLIENT_ID, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
-                        "response_type", "code", "scope", "openid", "state", "s1"));
+                        "response_type", "code", "scope", scope, "state", "s1"));
     }
 
     JsonNode refresh(String refreshToken, String clientSecret) {

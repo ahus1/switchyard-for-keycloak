@@ -20,7 +20,7 @@ import org.keycloak.switchyard.common.UserUpsert;
 /**
  * Reads the wire snapshots from the model inside the triggering transaction (R-SPI-6, R-SPI-7, R-SPI-8).
  */
-final class SnapshotReader {
+public final class SnapshotReader {
 
     private SnapshotReader() {
     }
@@ -40,7 +40,7 @@ final class SnapshotReader {
                 credential.getCredentialData());
     }
 
-    static SessionSync session(UserSessionModel userSession) {
+    public static SessionSync session(UserSessionModel userSession) {
         List<ClientSessionSnapshot> clients = new ArrayList<>();
         for (AuthenticatedClientSessionModel clientSession : userSession.getAuthenticatedClientSessions().values()) {
             clients.add(new ClientSessionSnapshot(clientSession.getClient().getClientId(), clientSession.getRedirectUri(), clientSession.getAction(),

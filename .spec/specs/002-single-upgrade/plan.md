@@ -109,7 +109,8 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
   Why: the times are informational and no token check reads them; writing them would need direct JPA access.
 - `USER_DELETE` (`R-APL-11`): `new UserManager(session).removeUser`, which also removes the user's sessions through Keycloak's own listeners.
 - `USER_LOGOUT` (`R-APL-12`): `removeUserSession` for each online session; no backchannel calls, because the source already made them.
-- `SESSION_SYNC` and `SESSION_LOGOUT` with `offline` (`R-APL-13`): the offline form uses `getOfflineUserSession`, and a new offline session is written with `createUserSession(model, true)` and its client sessions with `createClientSession(model, true)` of the persister, as `D-7` does for online sessions (spike).
+- `SESSION_SYNC` and `SESSION_LOGOUT` with `offline` (`R-APL-13`): the offline form uses `getOfflineUserSession`, and a new offline session is written with `createUserSession(model, true)` and its client sessions with `createClientSession(model, true)` of the persister, as `D-7` does for online sessions (verified by T-20 on both versions).
+  A client session added later to an existing offline session uses `createOfflineClientSession`.
 - `GRANT_REVOKE` (`R-APL-14`): `new UserSessionManager(session).revokeOfflineToken(user, client)`; with `online`, `detachFromUserSession()` on the client's client session of each online session.
 - **D-23** The target never sends backchannel logout requests while applying.
   Why: the source cluster already notified the clients, and the clients' back-channel URLs are the same for both clusters.
@@ -180,7 +181,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 
 ## Risks
 
-- **Offline session writes (spike)**: `D-7`'s persister path for offline sessions and their client sessions is not yet proven; the first task proves it on both versions, as `SessionStartSpikeIT` did.
+- **Offline session writes (verified)**: `OfflineSessionSpikeIT` (T-20) showed on both versions that `D-7`'s persister path keeps an offline session's ID, start times and client session timestamps, and that the source's offline token refreshes on the target.
 - **Admin event paths**: the triggers match on resource paths, which Keycloak may change; `CaptureIT` covers each row on both versions.
 - **Model events from extensions**: an extension that changes users without these events is not captured (out of scope until 2b).
 - **Test duration**: `FullFidelityIT` adds a fresh `GREEN` (about 14 seconds); the spike runs only on demand.

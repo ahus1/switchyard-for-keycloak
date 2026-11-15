@@ -122,7 +122,7 @@ final class BatchApplier {
     private void syncSession(SessionSync item) {
         UserSessionModel userSession = session.sessions().getUserSession(realm, item.sessionId());
         if (userSession == null) {
-            sessions.create(session, realm, item);
+            sessions.create(session, realm, item, false);
         } else {
             sessions.update(session, realm, userSession, item);
         }

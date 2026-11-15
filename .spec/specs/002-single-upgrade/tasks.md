@@ -10,7 +10,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 ## Phase A: risk
 
-- [ ] **T-20 Spike: offline session writes.**
+- [x] **T-20 Spike: offline session writes.**
   Extend `SessionWriter` with the offline form: `createUserSession(model, true)` and `createClientSession(model, true)` of the persister, loaded with `getOfflineUserSession` (plan, apply).
   A temporary test-only realm resource drives it, as in T-3; T-25 removes it and reuses `SessionWriter`.
   Done when: an `OfflineSessionSpikeIT` obtains an offline token on `BLUE` directly, copies the offline session to `GREEN` through `SessionWriter`, reads it back with its original start times and the same ID as the online session (`A-14`), and refreshes the offline token on `GREEN`, with 26.8.2 as the target and, in a second run, 26.6.4.
@@ -41,7 +41,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 - [ ] **T-25 Capture triggers and `USER_DELETE`.**
   The admin event and model event paths and the user event types of the plan's trigger table (`D-20`, `R-SPI-17`, `R-SPI-18`), and `USER_DELETE` capture and apply (`R-SPI-19`, `R-APL-11`).
-  Remove the spike resource of T-20.
+  Remove the spike resource and `OfflineSessionSpikeIT` of T-20, and make `SnapshotReader` package-private again.
   Done when: `CaptureIT` makes one change per trigger row on `BLUE`, including adding an organization member and removing a managed one, and finds the change on `GREEN` after delivery; and a deleted user is gone on `GREEN` with its sessions.
 
 - [ ] **T-26 Offline sessions.**

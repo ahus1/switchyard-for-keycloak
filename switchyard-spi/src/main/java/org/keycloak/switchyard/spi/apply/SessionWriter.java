@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.apply;
 
+import java.util.List;
+
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
@@ -17,10 +19,11 @@ import org.keycloak.switchyard.common.SessionSync;
  * {@code UserSessionProvider.createUserSession} always starts a session now, which would make tokens issued on the source look
  * older than the session. Writing through the persister stores the original start time, and the session provider then loads
  * the session from the database.
+ * The offline form writes an offline session with the ID of the online one (A-14, R-APL-13).
  */
 final class SessionWriter {
 
-    UserSessionModel create(KeycloakSession session, RealmModel realm, SessionSync data) {
+    UserSessionModel create(KeycloakSession session, RealmModel realm, SessionSync data, boolean offline) {
         UserModel user = session.users().getUserById(realm, data.userId());
         if (user == null) {
             throw new NotApplicableException("user " + data.userId() + " does not exist");
@@ -28,8 +31,18 @@ final class SessionWriter {
         if (data.started() == null) {
             throw new NotApplicableException("session " + data.sessionId() + " does not exist and the item has no start time");
         }
-        session.getProvider(UserSessionPersisterProvider.class).createUserSession(new DetachedUserSession(realm, user, data), false);
-        UserSessionModel userSession = session.sessions().getUserSession(realm, data.sessionId());
+        UserSessionPersisterProvider persister = session.getProvider(UserSessionPersisterProvider.class);
+        DetachedUserSession detached = new DetachedUserSession(realm, user, data, offline);
+        persister.createUserSession(detached, offline);
+        if (offline) {
+            // The session provider sets the timestamp of a new offline client session to now, so they go through the persister too.
+            for (ClientSessionSnapshot snapshot : clientSessions(data)) {
+                persister.createClientSession(new DetachedClientSession(realm, client(realm, snapshot), detached, snapshot), true);
+            }
+        }
+        UserSessionModel userSession = offline
+                ? session.sessions().getOfflineUserSession(realm, data.sessionId())
+                : session.sessions().getUserSession(realm, data.sessionId());
         if (userSession == null) {
             throw new IllegalStateException("user session " + data.sessionId() + " was written but cannot be loaded");
         }
@@ -48,17 +61,13 @@ final class SessionWriter {
     }
 
     private void upsertClientSessions(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data) {
-        if (data.clientSessions() == null) {
-            return;
-        }
-        for (ClientSessionSnapshot snapshot : data.clientSessions()) {
-            ClientModel client = realm.getClientByClientId(snapshot.clientId());
-            if (client == null) {
-                throw new NotApplicableException("client " + snapshot.clientId() + " does not exist");
-            }
+        for (ClientSessionSnapshot snapshot : clientSessions(data)) {
+            ClientModel client = client(realm, snapshot);
             AuthenticatedClientSessionModel clientSession = userSession.getAuthenticatedClientSessionByClient(client.getId());
             if (clientSession == null) {
-                clientSession = session.sessions().createClientSession(realm, client, userSession);
+                clientSession = userSession.isOffline()
+                        ? session.sessions().createOfflineClientSession(new DetachedClientSession(realm, client, userSession, snapshot), userSession)
+                        : session.sessions().createClientSession(realm, client, userSession);
             }
             if (snapshot.redirectUri() != null) {
                 clientSession.setRedirectUri(snapshot.redirectUri());
@@ -77,6 +86,18 @@ final class SessionWriter {
                 setTimestamp(clientSession, snapshot.timestamp());
             }
         }
+    }
+
+    private static List<ClientSessionSnapshot> clientSessions(SessionSync data) {
+        return data.clientSessions() == null ? List.of() : data.clientSessions();
+    }
+
+    private static ClientModel client(RealmModel realm, ClientSessionSnapshot snapshot) {
+        ClientModel client = realm.getClientByClientId(snapshot.clientId());
+        if (client == null) {
+            throw new NotApplicableException("client " + snapshot.clientId() + " does not exist");
+        }
+        return client;
     }
 
     // DV-1: deprecated for removal without replacement; approved exception

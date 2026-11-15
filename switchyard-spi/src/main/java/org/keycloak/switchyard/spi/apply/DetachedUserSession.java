@@ -20,11 +20,13 @@ final class DetachedUserSession implements UserSessionModel {
     private final UserModel user;
     private final SessionSync data;
     private final Map<String, String> notes;
+    private final boolean offline;
 
-    DetachedUserSession(RealmModel realm, UserModel user, SessionSync data) {
+    DetachedUserSession(RealmModel realm, UserModel user, SessionSync data, boolean offline) {
         this.realm = realm;
         this.user = user;
         this.data = data;
+        this.offline = offline;
         this.notes = data.notes() == null ? Map.of() : Map.copyOf(data.notes());
     }
 
@@ -90,7 +92,7 @@ final class DetachedUserSession implements UserSessionModel {
 
     @Override
     public boolean isOffline() {
-        return false;
+        return offline;
     }
 
     @Override
