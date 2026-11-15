@@ -2,10 +2,8 @@
 
 ## Reporting a vulnerability
 
-Report a vulnerability in keycloak-switchyard privately, through GitHub's private vulnerability reporting ("Report a vulnerability" on the repository's Security tab).
-Please don't open a public issue for it.
-
-Report a vulnerability in Keycloak itself as [Keycloak's security policy](https://github.com/keycloak/keycloak/security/policy) describes.
+keycloak-switchyard follows [Keycloak's security policy](https://www.keycloak.org/security), for vulnerabilities in keycloak-switchyard as well as in Keycloak itself.
+Report them privately as the policy describes, and don't open a public issue.
 
 ## What to read first
 
