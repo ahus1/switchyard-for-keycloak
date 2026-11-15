@@ -93,13 +93,13 @@ The queue remains the fallback when the peer is slow or down.
 
 **What could make this fail?**
 Ignoring the operational preconditions, especially key rotation and structural edits.
-Same-user races across nodes of one cluster before Milestone 2b.
+The multi-node edge cases accepted in the known limitations, for example a session that comes back after a sign-out of all of a user's sessions.
 Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 
 **What are we deliberately not doing yet?**
-Multi-node race guards come in Milestone 2b.
 A sleeping mode, so you can add switchyard to your infrastructure without it capturing anything and leave the proxy in place between upgrades, and end-to-end OpenTelemetry tracing that shows the latency switchyard adds, come in Milestone 2c.
+Applying only the fields that changed, transient and service-account sessions, and mirroring the stored event history come in Milestone 2d.
 A persistent queue, rolling updates of the proxy, and running several proxy instances come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
