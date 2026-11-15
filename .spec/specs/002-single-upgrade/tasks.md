@@ -24,7 +24,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The SPI fills `sessionIds` for the items it already captures.
   Done when: `WireContractTest` covers a round trip of each new item and field, a Milestone 1 batch without the new fields, and `password` read when `credentials` is absent.
 
-- [ ] **T-22 Ordering by session and resync acceptance.**
+- [x] **T-22 Ordering by session and resync acceptance.**
   The event store orders on user and session keys (`D-25`, `R-DLV-2`, `R-DLV-5`); ingestion accepts an absent `sessionIds` and rejects one with `null`; a `resync` batch gets `409` unless the mode is steady and names its source cluster (`R-RSY-3`).
   Done when: `InMemoryEventStoreTest` and `DeliveryTest` cover two batches that share only a session ID, and `IngestionTest` covers the new validation and every mode for a resync batch.
 

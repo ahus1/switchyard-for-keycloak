@@ -85,6 +85,13 @@ public class ManagementRoutes {
             reject(ctx, problem);
             return;
         }
+        if (Boolean.TRUE.equals(batch.resync())) {
+            Mode mode = modes.current();
+            if (!mode.name().equals(batch.sourceCluster().name())) {
+                conflict(ctx, "a resync batch from " + batch.sourceCluster() + " is accepted only in mode " + batch.sourceCluster() + ", the mode is " + mode);
+                return;
+            }
+        }
         versions.record(batch.sourceCluster(), ctx.request().getHeader(WireHeaders.KEYCLOAK_VERSION));
         ingestion.ingest(batch).onSuccess(response -> {
             try {
@@ -174,6 +181,9 @@ public class ManagementRoutes {
         }
         if (batch.userIds() == null || batch.userIds().contains(null)) {
             return "missing userIds";
+        }
+        if (batch.sessionIds() != null && batch.sessionIds().contains(null)) {
+            return "null in sessionIds";
         }
         if (batch.items() == null || batch.items().contains(null)) {
             return "missing items";

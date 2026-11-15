@@ -156,6 +156,11 @@ class DeliveryTest {
                 List.of(label), List.of(new SessionLogout(label, user)), null);
     }
 
+    private Future<IngestResponse> toGreen(String user, String label, String session) {
+        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "my realm",
+                1L, List.of(user), List.of(session), List.of(new SessionLogout(label, user)), null));
+    }
+
     private Future<IngestResponse> toGreen(String user, String label) {
         return ingestion.ingest(batch(ClusterName.BLUE, user, label));
     }
@@ -243,6 +248,26 @@ class DeliveryTest {
         greenStub.gate("c1").complete(204);
         greenStub.gate("d1").complete(204);
         await("all delivered", () -> store.stats(ClusterName.GREEN).delivered() == 6);
+    }
+
+    @Test
+    void deliversBatchesThatShareOnlyASessionInOrder() throws Exception {
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        toGreen("a", "a1", "s");
+        toGreen("b", "b1", "s");
+        toGreen("c", "c1", "t");
+
+        await("a1 and c1 in flight", () -> greenStub.arrivals.containsAll(List.of("a1", "c1")));
+        assertFalse(greenStub.arrivals.contains("b1"), "a session's next batch waits for the previous one");
+
+        greenStub.gate("a1").complete(204);
+        await("b1", () -> greenStub.arrivals.contains("b1"));
+        greenStub.gate("b1").complete(204);
+        greenStub.gate("c1").complete(204);
+        await("all delivered", () -> store.stats(ClusterName.GREEN).delivered() == 3);
     }
 
     @Test

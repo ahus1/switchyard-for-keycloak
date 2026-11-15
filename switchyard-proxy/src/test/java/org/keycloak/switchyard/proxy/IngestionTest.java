@@ -51,8 +51,12 @@ class IngestionTest {
     }
 
     private String envelope(ClusterName source) throws Exception {
+        return envelope(source, null);
+    }
+
+    private String envelope(ClusterName source, Boolean resync) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source,
-                "master", 1L, List.of("u1"), List.of("s1"), List.of(new SessionLogout("s1", "u1")), null));
+                "master", 1L, List.of("u1"), List.of("s1"), List.of(new SessionLogout("s1", "u1")), resync));
     }
 
     private long pending(ClusterName target) {
@@ -111,6 +115,7 @@ class IngestionTest {
                 valid.replaceAll("\"batchId\":\"[^\"]*\",", ""),
                 valid.replace("\"realm\":\"master\"", "\"realm\":\"\""),
                 valid.replace("\"userIds\":[\"u1\"],", ""),
+                valid.replace("\"sessionIds\":[\"s1\"]", "\"sessionIds\":[\"s1\",null]"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":null"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[{\"type\":\"UNKNOWN\"}]"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[null]"),
@@ -120,5 +125,37 @@ class IngestionTest {
         }
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));
+    }
+
+    @Test
+    void acceptsAbsentOrEmptySessionIds() throws Exception {
+        String valid = envelope(ClusterName.BLUE);
+        for (String body : new String[] {
+                valid.replace("\"sessionIds\":[\"s1\"],", ""),
+                valid.replace("\"sessionIds\":[\"s1\"]", "\"sessionIds\":[]")}) {
+            long before = pending(ClusterName.GREEN);
+            assertEquals(202, post(SECRET, body).statusCode(), body);
+            assertEquals(before + 1, pending(ClusterName.GREEN));
+        }
+    }
+
+    @Test
+    void acceptsAResyncBatchOnlyInTheModeOfItsSource() throws Exception {
+        try {
+            for (Mode mode : Mode.values()) {
+                for (ClusterName source : ClusterName.values()) {
+                    assertTrue(modes.compareAndSet(modes.current(), mode));
+                    long before = pending(source.peer());
+                    boolean allowed = mode.name().equals(source.name());
+
+                    var response = post(SECRET, envelope(source, true));
+
+                    assertEquals(allowed ? 202 : 409, response.statusCode(), mode + " " + source);
+                    assertEquals(allowed ? before + 1 : before, pending(source.peer()), mode + " " + source);
+                }
+            }
+        } finally {
+            modes.compareAndSet(modes.current(), Mode.BLUE);
+        }
     }
 }

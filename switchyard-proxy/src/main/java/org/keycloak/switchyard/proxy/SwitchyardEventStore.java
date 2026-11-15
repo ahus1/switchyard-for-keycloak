@@ -12,8 +12,8 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 /**
  * Queue of batches per target cluster (C-8, C-12).
  * An entry is pending, in flight (claimed) or finished.
- * A claim is granted only if none of the entry's users has an in-flight entry or a lower pending entry,
- * so batches that share a user are delivered one at a time in increasing {@code seqId} order.
+ * A claim is granted only if none of the entry's users and sessions has an in-flight entry or a lower pending entry,
+ * so batches that share a user or a session are delivered one at a time in increasing {@code seqId} order (D-25).
  */
 public interface SwitchyardEventStore {
 
@@ -37,7 +37,7 @@ public interface SwitchyardEventStore {
 
     /**
      * Returns a claimed batch to pending after a failed attempt.
-     * It is not eligible for {@code backoff}, and until it is, later batches of its users wait.
+     * It is not eligible for {@code backoff}, and until it is, later batches of its users and sessions wait.
      *
      * @throws IllegalStateException if the batch is not claimed
      */

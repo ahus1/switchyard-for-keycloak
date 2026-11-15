@@ -20,7 +20,7 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
 /**
- * Single-instance {@link SwitchyardEventStore} with per-user scheduling (D-8).
+ * Single-instance {@link SwitchyardEventStore} with per-user and per-session scheduling (D-8, D-25).
  * All state changes happen under one lock, so scheduling decisions are consistent; the work under it is linear in the queue length.
  */
 public final class InMemoryEventStore implements SwitchyardEventStore {
@@ -28,12 +28,28 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private static final class Entry {
         final long seqId;
         final SwitchyardBatch batch;
+        final Set<String> keys;
         boolean claimed;
         Instant notBefore = Instant.MIN;
 
         Entry(long seqId, SwitchyardBatch batch) {
             this.seqId = seqId;
             this.batch = batch;
+            this.keys = keys(batch);
+        }
+
+        boolean sharesKey(Set<String> others) {
+            return keys.stream().anyMatch(others::contains);
+        }
+
+        // D-25: the prefixes keep user and session IDs apart
+        private static Set<String> keys(SwitchyardBatch batch) {
+            Set<String> keys = new HashSet<>();
+            batch.userIds().forEach(id -> keys.add("u:" + id));
+            if (batch.sessionIds() != null) {
+                batch.sessionIds().forEach(id -> keys.add("s:" + id));
+            }
+            return Set.copyOf(keys);
         }
 
         QueuedBatch view() {
@@ -79,7 +95,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Set<String> blocked = new HashSet<>();
             for (Entry entry : queues.get(target).open.values()) {
                 if (entry.claimed) {
-                    blocked.addAll(entry.batch.userIds());
+                    blocked.addAll(entry.keys);
                 }
             }
             for (Entry entry : queues.get(target).open.values()) {
@@ -89,12 +105,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (entry.claimed) {
                     continue;
                 }
-                List<String> users = entry.batch.userIds();
-                if (!entry.notBefore.isAfter(now) && users.stream().noneMatch(blocked::contains)) {
+                if (!entry.notBefore.isAfter(now) && !entry.sharesKey(blocked)) {
                     entry.claimed = true;
                     claimed.add(entry.view());
                 }
-                blocked.addAll(users);
+                blocked.addAll(entry.keys);
             }
         }
         return claimed;
@@ -108,14 +123,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (wanted == null || wanted.claimed || wanted.notBefore.isAfter(clock.instant())) {
                 return Optional.empty();
             }
-            Set<String> users = new HashSet<>(wanted.batch.userIds());
             for (Entry other : queue.open.headMap(seqId, true).values()) {
-                if (other != wanted && other.batch.userIds().stream().anyMatch(users::contains)) {
+                if (other != wanted && other.sharesKey(wanted.keys)) {
                     return Optional.empty();
                 }
             }
             for (Entry other : queue.open.tailMap(seqId, false).values()) {
-                if (other.claimed && other.batch.userIds().stream().anyMatch(users::contains)) {
+                if (other.claimed && other.sharesKey(wanted.keys)) {
                     return Optional.empty();
                 }
             }
