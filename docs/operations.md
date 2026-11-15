@@ -272,3 +272,5 @@ Changes that need a resync:
   Keycloak follow-up `KF-4` would emit events for them.
 - **L-13** User changes without an event are not replicated: periodic user federation syncs and extensions that change users without events.
   Run syncs only on the active cluster, and resync users that such changes touched; Milestone 2b tracks these changes.
+- **L-14** With an external Infinispan, Milestone 2b's tracking of `L-13` changes does not apply, so resync the users that such changes touched.
+  Accepted; not planned.

@@ -36,6 +36,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, the replication of single-use records.
 - **L-13** User changes that produce no event are not replicated: periodic user federation syncs and extensions that change users without events.
   A user disabled or a credential removed this way stays usable on the other cluster until the operator resyncs the user (`R-RSY-1`); `C-14` asks to run such syncs only on the active cluster.
+  Milestone 2b plans to track them with a listener on Keycloak's embedded `work` cache: unlike a cluster listener, it also sees the user invalidations of the node that made the change, and keeps only those, so each change is tracked once per cluster.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, invalidation-based dirty tracking.
 
 ## Users
@@ -72,3 +73,5 @@ Operators plan around a constraint or do extra work.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: open; not accepted; planned for Milestone 3, the JDBC queue and the multi-instance proxy.
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; accepted, by design and bounded by `R-RSY-3`; not planned.
+- **L-14** With an external Infinispan (`RemoteInfinispanClusterProvider`), the embedded `work` cache does not exist, so the tracking of user changes without events that removes `L-13` does not apply, and the operator resyncs the users such changes touched (`R-RSY-1`).
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; accepted, user decision; not planned.
