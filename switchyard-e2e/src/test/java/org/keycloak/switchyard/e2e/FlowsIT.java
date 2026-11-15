@@ -6,17 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
@@ -59,7 +56,7 @@ class FlowsIT {
 
         proxy.cutover("DRAINING_TO_GREEN");
         JsonNode before = proxy.status().get("targets").get("GREEN");
-        CompletableFuture<String> lock = holdInDatabase(
+        CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                 "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
         try {
             String refreshToken = browser(blue).refresh(tokens.get("refresh_token").asText(), clientSecret).get("refresh_token").asText();
@@ -77,20 +74,8 @@ class FlowsIT {
         assertEquals(before.get("failed").asLong(), after.get("failed").asLong(), "failed batches");
     }
 
-    /** Runs a statement on GREEN's database in a transaction that stays open for the given seconds; returns once it is open. */
-    private static CompletableFuture<String> holdInDatabase(String statement, String seconds) {
-        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-        CompletableFuture<String> done = CompletableFuture.supplyAsync(
-                () -> environment.queryGreenDatabase("BEGIN; " + statement + "; SELECT pg_sleep(" + seconds + "); COMMIT;"), executor);
-        done.whenComplete((result, error) -> executor.shutdown());
-        Await.until(Duration.ofSeconds(30), "the open transaction", () -> !environment.queryGreenDatabase(
-                "SELECT pid FROM pg_stat_activity WHERE query LIKE '%pg_sleep(" + seconds + ")%' AND state = 'active' AND pid <> pg_backend_pid()").isBlank());
-        return done;
-    }
-
     /** Step 6: a logout on {@code BLUE} that races a refresh of the same session on {@code GREEN} while draining (R-PRX-24 … R-PRX-27). */
     @Test
-    @Disabled("Fails until the race guard of T-45 orders GREEN's stale snapshot before the logout (R-SPI-28)")
     void sessionLoggedOutOnBlueWhileRefreshedOnGreenIsGoneEverywhere() {
         ProxyNode proxy = environment.proxy();
         KeycloakNode blue = environment.blueNode();

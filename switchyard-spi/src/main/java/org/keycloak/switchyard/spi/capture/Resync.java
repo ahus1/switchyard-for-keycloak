@@ -6,6 +6,7 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,7 +27,6 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
-import org.keycloak.switchyard.spi.UserLocks;
 
 /**
  * Builds a batch from the current state of the users and sessions an administrator names, and sends it to the proxy
@@ -71,19 +71,35 @@ public final class Resync {
     }
 
     /**
-     * Reads and sends the batch under the user locks; a validated request is expected.
+     * Reads and sends the batch under the guard; a validated request is expected (R-RSY-2).
      */
     public static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
         List<String> users = request.users() == null ? List.of() : request.users();
         List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
         Set<String> lockedUsers = new LinkedHashSet<>(users);
         sessions.stream().map(ResyncRequest.Session::userId).filter(Objects::nonNull).forEach(lockedUsers::add);
-        UserLocks.Held held = dispatcher.locks().acquire(lockedUsers, dispatcher.config().dispatchTimeout());
+        List<String> lockedSessions = sessions.stream().map(ResyncRequest.Session::id).toList();
+        long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
+        AtomicReference<Outcome> outcome = new AtomicReference<>();
+        boolean locked = dispatcher.guard().run(session, realm.getId(), lockedUsers, lockedSessions, deadline,
+                (guarded, guardedRealm, withoutRows) -> outcome.set(send(guarded, guardedRealm, dispatcher, users, sessions, withoutRows)));
+        if (!locked) {
+            LOG.infof("Resync in realm %s: the guard timed out for users %s and sessions %s", realm.getName(), lockedUsers, lockedSessions);
+            return error(503, "locked", "the rows of the users or sessions stayed locked for the dispatch timeout; retry the request");
+        }
+        return outcome.get() == null ? error(404, "not_found", "the realm no longer exists") : outcome.get();
+    }
+
+    private static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, List<String> users,
+            List<ResyncRequest.Session> sessions, boolean withoutRows) {
         try {
             List<SwitchyardPayload> items = read(session, realm, users, sessions);
             UUID batchId = UUID.randomUUID();
-            byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE));
+            byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows));
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
+            if (withoutRows) {
+                dispatcher.sentWithoutRows(summary);
+            }
             HttpResponse<String> response = dispatcher.resync(body);
             LOG.infof("Resync of %s: the proxy responded %d", summary, response.statusCode());
             return new Outcome(response.statusCode(), response.headers().firstValue("Content-Type").orElse("text/plain"), response.body());
@@ -94,8 +110,6 @@ public final class Resync {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return error(502, "dispatch_failed", "interrupted while waiting for the proxy");
-        } finally {
-            held.release();
         }
     }
 

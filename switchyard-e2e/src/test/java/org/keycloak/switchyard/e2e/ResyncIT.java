@@ -4,11 +4,13 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -154,6 +157,23 @@ class ResyncIT {
             assertEquals(409, whileDraining.statusCode(), whileDraining.body());
         } finally {
             environment.proxy().cutover("BLUE");
+        }
+    }
+
+    // R-RSY-2: unlike a captured batch, a resync fails when the guard times out
+    @Test
+    void resyncFailsWhileTheUsersRowStaysLocked() {
+        KeycloakNode blueNode = environment.blueNode();
+        TestUser user = createUser(blueNode);
+        awaitNoBacklog();
+        CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
+                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "4.2");
+        try {
+            HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
+            assertEquals(503, response.statusCode(), response.body());
+            assertTrue(response.body().contains("\"locked\""), response.body());
+        } finally {
+            lock.join();
         }
     }
 

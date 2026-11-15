@@ -2,8 +2,9 @@
 package org.keycloak.switchyard.spi.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -14,7 +15,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -51,16 +51,38 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.util.TokenUtil;
 
 /**
- * A batch that prepare already serialized is dropped when the triggering transaction then rolls back (R-SPI-11, R-SPI-13),
- * a user without a local copy gets no {@code USER_UPSERT} (R-SPI-24), and a delete drops the user's other items (R-SPI-19).
- * Keycloak gives no way to roll back a successful login from outside, so this runs the transaction hooks directly.
+ * A batch is dropped when the triggering transaction rolls back (R-SPI-11, R-SPI-13), the guard's retries, timeout and missing
+ * rows decide the {@code unguarded} flag (R-SPI-29 … R-SPI-31), a user without a local copy gets no {@code USER_UPSERT}
+ * (R-SPI-24), and a delete drops the user's other items (R-SPI-19).
+ * Keycloak gives no way to roll back a successful login from outside, so this runs the transaction hooks directly, and the
+ * guard runs in the triggering session with a lock that the test controls.
  */
 class CaptureContextTest {
 
     private final AtomicInteger received = new AtomicInteger();
     private final AtomicReference<byte[]> lastBody = new AtomicReference<>();
+    private final AtomicInteger lockFailures = new AtomicInteger();
+    private final AtomicInteger lockedRows = new AtomicInteger(1);
+    private final AtomicInteger attempts = new AtomicInteger();
     private HttpServer ingestion;
     private Dispatcher dispatcher;
+
+    private final class FakeGuard extends Guard {
+
+        @Override
+        void transaction(KeycloakSession origin, String realmId, Job job) {
+            job.run(origin, origin.realms().getRealm(realmId));
+        }
+
+        @Override
+        int lock(KeycloakSession session, List<String> users, List<String> sessions) {
+            attempts.incrementAndGet();
+            if (lockFailures.getAndDecrement() > 0) {
+                throw new LockFailed(new IllegalStateException("held"));
+            }
+            return lockedRows.get();
+        }
+    }
 
     @BeforeEach
     void start() throws IOException {
@@ -73,7 +95,8 @@ class CaptureContextTest {
         });
         ingestion.start();
         dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES));
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofMillis(500),
+                SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES), new FakeGuard());
     }
 
     @AfterEach
@@ -82,23 +105,52 @@ class CaptureContextTest {
     }
 
     @Test
-    void rollbackAfterPrepareDropsTheBatchAndReleasesTheLock() {
+    void rollbackDropsTheBatch() {
         Transaction rolledBack = logout();
-        rolledBack.prepare.forEach(KeycloakTransaction::commit);
         rolledBack.afterCompletion.forEach(KeycloakTransaction::rollback);
         assertEquals(0, received.get());
-        assertFalse(dispatcher.locks().acquire(Set.of("user-1"), Duration.ZERO).timedOut(), "lock released");
+        assertEquals(0, attempts.get(), "no lock taken");
     }
 
     @Test
-    void commitSendsTheBatch() throws IOException {
+    void commitSendsTheBatchUnderTheLock() throws IOException {
         Transaction committed = logout();
-        committed.prepare.forEach(KeycloakTransaction::commit);
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
         assertEquals(1, received.get());
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
         assertEquals(List.of("user-1"), batch.userIds());
         assertEquals(List.of("session-1"), batch.sessionIds());
+        assertNull(batch.unguarded());
+    }
+
+    @Test
+    void heldLockIsRetriedUntilItIsReleased() throws IOException {
+        lockFailures.set(3);
+        logout().afterCompletion.forEach(KeycloakTransaction::commit);
+        assertEquals(4, attempts.get());
+        assertNull(new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class).unguarded());
+        assertEquals(0, dispatcher.guardTimeouts());
+    }
+
+    @Test
+    void lockHeldPastTheDispatchTimeoutSendsUnguarded() throws IOException {
+        lockFailures.set(Integer.MAX_VALUE);
+        long start = System.nanoTime();
+        logout().afterCompletion.forEach(KeycloakTransaction::commit);
+        assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofMillis(500)) >= 0, "retried until the timeout");
+        assertTrue(attempts.get() > 2, "retried");
+        assertEquals(1, received.get());
+        assertEquals(true, new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class).unguarded());
+        assertEquals(1, dispatcher.guardTimeouts());
+    }
+
+    @Test
+    void batchWithoutStoredRowsIsSentUnguarded() throws IOException {
+        lockedRows.set(0);
+        logout().afterCompletion.forEach(KeycloakTransaction::commit);
+        assertEquals(true, new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class).unguarded());
+        assertEquals(1, dispatcher.sentWithoutRows());
+        assertEquals(0, dispatcher.guardTimeouts());
     }
 
     @Test
@@ -118,7 +170,6 @@ class CaptureContextTest {
             case "sessions" -> sessions;
             default -> throw new UnsupportedOperationException(name);
         });
-        committed.prepare.forEach(KeycloakTransaction::commit);
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         assertEquals(1, received.get());
@@ -145,7 +196,6 @@ class CaptureContextTest {
             update.setUserId("user-1");
             CaptureContext.record(session, dispatcher, update);
         });
-        committed.prepare.forEach(KeycloakTransaction::commit);
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
@@ -170,7 +220,6 @@ class CaptureContextTest {
             removal.setRepresentation("{\"offline\":true}");
             CaptureContext.record(session, dispatcher, removal);
         });
-        committed.prepare.forEach(KeycloakTransaction::commit);
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
@@ -202,7 +251,6 @@ class CaptureContextTest {
             refresh.setDetails(Map.of(Details.REFRESH_TOKEN_TYPE, TokenUtil.TOKEN_TYPE_OFFLINE));
             CaptureContext.record(session, dispatcher, refresh);
         });
-        committed.prepare.forEach(KeycloakTransaction::commit);
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
@@ -212,7 +260,7 @@ class CaptureContextTest {
         assertEquals(true, ((SessionSync) batch.items().get(1)).offline());
     }
 
-    private record Transaction(List<KeycloakTransaction> prepare, List<KeycloakTransaction> afterCompletion) {
+    private record Transaction(List<KeycloakTransaction> afterCompletion) {
     }
 
     private Transaction logout() {
@@ -231,11 +279,12 @@ class CaptureContextTest {
     }
 
     private Transaction record(EventType type, String userId, String sessionId, SessionHandler more, Consumer<KeycloakSession> then) {
-        Transaction transaction = new Transaction(new ArrayList<>(), new ArrayList<>());
+        Transaction transaction = new Transaction(new ArrayList<>());
         KeycloakTransactionManager manager = stub(KeycloakTransactionManager.class, (name, args) -> {
             KeycloakTransaction tx = (KeycloakTransaction) args[0];
             tx.begin();
-            (name.equals("enlistPrepare") ? transaction.prepare : transaction.afterCompletion).add(tx);
+            assertEquals("enlistAfterCompletion", name);
+            transaction.afterCompletion.add(tx);
             return null;
         });
         RealmModel realm = stub(RealmModel.class, (name, args) -> name.equals("getName") ? "test" : null);

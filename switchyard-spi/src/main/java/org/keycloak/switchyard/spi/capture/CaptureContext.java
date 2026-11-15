@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,22 +41,15 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.spi.Switchyard;
-import org.keycloak.switchyard.spi.UserLocks;
-import org.keycloak.connections.jpa.JpaConnectionProvider;
-import org.keycloak.connections.jpa.util.JpaUtils;
-import org.keycloak.models.utils.KeycloakModelUtils;
-import jakarta.persistence.EntityManager;
 import org.keycloak.util.TokenUtil;
 
 /**
  * The capture targets of one realm in one transaction, and the hooks that turn them into one batch (C-3, C-4).
- * {@code onEvent} only records targets; the prepare hook reads and serializes, the after-completion hook sends.
+ * {@code onEvent} only records targets; after the commit, the guard reads and sends them under the rows' locks (R-SPI-28).
  */
 public final class CaptureContext {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    // R-SPK-5: the candidate guard's prototype, never enabled outside the spike
-    private static final boolean GUARD = Boolean.getBoolean("switchyard.spike.guard");
 
     private enum Kind { USER, SESSION, LOGOUT, DELETE, USER_LOGOUT, GRANT_REVOKE }
 
@@ -91,10 +83,6 @@ public final class CaptureContext {
     // Keyed by entity, so a later capture keeps the position of the first one (R-SPI-9).
     private final Map<String, Target> targets = new LinkedHashMap<>();
     private final Set<String> deletedUsers = new HashSet<>();
-    private UserLocks.Held held;
-    private List<String> guardedUsers;
-    private BatchSummary summary;
-    private byte[] body;
 
     private CaptureContext(KeycloakSession session, Dispatcher dispatcher, String realmId) {
         this.session = session;
@@ -263,7 +251,6 @@ public final class CaptureContext {
         if (context == null) {
             context = new CaptureContext(session, dispatcher, realmId);
             session.setAttribute(attribute, context);
-            session.getTransactionManager().enlistPrepare(context.new Prepare());
             session.getTransactionManager().enlistAfterCompletion(context.new AfterCompletion());
         }
         return context;
@@ -304,39 +291,61 @@ public final class CaptureContext {
         targets.putIfAbsent("grant:" + userId + ":" + clientId, new Target(Kind.GRANT_REVOKE, userId, null, false, false, clientId));
     }
 
-    private void prepare() {
-        Set<String> userIds = new LinkedHashSet<>();
+    // R-SPI-28 … R-SPI-31, R-SPI-43
+    private void sendAfterCommit() {
+        long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
         // A removed session without a stored row has no user (R-SPI-21).
-        targets.values().stream().map(Target::userId).filter(Objects::nonNull).forEach(userIds::add);
-        held = dispatcher.locks().acquire(userIds, dispatcher.config().dispatchTimeout());
-        RealmModel realm = session.realms().getRealm(realmId);
-        if (realm == null) {
-            release();
-            return;
+        Set<String> users = new HashSet<>();
+        Set<String> sessions = new HashSet<>();
+        for (Target target : targets.values()) {
+            if (target.userId() != null) {
+                users.add(target.userId());
+            }
+            if (target.sessionId() != null) {
+                sessions.add(target.sessionId());
+            }
         }
-        if (GUARD) {
-            guardedUsers = userIds.stream().sorted().toList();
-            return;
-        }
+        Guard guard = dispatcher.guard();
         try {
-            List<SwitchyardPayload> items = read(session, realm);
+            if (users.isEmpty() && sessions.isEmpty()) {
+                guard.unguarded(session, realmId, (guarded, realm, withoutRows) -> send(guarded, realm, Mode.GUARDED));
+            } else if (!guard.run(session, realmId, users, sessions, deadline,
+                    (guarded, realm, withoutRows) -> send(guarded, realm, withoutRows ? Mode.WITHOUT_ROWS : Mode.GUARDED))) {
+                guard.unguarded(session, realmId, (guarded, realm, withoutRows) -> send(guarded, realm, Mode.TIMED_OUT));
+            }
+        } catch (RuntimeException e) {
+            dispatcher.captureFailed(realmId, targets.keySet().toString(), e);
+        }
+    }
+
+    private enum Mode { GUARDED, WITHOUT_ROWS, TIMED_OUT }
+
+    private void send(KeycloakSession guarded, RealmModel realm, Mode mode) {
+        try {
+            List<SwitchyardPayload> items = read(guarded, realm);
             if (items.isEmpty()) {
-                release();
                 return;
             }
             UUID batchId = UUID.randomUUID();
-            body = MAPPER.writeValueAsBytes(batch(batchId, dispatcher, realm, items, null));
-            summary = BatchSummary.of(batchId, realm.getName(), items);
+            byte[] body = MAPPER.writeValueAsBytes(batch(batchId, dispatcher, realm, items, null, mode != Mode.GUARDED));
+            BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
+            switch (mode) {
+                case WITHOUT_ROWS -> dispatcher.sentWithoutRows(summary);
+                case TIMED_OUT -> dispatcher.guardTimedOut(summary);
+                case GUARDED -> {
+                }
+            }
+            dispatcher.send(summary, body);
         } catch (RuntimeException | JsonProcessingException e) {
-            release();
             dispatcher.captureFailed(realm.getName(), targets.keySet().toString(),
                     e instanceof RuntimeException r ? r : new IllegalStateException(e));
         }
     }
 
-    static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, Boolean resync) {
+    static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, Boolean resync,
+            boolean unguarded) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), realm.getName(),
-                System.currentTimeMillis(), userIds(items), sessionIds(items), items, resync);
+                System.currentTimeMillis(), userIds(items), sessionIds(items), null, items, resync, unguarded ? Boolean.TRUE : null);
     }
 
     private static List<String> userIds(List<SwitchyardPayload> items) {
@@ -414,78 +423,17 @@ public final class CaptureContext {
         }
     }
 
-    /**
-     * The guard's prototype (R-SPK-5): after the commit, a new transaction locks the rows of the batch's users that exist,
-     * reads the snapshot under the lock and sends it before it commits, so the batches of one user leave the cluster one at
-     * a time, and each reads the state its predecessors' commits left.
-     */
-    private void sendGuarded() {
-        KeycloakModelUtils.runJobInTransaction(session.getKeycloakSessionFactory(), guarded -> {
-            EntityManager em = guarded.getProvider(JpaConnectionProvider.class).getEntityManager();
-            if (!guardedUsers.isEmpty()) {
-                em.createNativeQuery("SELECT ID FROM " + JpaUtils.getTableNameForNativeQuery("USER_ENTITY", em)
-                                + " WHERE ID IN (:ids) ORDER BY ID FOR UPDATE")
-                        .setParameter("ids", guardedUsers)
-                        .getResultList();
-            }
-            RealmModel realm = guarded.realms().getRealm(realmId);
-            if (realm == null) {
-                return;
-            }
-            guarded.getContext().setRealm(realm);
-            try {
-                List<SwitchyardPayload> items = read(guarded, realm);
-                if (!items.isEmpty()) {
-                    UUID batchId = UUID.randomUUID();
-                    dispatcher.send(BatchSummary.of(batchId, realm.getName(), items),
-                            MAPPER.writeValueAsBytes(batch(batchId, dispatcher, realm, items, null)));
-                }
-            } catch (RuntimeException | JsonProcessingException e) {
-                dispatcher.captureFailed(realm.getName(), targets.keySet().toString(),
-                        e instanceof RuntimeException r ? r : new IllegalStateException(e));
-            }
-        });
-    }
-
-    private void release() {
-        if (held != null) {
-            held.release();
-        }
-        body = null;
-    }
-
-    private final class Prepare extends AbstractKeycloakTransaction {
-
-        @Override
-        protected void commitImpl() {
-            prepare();
-        }
-
-        @Override
-        protected void rollbackImpl() {
-            release();
-        }
-    }
-
     private final class AfterCompletion extends AbstractKeycloakTransaction {
 
         @Override
         protected void commitImpl() {
-            try {
-                if (guardedUsers != null) {
-                    sendGuarded();
-                } else if (body != null) {
-                    dispatcher.send(summary, body);
-                }
-            } finally {
-                release();
-            }
+            sendAfterCommit();
         }
 
-        // The triggering transaction rolled back, or a prepare hook failed (R-SPI-11).
+        // The triggering transaction rolled back (R-SPI-11).
         @Override
         protected void rollbackImpl() {
-            release();
+            targets.clear();
         }
     }
 }

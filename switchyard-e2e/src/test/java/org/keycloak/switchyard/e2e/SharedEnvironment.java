@@ -11,6 +11,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.UnaryOperator;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -141,5 +145,19 @@ final class SharedEnvironment {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * Runs a statement on a database in a transaction that stays open for the given seconds; returns once it is open.
+     * The seconds tell the transactions apart, so tests that hold rows at the same time use different durations.
+     */
+    static CompletableFuture<String> holdInDatabase(UnaryOperator<String> database, String statement, String seconds) {
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        CompletableFuture<String> done = CompletableFuture.supplyAsync(
+                () -> database.apply("BEGIN; " + statement + "; SELECT pg_sleep(" + seconds + "); COMMIT;"), executor);
+        done.whenComplete((result, error) -> executor.shutdown());
+        Await.until(Duration.ofSeconds(30), "the open transaction", () -> !database.apply(
+                "SELECT pid FROM pg_stat_activity WHERE query LIKE '%pg_sleep(" + seconds + ")%' AND state = 'active' AND pid <> pg_backend_pid()").isBlank());
+        return done;
     }
 }

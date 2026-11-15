@@ -16,7 +16,6 @@ import org.keycloak.common.Version;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
-import org.keycloak.switchyard.spi.UserLocks;
 
 /**
  * Sends serialized batches to the proxy and counts failures; one instance per node (R-SPI-10, R-SPI-12).
@@ -29,13 +28,20 @@ public final class Dispatcher {
     static final Duration RESYNC_TIMEOUT = Duration.ofSeconds(10);
 
     private final SwitchyardConfig config;
-    private final UserLocks locks = new UserLocks();
+    private final Guard guard;
     private final HttpClient http;
     private final AtomicLong dispatchFailures = new AtomicLong();
     private final AtomicLong captureFailures = new AtomicLong();
+    private final AtomicLong guardTimeouts = new AtomicLong();
+    private final AtomicLong withoutRows = new AtomicLong();
 
     public Dispatcher(SwitchyardConfig config) {
+        this(config, new Guard());
+    }
+
+    Dispatcher(SwitchyardConfig config, Guard guard) {
         this.config = config;
+        this.guard = guard;
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
     }
 
@@ -43,8 +49,8 @@ public final class Dispatcher {
         return config;
     }
 
-    UserLocks locks() {
-        return locks;
+    Guard guard() {
+        return guard;
     }
 
     /**
@@ -98,6 +104,19 @@ public final class Dispatcher {
         }
     }
 
+    // R-SPI-31: the line carries the resync request that heals the batch if it overtook an older snapshot (L-18)
+    void guardTimedOut(BatchSummary summary) {
+        long timeouts = guardTimeouts.incrementAndGet();
+        LOG.warnf("Guard timed out for %s, sending it unguarded; to resync, send %s", summary, json(summary.resync()));
+        LOG.debugf("Guard timeouts: %d", timeouts);
+    }
+
+    // R-SPI-29
+    void sentWithoutRows(BatchSummary summary) {
+        long count = withoutRows.incrementAndGet();
+        LOG.debugf("No stored rows to lock for %s, sending it unguarded; batches without rows: %d", summary, count);
+    }
+
     void captureFailed(String realm, String targets, RuntimeException e) {
         long failures = captureFailures.incrementAndGet();
         LOG.warnf("Capture failed in realm %s for %s: %s", realm, targets, e.toString());
@@ -110,5 +129,13 @@ public final class Dispatcher {
 
     public long captureFailures() {
         return captureFailures.get();
+    }
+
+    public long guardTimeouts() {
+        return guardTimeouts.get();
+    }
+
+    public long sentWithoutRows() {
+        return withoutRows.get();
     }
 }

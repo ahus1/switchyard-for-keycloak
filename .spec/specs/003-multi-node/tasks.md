@@ -46,7 +46,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 ## Phase C: SPI
 
-- [ ] **T-45 Race guard.**
+- [x] **T-45 Race guard.**
   The guarded send after the commit, the unguarded fallback with its `WARN` line, the batches without rows and those with only single-use items, and the guarded resync (`R-SPI-28` … `R-SPI-32`, `R-SPI-43`, `R-RSY-2`, `D-38`).
   Remove the prepare hook, `UserLocks` and its test, and the system property `switchyard.spike.guard`.
   Done when: `GuardIT` holds a user's row lock from the test and shows the retries, the release before the timeout, and the unguarded send with its `WARN` line after it; `ResyncIT` covers a resync that fails on a held lock; `FlowsIT` passes step 6, enabled again.
