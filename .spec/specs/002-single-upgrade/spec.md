@@ -23,7 +23,7 @@ In scope:
 
 Out of scope (Milestone 2b, `D-18`):
 
-- Multi-node race guards, invalidation-based dirty tracking, stickiness for protocol steps other than browser authentication flows and code redemption, and the per-request hold.
+- Multi-node race guards, invalidation-based dirty tracking, stickiness for protocol steps other than browser authentication flows and code redemption, the per-request hold, and the replication of single-use records (`L-12`).
 - User changes that produce no event: periodic user federation syncs, changes made by custom extensions without events, and changes made directly in the database.
   Until dirty tracking exists, the operator resyncs such users manually (`R-RSY-1`) or avoids these changes during the migration window (`C-14`).
 
@@ -119,7 +119,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 
 ### Documentation
 
-- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the hint on refresh token rotation and what happens with it on (`CA-5`), the cutover procedure, the trusted proxy options, how to find failed dispatches in the logs and resync them, and the known limitations that users may notice (`L-5` … `L-11`) with the Keycloak improvements that would remove them in a later version ([Keycloak follow-ups](keycloak-follow-ups.md)).
+- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the hint on refresh token rotation and what happens with it on (`CA-5`), the cutover procedure, the trusted proxy options, how to find failed dispatches in the logs and resync them, and the known limitations that users may notice (`L-5` … `L-12`) with the Keycloak improvements that would remove them in a later version ([Keycloak follow-ups](keycloak-follow-ups.md)).
 
 ## Spike: multi-node race
 
@@ -201,6 +201,8 @@ It also checks that the proxy rejects a resync while draining, and one whose sou
 - **L-10** Ending a user's sessions of one application in the account console (`DELETE /account/applications/{clientId}/sessions`, new in 26.8.2) detaches that client from the user's online and offline sessions and removes a session only when no client is left, but emits a `LOGOUT` event per online session (`KF-11`).
   The SPI captures each as a `SESSION_LOGOUT`, so the other cluster removes the whole online session, including the client sessions of other applications, and keeps the offline sessions of that application.
 - **L-11** Revoking a refresh token of one client in a session that other clients share keeps the session, so the SPI sends a `SESSION_SYNC` (`R-SPI-26`); its apply adds and updates client sessions but removes none, so the other cluster keeps the revoked client session until the session ends.
+- **L-12** Keycloak keeps single-use records in `SingleUseObjectProvider`, which emits no events, so they stay on the cluster that wrote them until Milestone 2b.
+  On the other cluster, a revoked access token stays valid until it expires, an action token such as a password reset link can be used once more, an OTP code can be used once more within its time step, and a client assertion or DPoP proof can be replayed within its short lifespan.
 
 ## Traceability
 

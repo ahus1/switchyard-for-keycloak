@@ -41,6 +41,9 @@ Milestone 2b, high risk:
 - Cluster stickiness for protocol steps other than browser authentication flows and authorization code redemption, for example the device flow, CIBA, SAML artifact resolution and action tokens.
   These follow the mode's default routing in Milestone 1.
 - A per-request check that holds a request while batches it depends on are still queued.
+- Replication of single-use records: revoked access tokens, used action tokens, used OTP codes, and the used IDs of client assertions and DPoP proofs.
+  The SPI wraps Keycloak's `SingleUseObjectProvider`, captures the security-relevant writes after the commit, and the target stores them with their remaining lifespan.
+  Records of flows that the proxy keeps on one cluster, such as authorization codes, are not replicated.
 
 Milestone 2c, can wait:
 
