@@ -1,15 +1,15 @@
 # 003 Correct with many nodes and every flow: technical plan
 
-Status: draft, for review.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [002 plan](../002-single-upgrade/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-38` and are collected in [decisions.md](../../decisions.md) once accepted.
 Facts marked "verified" were checked in the Keycloak source of 26.6.4 and 26.8.2; facts marked "spike" are proven by the first task before anything depends on them.
 
-## Proposed spec changes
+## Spec changes
 
 Verifying the spec against 26.6.4 found three places where it holds only for 26.8.2.
-This plan follows the changes below; they need the user's approval before the tasks start, and then go into the spec as restated requirements.
+The user approved the changes below, and the spec states them.
 
 - **SC-1** `RevokedTokenProvider` and the `stateless` feature exist only since 26.7 (verified: absent in 26.6.4, present in 26.7.5 and 26.8.1).
   26.6.4 records revoked tokens and used action tokens in the single-use store with the key suffix `.revoked` (`TokenRevocationEndpoint`, `AuthenticationManager`), and 26.8.2 without `stateless` does the same through `InfinispanRevokedTokenProvider`, which calls `putIfAbsent(id + ".revoked", …)`.
