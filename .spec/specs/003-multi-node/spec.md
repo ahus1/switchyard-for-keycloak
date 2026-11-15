@@ -1,6 +1,6 @@
 # 003 Correct with many nodes and every flow (Milestone 2b)
 
-Status: accepted.
+Status: implemented; awaiting milestone review.
 
 ## Goal
 

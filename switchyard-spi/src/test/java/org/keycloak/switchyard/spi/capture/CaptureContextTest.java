@@ -60,7 +60,7 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.util.TokenUtil;
 
 /**
- * A batch is dropped when the triggering transaction rolls back (R-SPI-11, R-SPI-13), the guard's retries, timeout and missing
+ * A batch is dropped when the triggering transaction rolls back (R-SPI-11), the guard's retries, timeout and missing
  * rows decide the {@code unguarded} flag (R-SPI-29 … R-SPI-31), a user without a local copy gets no {@code USER_UPSERT}
  * (R-SPI-24), and a delete drops the user's other items (R-SPI-19).
  * Keycloak gives no way to roll back a successful login from outside, so this runs the transaction hooks directly, and the

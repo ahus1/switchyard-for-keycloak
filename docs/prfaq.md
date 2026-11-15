@@ -109,3 +109,8 @@ The end-to-end test passes on real Keycloak containers with two different minor 
 **How do we know we are done with Milestone 2a?**
 A user with a password, an OTP credential, attributes, a required action, realm and client roles, a group, an identity provider link, organization memberships, a consent and an offline session is the same on both clusters after each step of a switch and a rollback, on real Keycloak containers with two different minor versions.
 A change that could not be sent is healed by a resync from the log line it left, the operations guide and the threat model describe how to run and protect a migration, and every Milestone 2a requirement has an automated test.
+
+**How do we know we are done with Milestone 2b?**
+Two nodes of one cluster that share a database change the same users and sessions concurrently in at least 20 runs per scenario, and the other cluster ends up with the same users and sessions.
+A reused refresh token, a device authorization that spans the switch, a revoked access token, a used recovery code, a refresh held until its session's change arrived, and a logout that races a refresh on the other cluster all end up the same on both clusters, on real Keycloak containers with two different minor versions, also with Keycloak's `stateless` feature on the new version.
+The operations guide describes running a migration with several nodes per cluster, and every Milestone 2b requirement has an automated test.
