@@ -97,6 +97,18 @@ Same-user races across nodes of one cluster before Milestone 2b.
 Changes that happen while the proxy is unreachable: they are logged on the cluster, and from Milestone 2a an admin can resync the affected users and sessions.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 
+**When does refresh token rotation fail across the clusters?**
+Keycloak keeps the rotation state per client session: the ID of the last used refresh token, its use count, and the issue time of the newest token.
+It rejects a refresh token that is older than the newest one it has seen, or one that it has seen used more often than the realm's maximum reuse allows.
+Each refresh replicates this state to the other cluster, usually before the client receives its new token.
+If the update arrives late, because the dispatch timed out, the proxy was unreachable, or the target still had a backlog at the switch, the other cluster still knows only the older state.
+It then accepts the client's newer token, as Keycloak accepts any token newer than the one it knows, and the client notices nothing.
+The cost is on the security side: until the update arrives, the other cluster also accepts the previous refresh token once more; if the update is lost, that lasts until the next refresh of the same client session reaches it.
+A refresh fails only when a client sends an older token after a newer one, for example two concurrent refreshes with the same token.
+With a maximum reuse of 0 that fails on a single Keycloak cluster as well, so it is not a case switchyard has to support; during draining the two requests can even both succeed, each on its own cluster, and the later update may then make the token the client kept look stale.
+A failed refresh detaches the client session on that cluster only, because Keycloak reports it only with an error event, and switchyard captures successful events only; the user then has to log in to that client again on that cluster.
+So rotation adds no new kind of failure: like a late login, it depends on replication arriving in time, and it is milder, because a late update alone never makes a refresh fail.
+
 **What are we deliberately not doing yet?**
 Full user fidelity and a manual resync of lost changes come in Milestone 2a, multi-node race guards in Milestone 2b, and end-to-end OpenTelemetry tracing in Milestone 2c.
 A persistent queue, rolling updates of the proxy, running several proxy instances, and a sleeping mode that lets the proxy stay in place between upgrades come in Milestone 3.
