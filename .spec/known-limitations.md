@@ -19,8 +19,8 @@ An entry in that group that no Milestone 2 stage plans to remove needs a decisio
 
 A revocation, sign-out or disabled account that holds on one cluster does not hold on the other, or a single-use item can be used again.
 
-- **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same time can deliver their snapshots in the opposite order; the spike measures how often this happens.
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, the race guards.
+- **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same time can deliver their snapshots in the opposite order; the [spike](../docs/spike-multi-node-race.md) measured it in every run of a password change racing a profile update, and in 2 of 50 runs of a logout racing a refresh.
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, the race guard of `D-29`.
 - **L-9** A refresh that Keycloak rejects as a reused refresh token detaches the client session only on the cluster that rejected it, because Keycloak reports it with a `REFRESH_TOKEN` error event and the SPI captures successful events only (`TokenManager.validateTokenReuseForRefresh` in 26.6.4).
   The other cluster keeps the client session, so the newest refresh token of that client session, which Keycloak revoked on one cluster after detecting the reuse, still works on the other.
   Follow-up: capture that error event and replicate the detached client session; the apply of a captured `SESSION_SYNC` then removes client sessions that the item no longer lists, as a resync's already does (`R-APL-16`), which also removes `L-11` and the online part of `L-10` (`KF-12`).

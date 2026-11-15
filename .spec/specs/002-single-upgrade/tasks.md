@@ -82,7 +82,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The `spike` profile and `MultiNodeRaceSpike` with two `BLUE` nodes (`R-SPK-1` … `R-SPK-3`).
   Done when: the spike runs each scenario of `R-SPK-2` with a configurable count and prints the differences per scenario, and the regular build does not run it.
 
-- [ ] **T-32 Spike: candidate guard and report.**
+- [x] **T-32 Spike: candidate guard and report.**
   The guard prototype behind its system property, a second run of `T-31`'s scenarios with it, and `docs/spike-multi-node-race.md` (`R-SPK-4`, `R-SPK-5`).
   Done when: the user has reviewed the report; its conclusion then goes into `decisions.md`.
 
