@@ -49,19 +49,20 @@ Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
 
 1. Run `dev/status.sh`: the mode is `BLUE`, `BLUE` is ready, `GREEN` is not.
 2. Open `ACCOUNT_URL` (`http://localhost:8080/realms/switchyard/account/`) in a private browser window and log in as `TEST_USERNAME` with `TEST_PASSWORD`.
-   `BLUE` serves the login.
+   `BLUE` serves the login, and the account console's logo shows `BLUE`.
 3. Run `dev/status.sh`: `GREEN` has pending batches for the login, which wait, because `GREEN` is not running.
 4. Type `green` in the sandbox console and wait for `GREEN is running.`
    `GREEN` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
    In `GREEN`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
 5. Run `dev/cutover.sh DRAINING_TO_GREEN`, then `dev/cutover.sh GREEN`.
-6. Reload the account console: you are still logged in, now served by `GREEN`.
+6. Reload the account console: you are still logged in, now served by `GREEN`, and the logo shows `GREEN`.
    Batches now flow from `GREEN` to `BLUE`.
 7. Roll back: run `dev/cutover.sh DRAINING_TO_BLUE`, then `dev/cutover.sh BLUE`, and reload the account console: you are still logged in, served by `BLUE` again.
 8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
 9. Run `dev/status.sh`: no pending and no failed batches.
 
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
+The account console's logo comes from a sandbox-only theme that each cluster's image provides in its own variant; the realm configuration is the same on both clusters.
 This is for observation only: in production, all traffic, including admin traffic, goes through the proxy (`C-14`), and a later milestone may let the proxy block some admin APIs, which may change this.
 Admin changes are not replicated; the operational preconditions freeze them during a migration window (`C-14`).
 

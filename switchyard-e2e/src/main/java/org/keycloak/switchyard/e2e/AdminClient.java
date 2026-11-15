@@ -59,6 +59,16 @@ public final class AdminClient {
     }
 
     /**
+     * PUTs JSON to a path below {@code /admin/realms} and expects a {@code 2xx} response.
+     */
+    public void put(String path, Object body) {
+        HttpResponse<String> response = send(json("PUT", path, body));
+        if (response.statusCode() / 100 != 2) {
+            throw new IllegalStateException("PUT " + path + " returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /**
      * POSTs JSON to a path below {@code /admin/realms} and returns the ID at the end of the {@code Location} header.
      */
     public String create(String path, Object body) {
@@ -71,12 +81,16 @@ public final class AdminClient {
     }
 
     private HttpRequest jsonPost(String path, Object body) {
+        return json("POST", path, body);
+    }
+
+    private HttpRequest json(String method, String path, Object body) {
         try {
             return HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms" + path))
                     .header("Authorization", "Bearer " + token())
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(30))
-                    .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(body))).build();
+                    .method(method, HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(body))).build();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

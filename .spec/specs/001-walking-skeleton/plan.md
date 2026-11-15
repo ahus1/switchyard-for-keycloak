@@ -151,6 +151,7 @@ It has no REST framework; all endpoints are Vert.x routes.
 - Synchronous delivery (`R-DLV-8`): after storing, ingestion tries `claim(target, seqId)`; when it succeeds and the target is ready, it sends the batch and answers when the outcome is known or the forward timeout (200 ms) fires.
   On timeout it answers `queued`, and the in-flight send completes on its own.
 - All of this is asynchronous on the Vert.x event loop; nothing blocks a thread (`R-PRX-16`).
+  This includes host name resolution: the proxy enables Vert.x's asynchronous DNS resolver, because Quarkus otherwise resolves with the JDK's blocking resolver, which blocks the event loop for seconds while a cluster's host name does not resolve.
 
 ### Routing
 
@@ -236,6 +237,13 @@ A missing secret fails startup through config validation.
 - Sandbox mode differs from the test environment only where `R-SBX-7` and `D-11` require it: the proxy's public port binds a fixed host port, the SPI keeps its default dispatch timeout, the images have no time offset provider, and container logs are not forwarded to the console.
   A loopback host binds to `127.0.0.1` only.
 - The admin consoles of `BLUE` and `GREEN` bind the next two ports, and each cluster gets `--hostname-admin` with that URL.
+  Each cluster's `master` realm also gets that URL as its frontend URL, so the admin console logs in at its own cluster and not through the proxy.
+  Why: through the proxy, the login would reach the cluster of the current mode; that only works once the redirect URIs list both consoles and the `master` realm's admin sessions are mirrored, which Milestone 1 does not do.
+  Logging in directly keeps the sandbox's observation consoles independent of the mode and of mirroring.
+  Revisit for production: a per-cluster admin console can help operators watch both clusters, but its traffic bypasses the proxy, so it conflicts with `C-14` and with the admin API blocking planned in `CA-2`.
+- The sandbox images of `BLUE` and `GREEN` each add an account theme `switchyard` whose logo names the cluster, and the sandbox sets it as the `switchyard` realm's account theme after `BLUE` starts; the clone carries the setting to `GREEN`.
+  Why: a demo shows which cluster serves the account console, while the realm configuration stays identical on both clusters, as the configuration freeze requires; the difference lives in the image, like the Keycloak version.
+  The images are named per cluster, so this also works when both clusters run the same version; the tests' images and realm don't have the theme.
   Why: through the proxy, the admin console would follow the mode, so a developer could not watch both clusters at once.
 - A JVM shutdown hook stops all containers; Testcontainers' Ryuk removes them if the JVM dies (`R-SBX-6`).
 - Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` with one `./mvnw -q package exec:java` over the reactor; `exec:java` is skipped in every module except `switchyard-e2e`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env`, and pass the secret through a file descriptor, so it doesn't show in the process list (`R-SBX-5`).

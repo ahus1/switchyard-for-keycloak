@@ -73,9 +73,9 @@ public final class SandboxMain {
             out.println("Public URL:        " + address.publicUrl());
             out.println("Management URL:    " + environment.proxy().managementUrl());
             out.println("BLUE admin console: " + address.adminUrl("BLUE") + "/admin/");
-            out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'new')");
+            out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'green')");
             out.println("Credentials:       " + envFile.toAbsolutePath());
-            out.println("Commands: 'new' clones the BLUE database and starts GREEN; Enter or 'stop' stops the sandbox.");
+            out.println("Commands: 'green' clones the BLUE database and starts GREEN; Enter or 'stop' stops the sandbox.");
             if (commands(environment, console, out)) {
                 stopped.await();
             }
@@ -104,7 +104,7 @@ public final class SandboxMain {
                         return false;
                     }
                     case "green" -> startGreen(environment, out);
-                    default -> out.println("Unknown command '" + line.strip() + "'; use 'new' or 'stop'.");
+                    default -> out.println("Unknown command '" + line.strip() + "'; use 'green' or 'stop'.");
                 }
             }
             out.println("Console closed; stop the sandbox with a signal (Ctrl+C).");

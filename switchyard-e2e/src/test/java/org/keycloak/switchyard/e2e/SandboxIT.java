@@ -81,7 +81,15 @@ class SandboxIT {
             HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");
             assertEquals(200, discovery.statusCode());
             assertTrue(discovery.body().contains("\"issuer\":\"" + issuer + "\""), discovery.body());
-            assertEquals(200, get(values.getProperty("BLUE_ADMIN_URL") + "master/console/").statusCode());
+            HttpResponse<String> adminConsole = get(values.getProperty("BLUE_ADMIN_URL") + "master/console/");
+            assertEquals(200, adminConsole.statusCode());
+            assertTrue(adminConsole.body().contains("\"authServerUrl\": \"" + address.adminUrl("BLUE") + "\""), adminConsole.body());
+            HttpResponse<String> account = get(address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/account/");
+            String resourceUrl = account.body().replaceAll("(?s).*\"resourceUrl\": \"([^\"]*)\".*", "$1");
+            assertTrue(get(address.publicUrl() + resourceUrl + "/switchyard-cluster.svg").body().contains(">BLUE</text>"), account.body());
+            // GREEN does not run, so its host name does not resolve while the proxy probes its readiness (R-PRX-16)
+            String proxyLogs = environment.get().proxy().logs();
+            assertFalse(proxyLogs.contains("Thread blocked"), proxyLogs);
 
             String printed = output.toString(StandardCharsets.UTF_8);
             assertTrue(printed.contains(envFile.toString()), printed);

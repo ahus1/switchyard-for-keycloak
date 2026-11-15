@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -44,6 +45,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String PROXY_ALIAS = "switchyard-proxy";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
+    private static final String SANDBOX_THEME = "switchyard";
 
     private final E2eSettings settings;
     private final Secrets secrets;
@@ -97,8 +99,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
-            Future<String> blueImage = environment.keycloakImage(environment.settings.keycloakBaselineVersion());
-            environment.greenImage = environment.keycloakImage(environment.settings.keycloakLatestVersion());
+            Future<String> blueImage = environment.keycloakImage("BLUE", environment.settings.keycloakBaselineVersion());
+            environment.greenImage = environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion());
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
             CompletableFuture<PostgreSQLContainer> blueDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-blue"), executor);
             CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
@@ -264,21 +266,38 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     /**
      * A Keycloak image with the SPI and, for tests only, the time offset provider (D-11), built for PostgreSQL and health
      * checks, so the container starts with {@code --optimized}; the build runs when the returned future is first read.
+     * In the sandbox, the image also has an account theme whose logo names the cluster.
      */
-    private Future<String> keycloakImage(String version) {
-        ImageFromDockerfile image = new ImageFromDockerfile("switchyard-keycloak-" + (sandbox == null ? "e2e-" : "sandbox-") + version, true)
+    private Future<String> keycloakImage(String cluster, String version) {
+        String name = sandbox == null ? "switchyard-keycloak-e2e-" + version : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + version;
+        ImageFromDockerfile image = new ImageFromDockerfile(name, true)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar());
         if (sandbox == null) {
             image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
+        } else {
+            image.withFileFromString("theme/account/theme.properties", "parent=keycloak.v3\nlogo=switchyard-cluster.svg\n")
+                    .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster));
         }
         return image.withDockerfileFromBuilder(builder -> {
             builder.from("quay.io/keycloak/keycloak:" + version)
                     .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
             if (sandbox == null) {
                 builder.copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/");
+            } else {
+                builder.copy("theme/", "/opt/keycloak/themes/" + SANDBOX_THEME + "/");
             }
             builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true");
         });
+    }
+
+    private static String clusterLogo(String cluster) {
+        String color = "BLUE".equals(cluster) ? "#2b9af3" : "#3e8635";
+        return """
+                <svg xmlns="http://www.w3.org/2000/svg" width="160" height="36" viewBox="0 0 160 36">
+                  <rect width="160" height="36" rx="6" fill="%s"/>
+                  <text x="80" y="25" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#fff">%s</text>
+                </svg>
+                """.formatted(color, cluster);
     }
 
     private KeycloakNode startKeycloak(String name, Future<String> image, String databaseAlias, boolean importRealm) {
@@ -317,7 +336,16 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             container.withCommand("start", "--optimized");
         }
         start(container);
-        return new KeycloakNode(name, container, secrets.adminPassword());
+        KeycloakNode node = new KeycloakNode(name, container, secrets.adminPassword());
+        if (sandbox != null) {
+            // The admin console logs in at its realm's frontend URL; without this, it would log in through the proxy.
+            node.admin().put("/master", Map.of("attributes", Map.of("frontendUrl", sandbox.adminUrl(name))));
+            if (importRealm) {
+                // the clone carries the setting to GREEN, whose image has its own variant of the theme
+                node.admin().put("/" + REALM, Map.of("accountTheme", SANDBOX_THEME));
+            }
+        }
+        return node;
     }
 
     private void forwardLogs(GenericContainer<?> container, String logger) {

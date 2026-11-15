@@ -7,5 +7,6 @@ if [ $# -ne 1 ]; then
   exit 2
 fi
 . "${SANDBOX_ENV_FILE:-$(dirname "$0")/.generated/sandbox.env}"
-curl -sS --fail-with-body -X POST -H @<(printf 'Authorization: Bearer %s\n' "$SWITCHYARD_SECRET") "$MANAGEMENT_URL/q/switchyard/cutover?mode=$1"
+curl -sS --fail-with-body -X POST -H @<(printf 'Authorization: Bearer %s\n' "$SWITCHYARD_SECRET") "$MANAGEMENT_URL/q/switchyard/cutover?mode=$1" || status=$?
 echo
+exit "${status:-0}"
