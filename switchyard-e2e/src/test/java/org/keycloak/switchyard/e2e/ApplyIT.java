@@ -15,7 +15,12 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -44,6 +49,8 @@ import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserUpsert;
@@ -55,6 +62,7 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 class ApplyIT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final String IDP = "partner-idp";
     private static final String ORGANIZATION = "acme";
     private static final String CONSENT_CLIENT = "switchyard-consent";
@@ -252,6 +260,71 @@ class ApplyIT {
         return new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, started, lastRefresh, Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI, "AUTHENTICATE", started,
                         lastRefresh, clientNotes)), offline);
+    }
+
+    // A pushed authorization request is a single-use record whose notes the authorization endpoint consumes, so it shows the record.
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void singleUseRecordsArePutReplacedAndRemoved(ClusterName cluster) {
+        KeycloakNode node = node(cluster);
+        // The wire uses the key of 26.6.4, to which 26.8.2 adds the realm ID (D-51)
+        String par = "par:";
+        String secret = environment.secrets().switchyardSecret();
+        long now = System.currentTimeMillis();
+        long fromNodeBefore = accepted(cluster == ClusterName.BLUE ? "GREEN" : "BLUE");
+
+        String put = UUID.randomUUID().toString();
+        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + put, now + 60_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+
+        String expired = UUID.randomUUID().toString();
+        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + expired, now - 1_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+
+        String replaced = UUID.randomUUID().toString();
+        // Two batches, as a batch carries one item per key, and 26.8.2 stores a put only at the commit
+        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + replaced, now + 60_000, parNotes("https://elsewhere.example/cb"))))
+                .statusCode());
+        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + replaced, null, parNotes(SwitchyardEnvironment.REDIRECT_URI))))
+                .statusCode());
+
+        String absent = UUID.randomUUID().toString();
+        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + absent, null, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+
+        String removed = UUID.randomUUID().toString();
+        assertEquals(204, apply(node, secret, batch(new SingleUsePut(par + removed, now + 60_000, parNotes(SwitchyardEnvironment.REDIRECT_URI)))).statusCode());
+        assertEquals(204, apply(node, secret, batch(new SingleUseRemove(par + removed))).statusCode());
+        assertEquals(204, apply(node, secret, batch(new SingleUseRemove(par + removed))).statusCode(), "an absent record");
+
+        assertEquals(fromNodeBefore, accepted(cluster == ClusterName.BLUE ? "GREEN" : "BLUE"), "an applied batch produces no batch");
+
+        // The authorization endpoint consumes a found request, which the node then replicates as its own write
+        assertEquals(200, authorize(node, put), "a stored request");
+        assertEquals(400, authorize(node, expired), "an expired put is skipped");
+        assertEquals(200, authorize(node, replaced), "the replaced notes");
+        assertEquals(400, authorize(node, absent), "a replace of an absent record stores nothing");
+        assertEquals(400, authorize(node, removed), "a removed record");
+    }
+
+    private static Map<String, String> parNotes(String redirectUri) {
+        return Map.of("client_id", SwitchyardEnvironment.CLIENT_ID, "response_type", "code", "scope", "openid", "redirect_uri", redirectUri,
+                "state", "s", "par.created.time", Long.toString(System.currentTimeMillis()));
+    }
+
+    private static int authorize(KeycloakNode node, String requestKey) {
+        URI uri = URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?client_id="
+                + SwitchyardEnvironment.CLIENT_ID + "&request_uri=" + URLEncoder.encode("urn:ietf:params:oauth:request_uri:" + requestKey,
+                StandardCharsets.UTF_8));
+        try {
+            HttpResponse<Void> response = HTTP.send(HttpRequest.newBuilder(uri).GET().build(), HttpResponse.BodyHandlers.discarding());
+            // A valid request continues to the login form, possibly through a redirect; an invalid one shows an error
+            boolean found = response.statusCode() == 200
+                    || response.statusCode() == 302 && !response.headers().firstValue("Location").orElse("").contains("error=");
+            return found ? 200 : response.statusCode();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

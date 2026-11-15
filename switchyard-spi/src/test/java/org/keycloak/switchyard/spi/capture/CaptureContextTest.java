@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.spi.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -32,6 +34,7 @@ import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
+import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakTransaction;
 import org.keycloak.models.KeycloakTransactionManager;
@@ -46,6 +49,9 @@ import org.keycloak.storage.DatastoreProvider;
 import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUseKeys;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
@@ -217,6 +223,75 @@ class CaptureContextTest {
     }
 
     @Test
+    void singleUseWritesKeepTheLastStatePerKeyAndSkipLocalRecords() throws IOException {
+        long before = System.currentTimeMillis();
+        Transaction committed = singleUse(session -> {
+            // D-51: 26.8.2 adds the realm ID to the key of a pushed authorization request, which the wire leaves out
+            CaptureContext.singleUsePut(session, dispatcher, "par:realm-1:a", 60, Map.of("x", "1"));
+            CaptureContext.singleUseReplace(session, dispatcher, "par:a", Map.of("x", "2"));
+            CaptureContext.singleUsePutIfAbsent(session, dispatcher, "dev:b", 30);
+            CaptureContext.singleUseReplace(session, dispatcher, "dev:c", Map.of("y", "1"));
+            CaptureContext.singleUsePut(session, dispatcher, "rm:d", 30, Map.of());
+            CaptureContext.singleUseRemove(session, dispatcher, "rm:d");
+            CaptureContext.singleUsePut(session, dispatcher, "code:e", 30, Map.of("z", "1"));
+            CaptureContext.singleUseRemove(session, dispatcher, "refreshLock:f");
+            CaptureContext.singleUsePut(session, dispatcher, "token-g.revoked", 30, null);
+        });
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        assertEquals(0, attempts.get(), "single-use records name no user or session");
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(null, batch.unguarded());
+        assertEquals(4, batch.items().size());
+        SingleUsePut par = (SingleUsePut) batch.items().get(0);
+        assertEquals("par:a", par.key());
+        assertEquals(Map.of("x", "2"), par.notes());
+        assertTrue(par.expiresAt() >= before + 60_000 && par.expiresAt() <= System.currentTimeMillis() + 60_000, "the put's expiry stays");
+        SingleUsePut device = (SingleUsePut) batch.items().get(1);
+        assertEquals(null, device.notes());
+        assertTrue(device.expiresAt() >= before + 30_000);
+        assertEquals(new SingleUsePut("dev:c", null, Map.of("y", "1")), batch.items().get(2));
+        assertEquals(new SingleUseRemove("rm:d"), batch.items().get(3));
+        assertEquals(List.of(SingleUseKeys.hash("par:a"), SingleUseKeys.hash("dev:b"), SingleUseKeys.hash("dev:c"), SingleUseKeys.hash("rm:d")),
+                batch.singleUseKeys());
+        assertFalse(new String(lastBody.get(), StandardCharsets.UTF_8).contains("code:e"));
+    }
+
+    // R-SPI-44, D-52: putIfAbsent, replace and remove take effect at once, and put only at the commit
+    @Test
+    void rollbackSendsTheWritesThatKeycloakAppliedAtOnce() throws IOException {
+        long before = System.currentTimeMillis();
+        Transaction rolledBack = singleUse(session -> {
+            CaptureContext.singleUsePut(session, dispatcher, "p:a", 60, Map.of("x", "1"));
+            CaptureContext.singleUsePutIfAbsent(session, dispatcher, "p:b", 30);
+            CaptureContext.singleUseReplace(session, dispatcher, "p:b", Map.of("x", "2"));
+            CaptureContext.singleUsePut(session, dispatcher, "p:c", 60, Map.of("x", "3"));
+            CaptureContext.singleUseReplace(session, dispatcher, "p:c", Map.of("x", "4"));
+            CaptureContext.singleUseRemove(session, dispatcher, "p:d");
+        });
+        rolledBack.afterCompletion.forEach(KeycloakTransaction::rollback);
+
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(3, batch.items().size());
+        SingleUsePut ifAbsent = (SingleUsePut) batch.items().get(0);
+        assertEquals("p:b", ifAbsent.key());
+        assertEquals(Map.of("x", "2"), ifAbsent.notes());
+        assertTrue(ifAbsent.expiresAt() >= before + 30_000, "the replace keeps the expiry of putIfAbsent");
+        assertEquals(new SingleUsePut("p:c", null, Map.of("x", "4")), batch.items().get(1), "the put is gone, the replace remains");
+        assertEquals(new SingleUseRemove("p:d"), batch.items().get(2));
+    }
+
+    // Single-use writes in a transaction whose context has the realm realm-1.
+    private Transaction singleUse(Consumer<KeycloakSession> writes) {
+        RealmModel contextRealm = stub(RealmModel.class, (name, args) -> name.equals("getId") ? "realm-1" : null);
+        KeycloakContext context = stub(KeycloakContext.class, (name, args) -> name.equals("getRealm") ? contextRealm : null);
+        return record(null, null, null, (session, name, args) -> switch (name) {
+            case "getContext" -> context;
+            default -> throw new UnsupportedOperationException(name);
+        }, writes);
+    }
+
+    @Test
     void deleteDropsTheUsersOtherItems() throws IOException {
         Transaction committed = record(EventType.LOGOUT, "user-1", "session-1", (session, name, args) -> {
             throw new UnsupportedOperationException(name);
@@ -318,6 +393,9 @@ class CaptureContextTest {
     private Transaction record(EventType type, String userId, String sessionId, SessionHandler more, Consumer<KeycloakSession> then) {
         Transaction transaction = new Transaction(new ArrayList<>());
         KeycloakTransactionManager manager = stub(KeycloakTransactionManager.class, (name, args) -> {
+            if (name.equals("isActive")) {
+                return true;
+            }
             KeycloakTransaction tx = (KeycloakTransaction) args[0];
             tx.begin();
             assertEquals("enlistAfterCompletion", name);

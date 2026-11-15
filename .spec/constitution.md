@@ -55,7 +55,7 @@ Neither module duplicates its contracts.
 - The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) in an `enlistPrepare` hook, while the Keycloak transaction that triggered the capture is still active, after the transaction's own changes.
 - The SPI serializes the batch before the commit, so the post-commit step does not touch the persistence layer.
 - The SPI sends the batch to the proxy only after the transaction has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion`.
-- If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing.
+- If the Keycloak transaction rolls back, the SPI discards the batch and sends nothing, except single-use writes that Keycloak applies at once and the rollback leaves in place, which it sends on their own (`CA-11`).
 - Within one JVM, the SPI serializes captures per user.
   Before it reads a snapshot, it takes a lock for every user ID in the batch, in a fixed order, and it holds the locks until the proxy has assigned the batch's `seqId`, or until the batch is discarded or its dispatch has failed.
   So for one user on one node, snapshot order, commit order and `seqId` order are the same: a capture queued behind another reads its snapshot only after the earlier `seqId` exists, and therefore gets a higher one.

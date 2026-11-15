@@ -106,21 +106,59 @@ final class Browser {
     String submitLoginForm(String username, String password) {
         Element current = loginForm;
         loginForm = null;
-        HttpResponse<String> submitted = submit(current, username, password);
+        return complete(submitCredentials(current, username, password));
+    }
+
+    // Submits the login form, and the password form that follows it with organizations.
+    private HttpResponse<String> submitCredentials(Element form, String username, String password) {
+        HttpResponse<String> submitted = submit(form, username, password);
         if (submitted.statusCode() == 200) {
             Element passwordForm = Jsoup.parse(submitted.body()).selectFirst("form#kc-form-login");
             if (passwordForm != null && passwordForm.selectFirst("input[name=password]") != null) {
                 submitted = submit(passwordForm, username, password);
             }
         }
-        return complete(submitted);
+        return submitted;
+    }
+
+    /** Starts a device authorization for the client and returns its response with {@code device_code} and {@code verification_uri_complete}. */
+    JsonNode deviceAuthorization(String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("auth/device", clientSecret)
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of("scope", scope)))));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Device authorization returned " + response.statusCode() + ": " + response.body());
+        }
+        return json(response.body());
+    }
+
+    /** Opens the verification URI with the user code, logs in and approves the device, ending on Keycloak's success page. */
+    void approveDevice(String verificationUriComplete, String username, String password) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(verificationUriComplete)).GET());
+        for (int hops = 0; hops < 10 && response.headers().firstValue("Location").isPresent(); hops++) {
+            response = send(HttpRequest.newBuilder(uri(response.uri().resolve(response.headers().firstValue("Location").get()).toString())).GET());
+        }
+        Element login = response.statusCode() == 200 ? Jsoup.parse(response.body()).selectFirst("form#kc-form-login") : null;
+        if (login == null) {
+            throw new IllegalStateException("No login form for the device: " + response.statusCode() + ": " + response.body());
+        }
+        complete(submitCredentials(login, username, password), true);
+    }
+
+    /** Polls the token endpoint once for a device code. */
+    JsonNode pollDevice(String deviceCode, String clientSecret) {
+        return token(Map.of("grant_type", "urn:ietf:params:oauth:grant-type:device_code", "device_code", deviceCode), clientSecret);
+    }
+
+    private String complete(HttpResponse<String> response) {
+        return complete(response, false);
     }
 
     /**
      * Follows Keycloak's pages until it redirects to the client and returns that {@code Location}.
      * It enters the OTP code, submits a required action's form with its values unchanged, and grants a consent.
+     * With {@code untilPage}, a page without any of these forms ends it too, as the device flow ends on a page, and it returns {@code null}.
      */
-    private String complete(HttpResponse<String> response) {
+    private String complete(HttpResponse<String> response, boolean untilPage) {
         for (int hops = 0; hops < 10; hops++) {
             String location = response.headers().firstValue("Location").orElse(null);
             if (location != null) {
@@ -141,6 +179,9 @@ final class Browser {
             } else if (page != null && (form = page.selectFirst("form#kc-update-profile-form")) == null) {
                 form = page.selectFirst("form:has(input[name=code]):has([name=accept])");
                 extra.put("accept", "Yes");
+            }
+            if (form == null && untilPage && page != null && page.selectFirst("form") == null) {
+                return null;
             }
             if (form == null) {
                 HttpResponse<String> unexpected = response;

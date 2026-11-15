@@ -2,13 +2,16 @@
 package org.keycloak.switchyard.spi.singleuse;
 
 import org.keycloak.Config;
+import org.keycloak.events.EventListenerProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.SingleUseObjectProviderFactory;
 import org.keycloak.provider.ProviderFactory;
 import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.SwitchyardEventListenerProviderFactory;
 import org.keycloak.switchyard.spi.Wrapping;
+import org.keycloak.switchyard.spi.capture.Dispatcher;
 
 /**
  * Wraps the single-use object provider that Keycloak would otherwise select (D-39, R-SPI-35).
@@ -19,7 +22,14 @@ public final class SwitchyardSingleUseObjectProviderFactory implements SingleUse
 
     @Override
     public SwitchyardSingleUseObjectProvider create(KeycloakSession session) {
-        return new SwitchyardSingleUseObjectProvider(session.getProvider(SingleUseObjectProvider.class, delegateId(session.getKeycloakSessionFactory())));
+        KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
+        return new SwitchyardSingleUseObjectProvider(session, session.getProvider(SingleUseObjectProvider.class, delegateId(factory)), dispatcher(factory));
+    }
+
+    // The listener's factory creates the dispatcher in its init, which runs before any provider is created.
+    private static Dispatcher dispatcher(KeycloakSessionFactory factory) {
+        return factory.getProviderFactory(EventListenerProvider.class, Switchyard.PROVIDER_ID) instanceof SwitchyardEventListenerProviderFactory listener
+                ? listener.dispatcher().orElse(null) : null;
     }
 
     // another factory's postInit may create a provider before this factory's postInit has run

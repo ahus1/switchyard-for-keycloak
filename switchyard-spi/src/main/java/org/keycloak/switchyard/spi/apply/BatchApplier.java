@@ -2,11 +2,13 @@
 package org.keycloak.switchyard.spi.apply;
 
 import java.util.List;
+import java.util.Map;
 
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
+import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.services.managers.UserSessionManager;
@@ -21,6 +23,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.singleuse.ParKeys;
 
 /**
  * Applies the items of a batch with the model APIs, never with an {@code EventBuilder}, so the target records no events (R-APL-10).
@@ -49,10 +52,25 @@ final class BatchApplier {
             case UserLogout logout -> logoutUser(logout);
             case UserSessions all -> keepOnly(all);
             case GrantRevoke revoke -> revokeGrant(revoke);
+            case SingleUsePut put -> putSingleUse(put);
+            case SingleUseRemove remove -> session.getProvider(SingleUseObjectProvider.class).remove(ParKeys.fromWire(remove.key(), realm.getId()));
             // Applied by a later task; until then rejected like an unknown type
-            case SingleUsePut put -> throw new NotApplicableException("unknown item type " + SingleUsePut.TYPE);
-            case SingleUseRemove remove -> throw new NotApplicableException("unknown item type " + SingleUseRemove.TYPE);
             case TokenRevoke revoke -> throw new NotApplicableException("unknown item type " + TokenRevoke.TYPE);
+        }
+    }
+
+    // R-APL-17, D-42: through the wrapper, which records nothing under MIRROR_INBOUND_APPLY; an absent record is no error
+    private void putSingleUse(SingleUsePut item) {
+        SingleUseObjectProvider store = session.getProvider(SingleUseObjectProvider.class);
+        Map<String, String> notes = item.notes() == null ? Map.of() : item.notes();
+        String key = ParKeys.fromWire(item.key(), realm.getId());
+        if (item.expiresAt() == null) {
+            store.replace(key, notes);
+            return;
+        }
+        long left = item.expiresAt() - System.currentTimeMillis();
+        if (left > 0) {
+            store.put(key, (left + 999) / 1000, notes);
         }
     }
 

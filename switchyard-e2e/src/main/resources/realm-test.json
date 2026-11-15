@@ -47,6 +47,18 @@
   ],
   "clients": [
     {
+      "clientId": "switchyard-device",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@CLIENT_SECRET@",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true"
+      },
+      "protocol": "openid-connect"
+    },
+    {
       "clientId": "switchyard-app",
       "enabled": true,
       "publicClient": false,

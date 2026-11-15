@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -10,9 +11,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.keycloak.Config;
 import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
@@ -36,11 +39,16 @@ import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUseKeys;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.util.TokenUtil;
 
 /**
@@ -83,6 +91,10 @@ public final class CaptureContext {
     // Keyed by entity, so a later capture keeps the position of the first one (R-SPI-9).
     private final Map<String, Target> targets = new LinkedHashMap<>();
     private final Set<String> deletedUsers = new HashSet<>();
+    // The state after the transaction's last write per single-use key (R-SPI-34); the keys can be bearer secrets (R-CFG-4).
+    private final Map<String, SwitchyardPayload> singleUse = new LinkedHashMap<>();
+    // D-52: the writes that Keycloak applies at once, which a rollback leaves in place
+    private final Map<String, SwitchyardPayload> immediate = new LinkedHashMap<>();
 
     private CaptureContext(KeycloakSession session, Dispatcher dispatcher, String realmId) {
         this.session = session;
@@ -241,6 +253,67 @@ public final class CaptureContext {
         }
     }
 
+    /** Records a single-use record written with {@code put}, which Keycloak stores at the commit (R-SPI-34). */
+    public static void singleUsePut(KeycloakSession session, Dispatcher dispatcher, String key, long lifespanSeconds, Map<String, String> notes) {
+        singleUse(session, dispatcher, key, false,
+                (wireKey, previous) -> new SingleUsePut(wireKey, System.currentTimeMillis() + lifespanSeconds * 1000, copy(notes)));
+    }
+
+    /** Records a single-use record written with {@code putIfAbsent}, without notes (R-SPI-34). */
+    public static void singleUsePutIfAbsent(KeycloakSession session, Dispatcher dispatcher, String key, long lifespanSeconds) {
+        singleUse(session, dispatcher, key, true,
+                (wireKey, previous) -> new SingleUsePut(wireKey, System.currentTimeMillis() + lifespanSeconds * 1000, null));
+    }
+
+    /** Records a single-use record written with {@code replace}, which keeps its lifespan (R-SPI-34, D-42). */
+    public static void singleUseReplace(KeycloakSession session, Dispatcher dispatcher, String key, Map<String, String> notes) {
+        // A record that this transaction stored is sent with its expiry time, as the target may not have it yet.
+        singleUse(session, dispatcher, key, true, (wireKey, previous) -> new SingleUsePut(wireKey,
+                previous instanceof SingleUsePut put ? put.expiresAt() : null, copy(notes)));
+    }
+
+    /** Records the removal of a single-use record (R-SPI-34). */
+    public static void singleUseRemove(KeycloakSession session, Dispatcher dispatcher, String key) {
+        singleUse(session, dispatcher, key, true, (wireKey, previous) -> new SingleUseRemove(wireKey));
+    }
+
+    // A-30, D-32: authorization codes and refresh locks matter only on the cluster that wrote them
+    // TODO T-48: keys with the suffix .revoked become a TOKEN_REVOKE
+    private static boolean skipped(String key) {
+        return key.startsWith("code:") || key.startsWith("refreshLock:") || key.endsWith(SingleUseKeys.REVOKED_SUFFIX);
+    }
+
+    private static void singleUse(KeycloakSession session, Dispatcher dispatcher, String key, boolean atOnce,
+            BiFunction<String, SwitchyardPayload, SwitchyardPayload> write) {
+        if (key == null || skipped(key) || mirrored(session) || !session.getTransactionManager().isActive()) {
+            return;
+        }
+        String realmId = singleUseRealm(session);
+        if (realmId == null) {
+            return;
+        }
+        String wireKey = ParKeys.toWire(key, realmId);
+        CaptureContext context = of(session, dispatcher, realmId);
+        context.singleUse.put(wireKey, write.apply(wireKey, context.singleUse.get(wireKey)));
+        if (atOnce) {
+            context.immediate.put(wireKey, write.apply(wireKey, context.immediate.get(wireKey)));
+        }
+    }
+
+    // D-43: both stores are global, so the realm only selects the apply endpoint
+    private static String singleUseRealm(KeycloakSession session) {
+        RealmModel realm = session.getContext().getRealm();
+        if (realm == null) {
+            realm = session.realms().getRealmByName(Config.getAdminRealm());
+        }
+        return realm == null ? null : realm.getId();
+    }
+
+    private static Map<String, String> copy(Map<String, String> notes) {
+        // PAR records can carry notes without a value, which Map.copyOf rejects.
+        return notes == null || notes.isEmpty() ? null : Collections.unmodifiableMap(new LinkedHashMap<>(notes));
+    }
+
     private static boolean mirrored(KeycloakSession session) {
         return session.getAttribute(Switchyard.MIRROR_INBOUND_APPLY) != null;
     }
@@ -308,6 +381,7 @@ public final class CaptureContext {
         Guard guard = dispatcher.guard();
         try {
             if (users.isEmpty() && sessions.isEmpty()) {
+                // R-SPI-43: only single-use records, which name no user or session
                 guard.unguarded(session, realmId, (guarded, realm, rows) -> send(guarded, realm, null, Mode.GUARDED));
             } else if (!guard.run(session, realmId, users, sessions, deadline,
                     (guarded, realm, rows) -> send(guarded, realm, rows, rows.isEmpty() ? Mode.WITHOUT_ROWS : Mode.GUARDED))) {
@@ -346,7 +420,22 @@ public final class CaptureContext {
     static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, Boolean resync,
             boolean unguarded) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), realm.getName(),
-                System.currentTimeMillis(), userIds(items), sessionIds(items), null, items, resync, unguarded ? Boolean.TRUE : null);
+                System.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), items, resync, unguarded ? Boolean.TRUE : null);
+    }
+
+    // CA-9: the proxy orders by the key's hash, which does not reveal the key
+    private static List<String> singleUseKeys(List<SwitchyardPayload> items) {
+        List<String> hashes = items.stream()
+                .map(item -> switch (item) {
+                    case SingleUsePut put -> SingleUseKeys.hash(put.key());
+                    case SingleUseRemove remove -> SingleUseKeys.hash(remove.key());
+                    case TokenRevoke revoke -> SingleUseKeys.revokedTokenHash(revoke.tokenId());
+                    default -> null;
+                })
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        return hashes.isEmpty() ? null : hashes;
     }
 
     private static List<String> userIds(List<SwitchyardPayload> items) {
@@ -397,6 +486,7 @@ public final class CaptureContext {
                 case GRANT_REVOKE -> items.add(new GrantRevoke(target.userId(), target.clientId(), online(session, realm, target)));
             }
         }
+        items.addAll(singleUse.values());
         return items;
     }
 
@@ -433,10 +523,15 @@ public final class CaptureContext {
             sendAfterCommit();
         }
 
-        // The triggering transaction rolled back (R-SPI-11).
+        // The triggering transaction rolled back (R-SPI-11); the writes that Keycloak applied at once remain (R-SPI-44).
         @Override
         protected void rollbackImpl() {
             targets.clear();
+            singleUse.clear();
+            singleUse.putAll(immediate);
+            if (!singleUse.isEmpty()) {
+                sendAfterCommit();
+            }
         }
     }
 }

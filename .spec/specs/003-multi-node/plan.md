@@ -87,6 +87,12 @@ Verified differences across the range that touch this milestone:
   - keys starting with `code:` or `refreshLock:` are skipped (`D-32`), and keys ending with `.revoked` become a `TOKEN_REVOKE` (`SC-1`).
 - **D-40** The revoked-token wrapper records a `TOKEN_REVOKE` when `put` returns `true`; the `CaptureContext` keys revoked tokens by ID, so a revocation seen by both wrappers on 26.8.2 without `stateless` yields one item.
 - Writes in a session with `MIRROR_INBOUND_APPLY` are not recorded (`C-7`).
+- **D-51** The wire names a pushed authorization request by `par:<key>`, the key of 26.6.4: capture strips the segment `<realmId>:` that 26.8.2 adds (`ParEndpoint.buildCacheKey`), and apply adds it with the batch realm's ID where the target's `ParEndpoint` has `buildCacheKey(String, String)`.
+  Why: the record must be found on either version, and the proxy's single-use key hashes stay the same on both; detecting the method rather than comparing versions also covers a backport.
+  Alternatives: documenting a PAR across versions as a limitation (a login during the switch fails).
+- **D-52** `putIfAbsent`, `replace` and `remove` change the cache at once, while `put` waits for the commit (verified: `InfinispanSingleUseObjectProvider` in 26.6.4 and 26.8.2).
+  The `CaptureContext` keeps the last of these immediate writes per key apart from the commit view, and on a rollback sends them as a batch of single-use items only, unguarded as in `R-SPI-43` (`R-SPI-44`, `CA-11`).
+  A `replace` there keeps the expiry of an earlier `putIfAbsent` in the transaction, but never of a `put`, which the rollback discards.
 - **D-43** A single-use or revoked-token item joins the batch of the realm in the session's context, or of the admin realm if the context has none, for example in a background job.
   Why: the apply endpoint is per realm, while both stores are global, so any existing realm applies them alike.
 - **D-42** Apply (`R-APL-17`): `SINGLE_USE_PUT` with expiry → `put` with the lifespan left, skipped if it has passed; without expiry → `replace`, skipped if absent; `SINGLE_USE_REMOVE` → `remove`; `TOKEN_REVOKE` → `RevokedTokenProvider.put` where the class exists, else `putIfAbsent("<id>.revoked", …)`.
@@ -190,7 +196,7 @@ T-39 proved these facts with `ProvidersLocksSpike` under the `spike` profile, wh
 | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11` | `WireContractTest` (common, unit) |
 | `R-SPI-28` … `R-SPI-32`, `R-SPI-43` | `GuardIT` (one node, a held row lock from the test: retries, the timeout, unguarded) and `MultiNodeIT` |
 | `R-SPI-33`, `R-APL-16` | `FlowsIT` step 1, `ApplyIT` |
-| `R-SPI-34`, `R-SPI-35`, `R-SPI-41`, `R-APL-17` | `FlowsIT` steps 2 and 3, `StatelessIT`, `CaptureContextTest` for the key mapping, `ApplyIT` |
+| `R-SPI-34`, `R-SPI-35`, `R-SPI-41`, `R-SPI-44`, `R-APL-17` | `FlowsIT` steps 2 and 3, `StatelessIT`, `CaptureContextTest` for the key mapping and the rollback, `ApplyIT` |
 | `R-SPI-25`, `R-RSY-4`, `R-RSY-5`, `R-DLV-9` | `ResyncIT`, `ShutdownReportTest`, `DispatcherTest` |
 | `R-RSY-2` | `ResyncIT` |
 | `R-SPI-37` … `R-SPI-40` | `FlowsIT` step 4, `CaptureIT` for the realm invalidation |

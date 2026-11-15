@@ -25,6 +25,8 @@ class FlowsIT {
 
     private static final int RUNS = 20;
 
+    private static final String DEVICE_CLIENT = "switchyard-device";
+
     private static SwitchyardEnvironment environment;
 
     @RegisterExtension
@@ -40,6 +42,30 @@ class FlowsIT {
 
     private static Browser browser(KeycloakNode node) {
         return new Browser(environment.publicUrl(), node.baseUrl());
+    }
+
+    /** Step 2: a device authorization started on {@code BLUE} is approved and redeemed on {@code GREEN} while draining (R-SPI-34, R-APL-17). */
+    @Test
+    void deviceAuthorizedOnBlueIsApprovedAndPolledOnGreen() {
+        ProxyNode proxy = environment.proxy();
+        KeycloakNode blue = environment.blueNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blue);
+        JsonNode device = browser(blue).client(DEVICE_CLIENT).deviceAuthorization(clientSecret);
+        awaitNoBacklog();
+
+        proxy.cutover("DRAINING_TO_GREEN");
+        try {
+            Browser browser = new Browser(environment.publicUrl(), environment.publicUrl()).client(DEVICE_CLIENT);
+            browser.approveDevice(device.get("verification_uri_complete").asText(), user.username(), user.password());
+            JsonNode tokens = browser.pollDevice(device.get("device_code").asText(), clientSecret);
+            assertNotNull(tokens.get("access_token"));
+            String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+            assertNotNull(session(environment.greenNode(), user.id(), sid), "the device's session on GREEN");
+        } finally {
+            awaitNoBacklog();
+            proxy.cutover("BLUE");
+        }
     }
 
     /** Step 5: the proxy holds a refresh while a queued batch names its session, because GREEN's apply waits on a row lock (R-PRX-19 … R-PRX-22). */
