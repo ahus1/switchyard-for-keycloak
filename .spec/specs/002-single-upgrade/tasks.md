@@ -75,7 +75,8 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Done when: the user has reviewed the report; its conclusion then goes into `decisions.md`.
 
 - [ ] **T-34 Threat model.**
-  A threat model of the proxy, the SPI's ingestion and apply endpoints, the replicated data and the migration window, in `security.txt` at the repository root, with each threat's mitigation or the limitation that leaves it open (`L-*`, `KF-*`).
+  A threat model of the proxy, the SPI's ingestion and apply endpoints, the replicated data and the migration window, in `docs/threat-model.md`, with each threat's mitigation or the limitation that leaves it open ([known limitations](../../known-limitations.md), [Keycloak follow-ups](../../keycloak-follow-ups.md)).
+  A short `SECURITY.md` at the repository root says how to report a vulnerability and links to the threat model and the known limitations; later milestones update the threat model when they add trust paths.
   Runs before T-33.
   Done when: the user has reviewed it.
 
