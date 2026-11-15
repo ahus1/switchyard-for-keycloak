@@ -41,7 +41,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The hold in the public routes, its options and status counters (`R-PRX-19` … `R-PRX-22`, `R-CFG-1`, `D-47`).
   Done when: `HoldTest` covers the cookie and each token parameter, a malformed token, release on completion, the timeout, the request limit and no hold in steady modes; `SwitchyardConfigTest` covers the options; `FlowsIT` passes step 5.
 
-- [ ] **T-44 Routing table.**
+- [x] **T-44 Routing table.**
   Done when: `RoutingTest` has one case per row of the spec's routing table, and every row passes without new routing code (`R-PRX-23`); a row that fails means stop and report.
 
 ## Phase C: SPI

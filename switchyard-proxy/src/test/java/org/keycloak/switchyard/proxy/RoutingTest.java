@@ -34,6 +34,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.keycloak.switchyard.common.ClusterName;
+import java.util.stream.Stream;
 
 /** Runs the public listener against in-process Vert.x stubs on the ports of the test configuration. */
 @QuarkusTest
@@ -168,6 +173,44 @@ class RoutingTest {
 
     private void switchTo(Mode target) {
         assertTrue(modes.compareAndSet(Mode.BLUE, target));
+    }
+
+    /** One row of the routing table of the multi-node spec (R-PRX-23): the step, a request path of it, and which markers it carries. */
+    static Stream<Arguments> routingTableRows() {
+        String token = "/realms/r/protocol/openid-connect/token";
+        return Stream.of(
+                Arguments.of("Browser authentication flow", "/realms/r/login-actions/authenticate", true, false, true),
+                Arguments.of("Broker callback", "/realms/r/broker/oidc/endpoint", true, false, true),
+                Arguments.of("Authorization code redemption", token, false, true, true),
+                Arguments.of("Refresh", token, true, false, false),
+                Arguments.of("Revocation", "/realms/r/protocol/openid-connect/revoke", true, false, false),
+                Arguments.of("Introspection", token + "/introspect", true, false, false),
+                Arguments.of("User info", "/realms/r/protocol/openid-connect/userinfo", true, false, false),
+                Arguments.of("Logout", "/realms/r/protocol/openid-connect/logout", true, false, false),
+                Arguments.of("Device authorization: verification", "/realms/r/device", true, false, false),
+                Arguments.of("Device authorization: polling", token, true, false, false),
+                Arguments.of("CIBA: callback", "/realms/r/protocol/openid-connect/ext/ciba/auth/callback", true, false, false),
+                Arguments.of("CIBA: polling", token, true, false, false),
+                Arguments.of("Pushed authorization request", "/realms/r/protocol/openid-connect/ext/par/request", true, false,
+                        false),
+                Arguments.of("Authorization after a pushed authorization request", "/realms/r/protocol/openid-connect/auth",
+                        true, false, false),
+                Arguments.of("SAML artifact resolution", "/realms/r/protocol/saml/resolve", true, false, false),
+                Arguments.of("Action token link with a marker", "/realms/r/login-actions/action-token", true, false, true),
+                Arguments.of("Action token link without a marker", "/realms/r/login-actions/action-token", false, false, false));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("routingTableRows")
+    void routesTheStepOfTheRoutingTableWhileDraining(String step, String path, boolean cookieNamesDrainedFrom,
+            boolean codeNamesDrainedFrom, boolean attributed) {
+        for (Mode mode : List.of(Mode.DRAINING_TO_GREEN, Mode.DRAINING_TO_BLUE)) {
+            ClusterName drainedTo = Routing.defaultCluster(mode);
+            ClusterName drainedFrom = drainedTo == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
+            ClusterName cookie = cookieNamesDrainedFrom ? drainedFrom : null;
+            ClusterName code = codeNamesDrainedFrom ? drainedFrom : null;
+            assertEquals(attributed ? drainedFrom : drainedTo, Routing.route(mode, path, cookie, code), step + " in " + mode);
+        }
     }
 
     @Test

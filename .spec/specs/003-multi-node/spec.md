@@ -139,7 +139,7 @@ A step that falls back works on the drained-to cluster when the state it needs h
 | CIBA: callback and polling | falls back | the request and result records are replicated (`R-SPI-34`) |
 | Pushed authorization request, then authorization | falls back | the request record is replicated; the authorization request starts a browser flow on the drained-to cluster |
 | SAML artifact resolution | falls back | the artifact record and the client session note that holds the response are replicated |
-| Action token link from an email | falls back | the token is signed with the shared keys (`C-14`) and its single-use record is replicated; a token bound to an authentication session (`asid`) that only the other cluster has starts a new flow or fails (`L-16`) |
+| Action token link from an email | `AUTH_SESSION_ID` marker (`R-PRX-7`) if the browser has one, otherwise falls back | attributed, or the token is signed with the shared keys (`C-14`) and its single-use record is replicated; a token bound to an authentication session (`asid`) that only the other cluster has starts a new flow there, or fails for an account link (`L-16`) |
 
 ## Delivery order
 
@@ -195,7 +195,10 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 
 ## Known limitations
 
-- **L-16** An action token that is bound to an authentication session (`asid`) works only on the cluster that holds that session; on the other cluster it starts a new flow or fails as for an expired session.
+- **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
+  Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
+  There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).
+  An identity provider account link confirmed by email fails with "link already confirmed" and is not made, because the handler needs the original session (`IdpVerifyAccountLinkActionTokenHandler`); the user starts the login with the identity provider again.
 - **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`); until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
 - **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock, so it can deliver an older snapshot after a newer one, including a session snapshot after the session's logout, as in `L-7`, whether the other batch comes from the same node or another; the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
