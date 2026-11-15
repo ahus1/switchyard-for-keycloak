@@ -101,6 +101,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 
 - **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm such that batches sharing a user ID or a session ID are delivered one at a time in increasing `seqId` order, while batches that share neither are delivered concurrently up to the configured concurrency limit (`C-8`).
 - **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch queued and retry it with bounded exponential backoff before sending any later batch that shares a user ID or a session ID with it.
+- **R-DLV-9** WHEN the proxy shuts down gracefully, THE PROXY SHALL log, for each batch still queued or being delivered, a `WARN` line with its `seqId`, its source and target cluster, the identifiers of `R-SPI-25` and the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, without credential material.
 
 ### Routing (proxy public listener)
 
@@ -198,7 +199,7 @@ This spec introduced `L-5` … `L-12`; their current status is in the [known lim
 |---|---|
 | `C-3` | `R-SPI-17` … `R-SPI-23`, `R-SPI-26`, `R-RSY-2` |
 | `C-4` | `R-SPI-19`, `R-RSY-1` |
-| `C-5` | `R-SPI-25` |
+| `C-5` | `R-SPI-25`, `R-DLV-9` |
 | `C-6` | `R-WIRE-2`, `R-SPI-22`, `R-WIRE-7`, `R-WIRE-8`, `R-SPI-6`, `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` |
 | `C-7` | `R-APL-11` … `R-APL-14`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-SPI-21` |

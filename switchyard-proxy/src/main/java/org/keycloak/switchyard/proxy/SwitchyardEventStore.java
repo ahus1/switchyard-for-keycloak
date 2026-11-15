@@ -49,6 +49,9 @@ public interface SwitchyardEventStore {
     /** The {@code seqId}s of the target's batches that are claimed and not yet completed or released. */
     Set<Long> inFlightSeqIds(ClusterName target);
 
+    /** The target's pending and in-flight batches in {@code seqId} order. */
+    List<QueuedBatch> open(ClusterName target);
+
     TargetStats stats(ClusterName target);
 
     /** Failed batches of the target in {@code seqId} order. */

@@ -33,6 +33,7 @@ import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.provider.ProviderEvent;
 import org.keycloak.storage.UserStoragePrivateUtil;
+import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;

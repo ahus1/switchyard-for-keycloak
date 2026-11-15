@@ -185,6 +185,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
+    public List<QueuedBatch> open(ClusterName target) {
+        synchronized (lock) {
+            return queues.get(target).open.values().stream().map(Entry::view).toList();
+        }
+    }
+
+    @Override
     public TargetStats stats(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);

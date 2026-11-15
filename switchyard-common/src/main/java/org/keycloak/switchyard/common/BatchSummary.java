@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package org.keycloak.switchyard.spi.capture;
+package org.keycloak.switchyard.common;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -8,26 +8,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.keycloak.switchyard.common.GrantRevoke;
-import org.keycloak.switchyard.common.ResyncRequest;
-import org.keycloak.switchyard.common.SessionLogout;
-import org.keycloak.switchyard.common.SessionSync;
-import org.keycloak.switchyard.common.SwitchyardPayload;
-import org.keycloak.switchyard.common.UserDelete;
-import org.keycloak.switchyard.common.UserLogout;
-import org.keycloak.switchyard.common.UserUpsert;
-
 /**
  * What a log line may say about a batch: its ID, realm and item identifiers, never credential material (R-CFG-4, R-SPI-12),
- * and the resync request that covers its users and sessions (R-SPI-25).
+ * and the resync request that covers its users and sessions (R-SPI-25, R-DLV-9).
  */
-record BatchSummary(UUID batchId, String realm, List<String> items, ResyncRequest resync) {
+public record BatchSummary(UUID batchId, String realm, List<String> items, ResyncRequest resync) {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    static BatchSummary of(UUID batchId, String realm, List<SwitchyardPayload> payloads) {
+    public static BatchSummary of(UUID batchId, String realm, List<SwitchyardPayload> payloads) {
         return new BatchSummary(batchId, realm, payloads.stream().map(BatchSummary::identify).toList(), resync(payloads));
     }
 
@@ -61,14 +48,6 @@ record BatchSummary(UUID batchId, String realm, List<String> items, ResyncReques
 
     private static String known(String first, String second) {
         return first.isEmpty() ? second : first;
-    }
-
-    String resyncBody() {
-        try {
-            return MAPPER.writeValueAsString(resync);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private static String offline(Boolean offline) {

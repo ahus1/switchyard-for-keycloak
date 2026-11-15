@@ -8,8 +8,12 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
+import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.UserLocks;
@@ -20,6 +24,7 @@ import org.keycloak.switchyard.spi.UserLocks;
 public final class Dispatcher {
 
     private static final Logger LOG = Logger.getLogger(Dispatcher.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     // The administrator waits for the proxy's outcome, which includes the delivery attempt (R-RSY-2, R-ING-1).
     static final Duration RESYNC_TIMEOUT = Duration.ofSeconds(10);
 
@@ -81,8 +86,16 @@ public final class Dispatcher {
     // R-SPI-25: the line carries the resync request that heals the batch
     private void dispatchFailed(BatchSummary summary, String reason) {
         long failures = dispatchFailures.incrementAndGet();
-        LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, summary.resyncBody());
+        LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, json(summary.resync()));
         LOG.debugf("Dispatch failures: %d", failures);
+    }
+
+    private static String json(Object value) {
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     void captureFailed(String realm, String targets, RuntimeException e) {

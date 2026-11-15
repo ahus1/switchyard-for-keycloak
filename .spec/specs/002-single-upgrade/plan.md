@@ -81,6 +81,7 @@ Triggers per item (verified in 26.6.4 and 26.8.2; admin paths are relative to `/
 - Not-before: `users().getNotBeforeOfUser`.
 - A user without a local copy (`R-SPI-24`) is detected with `UserStoragePrivateUtil.userLocalStorage(session).getUserById` returning `null` (verified); the SPI skips its `USER_UPSERT`.
 - `R-SPI-25`'s `WARN` line and `BatchSummary` keep logging identifiers only, never credentials or tokens (`R-CFG-4`).
+  `BatchSummary` lives in `switchyard-common`, so the proxy's shutdown lines (`R-DLV-9`) have the same form; each side serializes the resync body with its own Jackson, as `C-1` allows only annotations in `switchyard-common`.
 
 ### Removals and revocations
 
@@ -176,6 +177,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 | `R-SPI-25`, `R-RSY-1` … `R-RSY-4` | `ResyncIT`, `IngestionTest` for `R-RSY-3` |
 | `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` | `ApplyIT` (one batch per item type and per not-applicable reference) |
 | `R-DLV-2`, `R-DLV-5` | `InMemoryEventStoreTest`, `DeliveryTest` with shared session IDs |
+| `R-DLV-9` | `ShutdownReportTest` (proxy, unit) |
 | `R-PRX-1`, `R-PRX-17`, `R-PRX-18`, `R-CFG-1` | `RoutingTest`, `TrustedProxiesTest`, `ForwardedParserTest` |
 | `R-CFG-3` | `SwitchyardConfigTest` |
 | `R-E2E-3`, `R-E2E-4` | `FullFidelityIT`, `ResyncIT` |

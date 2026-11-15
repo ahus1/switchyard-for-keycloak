@@ -151,7 +151,9 @@ Sessions, tokens and cookies stay valid across each switch, because both cluster
 
 The proxy keeps the mode and the queue in memory.
 After a restart, it starts in `switchyard.initial-mode` with an empty queue, so set the initial mode to the current mode before restarting it.
-A restart loses the batches still queued, without a `WARN` line, so before a planned restart, wait until the status shows no pending batches.
+A restart loses the batches still queued or being delivered.
+On a graceful stop, the proxy logs a `WARN` line for each of them, in the form of the SPI's failed-dispatch line, so resync them as the next section describes.
+A crash or a forced kill logs nothing; then resync the users who changed since the last time the status showed no pending batches.
 
 ## Failed dispatches and resync
 
@@ -166,13 +168,22 @@ The body names users and sessions by ID only, without credentials or other perso
 A resync makes the SPI read the current state of these users and sessions and send it to the other cluster.
 It sends a user that no longer exists as a removal, and a session that no longer exists as a sign-out.
 
-Send the resyncs through the proxy while the mode is the steady mode of the cluster that logged the line, `BLUE` or `GREEN`, as an administrator with the `manage-users` role of the realm.
+A proxy shutdown logs the batches it discards in the same form, naming the cluster that sent each one:
+
+```text
+WARN  [org.keycloak.switchyard.proxy.ShutdownReport] (main) Shutdown discarded queued batch 42 from BLUE for GREEN: batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…]; to resync, send {"users":["1b2c…"],"sessions":[]}
+```
+
+A batch that was being delivered may have arrived; resyncing it again does no harm.
+
+Send the resyncs through the proxy while the mode is the steady mode of the cluster that sent the batch, `BLUE` or `GREEN`, as an administrator with the `manage-users` role of the realm.
 The commands need `jq` and the variables `PUBLIC_URL`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the sandbox's `dev/.generated/sandbox.env` sets them.
 
-Collect the failed dispatches from the Keycloak log of each node of the cluster, here `keycloak.log` in Keycloak's plain-text format:
+Here the mode is `BLUE`.
+Collect the lines from the Keycloak log of each `BLUE` node, here `keycloak.log` in Keycloak's plain-text format, and the proxy's lines for batches from `BLUE`, here from `proxy.log`:
 
 ```shell
-grep -h 'Dispatch failed for batch' keycloak.log \
+grep -h -E 'Dispatch failed for batch|Shutdown discarded .* from BLUE ' keycloak.log proxy.log \
   | sed -E 's/.* of realm ([^ ]+) with .*; to resync, send (\{.*\})$/\1 \2/' > resync.txt
 ```
 
@@ -228,7 +239,7 @@ Delivery and switching:
 - **L-2** A request that reaches a cluster before a change it depends on arrived, for example a refresh right after a switch while batches were still queued, fails as if the session did not exist, and the user logs in again.
   The proxy refuses a switch to a cluster with pending batches, so this happens only when a batch was late or the target was down.
   Milestone 2b holds such requests until the change arrives.
-- **L-4** The proxy runs as a single instance and keeps the mode and the queue in memory; a restart loses the queue.
+- **L-4** The proxy runs as a single instance and keeps the mode and the queue in memory; a restart loses the queue, and only a graceful stop logs what it lost.
   Milestone 3 adds a persistent queue and several proxy instances.
 
 Events and history:

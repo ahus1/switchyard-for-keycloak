@@ -19,6 +19,7 @@ Improvements to Keycloak that would remove a limitation are in [Keycloak follow-
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
+  A graceful stop logs each lost batch with its resync request (`R-DLV-9`); a crash or forced kill does not.
   The JDBC queue in Milestone 3 keeps the queue across restarts.
   Running several proxy instances, which a rolling update of the proxy also needs, requires shared implementations of the sequencer and mode store and per-user delivery claims; `C-12` keeps these behind interfaces, and Milestone 3 adds them.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: open; the JDBC queue and multi-instance proxy in Milestone 3 remove it.
