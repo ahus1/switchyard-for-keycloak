@@ -270,5 +270,5 @@ Changes that need a resync:
 - **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same moment can deliver their changes in the opposite order, so the other cluster may keep the older one; a resync of the user heals it.
 - **L-8** Changing a credential's label or order, or disabling a credential type of a federated user, emits no event, so the other cluster gets the change with the user's next change or a resync.
   Keycloak follow-up `KF-4` would emit events for them.
-- **L-13** User changes without an event are not replicated: periodic user federation syncs, extensions that change users without events, and changes made directly in the database.
+- **L-13** User changes without an event are not replicated: periodic user federation syncs and extensions that change users without events.
   Run syncs only on the active cluster, and resync users that such changes touched; Milestone 2b tracks these changes.

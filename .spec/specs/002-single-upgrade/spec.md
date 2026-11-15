@@ -24,7 +24,7 @@ In scope:
 Out of scope (Milestone 2b, `D-18`):
 
 - Multi-node race guards, invalidation-based dirty tracking, stickiness for protocol steps other than browser authentication flows and code redemption, the per-request hold, the replication of single-use records (`L-12`), and the replication of detached client sessions (`L-9`, `L-11`).
-- User changes that produce no event: periodic user federation syncs, changes made by custom extensions without events, and changes made directly in the database.
+- User changes that produce no event: periodic user federation syncs and changes made by custom extensions without events.
   Until dirty tracking exists, the operator resyncs such users manually (`R-RSY-1`) or avoids these changes during the migration window (`C-14`).
 
 Out of scope (Milestone 2c, `D-18`):

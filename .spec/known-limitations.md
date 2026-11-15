@@ -33,7 +33,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 - **L-12** Keycloak keeps single-use records in `SingleUseObjectProvider`, which emits no events, so they stay on the cluster that wrote them until Milestone 2b.
   On the other cluster, a revoked access token stays valid until it expires, an action token such as a password reset link can be used once more, an OTP code can be used once more within its time step, and a client assertion or DPoP proof can be replayed within its short lifespan.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, the replication of single-use records.
-- **L-13** User changes that produce no event are not replicated: periodic user federation syncs, extensions that change users without events, and changes made directly in the database.
+- **L-13** User changes that produce no event are not replicated: periodic user federation syncs and extensions that change users without events.
   A user disabled or a credential removed this way stays usable on the other cluster until the operator resyncs the user (`R-RSY-1`); `C-14` asks to run such syncs only on the active cluster.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, invalidation-based dirty tracking.
 
