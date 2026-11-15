@@ -3,7 +3,7 @@
 Improvements to Keycloak that would let the SPI capture user changes from events alone, without reading state that Keycloak is about to remove or relying on a later snapshot.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and a resolved entry stays with its status.
-`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2.
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, and `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md).
 Each entry names the current behaviour, the workaround in switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
@@ -55,6 +55,11 @@ The limitations they would remove are in the [known limitations](known-limitatio
 - **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
   - Workaround: none; the other cluster keeps the client session (`L-9`).
   - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
+  - Status: open, not filed upstream.
+- **KF-13** Validating a credential can update it without an event: a HOTP code advances the counter (`OTPCredentialProvider.isValid`), a recovery code is marked as used (`RecoveryAuthnCodesCredentialProvider.isValid`), and a WebAuthn assertion stores the signature counter (`WebAuthnCredentialProvider.isValid`).
+  A login that completes emits `LOGIN`, which carries the change, but a login that the user abandons or fails after the validation emits none.
+  - Workaround: the invalidation of Keycloak's user cache (`R-SPI-37`); without the user cache, the user's next login, refresh or event, or a resync (`L-21`); Milestone 2d wraps the `UserProvider` to capture the write (`D-54`).
+  - Proposal: emit the existing user event `UPDATE_CREDENTIAL`, with the `credential_type` detail, when a validation changes the stored credential, as for changing a credential's user label (`KF-4`).
   - Status: open, not filed upstream.
 
 ## Model events

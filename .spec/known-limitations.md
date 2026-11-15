@@ -30,7 +30,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   So user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
   For example, Keycloak marks a HOTP or recovery code as used when it validates it, so in a login that the user then abandons or fails, the code works once more on the other cluster.
   A login that completes sends the used code with its `LOGIN` event.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; planned for Milestone 2d for credential writes, the wrapped `UserProvider` (`D-54`).
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; planned for Milestone 2d for credential writes, the wrapped `UserProvider` (`D-54`); `KF-13` would remove it for credential writes.
 
 ## Users
 
