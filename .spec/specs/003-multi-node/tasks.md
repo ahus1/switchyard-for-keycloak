@@ -77,7 +77,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   `StatelessIT` in the `extended` profile (`R-E2E-7`, `D-48`).
   Done when: `./mvnw -B verify -Pextended` passes it.
 
-- [ ] **T-52 Documentation.**
+- [x] **T-52 Documentation.**
   `docs/operations.md` as the plan describes (`R-DOC-2`), the known limitations, `CA-8` and `CA-9` in the constitution, and the threat model's entries of the plan.
   Done when: the user has reviewed it.
 
