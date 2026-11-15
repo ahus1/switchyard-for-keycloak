@@ -46,8 +46,11 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: a detail on the event that the online session was removed, or the session-removed model event of `KF-9`.
   - Status: open, not filed upstream.
 - **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per affected session, online or offline, although it detaches only that client and removes a session only when no client is left; the event names the session ID, which both forms share, and not the form.
-  - Workaround: none; the other cluster removes the whole online session and keeps the offline sessions (`L-10`).
-  - Proposal: a dedicated event type, or a detail that says whether the session was removed or only the client detached, and whether it was online or offline.
+  - Workaround: the SPI sends both forms of the session in their current state (`R-SPI-27`); a detached client in a session that other clients still use stays on the other cluster until Milestone 2b (`L-10`).
+  - Proposal: two details on each of these events, so a listener can tell what changed without reading the session store:
+    - the form of the session, with the existing detail `refresh_token_type` set to `Offline` for an offline session, as the token endpoint already does;
+    - whether Keycloak removed the user session or only detached the client, for example a new detail `user_session_removed` with `true` or `false`.
+  - With both, the SPI would send a `SESSION_LOGOUT` of the right form for a removed session, and a targeted client removal instead of a whole-session `SESSION_SYNC` for a detached client.
   - Status: open, not filed upstream.
 - **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
   - Workaround: none; the other cluster keeps the client session (`L-9`).

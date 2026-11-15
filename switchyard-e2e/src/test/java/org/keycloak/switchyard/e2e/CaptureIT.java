@@ -397,6 +397,26 @@ class CaptureIT {
         assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the online client sessions");
     }
 
+    // R-SPI-27, L-10: GREEN runs 26.8.2, which has the endpoint
+    @Test
+    void endingAnApplicationsSessionsRemovesBothSessionFormsOnTheOtherCluster() {
+        KeycloakNode greenNode = environment.greenNode();
+        KeycloakNode blueNode = environment.blueNode();
+        TestUser user = createUser(greenNode);
+        JsonNode tokens = offlineLogin(new Browser(environment.publicUrl(), greenNode.baseUrl()), user);
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+        awaitNoBacklog();
+        assertNotNull(session(blueNode, user.id(), sid), "the online session on BLUE");
+        assertNotNull(offlineSession(blueNode, user.id(), sid), "the offline session on BLUE");
+
+        new Browser(environment.publicUrl(), greenNode.baseUrl()).endApplicationSessions(tokens.get("access_token").asText(), SwitchyardEnvironment.CLIENT_ID);
+        assertNull(session(greenNode, user.id(), sid), "the online session is gone from GREEN");
+        assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
+        awaitNoBacklog();
+        assertNull(session(blueNode, user.id(), sid), "the online session is gone from BLUE");
+        assertNull(offlineSession(blueNode, user.id(), sid), "the offline session is gone from BLUE");
+    }
+
     /**
      * Logs in online and then requests an offline token with the SSO session, so that both session forms exist on the source.
      * A login that requests the offline token right away makes Keycloak remove the online session in the code exchange.

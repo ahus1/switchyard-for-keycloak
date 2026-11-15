@@ -61,6 +61,10 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The `USER_SESSIONS` item, a user's resync with all the user's sessions, and the removal of unlisted sessions and client sessions on apply (`D-28`, `R-WIRE-9`, `R-RSY-1`, `R-APL-15`, `R-APL-16`).
   Done when: `WireContractTest` covers the new item, and `ResyncIT` heals a lost sign-out and a lost consent revocation as `R-E2E-4` describes.
 
+- [x] **T-37 Ending an application's sessions.**
+  Capture of a `LOGOUT` event with `revoked_client` as both forms of the event's session (`R-SPI-27`, `L-10`).
+  Done when: `CaptureIT` ends the test client's sessions in the account console of `GREEN`, the version that has the endpoint, and `BLUE` then shows neither the online nor the offline session.
+
 ## Phase D: end to end, documentation and spike
 
 - [x] **T-29 Full fidelity end to end.**

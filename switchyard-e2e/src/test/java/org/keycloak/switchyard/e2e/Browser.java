@@ -313,6 +313,17 @@ final class Browser {
         }
     }
 
+    /** Ends the user's sessions of one application in the account console, new in 26.8.2. */
+    void endApplicationSessions(String accessToken, String clientId) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(accountUrl() + "/applications/" + clientId + "/sessions"))
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Accept", "application/json")
+                .DELETE());
+        if (response.statusCode() != 204) {
+            throw new IllegalStateException("Ending the application's sessions returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
     private HttpRequest.Builder clientRequest(String endpoint, String clientSecret) {
         String basic = Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
         return HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/" + endpoint))

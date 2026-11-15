@@ -123,9 +123,20 @@ public final class CaptureContext {
             case CODE_TO_TOKEN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION)
                     .captureOffline(event);
             case REFRESH_TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
-            case LOGOUT -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.LOGOUT);
+            case LOGOUT -> logout(session, dispatcher, event);
             default -> {
             }
+        }
+    }
+
+    // R-SPI-27: ending an application's sessions emits LOGOUT per online or offline session, also when it only detached the client
+    private static void logout(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        CaptureContext context = of(session, dispatcher, event.getRealmId());
+        if (event.getDetails() != null && event.getDetails().get(Details.REVOKED_CLIENT) != null) {
+            context.captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), false, true));
+            context.captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), true, true));
+        } else {
+            context.captureSession(event, Kind.LOGOUT);
         }
     }
 

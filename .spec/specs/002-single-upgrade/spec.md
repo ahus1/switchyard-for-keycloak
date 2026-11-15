@@ -78,6 +78,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 - **R-SPI-24** WHEN the user of a capture is linked to a user federation provider and has no local copy in Keycloak's database, THE SPI SHALL not send a `USER_UPSERT` for that user, and SHALL capture its sessions as for any other user.
 - **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, without credential material.
 - **R-SPI-26** WHEN a `REVOKE_GRANT` event succeeds for a revoked token, which the event's refresh token ID tells apart from a revoked grant, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`.
+- **R-SPI-27** WHEN a `LOGOUT` event with the `revoked_client` detail succeeds, which ends a user's sessions of one application in the account console, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`, because the event does not say the form and Keycloak may only have detached the client (`L-10`, `KF-11`).
 
 ### Apply (SPI on the target cluster)
 
@@ -201,7 +202,7 @@ This spec introduced `L-5` … `L-12`; their current status is in the [known lim
 
 | Constitution | Requirements |
 |---|---|
-| `C-3` | `R-SPI-17` … `R-SPI-23`, `R-SPI-26`, `R-RSY-2` |
+| `C-3` | `R-SPI-17` … `R-SPI-23`, `R-SPI-26`, `R-SPI-27`, `R-RSY-2` |
 | `C-4` | `R-SPI-19`, `R-RSY-1` |
 | `C-5` | `R-SPI-25`, `R-DLV-9` |
 | `C-6` | `R-WIRE-2`, `R-SPI-22`, `R-WIRE-7`, `R-WIRE-8`, `R-WIRE-9`, `R-SPI-6`, `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-16` |

@@ -27,8 +27,8 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b, the replication of detached client sessions; `KF-12` would make it simpler.
 - **L-10** Ending a user's sessions of one application in the account console (`DELETE /account/applications/{clientId}/sessions`, new in 26.8.2) detaches that client from the user's online and offline sessions and removes a session only when no client is left.
   It emits a `LOGOUT` event with the `revoked_client` detail per affected session, online or offline, which does not say the session's form (`KF-11`).
-  The SPI captures each as an online `SESSION_LOGOUT`, so the other cluster removes the whole online session, including the client sessions of other applications, and keeps the offline sessions.
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; not planned; `KF-11` would remove it.
+  The SPI sends both forms of each session in their current state (`R-SPI-27`), so the other cluster removes the sessions the source removed, but keeps the detached client session in a session that other applications still use, as in `L-11`.
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b with `L-9`; `KF-11` would make it simpler.
 - **L-11** Revoking a refresh token of one client in a session that other clients share keeps the session, so the SPI sends a `SESSION_SYNC` (`R-SPI-26`); its apply adds and updates client sessions but removes none, so the other cluster keeps the revoked client session until the session ends.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: open; not accepted; planned for Milestone 2b with `L-9`.
 - **L-12** Keycloak keeps single-use records in `SingleUseObjectProvider`, which emits no events, so they stay on the cluster that wrote them until Milestone 2b.
