@@ -62,7 +62,7 @@ Operators plan around a constraint or do extra work.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: open; accepted, inherent in synchronous per-user delivery; not planned.
 - **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
   After a cutover or rollback, the history of the migration window is split between both clusters.
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: open; not accepted; planned for Milestone 2c, mirroring of stored events.
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: open; not accepted; planned for Milestone 2d, mirroring of stored events (`D-53`).
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.

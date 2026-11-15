@@ -110,8 +110,9 @@ A failed refresh detaches the client session on that cluster only, because Keycl
 So rotation adds no new kind of failure: like a late login, it depends on replication arriving in time, and it is milder, because a late update alone never makes a refresh fail.
 
 **What are we deliberately not doing yet?**
-Multi-node race guards come in Milestone 2b, and end-to-end OpenTelemetry tracing in Milestone 2c.
-A persistent queue, rolling updates of the proxy, running several proxy instances, and a sleeping mode that lets the proxy stay in place between upgrades come in Milestone 3.
+Multi-node race guards come in Milestone 2b.
+A sleeping mode, so you can add switchyard to your infrastructure without it capturing anything and leave the proxy in place between upgrades, and end-to-end OpenTelemetry tracing that shows the latency switchyard adds, come in Milestone 2c.
+A persistent queue, rolling updates of the proxy, and running several proxy instances come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **How do we know we are done with Milestone 1?**

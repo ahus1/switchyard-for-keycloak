@@ -313,7 +313,7 @@ Delivery and switching:
 Events and history:
 
 - **L-3** With stored events enabled, each cluster's event history shows only what happened on it; after a switch, the history of the window is split between both.
-  Milestone 2c mirrors the stored events.
+  Milestone 2d mirrors the stored events.
 
 Sign-outs and revocations:
 
