@@ -129,16 +129,11 @@ When an administrator removes a single session, Keycloak's event names only the 
 With sessions only in memory, the removal and its resync request name no user, so the proxy orders the removal by the session alone, not after that user's other changes.
 The [race guard](#the-race-guard) also locks the stored session rows; a session without a row is not locked.
 
-### Consider turning off refresh token rotation
+### Refresh token rotation
 
-With refresh token rotation (**Revoke Refresh Token** in the realm's token settings) on, each refresh makes the previous refresh token unusable.
-switchyard copies the rotation state with the session to the other cluster, usually before the refresh response reaches the client, so rotation keeps working across a switch.
-It fails in one case: when a client sends an older refresh token after a newer one to the other cluster, for example two concurrent refreshes of the same session while the proxy is draining.
-That is the same reuse that fails on a single cluster with the maximum reuse count 0; the user then logs in again.
-Keycloak then detaches the client session, and switchyard replicates the detached client session to the other cluster, so the client's newest refresh token stops working on both.
-
-Turning rotation off avoids this, at a cost: an older refresh token stays valid until the session ends.
-With rotation on, the cost is smaller: after a lost or late update, the previous refresh token may still work on the other cluster until the update arrives.
+Refresh token rotation (**Revoke Refresh Token** in the realm's token settings) can stay on.
+switchyard copies its state with the session to the other cluster, so it behaves as on a single cluster.
+If an update is lost, the other cluster accepts the previous refresh token once more until the next refresh of that client session reaches it, or until you resync the session.
 
 ### Size the queue
 

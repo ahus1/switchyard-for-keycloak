@@ -200,8 +200,7 @@ keycloak-switchyard assumes the following during a migration window, and its doc
 - `BLUE` and `GREEN` never form one Keycloak cluster.
   Network policies block the cluster traffic between them, and, as defence in depth, the clone drops `BLUE`'s JGroups discovery rows and certificate before `GREEN` starts.
 
-The documentation also recommends turning refresh token rotation (`Revoke Refresh Token`) off during the window.
-With it on, a refresh that reaches a cluster before the update from the previous refresh fails, and the user logs in again.
+Refresh token rotation (`Revoke Refresh Token`) is not a precondition: switchyard copies its state with the session, so it behaves as on a single cluster (`CA-13`).
 
 ## C-15 Testing
 
