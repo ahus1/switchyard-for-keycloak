@@ -121,7 +121,9 @@ During the window, a change that should restrict access happens on one cluster b
 A request reaches the new cluster before a batch it depends on, for example a refresh before the session's last update.
 
 - Mitigation: the proxy refuses a switch to a cluster with pending batches (`R-PRX-12`), and delivers synchronously when the target is ready (`R-DLV-8`).
+- Mitigation: a logout batch is ordered after every earlier snapshot of its sessions, and the proxy drops session snapshots that a logout supersedes (`R-SPI-43`, `R-PRX-24`, `R-PRX-25`).
 - Residual: `L-2`; the request fails as if the session did not exist, so the effect is a new login, not wider access.
+- Residual: `L-22`; a logged-out session can come back on one cluster in a narrow window while draining, which the status counts and a resync heals.
 
 ### TM-11 The clone joins `BLUE`'s cluster
 

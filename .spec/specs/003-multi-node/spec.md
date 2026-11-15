@@ -55,10 +55,10 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Race guard (SPI on the source cluster)
 
-- **R-SPI-28** WHEN the transaction that captured a batch has committed, THE SPI SHALL start a new transaction, lock the stored rows of the batch's users in ID order, read the users' and sessions' snapshots in that transaction, send the batch, and end the transaction only after the dispatch has completed, failed or timed out (`CA-8`, `D-29`).
-- **R-SPI-29** WHEN a batch names no user with a stored row, THE SPI SHALL lock the stored rows of its sessions instead, in ID order, and, if none of them has a stored row either, send it unguarded with the `unguarded` flag and count it.
+- **R-SPI-28** WHEN the transaction that captured a batch has committed, THE SPI SHALL start a new transaction, lock the stored rows of the batch's users in ID order and then those of its online and offline sessions in ID order, read the users' and sessions' snapshots in that transaction, send the batch, and end the transaction only after the dispatch has completed, failed or timed out (`CA-8`, `D-29`).
+- **R-SPI-29** WHEN none of a batch's users and sessions has a stored row, THE SPI SHALL send it unguarded with the `unguarded` flag and count it.
   This happens for users of a user federation without import, which have no stored row (`A-33`), when the batch names none of their live sessions.
-- **R-SPI-43** WHEN a batch has no item whose state the SPI reads after the commit (`USER_UPSERT`, `USER_SESSIONS`, `SESSION_SYNC`), THE SPI SHALL send it without a lock and without the `unguarded` flag, because it carries only the state that its transaction captured, for example single-use records, revoked tokens, removals and logouts.
+- **R-SPI-43** WHEN all items of a batch are single-use records or revoked tokens, THE SPI SHALL send it without a lock and without the `unguarded` flag, because it carries only the state that its transaction captured and names no user or session; a batch with a removal or a logout takes the lock, so it is sent after every snapshot read before its commit (`A-34`, `D-37`).
 - **R-SPI-30** THE SPI SHALL take the lock through JPA with a pessimistic write lock that does not wait, and retry it with backoff and jitter until the dispatch timeout has passed since the commit.
 - **R-SPI-31** IF the SPI cannot take the lock before the dispatch timeout, THEN THE SPI SHALL read the snapshots and send the batch without the lock, set the `unguarded` flag, log one `WARN` line with the identifiers and the resync request body of `R-SPI-25`, and count it (`C-5`).
 - **R-SPI-32** WHEN the SPI reads a snapshot under the guard and the user or session no longer exists, THE SPI SHALL drop that item, unless the item records a removal that the capturing transaction made, which it sends as captured.
@@ -106,6 +106,9 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Stickiness for other flows
 
+- **R-PRX-24** WHEN the proxy ingests a batch from one cluster with a `SESSION_LOGOUT`, a `USER_LOGOUT` or a `GRANT_REVOKE`, THE PROXY SHALL drop from the batches of the other cluster that are queued for this cluster, and not yet in delivery, every `SESSION_SYNC` that the logout removes: the same session in the same form, the user's online sessions, or the user's offline sessions that list the client (`D-37`).
+- **R-PRX-25** WHEN the proxy ingests a batch from one cluster with a `SESSION_SYNC` while a batch from the other cluster with a logout of `R-PRX-24` that removes that session is queued or in delivery for this cluster, THE PROXY SHALL drop that `SESSION_SYNC`, because the session was read before the logout reached this cluster (`A-34`, `D-37`).
+- **R-PRX-26** THE PROXY SHALL keep a batch from which it dropped all items in the queue with its `seqId`, deliver it as an empty batch, and count the dropped items per target cluster in the status.
 - **R-PRX-23** WHILE the mode is draining, THE PROXY SHALL route the protocol steps of the [routing table](#routing-of-protocol-steps-while-draining) as it states, and every other request under `R-PRX-7`.
 
 ### Configuration
@@ -162,6 +165,8 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
    `GREEN` shows the new first name.
 5. In `DRAINING_TO_GREEN`, slow down `GREEN`'s apply beyond the forward timeout, for example with a test-only delay, so a batch for the user's session stays queued, and refresh the session's token through the proxy.
    The proxy holds the refresh until the batch is delivered, and the refresh succeeds on `GREEN`.
+6. In `DRAINING_TO_GREEN`, refresh a session's token on `GREEN` and log the same session out on `BLUE` at the same time, at least 20 times with new sessions.
+   After the queues have drained, neither cluster shows any of these sessions.
 
 ## Assumptions
 
@@ -180,14 +185,16 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
   No other Keycloak code writes keys with the suffix `.revoked`, so capturing at `RevokedTokenProvider` covers both modes once.
 - **A-32** The `stateless` feature disables Keycloak's user cache, and enabling the user cache with it is an invalid configuration, so with `stateless` there are never user invalidations (user statement).
 - **A-33** A user of a user federation without import, for example LDAP with import off, has no row in Keycloak's user table, while a live user session has a row in the session table, because persistent user sessions are enabled (`A-2`).
+- **A-34** Keycloak never reuses a session ID, and Keycloak's delete of a session row, by a local logout or by an applied one, waits for a pessimistic lock that another transaction holds on that row; so a snapshot read under the guard is either sent before the logout's batch or finds the session gone.
 
 ## Known limitations
 
 - **L-16** An action token that is bound to an authentication session (`asid`) works only on the cluster that holds that session; on the other cluster it starts a new flow or fails as for an expired session.
 - **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`); until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
-- **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock, so it can deliver an older snapshot after a newer one, as in `L-7`, whether the other batch comes from the same node or another; the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
+- **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock, so it can deliver an older snapshot after a newer one, including a session snapshot after the session's logout, as in `L-7`, whether the other batch comes from the same node or another; the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations, so user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
+- **L-22** While draining, a logout on one cluster while a `SESSION_SYNC` of the same session is being applied there can bring the session back on that cluster, when the hold for the logout request timed out or reached its maximum (`R-PRX-19`, `R-PRX-21`), or the logout came without a request that names the session, for example from an administrator; the status counts the timed-out and unheld requests, and a resync of the session heals it.
 
 This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`), `L-13` (except `L-21` and `R-SPI-39`) and `L-14`.
 
@@ -203,6 +210,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 - The SPI does not replicate authorization code records and refresh locks (`D-32`, `A-30`).
 - Without the user cache, a refresh also sends the user, as a stop-gap (`R-SPI-42`, `D-35`).
 - User changes without events are tracked by wrapping `ClusterProvider` instead of listening on the embedded `work` cache, which also covers an external Infinispan (`D-34`).
+- A logout is permanent without separate tombstones; a logout still in the proxy's queue acts as one until it is delivered: the guard also locks session rows and orders logout batches after earlier snapshots, and the proxy drops session snapshots that a logout supersedes while it is still in the queue (`R-SPI-28`, `R-SPI-43`, `R-PRX-24`, `R-PRX-25`, `D-37`).
 - Revoked tokens can be resynced like users and sessions, while they exist on the source; single-use records cannot, because their keys can be bearer secrets (`R-RSY-5`, `L-17`, `D-36`).
 - Revoked tokens are captured at `RevokedTokenProvider`, so they replicate with and without Keycloak's `stateless` feature (`D-33`).
 - The hold reads unverified token payloads and is active only while draining; a forged name delays only the request that carries it (`TM-15`).
@@ -215,7 +223,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 | `C-5` | `R-SPI-25`, `R-DLV-9`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
-| `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19` |
+| `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19`, `R-PRX-24` … `R-PRX-26` |
 | `C-10` | `R-PRX-23`, [routing table](#routing-of-protocol-steps-while-draining) |
 | `C-11` | `R-CFG-4`, `R-RSY-4`, `R-RSY-5`, `R-PRX-20`, `R-PRX-21` |
 | `C-14` | `R-DOC-2` |
