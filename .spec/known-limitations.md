@@ -23,7 +23,8 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock.
   So it can deliver an older snapshot after a newer one, including a session snapshot after the session's logout, whether the other batch comes from the same node or another.
-  The `WARN` line of `R-SPI-31` carries the resync request body that heals it.
+  A batch whose lock wait timed out logs the `WARN` line of `R-SPI-31` with the resync request body that heals it.
+  A batch without stored rows (`R-SPI-29`) is expected for these users, so it logs only at `DEBUG`; the operator resyncs a user that two nodes changed at the same moment.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations.
   So user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
