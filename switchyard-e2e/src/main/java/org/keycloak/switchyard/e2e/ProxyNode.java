@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.e2e;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.testcontainers.containers.GenericContainer;
+
+/**
+ * The proxy container of the environment, reachable from the test JVM through mapped ports (D-10).
+ */
+public final class ProxyNode {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final GenericContainer<?> container;
+    private final String secret;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+
+    ProxyNode(GenericContainer<?> container, String secret) {
+        this.container = container;
+        this.secret = secret;
+    }
+
+    /** The public listener as mapped to the test JVM; it is also the {@code --hostname} of both clusters. */
+    public String publicUrl() {
+        return "http://" + container.getHost() + ":" + container.getMappedPort(8080);
+    }
+
+    /** The management interface as mapped to the test JVM. */
+    public String managementUrl() {
+        return "http://" + container.getHost() + ":" + container.getMappedPort(9000);
+    }
+
+    /** The body of {@code GET /q/switchyard/status}. */
+    public JsonNode status() {
+        HttpResponse<String> response = send(authorized("/q/switchyard/status").GET());
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Status returned " + response.statusCode() + ": " + response.body());
+        }
+        return read(response.body());
+    }
+
+    /** Switches the mode; throws when the proxy refuses the transition. */
+    public void cutover(String mode) {
+        HttpResponse<String> response = send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Cutover to " + mode + " returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    public String logs() {
+        return container.getLogs();
+    }
+
+    private HttpRequest.Builder authorized(String path) {
+        return HttpRequest.newBuilder(URI.create(managementUrl() + path))
+                .header("Authorization", "Bearer " + secret)
+                .timeout(Duration.ofSeconds(10));
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request) {
+        try {
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static JsonNode read(String body) {
+        try {
+            return MAPPER.readTree(body);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

@@ -194,6 +194,12 @@ A missing secret fails startup through config validation.
 - SPI tests (capture) point the SPI at a stub ingestion endpoint in the test JVM, reached through `Testcontainers.exposeHostPorts`.
 - SPI tests (apply) post batches straight to a Keycloak container's apply endpoint and check the result with the admin REST API.
 - Waiting uses polling with bounded timeouts, never fixed sleeps (`C-15`).
+- In the environment with the proxy, the SPI's dispatch timeout is `2s` instead of the default `300ms`.
+  Why: the first dispatches to a freshly started proxy took longer than `300ms`, so the batch arrived after the login, and the test had to poll for it; with `2s`, the test checks that the batch arrives before the login completes (`R-SPI-10`).
+  Alternatives: a warm-up dispatch before the test (only warms the proxy, not the SPI's HTTP client, and adds a test-only step).
+  The sandbox keeps the default, to show production behaviour.
+  With `D-12`, the stall test runs on this environment, so its time bound must allow two dispatches of `2s` each.
+  Revisit if a test needs to measure the default timeout on the proxy environment.
 - **D-12** The container tests share one environment per test JVM: one realm, with users and sessions unique to each test, so tests don't depend on each other.
   `NEW` is cloned and started once; only a test that needs `NEW` to boot late (the end-to-end scenario) gets a fresh clone and a fresh `NEW`.
   Keycloak's ingestion URL is fixed at startup, so every class uses the proxy container; capture tests observe batches through the proxy's status and the target's state.

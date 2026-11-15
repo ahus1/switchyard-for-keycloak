@@ -49,10 +49,7 @@ final class Browser {
 
     /** Logs in with the authorization code flow and returns the token response. */
     JsonNode login(String username, String password, String clientSecret) {
-        String authorize = publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?"
-                + form(Map.of("client_id", SwitchyardEnvironment.CLIENT_ID, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
-                        "response_type", "code", "scope", "openid", "state", "s1"));
-        HttpResponse<String> page = send(HttpRequest.newBuilder(uri(authorize)).GET());
+        HttpResponse<String> page = send(HttpRequest.newBuilder(uri(authorizeUrl())).GET());
         if (page.statusCode() != 200) {
             throw new IllegalStateException("Login page returned " + page.statusCode() + ": " + page.body());
         }
@@ -77,6 +74,27 @@ final class Browser {
             throw new IllegalStateException("No code in " + location);
         }
         return token(Map.of("grant_type", "authorization_code", "code", code, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI), clientSecret);
+    }
+
+    /**
+     * Starts a new authorization request with the cookies of an earlier login and returns the {@code Location} it answers with,
+     * which holds the code when Keycloak recognizes the session and shows no login form.
+     */
+    String authorizeWithSso() {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(authorizeUrl())).GET());
+        return response.headers().firstValue("Location")
+                .orElseThrow(() -> new IllegalStateException("Authorization returned " + response.statusCode() + ": " + response.body()));
+    }
+
+    /** The authorization code in a redirect {@code Location}, or {@code null}. */
+    static String codeOf(String location) {
+        return query(URI.create(location)).get("code");
+    }
+
+    private String authorizeUrl() {
+        return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?"
+                + form(Map.of("client_id", SwitchyardEnvironment.CLIENT_ID, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
+                        "response_type", "code", "scope", "openid", "state", "s1"));
     }
 
     JsonNode refresh(String refreshToken, String clientSecret) {

@@ -90,7 +90,7 @@ Every task:
 
 ## Phase D: end to end and sandbox
 
-- [ ] **T-16 Proxy in the environment and the end-to-end test.**
+- [x] **T-16 Proxy in the environment and the end-to-end test.**
   Proxy container from `ImageFromDockerfile` started first, with `--hostname` of both clusters set to its public URL (`D-10`), and the simulated browser of the plan.
   Remove `EnvironmentIT`, which `EndToEndIT` now covers.
   Done when: `EndToEndIT` runs steps 1–13 of the spec's scenario (`R-E2E-1`), and `CaptureIT` and `ApplyIT` still pass.

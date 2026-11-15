@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.slf4j.LoggerFactory;
@@ -15,6 +16,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -23,8 +25,8 @@ import org.testcontainers.utility.MountableFile;
 /**
  * The container environment shared by the end-to-end tests and the developer sandbox (D-3, R-SBX-1).
  * <p>
- * It starts a PostgreSQL database and {@code OLD} on a private network, clones the {@code OLD} database on request, and
- * starts {@code NEW} on the clone.
+ * It starts the proxy (optional), a PostgreSQL database and {@code OLD} on a private network, clones the {@code OLD}
+ * database on request, and starts {@code NEW} on the clone.
  */
 public final class SwitchyardEnvironment implements AutoCloseable {
 
@@ -33,26 +35,28 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public static final String CLIENT_ID = "switchyard-app";
     public static final String REDIRECT_URI = "https://app.example/callback";
 
+    private static final int LOG_TAIL_LINES = 60;
+    private static final String PROXY_ALIAS = "switchyard-proxy";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
 
     private final E2eSettings settings;
     private final Secrets secrets;
-    private final String publicUrl;
-    private final String ingestionUrl;
+    private String publicUrl;
+    private String ingestionUrl;
+    private String dispatchTimeout;
     private final Network network = Network.newNetwork();
     private final List<GenericContainer<?>> containers = new ArrayList<>();
 
     private PostgreSQLContainer oldDatabase;
     private PostgreSQLContainer newDatabase;
+    private ProxyNode proxy;
     private KeycloakNode oldNode;
     private KeycloakNode newNode;
 
-    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, String publicUrl, String ingestionUrl) {
+    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets) {
         this.settings = settings;
         this.secrets = secrets;
-        this.publicUrl = publicUrl;
-        this.ingestionUrl = ingestionUrl;
     }
 
     /**
@@ -62,8 +66,35 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * @param ingestionUrl where the SPI of both clusters sends its batches, as seen from the containers
      */
     public static SwitchyardEnvironment start(String publicUrl, String ingestionUrl) {
-        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), publicUrl, ingestionUrl);
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate());
+        environment.publicUrl = publicUrl;
+        environment.ingestionUrl = ingestionUrl;
         try {
+            environment.oldDatabase = environment.startDatabase("db-old");
+            environment.oldNode = environment.startKeycloak("OLD", environment.settings.keycloakOldVersion(), "db-old", true);
+            return environment;
+        } catch (RuntimeException e) {
+            environment.close();
+            throw e;
+        }
+    }
+
+    /**
+     * Starts the proxy in mode {@code OLD}, then the database for {@code OLD} and {@code OLD} with the test realm (D-10).
+     * <p>
+     * The proxy starts first, because both clusters use its public URL as seen from the test JVM as {@code --hostname}, and
+     * their SPI sends batches to its management port on the private network. {@code NEW} is not started.
+     * <p>
+     * The SPI's dispatch timeout is {@code 2s} instead of the default, because the first dispatches to the freshly started
+     * proxy are slower than that default, and the tests expect each batch to arrive before the login completes.
+     */
+    public static SwitchyardEnvironment startWithProxy() {
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate());
+        try {
+            environment.proxy = environment.startProxy();
+            environment.publicUrl = environment.proxy.publicUrl();
+            environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
+            environment.dispatchTimeout = "2s";
             environment.oldDatabase = environment.startDatabase("db-old");
             environment.oldNode = environment.startKeycloak("OLD", environment.settings.keycloakOldVersion(), "db-old", true);
             return environment;
@@ -79,6 +110,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     public String publicUrl() {
         return publicUrl;
+    }
+
+    /** The proxy, or {@code null} when the environment was started without it. */
+    public ProxyNode proxy() {
+        return proxy;
     }
 
     public KeycloakNode oldNode() {
@@ -112,6 +148,60 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
         newNode = startKeycloak("NEW", settings.keycloakNewVersion(), "db-new", false);
         return newNode;
+    }
+
+    /**
+     * The proxy status and the last log lines of every container that is running, for the report of a failed test.
+     */
+    public String diagnostics() {
+        StringBuilder out = new StringBuilder();
+        if (proxy != null) {
+            out.append("--- proxy /q/switchyard/status\n");
+            try {
+                out.append(proxy.status().toPrettyString());
+            } catch (RuntimeException e) {
+                out.append("unavailable: ").append(e);
+            }
+            out.append('\n').append(tail("proxy", proxy.logs()));
+        }
+        if (oldNode != null) {
+            out.append(tail("OLD", oldNode.logs()));
+        }
+        if (newNode != null) {
+            out.append(tail("NEW", newNode.logs()));
+        }
+        return out.toString();
+    }
+
+    private static String tail(String name, String logs) {
+        String[] lines = logs.split("\n");
+        int from = Math.max(0, lines.length - LOG_TAIL_LINES);
+        return "--- last log lines of " + name + "\n" + String.join("\n", Arrays.copyOfRange(lines, from, lines.length)) + "\n";
+    }
+
+    private ProxyNode startProxy() {
+        ImageFromDockerfile image = new ImageFromDockerfile("switchyard-proxy-e2e", true)
+                .withFileFromPath("quarkus-app", settings.proxyApp())
+                .withDockerfileFromBuilder(builder -> builder
+                        .from("registry.access.redhat.com/ubi9/openjdk-21-runtime")
+                        .copy("quarkus-app/", "/deployments/")
+                        .entryPoint("java", "-jar", "/deployments/quarkus-run.jar")
+                        .build());
+        GenericContainer<?> container = new GenericContainer<>(image)
+                .withNetwork(network)
+                .withNetworkAliases(PROXY_ALIAS)
+                .withEnv("SWITCHYARD_SECRET", secrets.switchyardSecret())
+                .withEnv("SWITCHYARD_INITIAL_MODE", "OLD")
+                .withEnv("SWITCHYARD_CLUSTERS_OLD_URL", "http://kc-old:8080")
+                .withEnv("SWITCHYARD_CLUSTERS_OLD_MANAGEMENT_URL", "http://kc-old:9000")
+                .withEnv("SWITCHYARD_CLUSTERS_NEW_URL", "http://kc-new:8080")
+                .withEnv("SWITCHYARD_CLUSTERS_NEW_MANAGEMENT_URL", "http://kc-new:9000")
+                .withExposedPorts(8080, 9000)
+                .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("proxy")).withSeparateOutputStreams())
+                .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
+        containers.add(container);
+        container.start();
+        return new ProxyNode(container, secrets.switchyardSecret());
     }
 
     private PostgreSQLContainer startDatabase(String alias) {
@@ -150,6 +240,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withExposedPorts(8080, 9000)
                 .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("keycloak-" + name)).withSeparateOutputStreams())
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
+        if (dispatchTimeout != null) {
+            container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DISPATCH_TIMEOUT", dispatchTimeout);
+        }
         if (importRealm) {
             String realm = readResource("/realm-test.json")
                     .replace("@USER_PASSWORD@", secrets.userPassword())
