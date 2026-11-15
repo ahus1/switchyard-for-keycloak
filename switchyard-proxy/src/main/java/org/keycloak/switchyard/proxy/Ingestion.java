@@ -6,6 +6,8 @@ import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,7 +26,7 @@ public class Ingestion {
     private final Vertx vertx;
     private final SwitchyardConfig config;
     private final Object claimLock;
-    private final Set<Long> synchronous = ConcurrentHashMap.newKeySet();
+    private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
 
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, Vertx vertx,
@@ -45,7 +47,19 @@ public class Ingestion {
      */
     public Set<Long> synchronousSeqIds() {
         synchronized (claimLock) {
-            return Set.copyOf(synchronous);
+            return Set.copyOf(synchronous.keySet());
+        }
+    }
+
+    /**
+     * The batches queued for {@code target} that count as backlog (R-PRX-12): every pending batch and every in-flight batch not under synchronous delivery.
+     * A pending batch always counts, also one whose synchronous attempt failed and is not yet out of the set.
+     */
+    long backlog(ClusterName target) {
+        synchronized (claimLock) {
+            Set<Long> inFlight = new HashSet<>(store.inFlightSeqIds(target));
+            inFlight.removeAll(synchronous.keySet());
+            return store.pendingSeqIds(target).size() + inFlight.size();
         }
     }
 
@@ -60,16 +74,18 @@ public class Ingestion {
         Optional<QueuedBatch> claimed = Optional.empty();
         synchronized (claimLock) {
             seqId = store.store(batch);
-            synchronous.add(seqId);
+            synchronous.put(seqId, target);
             if (readiness.isReady(target) && deliverer.acquireSlots(target, 1) == 1) {
                 claimed = store.claim(target, seqId);
                 if (claimed.isEmpty()) {
                     deliverer.releaseSlots(target, 1);
                 }
             }
+            if (claimed.isEmpty()) {
+                synchronous.remove(seqId);
+            }
         }
         if (claimed.isEmpty()) {
-            synchronous.remove(seqId);
             return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED));
         }
         Promise<IngestResponse> promise = Promise.promise();

@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -41,6 +42,12 @@ public interface SwitchyardEventStore {
      * @throws IllegalStateException if the batch is not claimed
      */
     void release(long seqId, Duration backoff, String error);
+
+    /** The {@code seqId}s of the target's batches that wait for a claim, including backed-off ones. */
+    Set<Long> pendingSeqIds(ClusterName target);
+
+    /** The {@code seqId}s of the target's batches that are claimed and not yet completed or released. */
+    Set<Long> inFlightSeqIds(ClusterName target);
 
     TargetStats stats(ClusterName target);
 

@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.stream.Collectors;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -149,6 +150,23 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             entry.claimed = false;
             entry.notBefore = clock.instant().plus(backoff);
             queue.lastError = error;
+        }
+    }
+
+    @Override
+    public Set<Long> pendingSeqIds(ClusterName target) {
+        return seqIds(target, false);
+    }
+
+    @Override
+    public Set<Long> inFlightSeqIds(ClusterName target) {
+        return seqIds(target, true);
+    }
+
+    private Set<Long> seqIds(ClusterName target, boolean claimed) {
+        synchronized (lock) {
+            return queues.get(target).open.values().stream().filter(e -> e.claimed == claimed)
+                    .map(e -> e.seqId).collect(Collectors.toUnmodifiableSet());
         }
     }
 

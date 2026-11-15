@@ -84,7 +84,7 @@ Every task:
   Cookie and code markers (`D-9`), token body buffering up to the limit, and draining routing (`R-PRX-3` … `R-PRX-7`).
   Done when: `MarkerTest` covers adding and stripping both markers, unknown markers passing unchanged, cookie attributes unchanged, hybrid, JARM and `form_post` responses unchanged, a body over the limit streamed unchanged, and draining routes by marker in both directions.
 
-- [ ] **T-15 Cutover.**
+- [x] **T-15 Cutover.**
   `POST /q/switchyard/cutover?mode=…` with the transition table, readiness and backlog checks, and compare-and-set (`R-PRX-10` … `R-PRX-13`, `R-PRX-15`).
   Done when: `CutoverTest` covers every allowed and a disallowed transition, a not-ready and a backlogged target, a batch in synchronous delivery not counting as backlog, `401`, and the initial mode.
 

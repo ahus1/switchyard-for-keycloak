@@ -12,6 +12,8 @@ import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.io.IOException;
 import java.util.EnumMap;
+import java.util.Map;
+import java.util.Set;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -22,6 +24,13 @@ public class ManagementRoutes {
 
     private static final Logger LOG = Logger.getLogger(ManagementRoutes.class);
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
+
+    /** The transition table (R-PRX-11). */
+    private static final Map<Mode, Set<Mode>> ALLOWED = Map.of(
+            Mode.OLD, Set.of(Mode.DRAINING_TO_NEW),
+            Mode.DRAINING_TO_NEW, Set.of(Mode.NEW, Mode.OLD),
+            Mode.NEW, Set.of(Mode.DRAINING_TO_OLD),
+            Mode.DRAINING_TO_OLD, Set.of(Mode.OLD, Mode.NEW));
 
     @Inject
     BearerAuth auth;
@@ -48,7 +57,7 @@ public class ManagementRoutes {
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
         router.get("/q/switchyard/status").handler(this::status);
-        // The cutover route is added by a later task.
+        router.post("/q/switchyard/cutover").handler(this::cutover);
     }
 
     private void authenticate(RoutingContext ctx) {
@@ -100,6 +109,46 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private void cutover(RoutingContext ctx) {
+        Mode next;
+        try {
+            next = Mode.valueOf(String.valueOf(ctx.request().getParam("mode")));
+        } catch (IllegalArgumentException e) {
+            reject(ctx, "missing or unknown mode");
+            return;
+        }
+        Mode current = modes.current();
+        if (!ALLOWED.getOrDefault(current, Set.of()).contains(next)) {
+            conflict(ctx, "transition " + current + " -> " + next + " is not allowed");
+            return;
+        }
+        ClusterName target = Routing.defaultCluster(next);
+        if (!readiness.isReady(target)) {
+            conflict(ctx, "cluster " + target + " is not ready");
+            return;
+        }
+        long backlog = ingestion.backlog(target);
+        if (backlog > 0) {
+            conflict(ctx, "cluster " + target + " has a backlog of " + backlog + " queued batches");
+            return;
+        }
+        if (!modes.compareAndSet(current, next)) {
+            conflict(ctx, "the mode changed concurrently, now " + modes.current());
+            return;
+        }
+        LOG.infof("Cutover mode changed from %s to %s", current, next);
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(Map.of("mode", next)));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
+    private static void conflict(RoutingContext ctx, String reason) {
+        ctx.response().setStatusCode(409).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain").end(reason);
     }
 
     private static String validate(SwitchyardBatch batch) {

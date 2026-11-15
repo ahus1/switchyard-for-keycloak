@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import io.quarkus.runtime.Startup;
 import io.vertx.core.Vertx;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -14,6 +15,7 @@ import org.keycloak.switchyard.common.ClusterName;
  * It runs on a periodic timer and on wake-ups after a finished attempt, a retry backoff and a cluster turning ready.
  * Each target is handled independently, so a blocked target never holds back the other.
  */
+@Startup
 @ApplicationScoped
 public class DeliveryWorker {
 
