@@ -38,7 +38,7 @@ In addition:
 - **Guard**: the lock on the stored rows of a batch's users, or of its sessions, that the SPI holds while it reads the snapshots and sends the batch.
 - **Guarded batch**: a batch whose snapshots the SPI read under the guard.
 - **Single-use record**: an entry in Keycloak's `SingleUseObjectProvider`, with a key, a lifespan and optional notes.
-- **Record key hash**: the SHA-256 of a single-use record's key, in base64url; the proxy orders by it without learning the key.
+- **Single-use key hash**: the SHA-256 of a single-use record's key, in base64url; the proxy orders by it without learning the key.
 - **Hold**: the proxy's delay of a public request until the batches it depends on are delivered to the request's target cluster.
 
 ## Requirements
@@ -48,9 +48,9 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Wire contract (`switchyard-common`)
 
-- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items name), `sessionIds` (the IDs of all sessions its items touch), `recordKeys` (the record key hashes of all single-use records and revoked token IDs its items touch), where an absent list means none, and an ordered list `items` (`C-8`, `CA-9`).
-- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `USER_SESSIONS`, `SESSION_SYNC`, `SESSION_LOGOUT`, `GRANT_REVOKE`, `RECORD_PUT`, `RECORD_REMOVE` or `TOKEN_REVOKE` and a type-specific body.
-- **R-WIRE-10** THE SYSTEM SHALL carry in a `RECORD_PUT` the record's key, its expiry time in epoch milliseconds and its notes, in a `RECORD_REMOVE` the record's key, and in a `TOKEN_REVOKE` the revoked token's ID and its expiry time in epoch milliseconds.
+- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items name), `sessionIds` (the IDs of all sessions its items touch), `singleUseKeys` (the single-use key hashes of all single-use records and revoked token IDs its items touch), where an absent list means none, and an ordered list `items` (`C-8`, `CA-9`).
+- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `USER_SESSIONS`, `SESSION_SYNC`, `SESSION_LOGOUT`, `GRANT_REVOKE`, `SINGLE_USE_PUT`, `SINGLE_USE_REMOVE` or `TOKEN_REVOKE` and a type-specific body.
+- **R-WIRE-10** THE SYSTEM SHALL carry in a `SINGLE_USE_PUT` the record's key, its expiry time in epoch milliseconds and its notes, in a `SINGLE_USE_REMOVE` the record's key, and in a `TOKEN_REVOKE` the revoked token's ID and its expiry time in epoch milliseconds.
 - **R-WIRE-11** THE SYSTEM SHALL carry an `unguarded` flag in the envelope, where an absent flag means a guarded batch or a batch of Milestone 1 or 2a.
 
 ### Race guard (SPI on the source cluster)
@@ -69,12 +69,12 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Single-use records
 
-- **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `RECORD_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `RECORD_REMOVE`, except for records whose key starts with `code:` or `refreshLock:` (`A-30`, `D-32`), and for records whose key ends with `.revoked`, which `R-SPI-41` captures (`A-31`).
+- **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `SINGLE_USE_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `SINGLE_USE_REMOVE`, except for records whose key starts with `code:` or `refreshLock:` (`A-30`, `D-32`), and for records whose key ends with `.revoked`, which `R-SPI-41` captures (`A-31`).
 - **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration.
 - **R-SPI-41** WHEN a Keycloak transaction adds an entry to `RevokedTokenProvider` and the entry is new, THE SPI SHALL add a `TOKEN_REVOKE` with the entry's ID and expiry time to that transaction's batch, by wrapping the provider that Keycloak would otherwise select, with or without the `stateless` feature (`A-31`, `D-33`).
-- **R-SPI-36** IF a single-use record or a revoked token is written outside a Keycloak transaction, THEN THE SPI SHALL not capture it, and SHALL log one `WARN` line with the record key hash and count it.
-- **R-APL-17** WHEN applying a `RECORD_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `RECORD_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success; WHEN applying a `TOKEN_REVOKE`, THE SPI SHALL add the entry to `RevokedTokenProvider` with the lifespan left until its expiry time, skip it if the expiry time has passed, and treat an existing entry as success.
-- **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, and the record key hashes and expiry times of its single-use records and revoked tokens, without credential material, record keys or notes.
+- **R-SPI-36** IF a single-use record or a revoked token is written outside a Keycloak transaction, THEN THE SPI SHALL not capture it, and SHALL log one `WARN` line with the single-use key hash and count it.
+- **R-APL-17** WHEN applying a `SINGLE_USE_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `SINGLE_USE_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success; WHEN applying a `TOKEN_REVOKE`, THE SPI SHALL add the entry to `RevokedTokenProvider` with the lifespan left until its expiry time, skip it if the expiry time has passed, and treat an existing entry as success.
+- **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, and the single-use key hashes and expiry times of its single-use records and revoked tokens, without credential material, single-use keys or notes.
 
 ### Tracking of user changes without events
 
@@ -85,8 +85,8 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Ordering (proxy)
 
-- **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm such that batches sharing a user ID, a session ID or a record key hash are delivered one at a time in increasing `seqId` order, while batches that share none are delivered concurrently up to the configured concurrency limit (`C-8`, `CA-9`).
-- **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch queued and retry it with bounded exponential backoff before sending any later batch that shares a user ID, a session ID or a record key hash with it.
+- **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm such that batches sharing a user ID, a session ID or a single-use key hash are delivered one at a time in increasing `seqId` order, while batches that share none are delivered concurrently up to the configured concurrency limit (`C-8`, `CA-9`).
+- **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch queued and retry it with bounded exponential backoff before sending any later batch that shares a user ID, a session ID or a single-use key hash with it.
 
 ### Per-request hold (proxy public listener)
 
@@ -107,7 +107,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-CFG-1** THE PROXY SHALL take as configuration the settings of the [002 spec](../002-single-upgrade/spec.md#configuration), the hold timeout (`2s` by default) and the maximum number of held requests per target (`1000` by default).
 - **R-CFG-3** THE SPI SHALL take as Keycloak SPI options the settings of the [002 spec](../002-single-upgrade/spec.md#configuration) and a switch for the guard, on by default, which exists for the measurement of `R-PRF-1` (`D-31`).
-- **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData`, `credentialData`, single-use record keys or notes to logs, status output or error responses (`C-11`).
+- **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData`, `credentialData`, single-use keys or notes to logs, status output or error responses (`C-11`).
 
 ### Documentation
 
@@ -185,7 +185,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 ## Constitution amendments
 
 - **CA-8** `C-3` lets the SPI read the snapshots after the commit, in a new transaction that holds the lock on the users' rows while it sends the batch, instead of in the prepare hook of the triggering transaction, and drops the JVM-local user locks (`D-31`); that transaction writes nothing, so no uncommitted data is shipped, and the wait for the lock is bounded by the dispatch timeout and fails open (`C-5`, `D-29`).
-- **CA-9** `C-8` orders batches by record key hash as well as by user ID and session ID, so the writes of one single-use record, for example a device code and its approval, are delivered in order.
+- **CA-9** `C-8` orders batches by single-use key hash as well as by user ID and session ID, so the writes of one single-use record, for example a device code and its approval, are delivered in order.
 
 ## Decisions from the review
 
