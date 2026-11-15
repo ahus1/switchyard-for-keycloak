@@ -48,9 +48,9 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Wire contract (`switchyard-common`)
 
-- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items name), `sessionIds` (the IDs of all sessions its items touch), `recordKeys` (the record key hashes of all single-use records its items touch), where an absent list means none, and an ordered list `items` (`C-8`, `CA-9`).
-- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `USER_SESSIONS`, `SESSION_SYNC`, `SESSION_LOGOUT`, `GRANT_REVOKE`, `RECORD_PUT` or `RECORD_REMOVE` and a type-specific body.
-- **R-WIRE-10** THE SYSTEM SHALL carry in a `RECORD_PUT` the record's key, its expiry time in epoch milliseconds and its notes, and in a `RECORD_REMOVE` the record's key.
+- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items name), `sessionIds` (the IDs of all sessions its items touch), `recordKeys` (the record key hashes of all single-use records and revoked token IDs its items touch), where an absent list means none, and an ordered list `items` (`C-8`, `CA-9`).
+- **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `USER_SESSIONS`, `SESSION_SYNC`, `SESSION_LOGOUT`, `GRANT_REVOKE`, `RECORD_PUT`, `RECORD_REMOVE` or `TOKEN_REVOKE` and a type-specific body.
+- **R-WIRE-10** THE SYSTEM SHALL carry in a `RECORD_PUT` the record's key, its expiry time in epoch milliseconds and its notes, in a `RECORD_REMOVE` the record's key, and in a `TOKEN_REVOKE` the revoked token's ID and its expiry time in epoch milliseconds.
 - **R-WIRE-11** THE SYSTEM SHALL carry an `unguarded` flag in the envelope, where an absent flag means a guarded batch or a batch of Milestone 1 or 2a.
 
 ### Race guard (SPI on the source cluster)
@@ -69,11 +69,12 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Single-use records
 
-- **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `RECORD_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `RECORD_REMOVE`, except for records whose key starts with `code:` or `refreshLock:` (`A-30`, `D-32`).
+- **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `RECORD_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `RECORD_REMOVE`, except for records whose key starts with `code:` or `refreshLock:` (`A-30`, `D-32`), and for records whose key ends with `.revoked`, which `R-SPI-41` captures (`A-31`).
 - **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration.
-- **R-SPI-36** IF a single-use record is written outside a Keycloak transaction, THEN THE SPI SHALL not capture it, and SHALL log one `WARN` line with the record key hash and count it.
-- **R-APL-17** WHEN applying a `RECORD_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `RECORD_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success.
-- **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, and the record key hashes and expiry times of its single-use records, without credential material, record keys or notes.
+- **R-SPI-41** WHEN a Keycloak transaction adds an entry to `RevokedTokenProvider` and the entry is new, THE SPI SHALL add a `TOKEN_REVOKE` with the entry's ID and expiry time to that transaction's batch, by wrapping the provider that Keycloak would otherwise select, with or without the `stateless` feature (`A-31`, `D-33`).
+- **R-SPI-36** IF a single-use record or a revoked token is written outside a Keycloak transaction, THEN THE SPI SHALL not capture it, and SHALL log one `WARN` line with the record key hash and count it.
+- **R-APL-17** WHEN applying a `RECORD_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `RECORD_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success; WHEN applying a `TOKEN_REVOKE`, THE SPI SHALL add the entry to `RevokedTokenProvider` with the lifespan left until its expiry time, skip it if the expiry time has passed, and treat an existing entry as success.
+- **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, and the record key hashes and expiry times of its single-use records and revoked tokens, without credential material, record keys or notes.
 
 ### Tracking of user changes without events
 
@@ -151,6 +152,7 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
    Both reach `GREEN`, and the poll returns tokens.
 3. Revoke an access token through the proxy.
    Introspecting it on `GREEN` reports it inactive.
+   A third test (`R-E2E-7`) repeats this step with the `stateless` feature enabled on both clusters.
 4. Change a user's first name with a Keycloak call that emits no event, for example through a test-only provider on `BLUE`.
    `GREEN` shows the new first name.
 5. In `DRAINING_TO_GREEN`, slow down `GREEN`'s apply beyond the forward timeout, for example with a test-only delay, so a batch for the user's session stays queued, and refresh the session's token through the proxy.
@@ -167,8 +169,9 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **A-30** Two kinds of single-use records matter only on the cluster that wrote them (`OAuth2CodeParser` and `AbstractRefreshTokenProvider` in 26.8.2):
   - `code:` records hold an authorization code's data; the code marker routes its redemption to the issuing cluster while draining (`R-PRX-7`), and a cluster without the record rejects the code, so not replicating it allows no replay;
   - `refreshLock:` records serialize concurrent refreshes of one client session on one cluster for at most 15 seconds, and Keycloak removes them in a transaction of their own.
-- **A-31** Keycloak records revoked tokens and used action tokens through `RevokedTokenProvider` (`TokenRevocationEndpoint`, `AuthenticationManager.finishedRequiredActions` and `Organizations` in 26.8.2).
-  Without the `stateless` feature, which is disabled by default, its only provider stores each entry in the single-use store, with `putIfAbsent` and the key suffix `.revoked`, through `session.getProvider(SingleUseObjectProvider.class)` (`InfinispanRevokedTokenProvider`), so `R-SPI-34` captures it.
+- **A-31** Keycloak records revoked tokens and used action tokens through `RevokedTokenProvider` (`TokenRevocationEndpoint`, `AuthenticationManager.finishedRequiredActions` and `Organizations` in 26.8.2), which `session.getProvider(RevokedTokenProvider.class)` resolves (`DefaultDatastoreProvider`), so a provider of higher order can wrap it as in `A-25`.
+  Without the `stateless` feature, its provider stores each entry in the single-use store with the key suffix `.revoked` (`InfinispanRevokedTokenProvider`); with it, a JPA provider writes the entry to the table `REVOKED_TOKEN` and bypasses the single-use store (`JpaRevokedTokenProvider`).
+  No other Keycloak code writes keys with the suffix `.revoked`, so capturing at `RevokedTokenProvider` covers both modes once.
 
 ## Known limitations
 
@@ -176,9 +179,8 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **L-17** A single-use record of a batch that the SPI could not send is not resynced, because it lives at most its short lifespan; until then, the other cluster accepts the record's token, code or proof once more (`R-SPI-25`).
 - **L-18** An unguarded batch (`R-SPI-29`, `R-SPI-31`) can still deliver an older snapshot after a newer one, as in `L-7`, also for two batches of one node, because the JVM-local locks are gone (`D-31`); the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
-- **L-20** With Keycloak's `stateless` feature, `RevokedTokenProvider` writes revoked tokens and used action tokens to its own table, bypassing the single-use store, so they are not replicated (`A-31`).
 
-This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17` and `L-20`) and `L-13` (except `L-14` and `R-SPI-39`).
+This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`) and `L-13` (except `L-14` and `R-SPI-39`).
 
 ## Constitution amendments
 
@@ -189,6 +191,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 
 - The guard is on by default, because production clusters with one node are rare, and the SPI drops the JVM-local user locks (`D-31`).
 - The SPI does not replicate authorization code records and refresh locks (`D-32`, `A-30`).
+- Revoked tokens are captured at `RevokedTokenProvider`, so they replicate with and without Keycloak's `stateless` feature (`D-33`).
 - The hold reads unverified token payloads and is active only while draining; a forged name delays only the request that carries it (`TM-15`).
 
 ## Traceability
@@ -197,10 +200,10 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 |---|---|
 | `C-3` (`CA-8`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-37` |
 | `C-5` | `R-SPI-25`, `R-SPI-31`, `R-SPI-36`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
-| `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17` |
+| `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19` |
 | `C-10` | `R-PRX-23`, [routing table](#routing-of-protocol-steps-while-draining) |
 | `C-11` | `R-CFG-4`, `R-PRX-20`, `R-PRX-21` |
 | `C-14` | `R-DOC-2` |
-| `C-15` | `R-E2E-5`, `R-E2E-6`, `R-PRF-1` |
+| `C-15` | `R-E2E-5`, `R-E2E-6`, `R-E2E-7`, `R-PRF-1` |
