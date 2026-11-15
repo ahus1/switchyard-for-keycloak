@@ -2,51 +2,65 @@
 
 Improvements to Keycloak that would let the SPI capture user changes from events alone, without reading state that Keycloak is about to remove or relying on a later snapshot.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
-They were found while verifying the [002 spec](spec.md) against Keycloak 26.6.4 and 26.8.2.
-Each entry names the current behaviour, the workaround in switchyard, and the proposed improvement.
-None of them blocks Milestone 2a; they are candidates for upstream issues.
+This is the current list across all milestones; entries keep their IDs, and a resolved entry stays with its status.
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2.
+Each entry names the current behaviour, the workaround in switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
+None of them blocks a milestone; they are candidates for upstream issues.
+The limitations they would remove are in the [known limitations](known-limitations.md).
 
 ## Admin events
 
 - **KF-1** Removing a single user session (`RealmAdminResource.deleteSession`) emits a `USER_SESSION` `DELETE` admin event whose path and representation name only the session ID and the offline flag.
   - Workaround: read the user ID from the session's stored row before the commit (`R-SPI-21`, `A-20`); with online sessions kept only in memory, the removal names no user and is ordered by the session ID alone (`CA-4`).
   - Proposal: add the user ID to the event, for example as a detail or in the representation.
+  - Status: open, not filed upstream.
 - **KF-2** Adding a member to an organization (`POST organizations/{id}/members`) emits an `ORGANIZATION_MEMBERSHIP` admin event that names the user only by username and email; the user ID is in the request body.
   - Workaround: the model event `OrganizationMemberJoinEvent` (`R-SPI-17`).
   - Proposal: include the user ID in the resource path or as a detail, as for removals.
+  - Status: open, not filed upstream.
 - **KF-3** Removing a managed member from its organization deletes the user without a user `DELETE` admin event.
   - Workaround: the model event `UserPreRemovedEvent` (`R-SPI-19`); `UserRemovedEvent` does not fire here, because the removal bypasses `UserManager`.
   - Proposal: emit a user `DELETE` admin event, or a detail on the membership event that the user was removed, and remove the user through `UserManager`.
+  - Status: open, not filed upstream.
 - **KF-4** Changing a credential's user label (`setCredentialUserLabel`), moving a credential (`moveCredentialPositionUp`, `moveCredentialToFirst`) and disabling a credential type (`disableCredentialType`) emit no admin event.
   - Workaround: none; the next captured change or a resync heals it (`L-8`).
   - Proposal: emit a user `UPDATE` or `ACTION` admin event for each.
+  - Status: open, not filed upstream.
 - **KF-5** Signing a user out (`UserResource.logout`) removes the online sessions with `backchannelLogout` and emits one `ACTION` admin event, with no event per removed session.
   - Workaround: one `USER_LOGOUT` item for the user (`R-SPI-20`, `A-13`, `L-5`).
   - Proposal: name the removed session IDs in the event, so the target can remove exactly those.
+  - Status: open, not filed upstream.
 
 ## User events
 
 - **KF-6** `REVOKE_GRANT` is emitted both for revoking a consent (account console, `UserConsentManager`) and for revoking a token (`TokenRevocationEndpoint`), with different effects.
   - Workaround: tell them apart by the refresh token ID detail (`R-SPI-26`).
   - Proposal: a separate event type for token revocation, or a detail that names the kind.
+  - Status: open, not filed upstream.
 - **KF-7** Revoking a consent also removes the client's client sessions from the user's online sessions (`backchannelLogoutUserFromClient`), but only when a consent existed, and the event does not say whether it did.
   - Workaround: check at the end of the transaction whether an online client session of that client is left, and send the `online` flag (`R-SPI-22`, `R-APL-14`).
   - Proposal: a detail on the event that online client sessions were removed.
+  - Status: open, not filed upstream.
 - **KF-10** A login made only to get an offline token loses its online session in the code exchange (`FIRST_OFFLINE_ACCESS` in `OAuth2GrantTypeBase`), and the `CODE_TO_TOKEN` event does not say so.
   - Workaround: send the online session of an offline token event as a `SESSION_LOGOUT` when it no longer exists (`R-SPI-23`, `A-23`).
   - Proposal: a detail on the event that the online session was removed, or the session-removed model event of `KF-9`.
+  - Status: open, not filed upstream.
 - **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per online session, although it detaches only that client and removes a session only when no client is left; offline sessions get no event.
   - Workaround: none; the other cluster removes the whole online session and keeps the offline sessions (`L-10`).
   - Proposal: a dedicated event type, or a detail that names the detached client, and an event per affected offline session.
+  - Status: open, not filed upstream.
 - **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
   - Workaround: none; the other cluster keeps the client session (`L-9`).
   - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
+  - Status: open, not filed upstream.
 
 ## Model events
 
 - **KF-8** Keycloak publishes model events for group, role, identity provider link and organization membership changes and for user removal, but none for user creation, profile and attribute changes, required actions, credentials and consents.
   - Workaround: admin events and user events (`R-SPI-17`, `R-SPI-18`), which miss changes made by extensions and by user federation syncs (out of scope until Milestone 2b).
   - Proposal: model events for these changes, so a listener sees every change to a user regardless of the path that made it.
+  - Status: open, not filed upstream.
 - **KF-9** No model event is published when a user session is removed.
   - Workaround: admin events and the logout user event, plus `KF-1`.
   - Proposal: a session-removed model event with the session ID, the user ID and the offline flag.
+  - Status: open, not filed upstream.

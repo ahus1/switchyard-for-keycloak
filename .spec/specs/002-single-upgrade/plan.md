@@ -162,7 +162,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 
 ## Documentation
 
-`docs/operations.md` (`R-DOC-1`): preconditions (`C-14`), the recommendation to keep online sessions in the database (the default), the hint on refresh token rotation with its trade-off (`CA-5`), the cutover procedure with the sandbox scripts' calls, the trusted proxy options with an example, finding a failed dispatch's `WARN` line and sending its resync with `curl`, and the known limitations `L-5` … `L-12` in the operator's words, each with the Keycloak follow-up that would remove it.
+`docs/operations.md` (`R-DOC-1`): preconditions (`C-14`), the recommendation to keep online sessions in the database (the default), the hint on refresh token rotation with its trade-off (`CA-5`), the cutover procedure with the sandbox scripts' calls, the trusted proxy options with an example, finding a failed dispatch's `WARN` line and sending its resync with `curl`, and the open entries of the [known limitations](../../known-limitations.md) in the operator's words, each with the Keycloak follow-up that would remove it.
 
 ## Requirement → test mapping
 

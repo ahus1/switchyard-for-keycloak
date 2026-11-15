@@ -286,18 +286,7 @@ It is built on the end-to-end test environment so that what a developer explores
 
 ## Known limitations
 
-- **L-1** Synchronous delivery (`R-DLV-8`) applies one user's batches one at a time, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
-  Batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies.
-- **L-2** A request routed to a cluster before a queued batch it depends on was delivered fails as if the session did not exist.
-  This happens only after a batch exceeded the forward timeout or found its target unavailable.
-  `R-PRX-12` keeps a mode switch from routing traffic into such a backlog; the per-request check that would cover the remaining cases is out of scope.
-- **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
-  After a cutover or rollback, the history of the migration window is split between both clusters.
-- **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
-  It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
-  A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
-  The JDBC queue in Milestone 3 keeps the queue across restarts.
-  Running several proxy instances, which a rolling update of the proxy also needs, requires shared implementations of the sequencer and mode store and per-user delivery claims; `C-12` keeps these behind interfaces, and Milestone 3 adds them.
+This spec introduced `L-1` … `L-4`; their current status is in the [known limitations](../../known-limitations.md).
 
 ## Traceability
 

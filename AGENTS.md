@@ -20,6 +20,9 @@ The specifications are the source of truth, and the code follows them.
 - `.spec/decisions.md`: cross-feature decision log (`D-*`), deviations (`DV-*`) and constitution amendments.
   Created with the first plan.
   Every decision and deviation records why it was made, the alternatives it rejects, and when to revisit it, so it can be reconsidered later.
+- `.spec/known-limitations.md`: the current known limitations (`L-*`) across all milestones, each with its source spec and status.
+  A spec introduces new entries here and lists their IDs; a milestone or Keycloak version that removes one updates its status.
+- `.spec/keycloak-follow-ups.md`: improvements to Keycloak (`KF-*`) that would remove workarounds or limitations, each with its upstream status.
 
 Current feature: `.spec/specs/002-single-upgrade/` (Milestone 2a); previous: `.spec/specs/001-walking-skeleton/` (Milestone 1, accepted).
 
