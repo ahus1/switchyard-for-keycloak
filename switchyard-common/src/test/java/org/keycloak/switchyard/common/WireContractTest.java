@@ -52,6 +52,60 @@ class WireContractTest {
     }
 
     @Test
+    void roundTripOfSingleUseItemsAndEnvelopeFields() throws Exception {
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "switchyard",
+                1_700_000_000_000L, List.of(), List.of(), List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), List.of(
+                        new SingleUsePut("k1", 1_700_000_060_000L, Map.of("n", "v")),
+                        new SingleUsePut("k2", null, Map.of()),
+                        new SingleUseRemove("k1"),
+                        new TokenRevoke("t1", 1_700_000_060_000L)),
+                null, true);
+
+        String json = mapper.writeValueAsString(batch);
+
+        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
+        assertEquals(List.of("SINGLE_USE_PUT", "SINGLE_USE_PUT", "SINGLE_USE_REMOVE", "TOKEN_REVOKE"),
+                mapper.readTree(json).get("items").valueStream().map(item -> item.get("type").asText()).toList());
+        assertNull(mapper.readTree(json).get("items").get(1).get("expiresAt").numberValue(), "a replace has no expiry");
+        batch.items().forEach(item -> assertNull(item.userId()));
+    }
+
+    @Test
+    void a2aBatchWithoutTheNewFieldsReads() throws Exception {
+        String json = """
+                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
+                 "userIds":["u1"],"sessionIds":[],"items":[{"type":"USER_LOGOUT","userId":"u1"}],"resync":false}""";
+
+        SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
+
+        assertNull(batch.singleUseKeys(), "an absent list, which means none");
+        assertNull(batch.unguarded(), "an absent flag, which means guarded");
+    }
+
+    @Test
+    void hashOfARevokedTokenIsThatOfItsRevokedKey() {
+        assertEquals(SingleUseKeys.hash("t1.revoked"), SingleUseKeys.revokedTokenHash("t1"));
+        assertEquals("n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg", SingleUseKeys.hash("test"));
+    }
+
+    @Test
+    void summaryHasHashesAndTokenIdsButNoKeysOrNotes() throws Exception {
+        UUID id = UUID.randomUUID();
+        List<SwitchyardPayload> items = List.of(new SingleUsePut("secret-key", 5L, Map.of("n", "secret-note")), new SingleUsePut("secret-key2", null, Map.of()),
+                new SingleUseRemove("secret-key"), new TokenRevoke("t1", 7L), new UserLogout("u1"));
+
+        BatchSummary summary = BatchSummary.of(id, "r", items);
+
+        assertEquals(List.of("SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key") + " expires 5", "SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key2"),
+                "SINGLE_USE_REMOVE " + SingleUseKeys.hash("secret-key"), "TOKEN_REVOKE t1 expires 7", "USER_LOGOUT u1"), summary.items());
+        assertEquals(new ResyncRequest(List.of("u1"), List.of(), List.of(new ResyncRequest.RevokedToken("t1", 7L))), summary.resync());
+        assertEquals("{\"users\":[\"u1\"],\"sessions\":[],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}",
+                mapper.writeValueAsString(summary.resync()));
+        String text = summary + mapper.writeValueAsString(summary) + items;
+        assertFalse(text.contains("secret-"), text);
+    }
+
+    @Test
     void absentFieldsAndFlagsKeepTheirMeaning() throws Exception {
         String json = """
                 {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,

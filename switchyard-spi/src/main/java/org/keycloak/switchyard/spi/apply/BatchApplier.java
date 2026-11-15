@@ -13,6 +13,9 @@ import org.keycloak.services.managers.UserSessionManager;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
@@ -46,6 +49,10 @@ final class BatchApplier {
             case UserLogout logout -> logoutUser(logout);
             case UserSessions all -> keepOnly(all);
             case GrantRevoke revoke -> revokeGrant(revoke);
+            // Applied by a later task; until then rejected like an unknown type
+            case SingleUsePut put -> throw new NotApplicableException("unknown item type " + SingleUsePut.TYPE);
+            case SingleUseRemove remove -> throw new NotApplicableException("unknown item type " + SingleUseRemove.TYPE);
+            case TokenRevoke revoke -> throw new NotApplicableException("unknown item type " + TokenRevoke.TYPE);
         }
     }
 

@@ -6,11 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SingleUseKeys;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 
 class ShutdownReportTest {
@@ -32,6 +37,22 @@ class ShutdownReportTest {
                         + "to resync, send {\"users\":[\"u1\"],\"sessions\":[]}",
                 "Shutdown discarded queued batch 2 from BLUE for GREEN: batch " + second + " of realm realm with [SESSION_LOGOUT s1 of u2]; "
                         + "to resync, send {\"users\":[],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u2\"}]}"),
+                new ShutdownReport(store, new ObjectMapper()).lines());
+    }
+
+    // R-DLV-9, R-CFG-4
+    @Test
+    void reportsHashesAndTokenIdsNeverKeysOrNotes() {
+        InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        UUID id = UUID.randomUUID();
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "realm", 0L, List.of(), List.of(),
+                List.of(SingleUseKeys.hash("secret-key"), SingleUseKeys.revokedTokenHash("t1")),
+                List.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), new SingleUseRemove("secret-key"), new TokenRevoke("t1", 7L)),
+                null, null));
+
+        assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
+                + "SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key") + " expires 9, SINGLE_USE_REMOVE " + SingleUseKeys.hash("secret-key")
+                + ", TOKEN_REVOKE t1 expires 7]; to resync, send {\"users\":[],\"sessions\":[],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}"),
                 new ShutdownReport(store, new ObjectMapper()).lines());
     }
 }

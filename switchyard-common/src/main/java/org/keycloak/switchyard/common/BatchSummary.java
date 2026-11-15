@@ -28,6 +28,10 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
             case UserLogout l -> "USER_LOGOUT " + l.userId();
             case UserSessions s -> "USER_SESSIONS " + s.userId();
             case GrantRevoke g -> "GRANT_REVOKE " + g.userId() + " " + g.clientId();
+            // R-CFG-4: keys and notes never appear, only the hash of the key
+            case SingleUsePut p -> "SINGLE_USE_PUT " + SingleUseKeys.hash(p.key()) + expiry(p.expiresAt());
+            case SingleUseRemove r -> "SINGLE_USE_REMOVE " + SingleUseKeys.hash(r.key());
+            case TokenRevoke t -> "TOKEN_REVOKE " + t.tokenId() + expiry(t.expiresAt());
         };
     }
 
@@ -35,20 +39,29 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
     private static ResyncRequest resync(List<SwitchyardPayload> payloads) {
         Set<String> users = new LinkedHashSet<>();
         Map<String, String> sessions = new LinkedHashMap<>();
+        Map<String, Long> tokens = new LinkedHashMap<>();
         for (SwitchyardPayload payload : payloads) {
             switch (payload) {
                 case SessionSync s -> sessions.merge(s.sessionId(), s.userId() == null ? "" : s.userId(), BatchSummary::known);
                 case SessionLogout l -> sessions.merge(l.sessionId(), l.userId() == null ? "" : l.userId(), BatchSummary::known);
+                case TokenRevoke t -> tokens.putIfAbsent(t.tokenId(), t.expiresAt());
+                case SingleUsePut p -> { }
+                case SingleUseRemove r -> { }
                 default -> users.add(payload.userId());
             }
         }
         return new ResyncRequest(List.copyOf(users), sessions.entrySet().stream()
                 .map(e -> new ResyncRequest.Session(e.getKey(), e.getValue().isEmpty() ? null : e.getValue()))
-                .toList());
+                .toList(),
+                tokens.isEmpty() ? null : tokens.entrySet().stream().map(e -> new ResyncRequest.RevokedToken(e.getKey(), e.getValue())).toList());
     }
 
     private static String known(String first, String second) {
         return first.isEmpty() ? second : first;
+    }
+
+    private static String expiry(Long expiresAt) {
+        return expiresAt == null ? "" : " expires " + expiresAt;
     }
 
     private static String offline(Boolean offline) {
