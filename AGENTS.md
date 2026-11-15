@@ -24,7 +24,7 @@ The specifications are the source of truth, and the code follows them.
   A spec introduces new entries here and lists their IDs; a milestone or Keycloak version that removes one updates its status.
 - `.spec/keycloak-follow-ups.md`: improvements to Keycloak (`KF-*`) that would remove workarounds or limitations, each with its upstream status.
 
-Current feature: `.spec/specs/003-multi-node/` (Milestone 2b, spec and plan accepted, tasks in review); previous: `.spec/specs/002-single-upgrade/` (Milestone 2a, accepted) and `.spec/specs/001-walking-skeleton/` (Milestone 1, accepted).
+Current feature: `.spec/specs/003-multi-node/` (Milestone 2b, spec and plan accepted, tasks accepted, implementation in progress); previous: `.spec/specs/002-single-upgrade/` (Milestone 2a, accepted) and `.spec/specs/001-walking-skeleton/` (Milestone 1, accepted).
 
 ## Milestones
 
