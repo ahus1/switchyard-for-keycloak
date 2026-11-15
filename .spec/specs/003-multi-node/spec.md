@@ -70,9 +70,8 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ### Single-use records
 
 - **R-SPI-34** WHEN a Keycloak transaction writes a single-use record with `put`, `putIfAbsent` or `replace` and the write takes effect, THE SPI SHALL add a `SINGLE_USE_PUT` with the record's state after the write to that transaction's batch, and WHEN it removes a record, a `SINGLE_USE_REMOVE`, except for records whose key starts with `code:` or `refreshLock:` (`A-30`, `D-32`), and for records whose key ends with `.revoked`, which `R-SPI-41` captures (`A-31`).
-- **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration.
+- **R-SPI-35** THE SPI SHALL capture single-use records by wrapping the provider that Keycloak would otherwise select, without changing that provider's behavior or its configuration, and enlist the capture in the transaction of the Keycloak session that writes the record, including sessions that Keycloak opens with `runJobInTransaction`.
 - **R-SPI-41** WHEN a Keycloak transaction adds an entry to `RevokedTokenProvider` and the entry is new, THE SPI SHALL add a `TOKEN_REVOKE` with the entry's ID and expiry time to that transaction's batch, by wrapping the provider that Keycloak would otherwise select, with or without the `stateless` feature (`A-31`, `D-33`).
-- **R-SPI-36** IF a single-use record or a revoked token is written outside a Keycloak transaction, THEN THE SPI SHALL not capture it, and SHALL log one `WARN` line with the single-use key hash and count it.
 - **R-APL-17** WHEN applying a `SINGLE_USE_PUT`, THE SPI SHALL store the record with the item's key and notes and the lifespan left until the item's expiry time, and skip it if the expiry time has passed; WHEN applying a `SINGLE_USE_REMOVE`, THE SPI SHALL remove the record and treat an absent record as success; WHEN applying a `TOKEN_REVOKE`, THE SPI SHALL add the entry to `RevokedTokenProvider` with the lifespan left until its expiry time, skip it if the expiry time has passed, and treat an existing entry as success.
 - **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, and the single-use key hashes and expiry times of its single-use records and revoked tokens, without credential material, single-use keys or notes.
 
@@ -199,7 +198,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 | Constitution | Requirements |
 |---|---|
 | `C-3` (`CA-8`) | `R-SPI-28` … `R-SPI-32`, `R-SPI-37` |
-| `C-5` | `R-SPI-25`, `R-SPI-31`, `R-SPI-36`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
+| `C-5` | `R-SPI-25`, `R-SPI-31`, `R-SPI-39`, `R-PRX-19`, `R-PRX-21` |
 | `C-6` | `R-WIRE-1`, `R-WIRE-2`, `R-WIRE-10`, `R-WIRE-11`, `R-APL-16`, `R-APL-17`, `R-SPI-41` |
 | `C-7` | `R-SPI-38`, and `R-APL-16`, `R-APL-17`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
 | `C-8` (`CA-9`) | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-PRX-19` |
