@@ -5,7 +5,7 @@ Status: accepted.
 ## Goal
 
 Make one real upgrade of a Keycloak deployment, with all its realms, correct for the user data and sessions that real deployments have, with the proxy behind a load balancer and with a way to heal changes that Keycloak could not send.
-The proxy and the delivery stay as in Milestone 1; this milestone widens what the SPI captures and applies, and adds the trusted `Forwarded` option and the manual resync (`D-13`, `D-18`).
+The proxy and the delivery stay as in Milestone 1, except that delivery orders batches by session as well as by user (`CA-4`); this milestone widens what the SPI captures and applies, and adds the trusted `Forwarded` option and the manual resync (`D-13`, `D-18`).
 It also measures the multi-node race, so the effort of Milestone 2b is known before it starts.
 
 ## Scope
@@ -13,7 +13,7 @@ It also measures the multi-node race, so the effort of Milestone 2b is known bef
 In scope:
 
 - An option to trust the `Forwarded` or `X-Forwarded-*` headers of an upstream proxy or load balancer.
-- Capture of user changes from admin events and from user events beyond login, and the item `USER_DELETE`.
+- Capture of user changes from admin events, from user events beyond login and from Keycloak's model events, and the item `USER_DELETE`.
 - Full user fidelity: all credentials in their order, attributes, required actions, federation link, identity provider links, client roles, groups, organization memberships, consents and the user's not-before time.
 - Session removals that Milestone 1 misses: an admin removing a session, an admin signing a user out, and revoked grants.
 - Offline sessions.
@@ -54,6 +54,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 
 ### Wire contract (`switchyard-common`)
 
+- **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds` (the IDs of all users its items name), `sessionIds` (the IDs of all sessions its items touch, where an absent list means none) and an ordered list `items` (`C-8`, `CA-4`).
 - **R-WIRE-2** THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `SESSION_SYNC`, `SESSION_LOGOUT` or `GRANT_REVOKE` and a type-specific body.
 - **R-WIRE-7** THE SYSTEM SHALL carry an `offline` flag in `SESSION_SYNC` and `SESSION_LOGOUT`, where an absent flag means an online session, so Milestone 1 batches keep their meaning (`C-6`).
 - **R-WIRE-8** THE SYSTEM SHALL carry a `resync` flag in the envelope, where an absent flag means a batch captured from events.
@@ -61,17 +62,21 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 ### Capture (SPI on the source cluster)
 
 - **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, not-before time, federation link, all stored attributes, required actions, all stored credentials in the user's order (ID, type, user label, created date, `secretData`, `credentialData`), identity provider links (alias, user ID, username, stored token), the names of directly assigned realm roles, directly assigned client roles by client ID and role name, group memberships by group path without organization groups, organization memberships by organization alias with the membership type (managed or unmanaged), organization group memberships by organization alias and group path within the organization, and consents by client ID with their granted client scope names.
-- **R-SPI-17** WHEN an admin event succeeds that creates, updates or acts on a user, or changes a user's credentials, role mappings, group memberships, organization memberships, organization group memberships, identity provider links or consents, THE SPI SHALL add a `USER_UPSERT` for that user to the current transaction's batch.
-  The plan lists the resource types and resource paths per supported Keycloak version.
+- **R-SPI-17** WHEN an admin event succeeds that creates, updates or acts on a user, or changes a user's credentials, role mappings, group memberships, organization memberships, organization group memberships, identity provider links or consents, or WHEN Keycloak publishes a model event for a user that joins or leaves a group or an organization, is granted or loses a role, or gains or loses an identity provider link, THE SPI SHALL add a `USER_UPSERT` for that user to the current transaction's batch.
+  The plan lists the resource types, resource paths and model events per supported Keycloak version.
+  Model events cover changes that the admin event does not name the user of, for example adding an organization member, and changes made without an admin event, for example joining an organization by invitation.
 - **R-SPI-18** WHEN one of the user events `REGISTER`, `UPDATE_PROFILE`, `UPDATE_EMAIL`, `VERIFY_EMAIL`, `VERIFY_PROFILE`, `UPDATE_PASSWORD`, `UPDATE_TOTP`, `REMOVE_TOTP`, `UPDATE_CREDENTIAL`, `REMOVE_CREDENTIAL`, `RESET_PASSWORD`, `FEDERATED_IDENTITY_LINK`, `REMOVE_FEDERATED_IDENTITY`, `FEDERATED_IDENTITY_OVERRIDE_LINK`, `IDENTITY_PROVIDER_LINK_ACCOUNT`, `GRANT_CONSENT`, `UPDATE_CONSENT`, `CUSTOM_REQUIRED_ACTION`, `EXECUTE_ACTION_TOKEN` or `USER_DISABLED_BY_PERMANENT_LOCKOUT` succeeds, THE SPI SHALL add a `USER_UPSERT` for the event's user to the current transaction's batch.
   The plan verifies that each event type exists on every supported version, and adds any event type that a version uses for the same changes.
-- **R-SPI-19** WHEN a user is deleted, by an admin or with `DELETE_ACCOUNT`, THE SPI SHALL add a `USER_DELETE` for the user ID to the current transaction's batch, and drop any other item for that user from the batch.
+- **R-SPI-19** WHEN a user is deleted, by an admin, with `DELETE_ACCOUNT`, or by Keycloak itself, for example when a managed member is removed from its organization, THE SPI SHALL add a `USER_DELETE` for the user ID to the current transaction's batch, and drop any other item for that user from the batch.
 - **R-SPI-20** WHEN an administrator signs a user out of all sessions, THE SPI SHALL add a `USER_UPSERT`, which carries the new not-before time, and a `USER_LOGOUT` for that user to the current transaction's batch.
-- **R-SPI-21** WHEN an administrator removes a single user session, online or offline, THE SPI SHALL add a `SESSION_LOGOUT` with that session's ID, user ID and offline flag to the current transaction's batch.
-- **R-SPI-22** WHEN a grant is revoked, by the user with `REVOKE_GRANT` or by an administrator who removes a user's consent, THE SPI SHALL add a `USER_UPSERT` and a `GRANT_REVOKE` with the user ID and client ID to the current transaction's batch.
+- **R-SPI-21** WHEN an administrator removes a single user session, online or offline, THE SPI SHALL add a `SESSION_LOGOUT` with that session's ID and offline flag to the current transaction's batch, and the session's user ID if the SPI can find it.
+  The admin event names only the session, so the SPI reads the user ID from the session's stored row, which still exists until the commit (`A-20`); with online sessions kept only in memory there is no such row, and the batch is ordered by the session ID alone (`C-8`).
+- **R-SPI-22** WHEN a grant is revoked, by the user with `REVOKE_GRANT` from the account console or by an administrator who removes a user's consent, THE SPI SHALL add a `USER_UPSERT` and a `GRANT_REVOKE` with the user ID and client ID to the current transaction's batch.
+  The `GRANT_REVOKE` carries an `online` flag when, at the end of the transaction, no online user session of the user has a client session of that client, because Keycloak then also signed the user out of that client.
 - **R-SPI-23** WHEN a `CODE_TO_TOKEN` or `REFRESH_TOKEN` event succeeds for an offline token, THE SPI SHALL add a `SESSION_SYNC` with the offline flag for the event's offline session, in addition to what `R-SPI-1` and `R-SPI-2` capture for the online session.
 - **R-SPI-24** WHEN the user of a capture is linked to a user federation provider and has no local copy in Keycloak's database, THE SPI SHALL not send a `USER_UPSERT` for that user, and SHALL capture its sessions as for any other user.
 - **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, without credential material.
+- **R-SPI-26** WHEN a `REVOKE_GRANT` event succeeds for a revoked token, which the event's refresh token ID tells apart from a revoked grant, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`.
 
 ### Apply (SPI on the target cluster)
 
@@ -81,6 +86,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 - **R-APL-12** WHEN applying a `USER_LOGOUT`, THE SPI SHALL remove all online user sessions of that user and leave offline sessions unchanged, as Keycloak does on the source.
 - **R-APL-13** WHEN applying a `SESSION_SYNC` or `SESSION_LOGOUT` with the offline flag, THE SPI SHALL apply `R-APL-4` … `R-APL-6` to the offline session with that ID and leave the online session with the same ID unchanged, and vice versa.
 - **R-APL-14** WHEN applying a `GRANT_REVOKE`, THE SPI SHALL remove the client's offline client sessions of that user, and remove the user's offline user sessions that have no client session left, as Keycloak does on the source.
+  With the `online` flag, it also removes the client's client sessions from the user's online sessions.
 
 ### Manual resync
 
@@ -90,6 +96,11 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 - **R-RSY-2** WHEN the SPI has built a resync batch, THE SPI SHALL send it to the proxy's ingestion endpoint under the user locks of `R-SPI-13`, and respond to the administrator with the proxy's outcome; unlike a captured batch, a failed resync dispatch fails the administrator's request.
 - **R-RSY-3** WHEN the proxy receives a batch with the `resync` flag, THE PROXY SHALL accept it under `R-ING-1` only while the mode is steady and names the batch's source cluster, and otherwise respond `409` with the reason and store nothing (`D-13`).
 - **R-RSY-4** IF a resync request is not authorized, names no users and no sessions, or names more entries than the configured maximum, THEN THE SPI SHALL reject it without building a batch.
+
+### Delivery (proxy)
+
+- **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm such that batches sharing a user ID or a session ID are delivered one at a time in increasing `seqId` order, while batches that share neither are delivered concurrently up to the configured concurrency limit (`C-8`).
+- **R-DLV-5** IF the delivery fails in any other way, THEN THE PROXY SHALL keep the batch queued and retry it with bounded exponential backoff before sending any later batch that shares a user ID or a session ID with it.
 
 ### Routing (proxy public listener)
 
@@ -108,7 +119,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 
 ### Documentation
 
-- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the cutover procedure, the trusted proxy options, and how to find failed dispatches in the logs and resync them.
+- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the cutover procedure, the trusted proxy options, and how to find failed dispatches in the logs and resync them.
 
 ## Spike: multi-node race
 
@@ -167,9 +178,13 @@ It also checks that the proxy rejects a resync while draining, and one whose sou
 - **A-17** An administrator reaches the resync endpoint through the proxy, which routes it to the active cluster; that is the cluster that logged the failed dispatch, as long as no switch happened since (`R-RSY-3`).
 - **A-18** Keycloak stores an organization membership as a membership of the organization's internal group, with the membership type as metadata, and organization groups are groups of the organization type (`JpaOrganizationProvider` in 26.8.2).
   Administrators change memberships through the organization API, which emits the admin events `ORGANIZATION_MEMBERSHIP` and `ORGANIZATION_GROUP_MEMBERSHIP` (26.6.4 and 26.8.2).
-  Accepting an invitation and joining through an organization's identity provider end with a `LOGIN` or `REGISTER` event, so `R-SPI-1` or `R-SPI-18` captures them; the plan verifies this for each supported version.
+  Every membership change, also by invitation or through an organization's identity provider, publishes a model event, so `R-SPI-17` captures it.
 - **A-19** The configuration of organizations does not change during a migration window (`C-14`, `CA-3`): the organizations themselves, their settings, domains, identity provider links and groups.
   Memberships in organizations and in their groups are user data and change freely; this milestone replicates them.
+- **A-20** Keycloak removes a session in the transaction's change log and writes the removal to the cache and the database only at the commit, while admin event listeners run before the commit (`PersistentSessionsChangelogBasedTransaction` and `RealmAdminResource.deleteSession` in 26.6.4 and 26.8.2).
+  The session's stored row is readable with `UserSessionPersisterProvider.loadUserSession` until the commit; the end-to-end test verifies this.
+- **A-21** Keycloak publishes model events synchronously in the request's transaction (`KeycloakSessionFactory.publish`), so `C-3` holds for them as for user events.
+- **A-22** Some user changes have no event that names them; [Keycloak follow-ups](keycloak-follow-ups.md) lists them with the improvements that would let the SPI capture them.
 
 ## Known limitations
 
@@ -177,16 +192,18 @@ It also checks that the proxy rejects a resync while draining, and one whose sou
   The window is the delivery latency of one batch.
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target; `R-RSY-3` restricts resyncs to the case where the target cannot have one.
 - **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same time can deliver their snapshots in the opposite order; the spike measures how often this happens.
+- **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
 
 ## Traceability
 
 | Constitution | Requirements |
 |---|---|
-| `C-3` | `R-SPI-17` … `R-SPI-23`, `R-RSY-2` |
+| `C-3` | `R-SPI-17` … `R-SPI-23`, `R-SPI-26`, `R-RSY-2` |
 | `C-4` | `R-SPI-19`, `R-RSY-1` |
 | `C-5` | `R-SPI-25` |
-| `C-6` | `R-WIRE-2`, `R-WIRE-7`, `R-WIRE-8`, `R-SPI-6`, `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` |
+| `C-6` | `R-WIRE-2`, `R-SPI-22`, `R-WIRE-7`, `R-WIRE-8`, `R-SPI-6`, `R-APL-3`, `R-APL-7`, `R-APL-11` … `R-APL-14` |
 | `C-7` | `R-APL-11` … `R-APL-14`, which apply under `R-APL-1` with `MIRROR_INBOUND_APPLY` set |
+| `C-8` | `R-WIRE-1`, `R-DLV-2`, `R-DLV-5`, `R-SPI-21` |
 | `C-9` | `R-E2E-3` steps 4–7 |
 | `C-10` | `R-RSY-3` |
 | `C-11` | `R-RSY-1`, `R-RSY-4`, `R-PRX-1`, `R-PRX-17`, `R-PRX-18` |

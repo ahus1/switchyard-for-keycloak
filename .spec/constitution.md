@@ -106,22 +106,23 @@ Neither module duplicates its contracts.
   Events that genuine client traffic produces on a replicated session are captured like any other.
   Otherwise, refreshes after cutover would not reach the standby cluster, and its session copies would expire before a rollback.
 
-## C-8 Readiness-gated, per-user ordered delivery
+## C-8 Readiness-gated, per-user and per-session ordered delivery
 
 - The proxy keeps one logical queue per target cluster.
-- Every batch declares the user IDs it touches, so the proxy can order batches without reading their items.
-  Batches that share a user ID are delivered in strictly increasing `seqId` order, one at a time.
-  Batches with disjoint user IDs may be delivered concurrently.
+- Every batch declares the user IDs and the session IDs it touches, so the proxy can order batches without reading their items.
+  Batches that share a user ID or a session ID are delivered in strictly increasing `seqId` order, one at a time.
+  Batches that share neither may be delivered concurrently.
   Items never depend on another user's state, because realm-level objects are frozen during a migration window (`C-14`).
-  Ordering per user therefore preserves every causal dependency that `C-4` establishes.
+  Ordering per user and per session therefore preserves every causal dependency that `C-4` establishes.
+  Removing a session changes no user, so a batch that removes a session whose user it cannot name is ordered by the session ID alone.
 - The proxy delivers to a target only while that target's `/health/ready` returns `200 OK`.
   While the target is not ready, batches stay queued.
 - A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
-  The proxy retries it with backoff before any later batch that shares a user ID with it.
+  The proxy retries it with backoff before any later batch that shares a user ID or a session ID with it.
 - Delivery to `BLUE` and delivery to `GREEN` are independent of each other.
-- When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the per-user order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
+- When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
   So in the normal case a change is applied on the peer before the source cluster answers the client.
   If the forward timeout expires, the batch stays queued and the proxy answers anyway.
 
@@ -172,7 +173,7 @@ Neither module duplicates its contracts.
 - Every implementation keeps the ordering of `C-4` and `C-8`, even when consecutive requests of one user reach different proxy instances:
   - the proxy acknowledges a batch only after its `seqId` is assigned and the batch is stored where every instance sees it;
   - a `seqId` assigned after another one was acknowledged is higher, on any instance (for example a database sequence without per-session caching);
-  - the store, not an instance's memory, decides which batch of a user is next: an instance delivers a batch, including synchronous delivery, only while it holds that user's claim and no lower `seqId` of that user is still pending.
+  - the store, not an instance's memory, decides which batch of a user or session is next: an instance delivers a batch, including synchronous delivery, only while it holds the claims of its users and sessions and no lower `seqId` of any of them is still pending.
 
 ## C-13 Extension seams, not features
 
