@@ -17,13 +17,13 @@ This plan follows the changes below; they need the user's approval before the ta
 - **SC-2** `SingleUseObjectProvider.replace(key, notes)` keeps the record's lifespan, and the provider offers no way to read it (verified).
   Its only caller is the device flow, which approves or denies a device code that an earlier `put` created (`DeviceGrantType`).
   Change: `R-WIRE-10` lets a `SINGLE_USE_PUT` from `replace` carry no expiry time, and `R-APL-17` applies such an item with `replace`, so the record keeps the lifespan of its replicated copy, and skips it if the target has no record (`D-42`).
-- **SC-3** `R-E2E-7` runs with `stateless` enabled on `BLUE` only, with `BLUE` on 26.8.1 and `GREEN` on 26.8.2 without it, because 26.6.4 has no `stateless` feature, and enabling it needs a fresh Keycloak start (update policy `SHUTDOWN`).
-  The steps of `R-E2E-7` check the capture on `BLUE`; `GREEN` applies the `TOKEN_REVOKE` through its own provider (`D-48`).
+- **SC-3** `R-E2E-7` runs with `stateless` enabled on `GREEN` 26.8.2 only, and captures there after the switch to `NEW`, with `BLUE` 26.6.4 without it, because 26.6.4 has no `stateless` feature, and enabling it needs a fresh Keycloak start (update policy `SHUTDOWN`).
+  The steps of `R-E2E-7` check the capture on `GREEN`; `BLUE` applies the `TOKEN_REVOKE` as the single-use record `<id>.revoked`, so the test also covers the fallback of `SC-1` (`D-48`).
   Applying into a stateless cluster stays untested.
 
 ## Versions
 
-Unchanged from the 001 plan (`D-1`): `BLUE` 26.6.4, `GREEN` 26.8.2, SPI compiled against 26.6.4, Quarkus 3.40.1.2; `R-E2E-7` adds `BLUE` 26.8.1 (`SC-3`).
+Unchanged from the 001 plan (`D-1`): `BLUE` 26.6.4, `GREEN` 26.8.2, SPI compiled against 26.6.4, Quarkus 3.40.1.2; `R-E2E-7` starts `GREEN` with `stateless` (`SC-3`).
 Verified differences across the range that touch this milestone:
 
 - `RevokedTokenProvider` and `stateless`: see `SC-1`.
@@ -151,14 +151,17 @@ Verified differences across the range that touch this milestone:
   - **D-49** step 4 changes a first name in an OpenLDAP container and triggers a changed-users sync of the LDAP provider on `BLUE`, which updates the imported user without an event, so the step also checks `A-27`;
   - step 5 holds `GREEN`'s apply with a `SELECT … FOR UPDATE` on the session's row in `GREEN`'s database from the test, released after one second, and asserts the status's hold counters and the refresh's success; no test-only provider is needed.
   Why for D-49: `A-27` asks for an LDAP check anyway, and a real sync is the main source of changes without events.
-- `StatelessIT` (`R-E2E-7`) starts its own environment, `BLUE` 26.8.1 with `--features=stateless` and `GREEN` 26.8.2 without it, and repeats step 3 and the LDAP change of step 4 with a refresh instead of a sync check (`SC-3`).
-- **D-48** `BLUE` 26.8.1 comes from a new property `keycloak.stateless.version` in the parent POM.
+- **D-48** `StatelessIT` (`R-E2E-7`) starts its own environment, `BLUE` 26.6.4 as usual and `GREEN` 26.8.2 with `--features=stateless`.
+  It switches to `NEW`, so `GREEN` captures and `BLUE` applies, and repeats step 3 and the LDAP change of step 4 on `GREEN`, with a refresh instead of a sync check (`SC-3`).
+  Why: the shared versions stay (`D-1`), no third Keycloak version is needed, and the rollback direction covers the apply of `TOKEN_REVOKE` into 26.6.4.
+  Alternatives: `stateless` on a `BLUE` 26.8.1 (a third version, and the fallback apply stays untested).
 
 ## Spike setup
 
 The first task proves the facts marked "spike" before anything depends on them, as `MultiNodeRaceSpike` did for 2a, under the existing `spike` profile:
 
-- Keycloak 26.6.4 and 26.8.2 select the three wrappers as default providers, with and without `stateless` where it exists.
+- Keycloak 26.6.4 and 26.8.2 select the three wrappers as default providers, and 26.8.2 also with `stateless`.
+- 26.8.2 with `stateless` starts on a database cloned from 26.6.4 and needs no options beyond the feature (`SC-3`).
 - A session-row delete waits for a NOWAIT-held pessimistic lock on PostgreSQL (`A-34`), and the lock attempt fails at once while another transaction writes the row.
 - The listener provider's `close()` runs after the 26.8.2 after-rollback detach (`D-44`).
 - `GREEN`'s apply waits on a row lock that the test holds (step 5).
