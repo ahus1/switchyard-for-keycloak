@@ -194,6 +194,8 @@ keycloak-switchyard assumes the following during a migration window, and its doc
   Tests and the developer sandbox may reach a cluster directly to observe it.
 - Both clusters expose `/health/ready` on their management port.
 - The proxy's management interface and the Keycloak instances are reachable only on the internal network.
+- `BLUE` and `GREEN` never form one Keycloak cluster.
+  Network policies block the cluster traffic between them, and, as defence in depth, the clone drops `BLUE`'s JGroups discovery rows and certificate before `GREEN` starts.
 
 The documentation also recommends turning refresh token rotation (`Revoke Refresh Token`) off during the window.
 With it on, a refresh that reaches a cluster before the update from the previous refresh fails, and the user logs in again.

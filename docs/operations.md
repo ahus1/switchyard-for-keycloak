@@ -81,6 +81,7 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
 - Expose `/health/ready` on both clusters' management port; the proxy delivers to a cluster and switches to it only while it is ready.
 - Keep the proxy's management port and the Keycloak instances on the internal network.
+- Keep `BLUE` and `GREEN` in separate Keycloak clusters: block the cluster traffic between them with network policies, and clean the clone as step 2 of the cutover describes.
 
 ## Recommendations
 
@@ -138,6 +139,17 @@ The procedure:
 
 1. Install and configure the SPI on every `BLUE` node, and route all traffic through the proxy in mode `BLUE`.
 2. Clone `BLUE`'s database and start `GREEN`, the new version, on the clone, with the SPI and the cluster name `GREEN`.
+   Before `GREEN` starts, remove `BLUE`'s JGroups discovery rows and certificate from the clone:
+
+   ```sql
+   DELETE FROM jgroups_ping;
+   DELETE FROM server_config WHERE server_config_key = 'crt_jgroups';
+   ```
+
+   Otherwise `GREEN` finds `BLUE`'s nodes, holds the certificate they trust, and may join their Infinispan cluster when both versions' JGroups are compatible.
+   Clearing the discovery rows also makes `GREEN` start faster and with fewer warnings.
+   `GREEN` creates a certificate of its own.
+   Network policies should still block the cluster traffic between `BLUE` and `GREEN`; the cleanup is defence in depth.
    `GREEN` migrates the database when it starts.
    The proxy queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
 3. Wait until the status shows `GREEN` ready with no pending and no failed batches.
