@@ -53,7 +53,7 @@ Triggers per item (verified in 26.6.4 and 26.8.2; admin paths are relative to `/
 | User event | `DELETE_ACCOUNT` | `USER_DELETE` |
 | User event | `REVOKE_GRANT` without `refresh_token_id` | user, `GRANT_REVOKE` for `revoked_client` |
 | User event | `REVOKE_GRANT` with `refresh_token_id` | the event's session, both forms (`R-SPI-26`) |
-| User event | `CODE_TO_TOKEN`, `REFRESH_TOKEN` with `refresh_token_type` `Offline` | offline session in addition to the online one (`R-SPI-23`) |
+| User event | `CODE_TO_TOKEN`, `REFRESH_TOKEN` with `refresh_token_type` `Offline` offline session in addition to the online one, which becomes a `SESSION_LOGOUT` if Keycloak removed it (`R-SPI-23`, `A-23`) |
 | Admin event | `USER` `CREATE`, `UPDATE`, `ACTION` on `users/{id}` and below | user `{id}` |
 | Admin event | `USER` `DELETE` on `users/{id}` | `USER_DELETE` |
 | Admin event | `USER` `ACTION` on `users/{id}/logout` | user, `USER_LOGOUT` (`R-SPI-20`) |
@@ -112,6 +112,9 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 - `SESSION_SYNC` and `SESSION_LOGOUT` with `offline` (`R-APL-13`): the offline form uses `getOfflineUserSession`, and a new offline session is written with `createUserSession(model, true)` and its client sessions with `createClientSession(model, true)` of the persister, as `D-7` does for online sessions (verified by T-20 on both versions).
   A client session added later to an existing offline session uses `createOfflineClientSession`.
 - `GRANT_REVOKE` (`R-APL-14`): `new UserSessionManager(session).revokeOfflineToken(user, client)`; with `online`, `detachFromUserSession()` on the client's client session of each online session.
+- **D-26** `UserWriter` reads and writes the user in Keycloak's local storage (`UserStoragePrivateUtil.userLocalStorage`) and evicts it from the `UserCache` before and after, with the old and the new username and email.
+  Why: the item carries the stored state, so it must reach the database rows, not a federation provider or a cached adapter; a cached adapter would keep the old values, and the old username and email would still resolve.
+  Alternatives: `session.users()` (goes through the cache and the federation providers).
 - **D-23** The target never sends backchannel logout requests while applying.
   Why: the source cluster already notified the clients, and the clients' back-channel URLs are the same for both clusters.
 
@@ -159,7 +162,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 
 ## Documentation
 
-`docs/operations.md` (`R-DOC-1`): preconditions (`C-14`), the recommendation to keep online sessions in the database (the default), the recommendation to keep refresh token rotation off with its trade-off (`CA-5`), the cutover procedure with the sandbox scripts' calls, the trusted proxy options with an example, and finding a failed dispatch's `WARN` line and sending its resync with `curl`.
+`docs/operations.md` (`R-DOC-1`): preconditions (`C-14`), the recommendation to keep online sessions in the database (the default), the hint on refresh token rotation with its trade-off (`CA-5`), the cutover procedure with the sandbox scripts' calls, the trusted proxy options with an example, finding a failed dispatch's `WARN` line and sending its resync with `curl`, and the known limitations `L-5` … `L-11` in the operator's words, each with the Keycloak follow-up that would remove it.
 
 ## Requirement → test mapping
 

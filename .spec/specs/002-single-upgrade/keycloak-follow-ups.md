@@ -1,6 +1,7 @@
 # Keycloak follow-ups
 
 Improvements to Keycloak that would let the SPI capture user changes from events alone, without reading state that Keycloak is about to remove or relying on a later snapshot.
+Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 They were found while verifying the [002 spec](spec.md) against Keycloak 26.6.4 and 26.8.2.
 Each entry names the current behaviour, the workaround in switchyard, and the proposed improvement.
 None of them blocks Milestone 2a; they are candidates for upstream issues.
@@ -31,6 +32,15 @@ None of them blocks Milestone 2a; they are candidates for upstream issues.
 - **KF-7** Revoking a consent also removes the client's client sessions from the user's online sessions (`backchannelLogoutUserFromClient`), but only when a consent existed, and the event does not say whether it did.
   - Workaround: check at the end of the transaction whether an online client session of that client is left, and send the `online` flag (`R-SPI-22`, `R-APL-14`).
   - Proposal: a detail on the event that online client sessions were removed.
+- **KF-10** A login made only to get an offline token loses its online session in the code exchange (`FIRST_OFFLINE_ACCESS` in `OAuth2GrantTypeBase`), and the `CODE_TO_TOKEN` event does not say so.
+  - Workaround: send the online session of an offline token event as a `SESSION_LOGOUT` when it no longer exists (`R-SPI-23`, `A-23`).
+  - Proposal: a detail on the event that the online session was removed, or the session-removed model event of `KF-9`.
+- **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per online session, although it detaches only that client and removes a session only when no client is left; offline sessions get no event.
+  - Workaround: none; the other cluster removes the whole online session and keeps the offline sessions (`L-10`).
+  - Proposal: a dedicated event type, or a detail that names the detached client, and an event per affected offline session.
+- **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
+  - Workaround: none; the other cluster keeps the client session (`L-9`).
+  - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
 
 ## Model events
 

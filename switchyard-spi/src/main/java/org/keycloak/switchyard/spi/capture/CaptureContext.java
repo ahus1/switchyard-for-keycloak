@@ -271,9 +271,11 @@ public final class CaptureContext {
         return this;
     }
 
-    // R-SPI-23: the token endpoint names the type of the refresh token it issued
+    // R-SPI-23: the token endpoint names the type of the refresh token it issued.
+    // Keycloak removes the online session when the login was made for the first offline access (A-23).
     private CaptureContext captureOffline(Event event) {
         if (event.getDetails() != null && TokenUtil.TOKEN_TYPE_OFFLINE.equals(event.getDetails().get(Details.REFRESH_TOKEN_TYPE))) {
+            captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), false, true));
             captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), true, false));
         }
         return this;

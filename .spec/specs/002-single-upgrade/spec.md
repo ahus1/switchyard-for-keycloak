@@ -73,7 +73,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
   The admin event names only the session, so the SPI reads the user ID from the session's stored row, which still exists until the commit (`A-20`); with online sessions kept only in memory there is no such row, and the batch is ordered by the session ID alone (`C-8`).
 - **R-SPI-22** WHEN a grant is revoked, by the user with `REVOKE_GRANT` from the account console or by an administrator who removes a user's consent, THE SPI SHALL add a `USER_UPSERT` and a `GRANT_REVOKE` with the user ID and client ID to the current transaction's batch.
   The `GRANT_REVOKE` carries an `online` flag when, at the end of the transaction, no online user session of the user has a client session of that client, because Keycloak then also signed the user out of that client.
-- **R-SPI-23** WHEN a `CODE_TO_TOKEN` or `REFRESH_TOKEN` event succeeds for an offline token, THE SPI SHALL add a `SESSION_SYNC` with the offline flag for the event's offline session, in addition to what `R-SPI-1` and `R-SPI-2` capture for the online session.
+- **R-SPI-23** WHEN a `CODE_TO_TOKEN` or `REFRESH_TOKEN` event succeeds for an offline token, THE SPI SHALL add a `SESSION_SYNC` with the offline flag for the event's offline session, in addition to what `R-SPI-1` and `R-SPI-2` capture for the online session, and a `SESSION_LOGOUT` for the online session instead if it no longer exists (`A-23`).
 - **R-SPI-24** WHEN the user of a capture is linked to a user federation provider and has no local copy in Keycloak's database, THE SPI SHALL not send a `USER_UPSERT` for that user, and SHALL capture its sessions as for any other user.
 - **R-SPI-25** WHEN a dispatch fails (`R-SPI-12`), THE SPI SHALL include in its `WARN` line the request body of a resync (`R-RSY-1`) that covers every user and session of the batch, without credential material.
 - **R-SPI-26** WHEN a `REVOKE_GRANT` event succeeds for a revoked token, which the event's refresh token ID tells apart from a revoked grant, THE SPI SHALL add for the event's session, in both its online and its offline form, a `SESSION_SYNC` if it exists, otherwise a `SESSION_LOGOUT`.
@@ -119,7 +119,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 
 ### Documentation
 
-- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the recommendation to keep refresh token rotation off and what happens with it on (`CA-5`), the cutover procedure, the trusted proxy options, and how to find failed dispatches in the logs and resync them.
+- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the hint on refresh token rotation and what happens with it on (`CA-5`), the cutover procedure, the trusted proxy options, how to find failed dispatches in the logs and resync them, and the known limitations that users may notice (`L-5` … `L-11`) with the Keycloak improvements that would remove them in a later version ([Keycloak follow-ups](keycloak-follow-ups.md)).
 
 ## Spike: multi-node race
 
@@ -185,6 +185,8 @@ It also checks that the proxy rejects a resync while draining, and one whose sou
   The session's stored row is readable with `UserSessionPersisterProvider.loadUserSession` until the commit; the end-to-end test verifies this.
 - **A-21** Keycloak publishes model events synchronously in the request's transaction (`KeycloakSessionFactory.publish`), so `C-3` holds for them as for user events.
 - **A-22** Some user changes have no event that names them; [Keycloak follow-ups](keycloak-follow-ups.md) lists them with the improvements that would let the SPI capture them.
+- **A-23** When a login was made only to get an offline token, Keycloak removes the online session in the same code exchange, and the `CODE_TO_TOKEN` event does not say so (`FIRST_OFFLINE_ACCESS` in `OAuth2GrantTypeBase` in 26.6.4 and 26.8.2, `KF-10`).
+  The `LOGIN` event's batch has already created the online session on the target, so the code exchange's batch removes it again (`R-SPI-23`).
 
 ## Known limitations
 
@@ -195,7 +197,10 @@ It also checks that the proxy rejects a resync while draining, and one whose sou
 - **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
 - **L-9** A refresh that Keycloak rejects as a reused refresh token detaches the client session only on the cluster that rejected it, because Keycloak reports it with a `REFRESH_TOKEN` error event and the SPI captures successful events only (`TokenManager.validateTokenReuseForRefresh` in 26.6.4).
   The other cluster keeps the client session, so the newest refresh token of that client session, which Keycloak revoked on one cluster after detecting the reuse, still works on the other.
-  Follow-up: capture that error event and replicate the detached client session; the apply of `SESSION_SYNC` then has to remove client sessions that the item no longer lists.
+  Follow-up: capture that error event and replicate the detached client session; the apply of `SESSION_SYNC` then has to remove client sessions that the item no longer lists, which also removes `L-10` and `L-11` (`KF-12`).
+- **L-10** Ending a user's sessions of one application in the account console (`DELETE /account/applications/{clientId}/sessions`, new in 26.8.2) detaches that client from the user's online and offline sessions and removes a session only when no client is left, but emits a `LOGOUT` event per online session (`KF-11`).
+  The SPI captures each as a `SESSION_LOGOUT`, so the other cluster removes the whole online session, including the client sessions of other applications, and keeps the offline sessions of that application.
+- **L-11** Revoking a refresh token of one client in a session that other clients share keeps the session, so the SPI sends a `SESSION_SYNC` (`R-SPI-26`); its apply adds and updates client sessions but removes none, so the other cluster keeps the revoked client session until the session ends.
 
 ## Traceability
 

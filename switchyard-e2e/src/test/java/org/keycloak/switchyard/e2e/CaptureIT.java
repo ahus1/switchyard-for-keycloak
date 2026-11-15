@@ -111,7 +111,8 @@ class CaptureIT {
         assertNotNull(copied, "the offline session on GREEN");
         assertEquals(source.get("start"), copied.get("start"));
         assertEquals(source.get("clients"), copied.get("clients"));
-        assertNotNull(session(greenNode, user.id(), sid), "the online session on GREEN");
+        assertNull(session(blueNode, user.id(), sid), "Keycloak removes the online session of a login for the first offline access");
+        assertNull(session(greenNode, user.id(), sid), "so the online session is gone from GREEN too");
 
         blueNode.setTimeOffset(60);
         try {

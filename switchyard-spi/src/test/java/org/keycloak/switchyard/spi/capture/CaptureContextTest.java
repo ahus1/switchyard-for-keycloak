@@ -24,6 +24,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
@@ -47,6 +48,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.util.TokenUtil;
 
 /**
  * A batch that prepare already serialized is dropped when the triggering transaction then rolls back (R-SPI-11, R-SPI-13),
@@ -175,6 +177,39 @@ class CaptureContextTest {
         assertEquals(List.of(new SessionLogout("session-1", null, true)), batch.items());
         assertEquals(List.of(), batch.userIds());
         assertEquals(List.of("session-1"), batch.sessionIds());
+    }
+
+    @Test
+    void offlineTokenWithoutAnOnlineSessionLogsTheOnlineFormOut() throws IOException {
+        UserModel user = stub(UserModel.class, (name, args) -> name.equals("getId") ? "user-3" : null);
+        UserSessionModel offlineSession = stub(UserSessionModel.class, (name, args) -> switch (name) {
+            case "getId" -> "session-3";
+            case "getUser" -> user;
+            case "isOffline" -> true;
+            case "getNotes", "getAuthenticatedClientSessions" -> Map.of();
+            default -> null;
+        });
+        UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) -> name.equals("getOfflineUserSession") ? offlineSession : null);
+        Transaction committed = record(EventType.LOGIN, null, null, (session, name, args) -> switch (name) {
+            case "sessions" -> sessions;
+            default -> throw new UnsupportedOperationException(name);
+        }, session -> {
+            Event refresh = new Event();
+            refresh.setType(EventType.REFRESH_TOKEN);
+            refresh.setRealmId("realm-1");
+            refresh.setUserId("user-3");
+            refresh.setSessionId("session-3");
+            refresh.setDetails(Map.of(Details.REFRESH_TOKEN_TYPE, TokenUtil.TOKEN_TYPE_OFFLINE));
+            CaptureContext.record(session, dispatcher, refresh);
+        });
+        committed.prepare.forEach(KeycloakTransaction::commit);
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(2, batch.items().size());
+        assertEquals(new SessionLogout("session-3", "user-3", null), batch.items().get(0));
+        assertInstanceOf(SessionSync.class, batch.items().get(1));
+        assertEquals(true, ((SessionSync) batch.items().get(1)).offline());
     }
 
     private record Transaction(List<KeycloakTransaction> prepare, List<KeycloakTransaction> afterCompletion) {
