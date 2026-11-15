@@ -45,6 +45,13 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <!-- only for the spike's guard prototype (R-SPK-5) -->
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-model-jpa</artifactId>
+            <version>${keycloak.baseline.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
