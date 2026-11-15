@@ -39,7 +39,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The test realm gains the objects of the plan's `switchyard-e2e` section.
   Done when: `ApplyIT` applies a full `USER_UPSERT` to a new and to an existing user and reads every field back through the admin API, including a credential reorder and a membership type change in both directions on both versions, and rejects each kind of missing reference; `CaptureContextTest` covers `R-SPI-24`.
 
-- [ ] **T-25 Capture triggers and `USER_DELETE`.**
+- [x] **T-25 Capture triggers and `USER_DELETE`.**
   The admin event and model event paths and the user event types of the plan's trigger table (`D-20`, `R-SPI-17`, `R-SPI-18`), and `USER_DELETE` capture and apply (`R-SPI-19`, `R-APL-11`).
   Remove the spike resource and `OfflineSessionSpikeIT` of T-20, and make `SnapshotReader` package-private again.
   Done when: `CaptureIT` makes one change per trigger row on `BLUE`, including adding an organization member and removing a managed one, and finds the change on `GREEN` after delivery; and a deleted user is gone on `GREEN` with its sessions.

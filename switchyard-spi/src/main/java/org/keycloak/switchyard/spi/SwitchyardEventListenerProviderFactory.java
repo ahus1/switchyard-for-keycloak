@@ -44,6 +44,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
             @Override
             public void onEvent(AdminEvent event, boolean includeRepresentation) {
+                if (dispatcher != null) {
+                    CaptureContext.record(session, dispatcher, event);
+                }
             }
 
             @Override
@@ -54,6 +57,10 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
     @Override
     public void postInit(KeycloakSessionFactory factory) {
+        // D-20: model events reach every realm, not only those that list this event listener
+        if (dispatcher != null) {
+            factory.register(event -> CaptureContext.record(dispatcher, event));
+        }
     }
 
     @Override

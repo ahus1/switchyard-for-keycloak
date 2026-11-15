@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -128,6 +129,55 @@ final class Browser {
         HttpResponse<String> response = send(HttpRequest.newBuilder(uri(authorizeUrl())).GET());
         return response.headers().firstValue("Location")
                 .orElseThrow(() -> new IllegalStateException("Authorization returned " + response.statusCode() + ": " + response.body()));
+    }
+
+    /**
+     * Deletes the account of the logged-in user with the application-initiated action {@code delete_account} and confirms it.
+     * The action has a maximum authentication age of 0, so Keycloak asks for the credentials again first.
+     */
+    void deleteAccount(String username, String password) {
+        HttpResponse<String> page = send(HttpRequest.newBuilder(uri(authorizeUrl() + "&kc_action=delete_account")).GET());
+        Element login = page.statusCode() == 200 ? Jsoup.parse(page.body()).selectFirst("form#kc-form-login") : null;
+        if (login != null) {
+            page = submit(login, username, password);
+        }
+        for (int hops = 0; page.statusCode() == 302 && hops < 5; hops++) {
+            String location = page.headers().firstValue("Location").orElseThrow();
+            page = send(HttpRequest.newBuilder(uri(location)).GET());
+        }
+        Element confirm = page.statusCode() == 200 ? Jsoup.parse(page.body()).selectFirst("form#kc-deleteaccount-form") : null;
+        if (confirm == null) {
+            throw new IllegalStateException("Delete account returned " + page.statusCode() + ": " + page.body());
+        }
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(confirm.attr("action")))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("")));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Confirming the deletion returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /** Updates the first name of the logged-in user through the account REST API, which emits {@code UPDATE_PROFILE}. */
+    void updateFirstName(String accessToken, String firstName) {
+        JsonNode account = json(send(HttpRequest.newBuilder(uri(accountUrl())).header("Authorization", "Bearer " + accessToken).header("Accept", "application/json").GET()).body());
+        ((ObjectNode) account).put("firstName", firstName);
+        HttpResponse<String> response;
+        try {
+            response = send(HttpRequest.newBuilder(uri(accountUrl()))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(account))));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        if (response.statusCode() != 204) {
+            throw new IllegalStateException("Account update returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    private String accountUrl() {
+        return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/account";
     }
 
     /** The authorization code in a redirect {@code Location}, or {@code null}. */

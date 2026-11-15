@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
@@ -15,21 +16,32 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.IdentityProviderLink;
+import org.keycloak.switchyard.common.OrganizationMembership;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
- * Capture and dispatch of the SPI (T-7), observed through the proxy's status and the state of the other cluster (D-12).
+ * Capture and dispatch of the SPI (T-7, T-25), observed through the proxy's status and the state of the other cluster (D-12).
  * Dispatch is synchronous, so the proxy has accepted a batch when the request that produced it returns.
  */
 class CaptureIT {
+
+    private static final String IDP = "partner-idp";
+    private static final String ORGANIZATION = "acme";
 
     private static SwitchyardEnvironment environment;
 
@@ -140,6 +152,148 @@ class CaptureIT {
         assertEquals(refreshes, accepted("GREEN") - before);
         awaitNoBacklog();
         assertEquals(session(environment.blueNode(), user.id(), sid).get("lastAccess"), session(environment.greenNode(), user.id(), sid).get("lastAccess"));
+    }
+
+    @Test
+    void adminChangesAndModelEventsAreCaptured() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(blueNode);
+        String path = REALM_PATH + "/users/" + user.id();
+
+        ObjectNode representation = (ObjectNode) blueNode.admin().get(path);
+        representation.put("firstName", "Changed");
+        blueNode.admin().put(path, representation);
+        blueNode.admin().put(path + "/reset-password", Map.of("type", "password", "value", "pw-" + UUID.randomUUID(), "temporary", false));
+        blueNode.admin().put(path + "/groups/" + groupId(blueNode, "staff"), Map.of());
+        String appId = clientId(blueNode, SwitchyardEnvironment.CLIENT_ID);
+        blueNode.admin().post(path + "/role-mappings/clients/" + appId, List.of(blueNode.admin().get(REALM_PATH + "/clients/" + appId + "/roles/viewer")));
+        blueNode.admin().post(path + "/federated-identity/" + IDP, Map.of("identityProvider", IDP, "userId", "idp-" + user.id(), "userName", user.username()));
+        String organization = organizationId(blueNode);
+        blueNode.admin().post(REALM_PATH + "/organizations/" + organization + "/members", user.id());
+        awaitNoBacklog();
+
+        JsonNode copied = greenNode.admin().get(path);
+        assertNotNull(copied, "the user on GREEN");
+        assertEquals("Changed", copied.get("firstName").asText());
+        assertEquals(credentialIds(blueNode, user.id()), credentialIds(greenNode, user.id()), "the reset password");
+        assertEquals(List.of("/staff"), texts(greenNode.admin().get(path + "/groups"), "path"));
+        assertEquals(List.of("viewer"), texts(greenNode.admin().get(path + "/role-mappings/clients/" + clientId(greenNode, SwitchyardEnvironment.CLIENT_ID)), "name"));
+        assertEquals(List.of(IDP), texts(greenNode.admin().get(path + "/federated-identity"), "identityProvider"));
+        assertNotNull(greenNode.admin().get(REALM_PATH + "/organizations/" + organizationId(greenNode) + "/members/" + user.id()), "the organization member");
+
+        blueNode.admin().delete(REALM_PATH + "/organizations/" + organization + "/members/" + user.id());
+        blueNode.admin().delete(path + "/groups/" + groupId(blueNode, "staff"));
+        blueNode.admin().delete(path + "/federated-identity/" + IDP);
+        awaitNoBacklog();
+        assertNull(greenNode.admin().get(REALM_PATH + "/organizations/" + organizationId(greenNode) + "/members/" + user.id()), "the member left");
+        assertEquals(List.of(), texts(greenNode.admin().get(path + "/groups"), "path"));
+        assertEquals(List.of(), texts(greenNode.admin().get(path + "/federated-identity"), "identityProvider"));
+    }
+
+    @Test
+    void profileUpdateAndAccountDeletionAreCaptured() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        enableDeleteAccount(blueNode);
+        TestUser user = createUser(blueNode);
+        String accountId = clientId(blueNode, "account");
+        blueNode.admin().post(REALM_PATH + "/users/" + user.id() + "/role-mappings/clients/" + accountId,
+                List.of(blueNode.admin().get(REALM_PATH + "/clients/" + accountId + "/roles/delete-account")));
+        Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl());
+        JsonNode tokens = browser.login(user.username(), user.password(), clientSecret);
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+
+        browser.updateFirstName(tokens.get("access_token").asText(), "Renamed");
+        awaitNoBacklog();
+        assertEquals("Renamed", greenNode.admin().get(REALM_PATH + "/users/" + user.id()).get("firstName").asText());
+        assertTrue(clientSessionIds(greenNode).contains(sid), "the session on GREEN");
+
+        browser.deleteAccount(user.username(), user.password());
+        assertNull(blueNode.admin().get(REALM_PATH + "/users/" + user.id()), "the user is gone from BLUE");
+        awaitNoBacklog();
+        assertNull(greenNode.admin().get(REALM_PATH + "/users/" + user.id()), "the user is gone from GREEN");
+        assertFalse(clientSessionIds(greenNode).contains(sid), "the session is gone from GREEN");
+    }
+
+    @Test
+    void adminDeletionRemovesTheUserWithItsSessions() {
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(environment.blueNode());
+        String sid = Browser.claims(new Browser(environment.publicUrl(), environment.blueNode().baseUrl())
+                .login(user.username(), user.password(), environment.secrets().clientSecret()).get("refresh_token").asText()).get("sid").asText();
+        awaitNoBacklog();
+        assertTrue(clientSessionIds(greenNode).contains(sid), "the session on GREEN");
+
+        environment.blueNode().admin().delete(REALM_PATH + "/users/" + user.id());
+        awaitNoBacklog();
+        assertNull(greenNode.admin().get(REALM_PATH + "/users/" + user.id()), "the user is gone from GREEN");
+        assertFalse(clientSessionIds(greenNode).contains(sid), "the session is gone from GREEN");
+    }
+
+    @Test
+    void removingAManagedMemberDeletesTheUserOnTheOtherCluster() {
+        String userId = UUID.randomUUID().toString();
+        String username = "managed-" + userId;
+        UserUpsert managed = new UserUpsert(userId, username, username + "@acme.example", true, "Managed", "Member", true, System.currentTimeMillis(),
+                null, null, null, null, null, null, List.of(new IdentityProviderLink(IDP, "idp-" + userId, username, null)), null, null,
+                List.of(new OrganizationMembership(ORGANIZATION, "MANAGED")), null, null);
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
+                System.currentTimeMillis(), List.of(userId), List.of(), List.of(managed), null);
+        for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
+            assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
+            assertEquals("MANAGED", node.admin().get(REALM_PATH + "/organizations/" + organizationId(node) + "/members/" + userId)
+                    .get("membershipType").asText(), node.name());
+        }
+
+        environment.blueNode().admin().delete(REALM_PATH + "/organizations/" + organizationId(environment.blueNode()) + "/members/" + userId);
+        assertNull(environment.blueNode().admin().get(REALM_PATH + "/users/" + userId), "Keycloak deletes a managed member it removes");
+        awaitNoBacklog();
+        assertNull(environment.greenNode().admin().get(REALM_PATH + "/users/" + userId), "the user is gone from GREEN");
+    }
+
+    private static void enableDeleteAccount(KeycloakNode node) {
+        ObjectNode action = (ObjectNode) node.admin().get(REALM_PATH + "/authentication/required-actions/delete_account");
+        action.put("enabled", true);
+        node.admin().put(REALM_PATH + "/authentication/required-actions/delete_account", action);
+    }
+
+    private static String clientId(KeycloakNode node, String clientId) {
+        return node.admin().get(REALM_PATH + "/clients?clientId=" + clientId).get(0).get("id").asText();
+    }
+
+    private static String groupId(KeycloakNode node, String name) {
+        for (JsonNode group : node.admin().get(REALM_PATH + "/groups")) {
+            if (group.get("name").asText().equals(name)) {
+                return group.get("id").asText();
+            }
+        }
+        throw new IllegalStateException("No group " + name);
+    }
+
+    private static String organizationId(KeycloakNode node) {
+        for (JsonNode organization : node.admin().get(REALM_PATH + "/organizations")) {
+            if (organization.get("alias").asText().equals(ORGANIZATION)) {
+                return organization.get("id").asText();
+            }
+        }
+        throw new IllegalStateException("No organization " + ORGANIZATION);
+    }
+
+    private static List<String> credentialIds(KeycloakNode node, String userId) {
+        return texts(node.admin().get(REALM_PATH + "/users/" + userId + "/credentials"), "id");
+    }
+
+    // The IDs of the user sessions of the test client on a node.
+    private static List<String> clientSessionIds(KeycloakNode node) {
+        return texts(node.admin().get(REALM_PATH + "/clients/" + clientId(node, SwitchyardEnvironment.CLIENT_ID) + "/user-sessions?max=1000"), "id");
+    }
+
+    private static List<String> texts(JsonNode array, String field) {
+        List<String> values = new ArrayList<>();
+        array.forEach(item -> values.add(item.get(field).asText()));
+        return values;
     }
 
     /** The password credential of a user in the {@code BLUE} database, as {@code secret_data|credential_data}. */

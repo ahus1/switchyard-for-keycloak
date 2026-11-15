@@ -5,17 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.post;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -55,7 +53,6 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 class ApplyIT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final String IDP = "partner-idp";
     private static final String ORGANIZATION = "acme";
     private static final String CONSENT_CLIENT = "switchyard-consent";
@@ -402,31 +399,6 @@ class ApplyIT {
                 .toList();
     }
 
-    private static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch) {
-        try {
-            return post(node, secret, MAPPER.writeValueAsString(batch));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    private static HttpResponse<String> post(KeycloakNode node, String secret, String body) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/switchyard/apply"))
-                .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(30))
-                .POST(HttpRequest.BodyPublishers.ofString(body));
-        if (secret != null) {
-            request.header("Authorization", "Bearer " + secret);
-        }
-        try {
-            return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
-    }
 
     private static String userId(KeycloakNode node, String username) {
         return node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).get(0).get("id").asText();

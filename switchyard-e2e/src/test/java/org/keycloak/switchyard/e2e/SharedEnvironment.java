@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.e2e;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.keycloak.switchyard.common.SwitchyardBatch;
 
 /**
  * The one environment of the test JVM, with the proxy in mode {@code BLUE} and both clusters running (D-12).
@@ -18,6 +26,8 @@ final class SharedEnvironment {
 
     static final Duration TIMEOUT = Duration.ofMinutes(2);
     static final String REALM_PATH = "/" + SwitchyardEnvironment.REALM;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final HttpClient APPLY_HTTP = HttpClient.newHttpClient();
 
     /** A user created by a test, with a password and the realm role {@code switchyard-user}. */
     record TestUser(String id, String username, String password) {
@@ -94,5 +104,33 @@ final class SharedEnvironment {
             }
         }
         return null;
+    }
+
+    /** POSTs a batch to the SPI apply endpoint of a node, as the proxy does. */
+    static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch) {
+        try {
+            return post(node, secret, JSON.writeValueAsString(batch));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** POSTs a raw body to the SPI apply endpoint of a node. */
+    static HttpResponse<String> post(KeycloakNode node, String secret, String body) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/switchyard/apply"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(30))
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (secret != null) {
+            request.header("Authorization", "Bearer " + secret);
+        }
+        try {
+            return APPLY_HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

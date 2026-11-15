@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -25,6 +26,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
+import org.keycloak.events.admin.AdminEvent;
+import org.keycloak.events.admin.OperationType;
+import org.keycloak.events.admin.ResourceType;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakTransaction;
 import org.keycloak.models.KeycloakTransactionManager;
@@ -39,11 +43,12 @@ import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
 /**
  * A batch that prepare already serialized is dropped when the triggering transaction then rolls back (R-SPI-11, R-SPI-13),
- * and a user without a local copy gets no {@code USER_UPSERT} (R-SPI-24).
+ * a user without a local copy gets no {@code USER_UPSERT} (R-SPI-24), and a delete drops the user's other items (R-SPI-19).
  * Keycloak gives no way to roll back a successful login from outside, so this runs the transaction hooks directly.
  */
 class CaptureContextTest {
@@ -119,6 +124,31 @@ class CaptureContextTest {
         assertEquals(List.of("user-2"), batch.userIds());
     }
 
+    @Test
+    void deleteDropsTheUsersOtherItems() throws IOException {
+        Transaction committed = record(EventType.LOGOUT, "user-1", "session-1", (session, name, args) -> {
+            throw new UnsupportedOperationException(name);
+        }, session -> {
+            AdminEvent delete = new AdminEvent();
+            delete.setRealmId("realm-1");
+            delete.setResourceType(ResourceType.USER);
+            delete.setOperationType(OperationType.DELETE);
+            delete.setResourcePath("users/user-1");
+            CaptureContext.record(session, dispatcher, delete);
+            Event update = new Event();
+            update.setType(EventType.UPDATE_PROFILE);
+            update.setRealmId("realm-1");
+            update.setUserId("user-1");
+            CaptureContext.record(session, dispatcher, update);
+        });
+        committed.prepare.forEach(KeycloakTransaction::commit);
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of(new UserDelete("user-1")), batch.items());
+        assertEquals(List.of(), batch.sessionIds());
+    }
+
     private record Transaction(List<KeycloakTransaction> prepare, List<KeycloakTransaction> afterCompletion) {
     }
 
@@ -133,6 +163,11 @@ class CaptureContextTest {
     }
 
     private Transaction record(EventType type, String userId, String sessionId, SessionHandler more) {
+        return record(type, userId, sessionId, more, session -> {
+        });
+    }
+
+    private Transaction record(EventType type, String userId, String sessionId, SessionHandler more, Consumer<KeycloakSession> then) {
         Transaction transaction = new Transaction(new ArrayList<>(), new ArrayList<>());
         KeycloakTransactionManager manager = stub(KeycloakTransactionManager.class, (name, args) -> {
             KeycloakTransaction tx = (KeycloakTransaction) args[0];
@@ -158,6 +193,7 @@ class CaptureContextTest {
         event.setUserId(userId);
         event.setSessionId(sessionId);
         CaptureContext.record(session, dispatcher, event);
+        then.accept(session);
         return transaction;
     }
 

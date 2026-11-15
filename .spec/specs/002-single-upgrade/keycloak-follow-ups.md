@@ -14,8 +14,8 @@ None of them blocks Milestone 2a; they are candidates for upstream issues.
   - Workaround: the model event `OrganizationMemberJoinEvent` (`R-SPI-17`).
   - Proposal: include the user ID in the resource path or as a detail, as for removals.
 - **KF-3** Removing a managed member from its organization deletes the user without a user `DELETE` admin event.
-  - Workaround: the model event `UserRemovedEvent` (`R-SPI-19`).
-  - Proposal: emit a user `DELETE` admin event, or a detail on the membership event that the user was removed.
+  - Workaround: the model event `UserPreRemovedEvent` (`R-SPI-19`); `UserRemovedEvent` does not fire here, because the removal bypasses `UserManager`.
+  - Proposal: emit a user `DELETE` admin event, or a detail on the membership event that the user was removed, and remove the user through `UserManager`.
 - **KF-4** Changing a credential's user label (`setCredentialUserLabel`), moving a credential (`moveCredentialPositionUp`, `moveCredentialToFirst`) and disabling a credential type (`disableCredentialType`) emit no admin event.
   - Workaround: none; the next captured change or a resync heals it (`L-8`).
   - Proposal: emit a user `UPDATE` or `ACTION` admin event for each.

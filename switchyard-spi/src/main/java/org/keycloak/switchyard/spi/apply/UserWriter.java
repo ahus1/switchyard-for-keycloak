@@ -23,7 +23,9 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.RoleModel;
 import org.keycloak.models.SubjectCredentialManager;
 import org.keycloak.models.UserConsentModel;
+import org.keycloak.models.UserManager;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.UserProvider;
 import org.keycloak.models.cache.UserCache;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.organization.OrganizationProvider;
@@ -33,6 +35,7 @@ import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.IdentityProviderLink;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
+import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserUpsert;
 
 /**
@@ -105,6 +108,39 @@ final class UserWriter {
         if (cache != null) {
             cache.evict(realm, user);
         }
+    }
+
+    /**
+     * Removes the user's local copy; the user removed event then removes its sessions (R-APL-11).
+     * The pre-removal event lets the organization cache forget the memberships, as Keycloak's own removal does.
+     */
+    void delete(UserDelete item) {
+        UserProvider local = UserStoragePrivateUtil.userLocalStorage(session);
+        UserModel user = local.getUserById(realm, item.userId());
+        if (user == null) {
+            return;
+        }
+        UserCache cache = session.getProvider(UserCache.class);
+        if (cache != null) {
+            cache.evict(realm, user);
+        }
+        session.getKeycloakSessionFactory().publish(new UserModel.UserPreRemovedEvent() {
+            @Override
+            public RealmModel getRealm() {
+                return realm;
+            }
+
+            @Override
+            public UserModel getUser() {
+                return user;
+            }
+
+            @Override
+            public KeycloakSession getKeycloakSession() {
+                return session;
+            }
+        });
+        new UserManager(session).removeUser(realm, user, local);
     }
 
     private static void checkOwner(String field, String value, UserModel owner, String userId) {

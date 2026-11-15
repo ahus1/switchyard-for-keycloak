@@ -61,7 +61,7 @@ Triggers per item (verified in 26.6.4 and 26.8.2; admin paths are relative to `/
 | Admin event | `GROUP_MEMBERSHIP`, `REALM_ROLE_MAPPING`, `CLIENT_ROLE_MAPPING` on `users/{id}/…` | user `{id}`; paths of groups are ignored |
 | Admin event | `USER_SESSION` `DELETE` on `sessions/{id}` with `{"offline":…}` | `SESSION_LOGOUT` (`R-SPI-21`) |
 | Model event | `GroupMemberJoinEvent`, `GroupMemberLeaveEvent`, `RoleGrantedEvent`, `RoleRevokedEvent`, `FederatedIdentityCreatedEvent`, `FederatedIdentityRemovedEvent`, `OrganizationMemberJoinEvent`, `OrganizationMemberLeaveEvent` | user of the event |
-| Model event | `UserRemovedEvent` | `USER_DELETE` |
+| Model event | `UserPreRemovedEvent` | `USER_DELETE` |
 
 - The admin event's `resourcePath` has no query (verified), so the triggers match on path segments.
 - Admin events that name only usernames, such as adding an organization member, are covered by the model events (`KF-2`).
@@ -84,7 +84,8 @@ Triggers per item (verified in 26.6.4 and 26.8.2; admin paths are relative to `/
 
 ### Removals and revocations
 
-- `USER_DELETE` drops every other item of that user from the batch (`R-SPI-19`); `UserRemovedEvent` arrives during the delete, so the prepare hook sees the deletion before it reads snapshots.
+- `USER_DELETE` drops every other item of that user from the batch (`R-SPI-19`); `UserPreRemovedEvent` arrives during the delete, so the prepare hook sees the deletion before it reads snapshots.
+- The trigger is `UserPreRemovedEvent`, not `UserRemovedEvent`: `UserStorageManager.removeUser` publishes the former on every removal, while only `UserManager` publishes the latter, and removing a managed organization member calls `session.users().removeUser` directly (`JpaOrganizationProvider.removeMember` in 26.6.4 and 26.8.2; found in T-25).
 - **D-21** `R-SPI-21` resolves the user ID with `UserSessionPersisterProvider.loadUserSession(realm, id, offline)` in `onEvent`, before the commit, and leaves it `null` when the row is absent.
   Verified: the removal is in the transaction's change log until the commit (`A-20`); the end-to-end test checks it on both versions.
   The batch declares the session ID in `sessionIds` in every case (`C-8`, `CA-4`).

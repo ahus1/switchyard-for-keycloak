@@ -33,13 +33,13 @@ final class BatchApplier {
             case UserUpsert upsert -> users.upsert(upsert);
             case SessionSync sync -> syncSession(onlineOnly(sync.offline(), sync));
             case SessionLogout logout -> logout(onlineOnly(logout.offline(), logout));
-            case UserDelete delete -> throw notYetSupported(delete);
+            case UserDelete delete -> users.delete(delete);
             case UserLogout logout -> throw notYetSupported(logout);
             case GrantRevoke revoke -> throw notYetSupported(revoke);
         }
     }
 
-    // T-21 defines these items on the wire; T-25 … T-27 apply them.
+    // T-21 defines these items on the wire; T-26 and T-27 apply them.
     private static <T extends SwitchyardPayload> T onlineOnly(Boolean offline, T item) {
         if (Boolean.TRUE.equals(offline)) {
             throw notYetSupported(item);

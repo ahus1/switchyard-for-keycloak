@@ -69,6 +69,19 @@ public final class AdminClient {
     }
 
     /**
+     * DELETEs a path below {@code /admin/realms} and expects a {@code 2xx} response.
+     */
+    public void delete(String path) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms" + path))
+                .header("Authorization", "Bearer " + token())
+                .timeout(Duration.ofSeconds(30))
+                .DELETE().build());
+        if (response.statusCode() / 100 != 2) {
+            throw new IllegalStateException("DELETE " + path + " returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /**
      * POSTs JSON to a path below {@code /admin/realms} and returns the ID at the end of the {@code Location} header.
      */
     public String create(String path, Object body) {
