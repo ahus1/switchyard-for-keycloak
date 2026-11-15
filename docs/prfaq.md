@@ -55,7 +55,7 @@ Switch the mode back.
 Rollback uses exactly the same mechanism as the forward switch.
 
 **What do I have to do before and during the migration window?**
-Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after enabling the switchyard event listener, don't rotate realm keys, use the same public hostname on both clusters, turn off refresh token rotation, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, identity providers and flows.
+Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after enabling the switchyard event listener, don't rotate realm keys, use the same public hostname on both clusters, turn off refresh token rotation, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
 
 **What is synchronized?**
 In the first version: users with their core profile fields, password and realm roles, user sessions with their client sessions, and logouts.
