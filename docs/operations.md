@@ -157,7 +157,9 @@ The proxy keeps the mode and the queue in memory.
 After a restart, it starts in `switchyard.initial-mode` with an empty queue, so set the initial mode to the current mode before restarting it.
 A restart loses the batches still queued or being delivered.
 On a graceful stop, the proxy logs a `WARN` line for each of them, in the form of the SPI's failed-dispatch line, so resync them as the next section describes.
-A crash or a forced kill logs nothing; then resync the users who changed since the last time the status showed no pending batches.
+A crash or a forced kill logs nothing.
+While `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the procedure.
+While `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the last time the status showed no pending batches.
 
 ## Failed dispatches and resync
 
@@ -240,6 +242,7 @@ Delivery and switching:
   The proxy refuses a switch to a cluster with pending batches, so this happens only when a batch was late or the target was down.
   Milestone 2b holds such requests until the change arrives.
 - **L-4** The proxy runs as a single instance and keeps the mode and the queue in memory; a restart loses the queue, and only a graceful stop logs what it lost.
+  After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
   Milestone 3 adds a persistent queue and several proxy instances.
 
 Events and history:
@@ -253,11 +256,11 @@ Sign-outs and revocations:
   Keycloak follow-up `KF-5` would name the removed sessions.
 - **L-9** When Keycloak rejects a reused refresh token, it detaches the client session only on the cluster that rejected it, so the client's newest refresh token still works on the other cluster.
   This matters only with refresh token rotation on.
-  A later switchyard version replicates the detached client session; Keycloak follow-up `KF-12` would make that simpler.
+  Milestone 2b replicates the detached client session; Keycloak follow-up `KF-12` would make that simpler.
 - **L-10** In Keycloak 26.8, ending a user's sessions of one application in the account console removes the user's whole online sessions on the other cluster, including other applications' client sessions, and keeps the application's offline sessions there.
-  Fixed by the same switchyard improvement as `L-9` for the online sessions, and fully by Keycloak follow-up `KF-11`.
+  Milestone 2b fixes the online sessions with `L-9`; only Keycloak follow-up `KF-11` fixes the offline sessions.
 - **L-11** Revoking one application's refresh token in a session that other applications share keeps that application's client session on the other cluster until the session ends.
-  Fixed by the same switchyard improvement as `L-9`.
+  Milestone 2b fixes it with `L-9`.
 - **L-12** Single-use records stay on the cluster that wrote them: on the other cluster, a revoked access token stays valid until it expires, a used action token such as a password reset link works once more, a used OTP code works once more within its 30 seconds, and a client assertion or DPoP proof can be replayed within its short lifespan.
   Milestone 2b replicates them.
 
@@ -267,5 +270,5 @@ Changes that need a resync:
 - **L-7** Until Milestone 2b, two nodes of one cluster that change the same user at the same moment can deliver their changes in the opposite order, so the other cluster may keep the older one; a resync of the user heals it.
 - **L-8** Changing a credential's label or order, or disabling a credential type of a federated user, emits no event, so the other cluster gets the change with the user's next change or a resync.
   Keycloak follow-up `KF-4` would emit events for them.
-- User changes without an event are not replicated: periodic user federation syncs, extensions that change users without events, and changes made directly in the database.
+- **L-13** User changes without an event are not replicated: periodic user federation syncs, extensions that change users without events, and changes made directly in the database.
   Run syncs only on the active cluster, and resync users that such changes touched; Milestone 2b tracks these changes.

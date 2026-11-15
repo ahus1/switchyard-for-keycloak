@@ -44,6 +44,7 @@ Milestone 2b, high risk:
 - Replication of single-use records: revoked access tokens, used action tokens, used OTP codes, and the used IDs of client assertions and DPoP proofs.
   The SPI wraps Keycloak's `SingleUseObjectProvider`, captures the security-relevant writes after the commit, and the target stores them with their remaining lifespan.
   Records of flows that the proxy keeps on one cluster, such as authorization codes, are not replicated.
+- Replication of detached client sessions: the SPI captures a refresh rejected for token reuse, and the apply of every `SESSION_SYNC` removes the client sessions the item does not list (`L-9`, `L-11`, the online part of `L-10`).
 
 Milestone 2c, can wait:
 
