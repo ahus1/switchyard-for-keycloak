@@ -9,6 +9,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
@@ -20,13 +26,12 @@ import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import org.testcontainers.utility.MountableFile;
 
 /**
- * The container environment shared by the end-to-end tests and the developer sandbox (D-3, R-SBX-1).
+ * The container environment shared by the end-to-end tests and the developer sandbox (D-3, D-12, R-SBX-1).
  * <p>
- * It starts the proxy (optional), a PostgreSQL database and {@code OLD} on a private network, clones the {@code OLD}
- * database on request, and starts {@code NEW} on the clone.
+ * It starts the proxy, a PostgreSQL database and {@code OLD} on a private network, clones the {@code OLD} database on
+ * request, and starts {@code NEW} on the clone.
  */
 public final class SwitchyardEnvironment implements AutoCloseable {
 
@@ -50,6 +55,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private PostgreSQLContainer oldDatabase;
     private PostgreSQLContainer newDatabase;
+    private Future<String> newImage;
+    private boolean cloned;
     private ProxyNode proxy;
     private KeycloakNode oldNode;
     private KeycloakNode newNode;
@@ -60,47 +67,41 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
-     * Starts the database for {@code OLD} and {@code OLD} with the test realm.
-     *
-     * @param publicUrl    the URL users see, used as {@code --hostname} of both clusters (A-4)
-     * @param ingestionUrl where the SPI of both clusters sends its batches, as seen from the containers
-     */
-    public static SwitchyardEnvironment start(String publicUrl, String ingestionUrl) {
-        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate());
-        environment.publicUrl = publicUrl;
-        environment.ingestionUrl = ingestionUrl;
-        try {
-            environment.oldDatabase = environment.startDatabase("db-old");
-            environment.oldNode = environment.startKeycloak("OLD", environment.settings.keycloakOldVersion(), "db-old", true);
-            return environment;
-        } catch (RuntimeException e) {
-            environment.close();
-            throw e;
-        }
-    }
-
-    /**
-     * Starts the proxy in mode {@code OLD}, then the database for {@code OLD} and {@code OLD} with the test realm (D-10).
+     * Starts the proxy in mode {@code OLD}, the databases for both clusters, and {@code OLD} with the test realm (D-10).
      * <p>
-     * The proxy starts first, because both clusters use its public URL as seen from the test JVM as {@code --hostname}, and
-     * their SPI sends batches to its management port on the private network. {@code NEW} is not started.
+     * Both clusters use the proxy's public URL as seen from the test JVM as {@code --hostname}, and their SPI sends batches
+     * to its management port on the private network. {@code NEW} is not started.
+     * <p>
+     * The proxy, the databases and the Keycloak images start in parallel; the images are built with {@code kc.sh build},
+     * so Keycloak starts with {@code --optimized} (D-12).
      * <p>
      * The SPI's dispatch timeout is {@code 2s} instead of the default, because the first dispatches to the freshly started
      * proxy are slower than that default, and the tests expect each batch to arrive before the login completes.
      */
     public static SwitchyardEnvironment startWithProxy() {
         SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate());
-        try {
-            environment.proxy = environment.startProxy();
-            environment.publicUrl = environment.proxy.publicUrl();
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
             environment.dispatchTimeout = "2s";
-            environment.oldDatabase = environment.startDatabase("db-old");
-            environment.oldNode = environment.startKeycloak("OLD", environment.settings.keycloakOldVersion(), "db-old", true);
+            Future<String> oldImage = environment.keycloakImage(environment.settings.keycloakOldVersion());
+            environment.newImage = environment.keycloakImage(environment.settings.keycloakNewVersion());
+            CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
+            CompletableFuture<PostgreSQLContainer> oldDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-old"), executor);
+            CompletableFuture<PostgreSQLContainer> newDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-new"), executor);
+            CompletableFuture<Void> images = CompletableFuture.runAsync(() -> {
+                get(oldImage);
+                get(environment.newImage);
+            }, executor);
+            CompletableFuture.allOf(proxy, oldDatabase, newDatabase, images).join();
+            environment.proxy = proxy.join();
+            environment.publicUrl = environment.proxy.publicUrl();
+            environment.oldDatabase = oldDatabase.join();
+            environment.newDatabase = newDatabase.join();
+            environment.oldNode = environment.startKeycloak("OLD", oldImage, "db-old", true);
             return environment;
         } catch (RuntimeException e) {
             environment.close();
-            throw e;
+            throw e instanceof CompletionException && e.getCause() instanceof RuntimeException cause ? cause : e;
         }
     }
 
@@ -112,7 +113,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return publicUrl;
     }
 
-    /** The proxy, or {@code null} when the environment was started without it. */
     public ProxyNode proxy() {
         return proxy;
     }
@@ -121,33 +121,52 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return oldNode;
     }
 
+    /** {@code NEW}, or {@code null} while it is not running. */
     public KeycloakNode newNode() {
         return newNode;
     }
 
     /**
-     * Copies the {@code OLD} database into a second PostgreSQL container with {@code pg_dump} and {@code pg_restore}.
+     * Replaces the database of {@code NEW} with a copy of the {@code OLD} database, made with {@code pg_dump} and
+     * {@code pg_restore}; {@code NEW} must not be running.
      */
     public void cloneOldDatabase() {
-        if (newDatabase != null) {
-            throw new IllegalStateException("The database was already cloned");
+        if (newNode != null) {
+            throw new IllegalStateException("Stop NEW before cloning the database");
         }
         exec(oldDatabase, "pg_dump", "-Fc", "-U", DATABASE, "-f", DUMP, DATABASE);
         byte[] dump = oldDatabase.copyFileFromContainer(DUMP, InputStream::readAllBytes);
-        newDatabase = startDatabase("db-new");
+        exec(newDatabase, "psql", "-U", DATABASE, "-d", "postgres", "-c", "DROP DATABASE " + DATABASE + " WITH (FORCE)");
+        exec(newDatabase, "createdb", "-U", DATABASE, DATABASE);
         newDatabase.copyFileToContainer(Transferable.of(dump), DUMP);
         exec(newDatabase, "pg_restore", "-U", DATABASE, "-d", DATABASE, "--no-owner", DUMP);
+        cloned = true;
     }
 
     /**
      * Starts {@code NEW} on the cloned database; it migrates the database on startup.
      */
     public KeycloakNode startNew() {
-        if (newDatabase == null) {
+        if (!cloned) {
             throw new IllegalStateException("Clone the OLD database first");
         }
-        newNode = startKeycloak("NEW", settings.keycloakNewVersion(), "db-new", false);
+        cloned = false;
+        newNode = startKeycloak("NEW", newImage, "db-new", false);
         return newNode;
+    }
+
+    /** Stops {@code NEW}; its database stays until the next clone. */
+    public void stopNew() {
+        if (newNode != null) {
+            containers.remove(newNode.container());
+            newNode.container().stop();
+            newNode = null;
+        }
+    }
+
+    /** Runs a query on the {@code OLD} database and returns its rows, one per line, with {@code |} between columns. */
+    public String queryOldDatabase(String sql) {
+        return exec(oldDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-tA", "-c", sql);
     }
 
     /**
@@ -199,8 +218,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withExposedPorts(8080, 9000)
                 .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("proxy")).withSeparateOutputStreams())
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
-        containers.add(container);
-        container.start();
+        start(container);
         return new ProxyNode(container, secrets.switchyardSecret());
     }
 
@@ -211,32 +229,41 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withPassword(secrets.databasePassword())
                 .withNetwork(network)
                 .withNetworkAliases(alias);
-        containers.add(database);
-        database.start();
+        start(database);
         return database;
     }
 
-    private KeycloakNode startKeycloak(String name, String version, String databaseAlias, boolean importRealm) {
-        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse("quay.io/keycloak/keycloak:" + version))
+    /**
+     * A Keycloak image with the SPI and the time offset provider (D-11), built for PostgreSQL and health checks, so the
+     * container starts with {@code --optimized}; the build runs when the returned future is first read.
+     */
+    private Future<String> keycloakImage(String version) {
+        return new ImageFromDockerfile("switchyard-keycloak-e2e-" + version, true)
+                .withFileFromPath("switchyard-spi.jar", settings.spiJar())
+                .withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version))
+                .withDockerfileFromBuilder(builder -> builder
+                        .from("quay.io/keycloak/keycloak:" + version)
+                        .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
+                        .copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/")
+                        .run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true")
+                        .build());
+    }
+
+    private KeycloakNode startKeycloak(String name, Future<String> image, String databaseAlias, boolean importRealm) {
+        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(get(image)))
                 .withNetwork(network)
                 .withNetworkAliases("kc-" + name.toLowerCase())
-                .withCopyFileToContainer(MountableFile.forHostPath(settings.spiJar()), "/opt/keycloak/providers/switchyard-spi.jar")
                 .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
                 .withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", secrets.adminPassword())
-                .withEnv("KC_DB", "postgres")
                 .withEnv("KC_DB_URL", "jdbc:postgresql://" + databaseAlias + ":5432/" + DATABASE)
                 .withEnv("KC_DB_USERNAME", DATABASE)
                 .withEnv("KC_DB_PASSWORD", secrets.databasePassword())
                 .withEnv("KC_HOSTNAME", publicUrl)
                 .withEnv("KC_HTTP_ENABLED", "true")
-                .withEnv("KC_HEALTH_ENABLED", "true")
                 .withEnv("KC_PROXY_HEADERS", "forwarded")
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", name)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
-                // D-11: time offset endpoint for tests; it has no authentication
-                .withCopyFileToContainer(MountableFile.forHostPath(settings.timeOffsetProvider(version)),
-                        "/opt/keycloak/providers/keycloak-test-framework-remote-providers.jar")
                 .withExposedPorts(8080, 9000)
                 .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("keycloak-" + name)).withSeparateOutputStreams())
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
@@ -248,21 +275,39 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .replace("@USER_PASSWORD@", secrets.userPassword())
                     .replace("@CLIENT_SECRET@", secrets.clientSecret());
             container.withCopyToContainer(Transferable.of(realm), "/opt/keycloak/data/import/realm-test.json")
-                    .withCommand("start", "--import-realm");
+                    .withCommand("start", "--optimized", "--import-realm");
         } else {
-            container.withCommand("start");
+            container.withCommand("start", "--optimized");
         }
-        containers.add(container);
-        container.start();
-        return new KeycloakNode(name, version, container, secrets.adminPassword());
+        start(container);
+        return new KeycloakNode(name, container, secrets.adminPassword());
     }
 
-    private static void exec(GenericContainer<?> container, String... command) {
+    private void start(GenericContainer<?> container) {
+        synchronized (containers) {
+            containers.add(container);
+        }
+        container.start();
+    }
+
+    private static String get(Future<String> image) {
+        try {
+            return image.get();
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Building an image failed", e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String exec(GenericContainer<?> container, String... command) {
         try {
             Container.ExecResult result = container.execInContainer(command);
             if (result.getExitCode() != 0) {
                 throw new IllegalStateException(String.join(" ", command) + " failed with " + result.getExitCode() + ": " + result.getStderr());
             }
+            return result.getStdout();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
@@ -281,9 +326,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     @Override
     public void close() {
-        for (int i = containers.size() - 1; i >= 0; i--) {
+        List<GenericContainer<?>> running;
+        synchronized (containers) {
+            running = new ArrayList<>(containers);
+        }
+        for (int i = running.size() - 1; i >= 0; i--) {
             try {
-                containers.get(i).stop();
+                running.get(i).stop();
             } catch (RuntimeException e) {
                 LoggerFactory.getLogger(SwitchyardEnvironment.class).warn("Unable to stop container", e);
             }

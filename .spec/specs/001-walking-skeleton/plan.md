@@ -191,14 +191,14 @@ A missing secret fails startup through config validation.
 - The database clone runs `pg_dump -Fc` in the `OLD` database container and `pg_restore` in the `NEW` one, with the dump file copied between them.
 - The browser is simulated with the JDK `HttpClient`, a cookie jar by name and jsoup, without following redirects, so tests see every `Location` and `Set-Cookie`.
   The jar ignores domain, path and the secure flag, because the public host name never resolves on the host.
-- SPI tests (capture) point the SPI at a stub ingestion endpoint in the test JVM, reached through `Testcontainers.exposeHostPorts`.
+- SPI tests (capture) count the batches the proxy accepted for the other cluster and check that cluster's state after delivery (`D-12`).
 - SPI tests (apply) post batches straight to a Keycloak container's apply endpoint and check the result with the admin REST API.
 - Waiting uses polling with bounded timeouts, never fixed sleeps (`C-15`).
 - In the environment with the proxy, the SPI's dispatch timeout is `2s` instead of the default `300ms`.
   Why: the first dispatches to a freshly started proxy took longer than `300ms`, so the batch arrived after the login, and the test had to poll for it; with `2s`, the test checks that the batch arrives before the login completes (`R-SPI-10`).
   Alternatives: a warm-up dispatch before the test (only warms the proxy, not the SPI's HTTP client, and adds a test-only step).
   The sandbox keeps the default, to show production behaviour.
-  With `D-12`, the stall test runs on this environment, so its time bound must allow two dispatches of `2s` each.
+  The stall test runs on this environment (`D-12`), so its time bound allows two dispatches of `2s` each.
   Revisit if a test needs to measure the default timeout on the proxy environment.
 - **D-12** The container tests share one environment per test JVM: one realm, with users and sessions unique to each test, so tests don't depend on each other.
   `NEW` is cloned and started once; only a test that needs `NEW` to boot late (the end-to-end scenario) gets a fresh clone and a fresh `NEW`.
@@ -207,6 +207,8 @@ A missing secret fails startup through config validation.
   A rejecting proxy can't be produced on the shared environment, because the SPI's secret is fixed at startup; that case moves to a unit test of the SPI's `Dispatcher` against a stub.
   Keycloak runs from images prebuilt with `kc.sh build` and starts with `--optimized`; the `NEW` database container starts while `OLD` starts.
   Tests that shift the clock (`D-11`) reset it afterwards and don't run in parallel with others.
+  The environment lives in the test-side `SharedEnvironment`; a test that stops or replaces `NEW` or changes the mode leaves the proxy in mode `OLD` with both clusters running.
+  Result: the environment starts once in about 40 seconds, and the end-to-end scenario's fresh `NEW` adds about 14 seconds.
   Why: about 50 seconds of each container test class went to starting the environment (OLD 17 s, NEW 15 s, databases 13 s) and only 3–5 seconds to the tests, so every new class added almost a minute.
   Alternatives: Testcontainers reuse across runs (doesn't help CI, and custom networks can't be reused); a realm per class (works, but needs the realm on both clusters and buys little over unique users).
   Revisit if tests start interfering through shared state, or if a test needs a configuration the shared environment can't provide.
@@ -242,13 +244,13 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 |---|---|
 | `R-WIRE-1` … `R-WIRE-4` | `WireContractTest` (common, unit) |
 | `R-WIRE-5` | Enforcer rule, checked by `./mvnw verify` |
-| `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (stub ingestion) |
+| `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (batches the proxy accepted, and the user and session on the other cluster after delivery) |
 | `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `EndToEndIT` steps 7, 9, 11 |
 | `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (a batch has arrived when the request returns), `CaptureContextTest` (spi, unit: a batch that prepare serialized is dropped when the transaction then rolls back; a failed login emits `LOGIN_ERROR` and rolls back nothing that was captured, and Keycloak offers no way to roll back a successful login from outside) and `EndToEndIT` step 9 |
-| `R-SPI-12` | `CaptureIT` (stub that stalls or rejects; container log assertions) |
+| `R-SPI-12` | `CaptureIT` (paused proxy; container log assertions) and `DispatcherTest` (spi, unit: a rejecting proxy; log without batch contents) |
 | `R-SPI-15` | `UserLocksTest` (spi, unit) |
 | `R-SPI-16` | `SwitchyardConfigTest` (spi, unit) |
-| `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (concurrent refreshes of one user keep order at the stub) |
+| `R-SPI-13`, `R-SPI-14` | `UserLocksTest` (spi, unit) and `CaptureIT` (after concurrent refreshes of one user, the other cluster has the latest state) |
 | `R-ING-1` … `R-ING-5` | `IngestionTest` |
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest` |
 | `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; `CaptureIT` checks that a password `OLD` hashed with its default algorithm (argon2) and capture sent logs the user in on `NEW` |

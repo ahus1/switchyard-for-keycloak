@@ -75,7 +75,8 @@ Don't implement anything from a later milestone while working on an earlier one.
   Remove a test, or fold it into another one, when it no longer serves a purpose, such as when a later test covers the same behaviour, so developer iterations stay fast.
 - Watch the test runtime and report it after each full verify.
   Raise it with the user when the full verify exceeds 5 minutes, or a single test class runs longer than a minute beyond its environment startup.
-  Most of the runtime is starting the environment (about 50 seconds per container test class), so prefer adding test methods to an existing class over adding classes.
+  Most of the runtime is starting the container environment, which all container test classes share (`D-12`, about 40 seconds once per run).
+  New container tests use their own users and sessions on it and leave the proxy in mode `OLD` with both clusters running.
 - Don't keep working files in `/tmp`.
 
 ## Style

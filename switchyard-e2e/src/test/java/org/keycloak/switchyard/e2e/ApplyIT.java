@@ -4,6 +4,9 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -19,10 +22,10 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -30,36 +33,26 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
  * The apply endpoint on the new version (T-6), fed with batches built by the test; capture is covered by {@code CaptureIT}.
  */
 class ApplyIT {
 
-    private static final String PUBLIC_URL = "http://switchyard.test:8080";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
-    private static IngestionStub ingestion;
     private static SwitchyardEnvironment environment;
     private static KeycloakNode target;
 
+    @RegisterExtension
+    static final Diagnostics DIAGNOSTICS = new Diagnostics(SharedEnvironment::diagnostics);
+
     @BeforeAll
     static void start() {
-        ingestion = IngestionStub.start();
-        environment = SwitchyardEnvironment.start(PUBLIC_URL, ingestion.url());
-        environment.cloneOldDatabase();
-        target = environment.startNew();
-    }
-
-    @AfterAll
-    static void stop() {
-        if (environment != null) {
-            environment.close();
-        }
-        if (ingestion != null) {
-            ingestion.close();
-        }
+        environment = SharedEnvironment.get();
+        target = environment.newNode();
     }
 
     @AfterEach
@@ -70,20 +63,25 @@ class ApplyIT {
     @Test
     void sessionKeepsItsStartTimeAndItsRefreshTokenWorks() {
         Secrets secrets = environment.secrets();
-        JsonNode tokens = new Browser(PUBLIC_URL, environment.oldNode().baseUrl())
-                .login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), secrets.clientSecret());
+        TestUser user = createUser(environment.oldNode());
+        JsonNode tokens = new Browser(environment.publicUrl(), environment.oldNode().baseUrl())
+                .login(user.username(), user.password(), secrets.clientSecret());
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        String userId = userId(environment.oldNode(), SwitchyardEnvironment.USERNAME);
+        String userId = user.id();
         JsonNode source = session(environment.oldNode(), userId, sid);
+        // The proxy has copied the session to NEW already; remove it there, so the apply below creates it.
+        awaitNoBacklog();
+        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new SessionLogout(sid, userId))).statusCode());
+        assertFalse(hasSession(userId, sid));
         int started = (int) (source.get("start").asLong() / 1000);
         int lastAccess = (int) (source.get("lastAccess").asLong() / 1000);
         Map<String, String> clientNotes = Map.of("startedAt", Integer.toString(started), "userSessionStartedAt", Integer.toString(started));
-        SessionSync sync = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, source.get("ipAddress").asText(), "openid-connect", false,
+        SessionSync sync = new SessionSync(sid, userId, user.username(), source.get("ipAddress").asText(), "openid-connect", false,
                 started, lastAccess, Map.of(), List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI,
                         "AUTHENTICATE", started, lastAccess, clientNotes)));
         // The target's clock runs a minute ahead, so a start time set by the target would differ from the original (D-11).
         target.setTimeOffset(60);
-        long fromNewBefore = batchesFromNew();
+        long fromNewBefore = accepted("OLD");
 
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(sync)).statusCode(), "applying twice");
@@ -91,10 +89,10 @@ class ApplyIT {
         JsonNode copied = session(target, userId, sid);
         assertEquals(source.get("start").asLong(), copied.get("start").asLong(), "user session start time");
         assertEquals(source.get("clients"), copied.get("clients"), "client sessions");
-        assertEquals(fromNewBefore, batchesFromNew(), "an applied batch produces no batch");
+        assertEquals(fromNewBefore, accepted("OLD"), "an applied batch produces no batch");
         assertTrue(events(target, userId).isEmpty(), "no events on the target");
 
-        JsonNode refreshed = new Browser(PUBLIC_URL, target.baseUrl()).refresh(tokens.get("refresh_token").asText(), secrets.clientSecret());
+        JsonNode refreshed = new Browser(environment.publicUrl(), target.baseUrl()).refresh(tokens.get("refresh_token").asText(), secrets.clientSecret());
         assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
     }
 
@@ -102,14 +100,15 @@ class ApplyIT {
     void userUpsertCreatesAndUpdatesAUser() {
         Secrets secrets = environment.secrets();
         String userId = UUID.randomUUID().toString();
-        UserUpsert upsert = new UserUpsert(userId, "bob", "bob@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L, null,
+        String username = "bob-" + userId;
+        UserUpsert upsert = new UserUpsert(userId, username, username + "@example.org", true, "Bob", "Builder", true, 1_700_000_000_000L, null,
                 List.of("switchyard-user"));
 
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(upsert)).statusCode(), "applying twice");
 
         JsonNode user = target.admin().get("/" + SwitchyardEnvironment.REALM + "/users/" + userId);
-        assertEquals("bob@example.org", user.get("email").asText());
+        assertEquals(username + "@example.org", user.get("email").asText());
         assertEquals(1_700_000_000_000L, user.get("createdTimestamp").asLong());
         assertEquals(List.of("switchyard-user"), roleNames(userId));
         assertTrue(events(target, userId).isEmpty(), "no events on the target");
@@ -140,8 +139,9 @@ class ApplyIT {
         String secret = environment.secrets().switchyardSecret();
         String userId = UUID.randomUUID().toString();
         int now = (int) (System.currentTimeMillis() / 1000);
-        UserUpsert upsert = new UserUpsert(userId, "carol", null, null, null, null, true, null, null, List.of());
-        SessionSync sync = new SessionSync(UUID.randomUUID().toString(), userId, "carol", "127.0.0.1", "openid-connect", false, now, now, Map.of(),
+        String username = "carol-" + userId;
+        UserUpsert upsert = new UserUpsert(userId, username, null, null, null, null, true, null, null, List.of());
+        SessionSync sync = new SessionSync(UUID.randomUUID().toString(), userId, username, "127.0.0.1", "openid-connect", false, now, now, Map.of(),
                 List.of(new ClientSessionSnapshot("no-such-client", null, null, now, now, Map.of())));
 
         HttpResponse<String> response = apply(target, secret, batch(upsert, sync));
@@ -151,19 +151,20 @@ class ApplyIT {
         assertEquals("not_applicable", body.get("error").asText());
         assertEquals(1, body.get("item").asInt());
         assertTrue(body.get("reason").asText().contains("no-such-client"), body.toString());
-        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=carol").isEmpty(), "nothing left behind");
+        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
 
-        UserUpsert missingRole = new UserUpsert(userId, "carol", null, null, null, null, true, null, null, List.of("no-such-role"));
+        UserUpsert missingRole = new UserUpsert(userId, username, null, null, null, null, true, null, null, List.of("no-such-role"));
         assertEquals(422, apply(target, secret, batch(missingRole)).statusCode());
-        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=carol").isEmpty(), "nothing left behind");
+        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
     }
 
     @Test
     void wrongOrMissingSecretIsRejected() {
-        UserUpsert upsert = new UserUpsert(UUID.randomUUID().toString(), "mallory", null, null, null, null, true, null, null, null);
+        String username = "mallory-" + UUID.randomUUID();
+        UserUpsert upsert = new UserUpsert(UUID.randomUUID().toString(), username, null, null, null, null, true, null, null, null);
         assertEquals(401, apply(target, "wrong", batch(upsert)).statusCode());
         assertEquals(401, apply(target, null, batch(upsert)).statusCode());
-        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=mallory").isEmpty());
+        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty());
     }
 
     @Test
@@ -245,9 +246,5 @@ class ApplyIT {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    private static long batchesFromNew() {
-        return ingestion.received().stream().filter(r -> r.batch().sourceCluster() == ClusterName.NEW).count();
     }
 }

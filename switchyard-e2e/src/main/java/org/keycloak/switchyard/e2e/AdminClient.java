@@ -49,12 +49,30 @@ public final class AdminClient {
     }
 
     /**
+     * POSTs JSON to a path below {@code /admin/realms} and expects a {@code 2xx} response.
+     */
+    public void post(String path, Object body) {
+        HttpResponse<String> response = send(jsonPost(path, body));
+        if (response.statusCode() / 100 != 2) {
+            throw new IllegalStateException("POST " + path + " returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /**
      * POSTs JSON to a path below {@code /admin/realms} and returns the ID at the end of the {@code Location} header.
      */
     public String create(String path, Object body) {
-        HttpRequest request;
+        HttpResponse<String> response = send(jsonPost(path, body));
+        if (response.statusCode() != 201) {
+            throw new IllegalStateException("POST " + path + " returned " + response.statusCode() + ": " + response.body());
+        }
+        String location = response.headers().firstValue("Location").orElseThrow();
+        return location.substring(location.lastIndexOf('/') + 1);
+    }
+
+    private HttpRequest jsonPost(String path, Object body) {
         try {
-            request = HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms" + path))
+            return HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms" + path))
                     .header("Authorization", "Bearer " + token())
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(30))
@@ -62,12 +80,6 @@ public final class AdminClient {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        HttpResponse<String> response = send(request);
-        if (response.statusCode() != 201) {
-            throw new IllegalStateException("POST " + path + " returned " + response.statusCode() + ": " + response.body());
-        }
-        String location = response.headers().firstValue("Location").orElseThrow();
-        return location.substring(location.lastIndexOf('/') + 1);
     }
 
     private String token() {

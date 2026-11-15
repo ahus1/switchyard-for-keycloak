@@ -16,23 +16,17 @@ import org.testcontainers.containers.GenericContainer;
 public final class KeycloakNode {
 
     private final String name;
-    private final String version;
     private final GenericContainer<?> container;
     private final AdminClient admin;
 
-    KeycloakNode(String name, String version, GenericContainer<?> container, String adminPassword) {
+    KeycloakNode(String name, GenericContainer<?> container, String adminPassword) {
         this.name = name;
-        this.version = version;
         this.container = container;
         this.admin = new AdminClient(baseUrl(), adminPassword);
     }
 
     public String name() {
         return name;
-    }
-
-    public String version() {
-        return version;
     }
 
     /** The node's HTTP listener as mapped to the test JVM. */

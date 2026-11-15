@@ -11,6 +11,7 @@ import java.time.Duration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 
 /**
@@ -54,6 +55,15 @@ public final class ProxyNode {
         if (response.statusCode() != 200) {
             throw new IllegalStateException("Cutover to " + mode + " returned " + response.statusCode() + ": " + response.body());
         }
+    }
+
+    /** Freezes the proxy with {@code docker pause}, so its ports accept connections but nothing answers. */
+    public void pause() {
+        DockerClientFactory.instance().client().pauseContainerCmd(container.getContainerId()).exec();
+    }
+
+    public void unpause() {
+        DockerClientFactory.instance().client().unpauseContainerCmd(container.getContainerId()).exec();
     }
 
     public String logs() {
