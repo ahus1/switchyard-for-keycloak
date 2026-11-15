@@ -15,7 +15,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +30,7 @@ import org.keycloak.models.KeycloakTransactionManager;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.RealmProvider;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
 /**
@@ -37,6 +40,7 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
 class CaptureContextTest {
 
     private final AtomicInteger received = new AtomicInteger();
+    private final AtomicReference<byte[]> lastBody = new AtomicReference<>();
     private HttpServer ingestion;
     private Dispatcher dispatcher;
 
@@ -44,7 +48,7 @@ class CaptureContextTest {
     void start() throws IOException {
         ingestion = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         ingestion.createContext("/", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+            lastBody.set(exchange.getRequestBody().readAllBytes());
             received.incrementAndGet();
             exchange.sendResponseHeaders(200, -1);
             exchange.close();
@@ -69,11 +73,14 @@ class CaptureContextTest {
     }
 
     @Test
-    void commitSendsTheBatch() {
+    void commitSendsTheBatch() throws IOException {
         Transaction committed = logout();
         committed.prepare.forEach(KeycloakTransaction::commit);
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
         assertEquals(1, received.get());
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of("user-1"), batch.userIds());
+        assertEquals(List.of("session-1"), batch.sessionIds());
     }
 
     private record Transaction(List<KeycloakTransaction> prepare, List<KeycloakTransaction> afterCompletion) {

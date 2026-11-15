@@ -19,7 +19,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 ## Phase B: wire contract and proxy
 
-- [ ] **T-21 Wire contract.**
+- [x] **T-21 Wire contract.**
   `sessionIds` and `resync` in the envelope, `offline` in `SessionSync` and `SessionLogout`, the items `USER_DELETE`, `USER_LOGOUT` and `GRANT_REVOKE`, and the `UserUpsert` fields with their nested records (`R-WIRE-1`, `R-WIRE-2`, `R-WIRE-7`, `R-WIRE-8`, `D-19`).
   The SPI fills `sessionIds` for the items it already captures.
   Done when: `WireContractTest` covers a round trip of each new item and field, a Milestone 1 batch without the new fields, and `password` read when `credentials` is absent.

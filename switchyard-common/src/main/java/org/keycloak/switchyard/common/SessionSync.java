@@ -11,6 +11,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  *
  * @param started            user session start, epoch seconds
  * @param lastSessionRefresh epoch seconds
+ * @param offline            whether the item is for the offline session with this ID; absent means the online one (R-WIRE-7)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record SessionSync(
@@ -23,7 +24,14 @@ public record SessionSync(
         Integer started,
         Integer lastSessionRefresh,
         Map<String, String> notes,
-        List<ClientSessionSnapshot> clientSessions) implements SwitchyardPayload {
+        List<ClientSessionSnapshot> clientSessions,
+        Boolean offline) implements SwitchyardPayload {
 
     public static final String TYPE = "SESSION_SYNC";
+
+    /** An online session. */
+    public SessionSync(String sessionId, String userId, String loginUsername, String ipAddress, String authMethod, Boolean rememberMe, Integer started,
+            Integer lastSessionRefresh, Map<String, String> notes, List<ClientSessionSnapshot> clientSessions) {
+        this(sessionId, userId, loginUsername, ipAddress, authMethod, rememberMe, started, lastSessionRefresh, notes, clientSessions, null);
+    }
 }

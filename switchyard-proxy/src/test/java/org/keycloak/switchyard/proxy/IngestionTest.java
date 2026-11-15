@@ -52,7 +52,7 @@ class IngestionTest {
 
     private String envelope(ClusterName source) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source,
-                "master", 1L, List.of("u1"), List.of(new SessionLogout("s1", "u1"))));
+                "master", 1L, List.of("u1"), List.of("s1"), List.of(new SessionLogout("s1", "u1")), null));
     }
 
     private long pending(ClusterName target) {

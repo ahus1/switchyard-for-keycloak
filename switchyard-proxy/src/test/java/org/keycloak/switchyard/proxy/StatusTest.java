@@ -57,7 +57,7 @@ class StatusTest {
 
     private long store(String realm, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE,
-                realm, 1L, List.of(user), List.of(new SessionLogout("secret-session-id", user))));
+                realm, 1L, List.of(user), List.of("secret-session-id"), List.of(new SessionLogout("secret-session-id", user)), null));
     }
 
     @Test

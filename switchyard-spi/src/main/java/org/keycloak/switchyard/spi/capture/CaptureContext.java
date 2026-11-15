@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -19,6 +20,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.spi.Switchyard;
@@ -104,7 +106,7 @@ public final class CaptureContext {
             }
             UUID batchId = UUID.randomUUID();
             SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), realm.getName(),
-                    System.currentTimeMillis(), items.stream().map(SwitchyardPayload::userId).distinct().toList(), items);
+                    System.currentTimeMillis(), userIds(items), sessionIds(items), items, null);
             body = MAPPER.writeValueAsBytes(batch);
             summary = BatchSummary.of(batchId, realm.getName(), items);
         } catch (RuntimeException | JsonProcessingException e) {
@@ -112,6 +114,23 @@ public final class CaptureContext {
             dispatcher.captureFailed(realm == null ? realmId : realm.getName(), targets.keySet().toString(),
                     e instanceof RuntimeException r ? r : new IllegalStateException(e));
         }
+    }
+
+    private static List<String> userIds(List<SwitchyardPayload> items) {
+        return items.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
+    }
+
+    // C-8: the proxy orders batches that share a session as it does for a user
+    private static List<String> sessionIds(List<SwitchyardPayload> items) {
+        return items.stream()
+                .map(item -> switch (item) {
+                    case SessionSync sync -> sync.sessionId();
+                    case SessionLogout logout -> logout.sessionId();
+                    default -> null;
+                })
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
     }
 
     // Emits a USER_UPSERT ahead of the first SESSION_SYNC of its user (R-SPI-9).

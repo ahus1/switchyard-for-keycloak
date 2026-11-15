@@ -153,7 +153,7 @@ class DeliveryTest {
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "my realm", 1L, List.of(user),
-                List.of(new SessionLogout(label, user)));
+                List.of(label), List.of(new SessionLogout(label, user)), null);
     }
 
     private Future<IngestResponse> toGreen(String user, String label) {

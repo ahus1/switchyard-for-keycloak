@@ -4,9 +4,12 @@ package org.keycloak.switchyard.spi.capture;
 import java.util.List;
 import java.util.UUID;
 
+import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
 
 /**
@@ -21,9 +24,16 @@ record BatchSummary(UUID batchId, String realm, List<String> items) {
     private static String identify(SwitchyardPayload payload) {
         return switch (payload) {
             case UserUpsert u -> "USER_UPSERT " + u.userId();
-            case SessionSync s -> "SESSION_SYNC " + s.sessionId();
-            case SessionLogout l -> "SESSION_LOGOUT " + l.sessionId();
+            case SessionSync s -> "SESSION_SYNC " + s.sessionId() + offline(s.offline());
+            case SessionLogout l -> "SESSION_LOGOUT " + l.sessionId() + offline(l.offline());
+            case UserDelete d -> "USER_DELETE " + d.userId();
+            case UserLogout l -> "USER_LOGOUT " + l.userId();
+            case GrantRevoke g -> "GRANT_REVOKE " + g.userId() + " " + g.clientId();
         };
+    }
+
+    private static String offline(Boolean offline) {
+        return Boolean.TRUE.equals(offline) ? " offline" : "";
     }
 
     @Override

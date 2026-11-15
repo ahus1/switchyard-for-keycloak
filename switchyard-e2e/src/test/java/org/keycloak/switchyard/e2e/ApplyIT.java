@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -179,7 +180,20 @@ class ApplyIT {
 
     private static SwitchyardBatch batch(SwitchyardPayload... items) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), List.of(items));
+                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), sessionIds(items), List.of(items),
+                null);
+    }
+
+    private static List<String> sessionIds(SwitchyardPayload... items) {
+        return List.of(items).stream()
+                .map(item -> switch (item) {
+                    case SessionSync sync -> sync.sessionId();
+                    case SessionLogout logout -> logout.sessionId();
+                    default -> null;
+                })
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
     }
 
     private static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch) {

@@ -56,7 +56,7 @@ class InMemoryEventStoreTest {
 
     static SwitchyardBatch batch(ClusterName source, String... users) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "realm", 0L,
-                List.of(users), List.of());
+                List.of(users), List.of(), List.of(), null);
     }
 
     static List<Long> ids(List<QueuedBatch> batches) {
