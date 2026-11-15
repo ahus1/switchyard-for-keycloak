@@ -73,7 +73,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 ## Phase D: end to end, documentation and closing
 
-- [ ] **T-51 Stateless.**
+- [x] **T-51 Stateless.**
   `StatelessIT` in the `extended` profile (`R-E2E-7`, `D-48`).
   Done when: `./mvnw -B verify -Pextended` passes it.
 

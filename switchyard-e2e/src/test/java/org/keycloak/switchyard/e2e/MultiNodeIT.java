@@ -244,16 +244,7 @@ class MultiNodeIT {
     }
 
     private static void awaitNoBacklog() {
-        Await.until(TIMEOUT, "no pending or in-flight batches", () -> {
-            JsonNode targets = environment.proxy().status().get("targets");
-            for (String target : new String[] {"BLUE", "GREEN"}) {
-                JsonNode stats = targets.get(target);
-                if (!stats.get("ready").asBoolean() || stats.get("pending").asLong() != 0 || stats.get("inFlight").asLong() != 0) {
-                    return false;
-                }
-            }
-            return true;
-        });
+        SharedEnvironment.awaitNoBacklog(environment);
     }
 
     private static void write(String report) {

@@ -7,8 +7,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -17,8 +21,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.UnaryOperator;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
 /**
@@ -81,6 +87,52 @@ final class SharedEnvironment {
         return new TestUser(id, username, password);
     }
 
+    /** A stored recovery codes credential with the given codes, numbered from 1, as Keycloak's {@code RecoveryAuthnCodesCredentialModel} writes it. */
+    static Map<String, Object> recoveryCodes(List<String> codes) {
+        List<Map<String, Object>> hashed = new ArrayList<>();
+        try {
+            for (int i = 0; i < codes.size(); i++) {
+                byte[] hash = MessageDigest.getInstance("SHA-512").digest(codes.get(i).getBytes(StandardCharsets.UTF_8));
+                hashed.add(Map.of("number", i + 1, "encodedHashedValue", Base64.getEncoder().encodeToString(hash)));
+            }
+            return Map.of("type", "recovery-authn-codes",
+                    "credentialData", JSON.writeValueAsString(Map.of("algorithm", "SHA-512", "remaining", codes.size(), "total", codes.size())),
+                    "secretData", JSON.writeValueAsString(Map.of("codes", hashed)));
+        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The number of recovery codes a user has left on a node, after the first use; Keycloak then writes the credential data back as {@code remainingCodes}. */
+    static int remainingRecoveryCodes(KeycloakNode node, String userId) {
+        for (JsonNode credential : node.admin().get(REALM_PATH + "/users/" + userId + "/credentials")) {
+            if (credential.get("type").asText().equals("recovery-authn-codes")) {
+                try {
+                    return JSON.readTree(credential.get("credentialData").asText()).get("remainingCodes").asInt();
+                } catch (JsonProcessingException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("no recovery codes for " + userId + " on " + node.name());
+    }
+
+    /**
+     * Sets the browser flow's recovery code form, which is disabled by default, to {@code ALTERNATIVE} or back to {@code DISABLED}.
+     * Configuration is not replicated, so each cluster's node gets it.
+     */
+    static void offerRecoveryCodes(List<KeycloakNode> nodes, boolean enabled) {
+        String executions = REALM_PATH + "/authentication/flows/browser/executions";
+        for (KeycloakNode node : nodes) {
+            for (JsonNode execution : node.admin().get(executions)) {
+                if ("auth-recovery-authn-code-form".equals(execution.path("providerId").asText())) {
+                    ((ObjectNode) execution).put("requirement", enabled ? "ALTERNATIVE" : "DISABLED");
+                    node.admin().put(executions, execution);
+                }
+            }
+        }
+    }
+
     /** All batches the proxy accepted for a target so far, whatever their state. */
     static long accepted(String target) {
         JsonNode stats = environment.proxy().status().get("targets").get(target);
@@ -89,6 +141,11 @@ final class SharedEnvironment {
 
     /** Waits until both clusters are ready and the proxy has no pending or in-flight batches. */
     static void awaitNoBacklog() {
+        awaitNoBacklog(environment);
+    }
+
+    /** Waits until both clusters of an environment are ready and its proxy has no pending or in-flight batches. */
+    static void awaitNoBacklog(SwitchyardEnvironment environment) {
         Await.until(TIMEOUT, "no pending or in-flight batches", () -> {
             JsonNode targets = environment.proxy().status().get("targets");
             for (String target : new String[] {"BLUE", "GREEN"}) {
