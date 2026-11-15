@@ -386,6 +386,49 @@ class CaptureContextTest {
         assertEquals(true, ((SessionSync) batch.items().get(1)).offline());
     }
 
+    // R-SPI-33, D-44: the error event arrives in a session of its own, and the request's session reads the session once it closes
+    @Test
+    void reuseErrorIsSentWhenAnotherSessionClosesOnTheThread() throws IOException {
+        UserModel user = stub(UserModel.class, (name, args) -> name.equals("getId") ? "user-4" : null);
+        UserSessionModel offlineSession = stub(UserSessionModel.class, (name, args) -> switch (name) {
+            case "getId" -> "session-4";
+            case "getUser" -> user;
+            case "isOffline" -> true;
+            case "getNotes", "getAuthenticatedClientSessions" -> Map.of();
+            default -> null;
+        });
+        UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) -> name.equals("getOfflineUserSession") ? offlineSession : null);
+        SessionHandler handler = (session, name, args) -> switch (name) {
+            case "sessions" -> sessions;
+            default -> throw new UnsupportedOperationException(name);
+        };
+        KeycloakSession eventSession = session(new Transaction(new ArrayList<>()), handler);
+        KeycloakSession requestSession = session(new Transaction(new ArrayList<>()), handler);
+        CaptureContext.record(eventSession, dispatcher, reuseError("Stale token"));
+        CaptureContext.record(eventSession, dispatcher, reuseError("Maximum allowed refresh token reuse exceeded"));
+
+        CaptureContext.closed(eventSession);
+        assertEquals(0, received.get(), "the session that recorded the error");
+        CaptureContext.closed(requestSession);
+        CaptureContext.closed(requestSession);
+
+        assertEquals(1, received.get());
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(1, batch.items().size());
+        assertEquals(true, ((SessionSync) batch.items().get(0)).offline());
+        assertEquals(List.of("user-4"), batch.userIds());
+    }
+
+    private static Event reuseError(String reason) {
+        Event event = new Event();
+        event.setType(EventType.REFRESH_TOKEN_ERROR);
+        event.setRealmId("realm-1");
+        event.setSessionId("session-4");
+        event.setError("invalid_token");
+        event.setDetails(Map.of(Details.REASON, reason, Details.REFRESH_TOKEN_TYPE, TokenUtil.TOKEN_TYPE_OFFLINE, Details.REFRESH_TOKEN_SUB, "user-4"));
+        return event;
+    }
+
     private record Transaction(List<KeycloakTransaction> afterCompletion) {
     }
 
@@ -406,6 +449,18 @@ class CaptureContextTest {
 
     private Transaction record(EventType type, String userId, String sessionId, SessionHandler more, Consumer<KeycloakSession> then) {
         Transaction transaction = new Transaction(new ArrayList<>());
+        KeycloakSession session = session(transaction, more);
+        Event event = new Event();
+        event.setType(type);
+        event.setRealmId("realm-1");
+        event.setUserId(userId);
+        event.setSessionId(sessionId);
+        CaptureContext.record(session, dispatcher, event);
+        then.accept(session);
+        return transaction;
+    }
+
+    private KeycloakSession session(Transaction transaction, SessionHandler more) {
         KeycloakTransactionManager manager = stub(KeycloakTransactionManager.class, (name, args) -> {
             if (name.equals("isActive")) {
                 return true;
@@ -428,14 +483,7 @@ class CaptureContextTest {
             default -> more.handle(self.get(), name, args);
         });
         self.set(session);
-        Event event = new Event();
-        event.setType(type);
-        event.setRealmId("realm-1");
-        event.setUserId(userId);
-        event.setSessionId(sessionId);
-        CaptureContext.record(session, dispatcher, event);
-        then.accept(session);
-        return transaction;
+        return session;
     }
 
     private interface Handler {

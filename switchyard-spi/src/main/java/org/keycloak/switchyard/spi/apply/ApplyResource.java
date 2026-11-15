@@ -85,7 +85,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!realm.getName().equals(batch.realm())) {
             return notApplicable(null, "the batch is for realm " + batch.realm());
         }
-        BatchApplier applier = new BatchApplier(session, realm, Boolean.TRUE.equals(batch.resync()));
+        BatchApplier applier = new BatchApplier(session, realm);
         List<SwitchyardPayload> items = batch.items() == null ? List.of() : batch.items();
         for (int i = 0; i < items.size(); i++) {
             try {

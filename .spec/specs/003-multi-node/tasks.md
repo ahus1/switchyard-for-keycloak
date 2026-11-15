@@ -63,7 +63,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The stub interfaces, the revoked-token wrapper, the `.revoked` mapping with one item per token ID, apply with its fallback, and the resync of revoked tokens (`R-SPI-41`, `R-APL-17`, `R-RSY-4`, `R-RSY-5`, `R-SPI-25`, `R-DLV-9`, `D-40`, `D-41`).
   Done when: `FlowsIT` passes step 3 with `BLUE` on 26.6.4 as the source; `ApplyIT` applies a `TOKEN_REVOKE` on both versions; `ResyncIT` heals a lost revocation; `DispatcherTest` shows the token IDs in the `WARN` line's resync body.
 
-- [ ] **T-49 Detached client sessions.**
+- [x] **T-49 Detached client sessions.**
   The deferred capture of `R-SPI-33` and the removal of unlisted client sessions on every `SESSION_SYNC` (`R-APL-16`, `D-44`).
   Done when: `FlowsIT` passes step 1, and `ApplyIT` shows a `SESSION_SYNC` removing an unlisted client session.
 

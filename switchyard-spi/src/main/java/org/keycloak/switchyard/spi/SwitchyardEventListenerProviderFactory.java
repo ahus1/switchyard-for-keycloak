@@ -56,6 +56,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
             @Override
             public void close() {
+                if (dispatcher != null) {
+                    CaptureContext.closed(session);
+                }
             }
         };
     }

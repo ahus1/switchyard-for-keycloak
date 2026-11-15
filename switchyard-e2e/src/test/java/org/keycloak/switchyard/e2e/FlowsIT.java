@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
@@ -14,6 +16,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -28,6 +31,8 @@ class FlowsIT {
     private static final int RUNS = 20;
 
     private static final String DEVICE_CLIENT = "switchyard-device";
+
+    private static final String CONSENT_CLIENT = "switchyard-consent";
 
     private static SwitchyardEnvironment environment;
 
@@ -44,6 +49,41 @@ class FlowsIT {
 
     private static Browser browser(KeycloakNode node) {
         return new Browser(environment.publicUrl(), node.baseUrl());
+    }
+
+    /** Step 1: a refresh token reused beyond its allowed reuse on {@code BLUE} detaches only its client's session on {@code GREEN} (R-SPI-33, R-APL-16). */
+    @Test
+    void refreshTokenReusedBeyondItsAllowedReuseDetachesItsClientSessionOnGreen() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blue);
+        rotateRefreshTokens(true);
+        try {
+            Browser browser = browser(blue);
+            String refreshToken = browser.login(user.username(), user.password(), clientSecret).get("refresh_token").asText();
+            browser.client(CONSENT_CLIENT).redeem(Browser.codeOf(browser.authorizeWithSso()), clientSecret);
+            String sid = Browser.claims(refreshToken).get("sid").asText();
+            awaitNoBacklog();
+            List<String> both = List.of(SwitchyardEnvironment.CLIENT_ID, CONSENT_CLIENT).stream().sorted().toList();
+            assertEquals(both, clients(green, user.id(), sid), "the client sessions on GREEN before the reuse");
+
+            Browser app = browser(blue);
+            app.refresh(refreshToken, clientSecret);
+            assertThrows(IllegalStateException.class, () -> app.refresh(refreshToken, clientSecret), "the reuse beyond the allowed reuse");
+            awaitNoBacklog();
+            assertEquals(List.of(CONSENT_CLIENT), clients(blue, user.id(), sid), "the client sessions on BLUE");
+            assertEquals(List.of(CONSENT_CLIENT), clients(green, user.id(), sid), "the client sessions on GREEN");
+        } finally {
+            rotateRefreshTokens(false);
+        }
+    }
+
+    // The realm is configured on each cluster, as configuration is not replicated
+    private static void rotateRefreshTokens(boolean enabled) {
+        for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
+            node.admin().put(SharedEnvironment.REALM_PATH, Map.of("revokeRefreshToken", enabled, "refreshTokenMaxReuse", 0));
+        }
     }
 
     /** Step 2: a device authorization started on {@code BLUE} is approved and redeemed on {@code GREEN} while draining (R-SPI-34, R-APL-17). */

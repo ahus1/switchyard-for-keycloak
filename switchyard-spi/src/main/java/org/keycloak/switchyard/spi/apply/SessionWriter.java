@@ -23,11 +23,11 @@ import org.keycloak.switchyard.common.SessionSync;
  * older than the session. Writing through the persister stores the original start time, and the session provider then loads
  * the session from the database.
  * The offline form writes an offline session with the ID of the online one (A-14, R-APL-13).
- * In a resync, the item lists all client sessions, and the others are removed (R-APL-16).
+ * The item lists all client sessions of its form, and the others are removed (R-APL-16).
  */
 final class SessionWriter {
 
-    UserSessionModel create(KeycloakSession session, RealmModel realm, SessionSync data, boolean offline, boolean resync) {
+    UserSessionModel create(KeycloakSession session, RealmModel realm, SessionSync data, boolean offline) {
         UserModel user = session.users().getUserById(realm, data.userId());
         if (user == null) {
             throw new NotApplicableException("user " + data.userId() + " does not exist");
@@ -50,21 +50,21 @@ final class SessionWriter {
         if (userSession == null) {
             throw new IllegalStateException("user session " + data.sessionId() + " was written but cannot be loaded");
         }
-        upsertClientSessions(session, realm, userSession, data, resync);
+        upsertClientSessions(session, realm, userSession, data);
         return userSession;
     }
 
-    void update(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data, boolean resync) {
+    void update(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data) {
         if (!userSession.getUser().getId().equals(data.userId())) {
             throw new NotApplicableException("session " + data.sessionId() + " belongs to another user");
         }
         if (data.lastSessionRefresh() != null && data.lastSessionRefresh() > userSession.getLastSessionRefresh()) {
             userSession.setLastSessionRefresh(data.lastSessionRefresh());
         }
-        upsertClientSessions(session, realm, userSession, data, resync);
+        upsertClientSessions(session, realm, userSession, data);
     }
 
-    private void upsertClientSessions(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data, boolean resync) {
+    private void upsertClientSessions(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data) {
         for (ClientSessionSnapshot snapshot : clientSessions(data)) {
             ClientModel client = client(realm, snapshot);
             AuthenticatedClientSessionModel clientSession = userSession.getAuthenticatedClientSessionByClient(client.getId());
@@ -90,9 +90,7 @@ final class SessionWriter {
                 setTimestamp(clientSession, snapshot.timestamp());
             }
         }
-        if (resync) {
-            removeUnlisted(session, realm, userSession, data);
-        }
+        removeUnlisted(session, realm, userSession, data);
     }
 
     // R-APL-16: an offline session without client sessions is removed, as Keycloak does on the source

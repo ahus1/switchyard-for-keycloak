@@ -10,6 +10,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.post;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 
@@ -254,6 +255,25 @@ class ApplyIT {
         assertFalse(hasSession(userId, sid), "the online session is gone");
         assertNotNull(offlineSession(target, userId, sid), "the offline session remains");
         assertEquals(204, apply(target, secret, batch(new SessionLogout(sid, userId, true))).statusCode());
+    }
+
+    // R-APL-16: a captured batch lists all client sessions, as a resync batch does
+    @Test
+    void sessionSyncRemovesTheClientSessionsItDoesNotList() {
+        String secret = environment.secrets().switchyardSecret();
+        String userId = userId(target, SwitchyardEnvironment.USERNAME);
+        String sid = UUID.randomUUID().toString();
+        int now = (int) (System.currentTimeMillis() / 1000);
+        SessionSync one = sessionForm(sid, userId, now, now, null);
+        ClientSessionSnapshot consent = new ClientSessionSnapshot("switchyard-consent", SwitchyardEnvironment.REDIRECT_URI, "AUTHENTICATE", now, now,
+                Map.of());
+        SessionSync both = new SessionSync(sid, userId, one.loginUsername(), one.ipAddress(), one.authMethod(), one.rememberMe(), one.started(),
+                one.lastSessionRefresh(), one.notes(), List.of(one.clientSessions().get(0), consent), null);
+        assertEquals(204, apply(target, secret, batch(both)).statusCode());
+        assertEquals(List.of(SwitchyardEnvironment.CLIENT_ID, "switchyard-consent"), clients(target, userId, sid));
+
+        assertEquals(204, apply(target, secret, batch(one)).statusCode());
+        assertEquals(List.of(SwitchyardEnvironment.CLIENT_ID), clients(target, userId, sid));
     }
 
     private static SessionSync sessionForm(String sid, String userId, int started, int lastRefresh, Boolean offline) {

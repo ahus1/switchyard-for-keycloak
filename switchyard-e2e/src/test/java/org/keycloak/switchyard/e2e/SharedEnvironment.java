@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -99,6 +100,16 @@ final class SharedEnvironment {
     /** The user session with the given ID on a node, or {@code null}. */
     static JsonNode session(KeycloakNode node, String userId, String sid) {
         return find(node.admin().get(REALM_PATH + "/users/" + userId + "/sessions"), sid);
+    }
+
+    /** The client IDs of an online session on a node, sorted; none if the session is gone. */
+    static List<String> clients(KeycloakNode node, String userId, String sid) {
+        JsonNode session = session(node, userId, sid);
+        List<String> clients = new ArrayList<>();
+        if (session != null) {
+            session.get("clients").forEach(client -> clients.add(client.asText()));
+        }
+        return clients.stream().sorted().toList();
     }
 
     /** The offline session with the given ID and a client session of the test client on a node, or {@code null}. */

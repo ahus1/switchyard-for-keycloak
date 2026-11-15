@@ -10,6 +10,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
@@ -21,7 +22,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -141,9 +142,10 @@ class ResyncIT {
         String signedOut = UUID.randomUUID().toString();
         String offline = UUID.randomUUID().toString();
         List<SessionSync> leftovers = List.of(
-                leftover(signedOut, user, SwitchyardEnvironment.CLIENT_ID, now, null),
-                leftover(offline, user, SwitchyardEnvironment.CLIENT_ID, now, Boolean.TRUE),
-                leftover(sid, user, "account", now, null));
+                leftover(signedOut, user, now, null, SwitchyardEnvironment.CLIENT_ID),
+                leftover(offline, user, now, Boolean.TRUE, SwitchyardEnvironment.CLIENT_ID),
+                // R-APL-16: the batch lists the client sessions of sid, so it keeps the one of the login
+                leftover(sid, user, now, null, "account", SwitchyardEnvironment.CLIENT_ID));
         assertEquals(204, apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION,
                 UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()),
                 List.of(signedOut, offline, sid), List.copyOf(leftovers), null)).statusCode());
@@ -160,19 +162,9 @@ class ResyncIT {
         assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the resync removes the client session BLUE does not have");
     }
 
-    private static SessionSync leftover(String sid, TestUser user, String clientId, int now, Boolean offline) {
+    private static SessionSync leftover(String sid, TestUser user, int now, Boolean offline, String... clientIds) {
         return new SessionSync(sid, user.id(), user.username(), "127.0.0.1", "openid-connect", false, now, now, Map.of(),
-                List.of(new ClientSessionSnapshot(clientId, null, null, now, now, Map.of())), offline);
-    }
-
-    // The client IDs of an online session on a node; none if the session is gone.
-    private static List<String> clients(KeycloakNode node, String userId, String sid) {
-        JsonNode session = session(node, userId, sid);
-        List<String> clients = new ArrayList<>();
-        if (session != null) {
-            session.get("clients").forEach(client -> clients.add(client.asText()));
-        }
-        return clients.stream().sorted().toList();
+                Arrays.stream(clientIds).map(clientId -> new ClientSessionSnapshot(clientId, null, null, now, now, Map.of())).toList(), offline);
     }
 
     @Test

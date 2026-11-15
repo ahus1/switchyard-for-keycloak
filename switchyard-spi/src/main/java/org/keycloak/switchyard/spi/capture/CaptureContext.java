@@ -96,6 +96,14 @@ public final class CaptureContext {
     // D-52: the writes that Keycloak applies at once, which a rollback leaves in place
     private final Map<String, SwitchyardPayload> immediate = new LinkedHashMap<>();
 
+    private static final String REUSE_EXCEEDED = "Maximum allowed refresh token reuse exceeded";
+
+    // D-44: a reuse error, tagged with the session of the event's own transaction
+    private record Pending(KeycloakSession origin, Dispatcher dispatcher, String realmId, Target target) {
+    }
+
+    private static final ThreadLocal<List<Pending>> PENDING = new ThreadLocal<>();
+
     private CaptureContext(KeycloakSession session, Dispatcher dispatcher, String realmId) {
         this.session = session;
         this.dispatcher = dispatcher;
@@ -106,6 +114,10 @@ public final class CaptureContext {
      * Records the targets of a successful user event (R-SPI-1 … R-SPI-4, R-SPI-18, R-SPI-19); ignores other events.
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        if (event.getType() == EventType.REFRESH_TOKEN_ERROR) {
+            reuseExceeded(session, dispatcher, event);
+            return;
+        }
         if (mirrored(session) || event.getError() != null || event.getType() == null || event.getUserId() == null
                 || event.getRealmId() == null) {
             return;
@@ -133,6 +145,44 @@ public final class CaptureContext {
             case LOGOUT -> logout(session, dispatcher, event);
             default -> {
             }
+        }
+    }
+
+    // R-SPI-33: Keycloak detaches the client session for the error after this event, so the session is read once the request's session closes
+    private static void reuseExceeded(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        Map<String, String> details = event.getDetails() == null ? Map.of() : event.getDetails();
+        if (mirrored(session) || !REUSE_EXCEEDED.equals(details.get(Details.REASON)) || event.getSessionId() == null || event.getRealmId() == null) {
+            return;
+        }
+        // The event names the user only after the check, so the refresh token's subject names it
+        String userId = event.getUserId() != null ? event.getUserId() : details.get(Details.REFRESH_TOKEN_SUB);
+        boolean offline = TokenUtil.TOKEN_TYPE_OFFLINE.equals(details.get(Details.REFRESH_TOKEN_TYPE));
+        List<Pending> pending = PENDING.get();
+        if (pending == null) {
+            pending = new ArrayList<>();
+            PENDING.set(pending);
+        }
+        pending.add(new Pending(session, dispatcher, event.getRealmId(), Target.session(Kind.SESSION, userId, event.getSessionId(), offline, true)));
+    }
+
+    /**
+     * Sends, each in a batch of its own, the reuse errors that another session recorded on this thread (R-SPI-33, D-44); the
+     * listener calls it when its session closes, after the transaction has ended.
+     */
+    public static void closed(KeycloakSession session) {
+        List<Pending> pending = PENDING.get();
+        if (pending == null) {
+            return;
+        }
+        List<Pending> ready = pending.stream().filter(entry -> entry.origin() != session).toList();
+        pending.removeAll(ready);
+        if (pending.isEmpty()) {
+            PENDING.remove();
+        }
+        for (Pending entry : ready) {
+            CaptureContext context = new CaptureContext(session, entry.dispatcher(), entry.realmId());
+            context.captureSession(entry.target());
+            context.sendAfterCommit();
         }
     }
 

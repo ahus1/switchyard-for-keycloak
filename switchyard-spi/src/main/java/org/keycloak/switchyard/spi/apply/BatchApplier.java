@@ -33,14 +33,12 @@ final class BatchApplier {
 
     private final KeycloakSession session;
     private final RealmModel realm;
-    private final boolean resync;
     private final SessionWriter sessions = new SessionWriter();
     private final UserWriter users;
 
-    BatchApplier(KeycloakSession session, RealmModel realm, boolean resync) {
+    BatchApplier(KeycloakSession session, RealmModel realm) {
         this.session = session;
         this.realm = realm;
-        this.resync = resync;
         this.users = new UserWriter(session, realm);
     }
 
@@ -91,9 +89,9 @@ final class BatchApplier {
         boolean offline = Boolean.TRUE.equals(item.offline());
         UserSessionModel userSession = find(item.sessionId(), offline);
         if (userSession == null) {
-            sessions.create(session, realm, item, offline, resync);
+            sessions.create(session, realm, item, offline);
         } else {
-            sessions.update(session, realm, userSession, item, resync);
+            sessions.update(session, realm, userSession, item);
         }
     }
 
