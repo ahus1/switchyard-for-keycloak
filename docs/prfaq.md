@@ -63,7 +63,7 @@ In the first version: users with their core profile fields, password and realm r
 Later versions add other credential types, federation and identity provider links, client roles, groups, required actions, user deletion and the stored event history.
 
 **What happens if the switchyard proxy is down?**
-All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure until Milestone 3.
+All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure during the migration window, by design.
 Both clusters keep running, and the switchyard extension never blocks or fails a Keycloak request because the proxy is unreachable.
 Changes made while the proxy couldn't record them aren't replicated and are logged so they can be reconciled.
 In an emergency, the load balancer can send traffic straight to the active cluster.
@@ -84,7 +84,7 @@ Keycloak migrates the schema on startup and does not support mixed versions on o
 
 **Why does everything go through one proxy?**
 One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
-The price is a single point of failure during the migration window until Milestone 3 makes the proxy highly available.
+The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while switchyard sleeps.
 
 **Why synchronous replication instead of a queue?**
 A browser often follows a login with a request that can land elsewhere.
@@ -95,12 +95,13 @@ The queue remains the fallback when the peer is slow or down.
 Ignoring the operational preconditions, especially key rotation and structural edits.
 The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
 Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
-The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
+The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window; a restart loses the queue until Milestone 3.
 
 **What are we deliberately not doing yet?**
 A sleeping mode, so you can add switchyard to your infrastructure without it capturing anything and leave the proxy in place between upgrades, end-to-end OpenTelemetry tracing that shows the latency switchyard adds, and mirroring the stored event history, so each cluster's history is complete, come in Milestone 2c.
 Applying only the fields that changed, transient and service-account sessions, and capturing credential changes that emit no event come in Milestone 2d.
-A persistent queue, rolling updates of the proxy, and running several proxy instances come in Milestone 3.
+A persistent queue comes in Milestone 3.
+Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **How do we know we are done with Milestone 1?**

@@ -62,8 +62,8 @@ Operators plan around a constraint or do extra work.
   A graceful stop logs each lost batch with its resync request (`R-DLV-9`); a crash or forced kill does not, so a sign-out or revocation in a lost batch does not hold on the other cluster, and no log line names it.
   While `BLUE` is active, the operator restores the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so the operator resyncs the users who changed since the crash.
   The JDBC queue in Milestone 3 keeps the queue across restarts.
-  Running several proxy instances, which a rolling update of the proxy also needs, requires shared implementations of the sequencer and mode store and per-user delivery claims; `C-12` keeps these behind interfaces, and Milestone 3 adds them.
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: not accepted; planned for Milestone 3, the JDBC queue and the multi-instance proxy.
+  The single instance is by design: several proxy instances and rolling updates are not planned, and the proxy is replaced only while switchyard sleeps (`D-60`).
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); the lost queue planned for Milestone 3, the JDBC queue.
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
 - **L-15** One shared secret guards the ingestion, apply, status, cutover and resync paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.

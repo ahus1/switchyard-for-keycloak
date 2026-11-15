@@ -36,7 +36,8 @@ Current feature: `.spec/specs/003-multi-node/` (Milestone 2b, accepted); previou
   - 2b, high risk: multi-node race guards, dirty tracking, stickiness for other flows, a per-request hold.
   - 2c, convenience: a recording and sleeping mode per cluster, so an administrator can add switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, and OpenTelemetry tracing that shows the added latency, stored event mirroring, and the proxy's mode persisted through the SPI in both clusters, so a restarted proxy routes to the right cluster (`D-53`).
   - 2d, can wait: diff-based apply, transient and service-account sessions, capture of credential writes through a wrapped `UserProvider` (`D-54`).
-- Milestone 3, proxy high availability: JDBC queue, rolling updates and several proxy instances on shared state.
+- Milestone 3, persistent queue: the JDBC queue.
+- Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 - Future enhancement, not scheduled: end-to-end encryption of the credential material in batches with a key that only the Keycloak nodes hold, so the proxy cannot read it (threat model `TM-2`).

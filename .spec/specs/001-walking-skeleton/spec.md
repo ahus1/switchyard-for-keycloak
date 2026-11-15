@@ -67,10 +67,9 @@ Out of scope (not scheduled):
 
 Out of scope (Milestone 3):
 
-- Proxy high availability: rolling updates of the proxy and several proxy instances, with shared implementations of the `C-12` seams (see `L-4`).
-  It builds on the JDBC event store below.
+- Proxy high availability, rolling updates of the proxy and several proxy instances: since not planned (`D-60`, see `L-4`).
 - JDBC event store (`switchyard.queue.mode=jdbc`, H2 and PostgreSQL); queued batches are lost on a proxy restart until then.
-  It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts and is ready for several instances (`C-12`).
+  It assigns `seqId` values from a database sequence without per-session caching, so the numbering survives restarts (`C-12`).
   Milestone 2 doesn't need it, because only a proxy restart loses the queue, and its race guards stamp batches on the source cluster rather than with the proxy's `seqId`.
 - A recording and a sleeping mode per cluster, so the proxy can stay in the path permanently, for example for patch releases or releases of internal extensions, with no SPI overhead while no upgrade is running (`D-14`).
   The proxy keeps the desired mode and an epoch per cluster, not per node, and pushes it to the cluster; the receiving node stores it in Keycloak's server configuration table with a compare-and-set and broadcasts a cluster event.

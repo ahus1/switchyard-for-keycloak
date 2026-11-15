@@ -162,18 +162,14 @@ Neither module duplicates its contracts.
 
 ## C-12 State seams
 
-- The proxy keeps all state that would have to be shared between proxy instances behind abstractions:
+- The proxy runs as a single instance and keeps its state behind abstractions (`CA-15`):
   - `SwitchyardEventStore` for queueing, claiming batches for delivery, acknowledgement and statistics;
   - a sequencer that hands out `seqId` values (`C-4`);
   - a mode store that holds the cutover mode and changes it only by compare-and-set from an expected mode (`C-10`).
 - Ingestion, delivery, routing and management code use only these abstractions, never their in-memory state.
 - Milestone 1 provides in-memory implementations.
   Milestone 3 adds a JDBC event store, selected with `switchyard.queue.mode`, without changes to the ingestion, delivery or management code.
-  It also adds shared implementations of all three, which make the proxy rolling-update capable and clusterable without structural rework.
-- Every implementation keeps the ordering of `C-4` and `C-8`, even when consecutive requests of one user reach different proxy instances:
-  - the proxy acknowledges a batch only after its `seqId` is assigned and the batch is stored where every instance sees it;
-  - a `seqId` assigned after another one was acknowledged is higher, on any instance (for example a database sequence without per-session caching);
-  - the store, not an instance's memory, decides which batch of a user or session is next: an instance delivers a batch, including synchronous delivery, only while it holds the claims of its users and sessions and no lower `seqId` of any of them is still pending.
+- Every implementation keeps the ordering of `C-4` and `C-8`: the proxy acknowledges a batch only after its `seqId` is assigned and the batch is stored.
 
 ## C-13 Extension seams, not features
 

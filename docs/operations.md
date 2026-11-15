@@ -464,7 +464,7 @@ Delivery and switching:
   Inherent in the per-user order.
 - **L-4** The proxy runs as a single instance and keeps the mode and the queue in memory; a restart loses the queue, and only a graceful stop logs what it lost.
   After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
-  Milestone 3 adds a persistent queue and several proxy instances.
+  Milestone 3 adds a persistent queue; several proxy instances are not planned, and you replace the proxy only while switchyard sleeps (Milestone 2c).
 - **L-15** One shared secret guards all switchyard endpoints in both directions, and the batches are not signed; whoever holds the secret can change users and sessions on either cluster.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
   Accepted; not planned.
