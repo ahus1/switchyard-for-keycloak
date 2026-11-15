@@ -59,6 +59,8 @@ An attacker on the internal network reads the secret or the replicated credentia
 
 - Mitigation: the components are on the internal network, and the calls between them use TLS (`C-14`, `CA-7`); `docs/operations.md` lists the replicated credential material and describes the TLS configuration of each call.
 - Residual: TLS between the components is not tested yet.
+  The proxy reads the credential material of every batch and keeps it in memory, and Milestone 3's JDBC queue would keep it at rest; whoever controls the proxy or its storage can read it.
+  Future enhancement: the SPI encrypts the credential material end to end with a key that only the Keycloak nodes hold, so the proxy routes and stores it without being able to read it.
 
 ### TM-3 Bypassing the proxy
 

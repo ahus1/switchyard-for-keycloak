@@ -36,6 +36,7 @@ Current feature: `.spec/specs/002-single-upgrade/` (Milestone 2a); previous: `.s
 - Milestone 3, proxy high availability: JDBC queue, rolling updates and several proxy instances on shared state, and a recording and sleeping mode per cluster so the proxy can stay in place between upgrades.
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
+- Future enhancement, not scheduled: end-to-end encryption of the credential material in batches with a key that only the Keycloak nodes hold, so the proxy cannot read it (threat model `TM-2`).
 
 Don't implement anything from a later milestone while working on an earlier one.
 
