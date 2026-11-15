@@ -21,13 +21,13 @@ The specifications are the source of truth, and the code follows them.
   Created with the first plan.
   Every decision and deviation records why it was made, the alternatives it rejects, and when to revisit it, so it can be reconsidered later.
 
-Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1).
+Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1, implemented, awaiting review).
 
 ## Milestones
 
 - Milestone 1, walking skeleton: in-memory queue, cutover routing, minimal user and session sync, an end-to-end Testcontainers test, and a developer sandbox built on the same Testcontainers environment.
 - Milestone 2, hardening: full user fidelity, multi-node race guards, manual resync of batches Keycloak could not send, OpenTelemetry tracing of every replication step.
-- Milestone 3, proxy high availability: JDBC queue, rolling updates and several proxy instances on shared state.
+- Milestone 3, proxy high availability: JDBC queue, rolling updates and several proxy instances on shared state, and a recording and sleeping mode per cluster so the proxy can stay in place between upgrades.
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 

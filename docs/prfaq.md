@@ -18,9 +18,9 @@ Today, upgrading Keycloak across minor versions means downtime.
 The new version migrates the database schema and cannot share an Infinispan cluster with the old one, so both versions can't serve traffic at the same time.
 Operators schedule maintenance windows, users get logged out, and if the new version misbehaves, rolling back means restoring a backup and losing everything that happened since.
 
-keycloak-switchyard runs the old and the new Keycloak cluster side by side, each with its own database.
+keycloak-switchyard runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
 A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the switchyard proxy, which replays them on the other cluster, usually before the user's request completes.
-The same proxy sits in front of both clusters and lets the operator switch public traffic from old to new with one call.
+The same proxy sits in front of both clusters and lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.
 Users keep their sessions and refresh tokens, and applications notice nothing.
 
@@ -40,6 +40,7 @@ Operators of self-hosted Keycloak 26.x who need upgrades without downtime and wi
 **Which upgrades does it cover?**
 Any pair of Keycloak 26.x versions, including different minor versions.
 Both clusters run the same keycloak-switchyard version.
+Later, the proxy can stay in place between upgrades with the extension asleep, so patch releases and releases of your own extensions use the same switch.
 
 **Will my users be logged out?**
 No.
@@ -54,7 +55,7 @@ Switch the mode back.
 Rollback uses exactly the same mechanism as the forward switch.
 
 **What do I have to do before and during the migration window?**
-Take the database clone after enabling the switchyard event listener, don't rotate realm keys, use the same public hostname on both clusters, turn off refresh token rotation, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, identity providers and flows.
+Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after enabling the switchyard event listener, don't rotate realm keys, use the same public hostname on both clusters, turn off refresh token rotation, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, identity providers and flows.
 
 **What is synchronized?**
 In the first version: users with their core profile fields, password and realm roles, user sessions with their client sessions, and logouts.
@@ -97,7 +98,7 @@ The proxy itself: it runs as a single instance that keeps its state in memory, s
 
 **What are we deliberately not doing yet?**
 Full user fidelity, multi-node race guards, a manual resync of lost changes and end-to-end OpenTelemetry tracing come in Milestone 2.
-A persistent queue, rolling updates of the proxy and running several proxy instances come in Milestone 3.
+A persistent queue, rolling updates of the proxy, running several proxy instances, and a sleeping mode that lets the proxy stay in place between upgrades come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **How do we know we are done with Milestone 1?**
