@@ -159,7 +159,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 
 ## Documentation
 
-`docs/operations.md` (`R-DOC-1`): preconditions (`C-14`), the recommendation to keep online sessions in the database (the default), the cutover procedure with the sandbox scripts' calls, the trusted proxy options with an example, and finding a failed dispatch's `WARN` line and sending its resync with `curl`.
+`docs/operations.md` (`R-DOC-1`): preconditions (`C-14`), the recommendation to keep online sessions in the database (the default), the recommendation to keep refresh token rotation off with its trade-off (`CA-5`), the cutover procedure with the sandbox scripts' calls, the trusted proxy options with an example, and finding a failed dispatch's `WARN` line and sending its resync with `curl`.
 
 ## Requirement → test mapping
 

@@ -187,7 +187,6 @@ keycloak-switchyard assumes the following during a migration window, and its doc
 - `GREEN` starts from a database clone of `BLUE` taken after the switchyard event listener was enabled on the synchronized realms.
 - Realm keys (signing, HMAC and encryption keys, which the clone already shares) are not rotated, added or reprioritized.
 - Both clusters see the same public hostname, so `iss` and cookie settings are identical.
-- Refresh token rotation (`Revoke Refresh Token`) is off.
 - Periodic LDAP and user federation syncs run only on the active cluster.
 - Structural edits are frozen: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   Memberships in groups and organizations are user data and are not frozen.
@@ -195,6 +194,9 @@ keycloak-switchyard assumes the following during a migration window, and its doc
   Tests and the developer sandbox may reach a cluster directly to observe it.
 - Both clusters expose `/health/ready` on their management port.
 - The proxy's management interface and the Keycloak instances are reachable only on the internal network.
+
+The documentation also recommends turning refresh token rotation (`Revoke Refresh Token`) off during the window.
+With it on, a refresh that reaches a cluster before the update from the previous refresh fails, and the user logs in again.
 
 ## C-15 Testing
 

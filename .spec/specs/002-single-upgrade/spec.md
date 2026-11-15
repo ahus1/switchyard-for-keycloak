@@ -119,7 +119,7 @@ Where this spec changes a Milestone 1 requirement, it restates it with the same 
 
 ### Documentation
 
-- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the cutover procedure, the trusted proxy options, and how to find failed dispatches in the logs and resync them.
+- **R-DOC-1** THE SYSTEM SHALL provide `docs/operations.md`, which describes the operational preconditions (`C-14`), the recommendation to keep online sessions in Keycloak's database (the default), so that removals and their resync requests name the session's user (`R-SPI-21`), the recommendation to keep refresh token rotation off and what happens with it on (`CA-5`), the cutover procedure, the trusted proxy options, and how to find failed dispatches in the logs and resync them.
 
 ## Spike: multi-node race
 

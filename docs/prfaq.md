@@ -55,7 +55,8 @@ Switch the mode back.
 Rollback uses exactly the same mechanism as the forward switch.
 
 **What do I have to do before and during the migration window?**
-Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after enabling the switchyard event listener, don't rotate realm keys, use the same public hostname on both clusters, turn off refresh token rotation, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
+Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after enabling the switchyard event listener, don't rotate realm keys, use the same public hostname on both clusters, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
+We also recommend turning off refresh token rotation: with it on, a user may occasionally have to log in again around the switch.
 
 **What is synchronized?**
 In the first version: users with their core profile fields, password and realm roles, user sessions with their client sessions, and logouts.
@@ -91,7 +92,7 @@ Applying the change on the peer before the source cluster answers the user remov
 The queue remains the fallback when the peer is slow or down.
 
 **What could make this fail?**
-Ignoring the operational preconditions, especially key rotation, refresh token rotation and structural edits.
+Ignoring the operational preconditions, especially key rotation and structural edits.
 Same-user races across nodes of one cluster before Milestone 2b.
 Changes that happen while the proxy is unreachable: they are logged on the cluster, and from Milestone 2a an admin can resync the affected users and sessions.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
