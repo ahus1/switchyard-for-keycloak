@@ -92,11 +92,11 @@ The queue remains the fallback when the peer is slow or down.
 **What could make this fail?**
 Ignoring the operational preconditions, especially key rotation, refresh token rotation and structural edits.
 Same-user races across nodes of one cluster before Milestone 2.
-Changes that happen while the proxy is unreachable.
+Changes that happen while the proxy is unreachable: they are logged on the cluster, and from Milestone 2 an admin can resync the affected users and sessions.
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window until Milestone 3.
 
 **What are we deliberately not doing yet?**
-Full user fidelity, multi-node race guards and end-to-end OpenTelemetry tracing come in Milestone 2.
+Full user fidelity, multi-node race guards, a manual resync of lost changes and end-to-end OpenTelemetry tracing come in Milestone 2.
 A persistent queue, rolling updates of the proxy and running several proxy instances come in Milestone 3.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 

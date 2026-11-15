@@ -26,6 +26,11 @@ Out of scope (Milestone 2):
   In Keycloak 26.8 the cached user adapter already skips unchanged user fields and role mappings, but the credential manager always invalidates the user, and the client session setters (redirect URI, action, notes) always queue an update.
 - `USER_DELETE`, admin events, user self-service events (profile, password or credential updates) and invalidation-based dirty tracking.
 - Multi-node race guards: cluster sequence or hybrid logical clock stamps, stale-write rejection, logout tombstones.
+- Manual resync after a batch that Keycloak could not send to the proxy (`D-13`).
+  The SPI's error log names the realm, user ID and session ID of every item in the lost batch, without secrets.
+  An admin who finds such an entry triggers a resync per user or per session on the cluster that logged it.
+  The resync sends the current state: the user snapshot, the session, or a logout if the session no longer exists.
+  The proxy accepts a resync batch only while the sending cluster is the active one in a steady mode (`OLD` or `NEW`), and rejects it in the draining modes and after a switch, because the other cluster may have newer writes by then.
 - Offline sessions, transient (non-persistent) sessions, service-account (`CLIENT_LOGIN`) sessions.
 - Cluster stickiness for protocol steps other than browser authentication flows and authorization code redemption, for example the device flow, CIBA, SAML artifact resolution and action tokens.
   These follow the mode's default routing in Milestone 1.
