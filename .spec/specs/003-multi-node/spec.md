@@ -104,12 +104,15 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-PRX-21** IF the number of held requests reaches the configured maximum, THEN THE PROXY SHALL forward further requests without holding them and count them.
 - **R-PRX-22** THE PROXY SHALL count held requests, and requests whose hold timed out, per target cluster in the status.
 
-### Stickiness for other flows
+### Logout ordering (proxy)
 
 - **R-PRX-24** WHEN the proxy ingests a batch from one cluster with a `SESSION_LOGOUT`, a `USER_LOGOUT` or a `GRANT_REVOKE`, THE PROXY SHALL drop from the batches of the other cluster that are queued for this cluster, and not yet in delivery, every `SESSION_SYNC` that the logout removes: the same session in the same form, the user's online sessions, or the user's offline sessions that list the client (`D-37`).
 - **R-PRX-25** WHEN the proxy ingests a batch from one cluster with a `SESSION_SYNC` while a batch from the other cluster with a logout of `R-PRX-24` that removes that session is queued or in delivery for this cluster, THE PROXY SHALL drop that `SESSION_SYNC`, because the session was read before the logout reached this cluster (`A-34`, `D-37`).
 - **R-PRX-26** THE PROXY SHALL keep a batch from which it dropped all items in the queue with its `seqId`, deliver it as an empty batch, and count the dropped items per target cluster in the status.
 - **R-PRX-27** WHILE the mode is draining, WHEN the proxy ingests a batch from one cluster with a `SESSION_LOGOUT`, THE PROXY SHALL also queue that `SESSION_LOGOUT` for the cluster it came from, ordered after every batch for that cluster that names the session, so a `SESSION_SYNC` that this cluster applied while the logout ran cannot keep the session alive; this is safe because Keycloak never reuses a session ID (`A-34`, `D-37`).
+
+### Stickiness for other flows
+
 - **R-PRX-23** WHILE the mode is draining, THE PROXY SHALL route the protocol steps of the [routing table](#routing-of-protocol-steps-while-draining) as it states, and every other request under `R-PRX-7`.
 
 ### Configuration
