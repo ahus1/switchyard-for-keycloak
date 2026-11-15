@@ -15,7 +15,7 @@ In scope, in the order of delivery (see [Delivery order](#delivery-order)):
 2. Replication of detached client sessions (`L-9`, `L-10`, `L-11`).
 3. Replication of single-use records (`L-12`), and with it the continuation of the device flow, CIBA and pushed authorization requests on the other cluster.
 4. The per-request hold (`L-2`).
-5. Tracking of user changes without events through Keycloak's user cache invalidations (`L-13`).
+5. Tracking of user changes without events through Keycloak's user cache invalidations (`L-13`, `L-14`).
 6. A table of the protocol steps the proxy attributes to a cluster and the steps that fall back (`C-10`).
 7. A measurement of the guard's cost, and an operations guide for the new options.
 
@@ -26,7 +26,7 @@ Out of scope (Milestone 2c, `D-18`):
 Out of scope (not scheduled):
 
 - Authentication sessions: a flow in progress stays on the cluster that started it (`C-10`).
-- Tracking of user changes without events with an external Infinispan (`L-14`).
+- Tracking of user changes without events when Keycloak's user cache is disabled, which is the default with the `stateless` feature (`L-21`).
 - Brute-force detection state, impersonation sessions and the realm-wide "sign out all sessions", as in the [002 spec](../002-single-upgrade/spec.md#scope).
 - End-to-end encryption of credential material between the Keycloak nodes ([threat model](../../../docs/threat-model.md) `TM-2`).
 
@@ -77,10 +77,10 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Tracking of user changes without events
 
-- **R-SPI-37** WHEN a node of the source cluster invalidates the cached copy of a user, and no item of the same Keycloak transaction names that user, THE SPI SHALL send a batch with a `USER_UPSERT` for that user, or a `USER_DELETE` if it no longer exists, read and sent under `R-SPI-28` (`L-13`).
-- **R-SPI-38** THE SPI SHALL track only the invalidations that the node itself made, so each change is tracked once per cluster, and SHALL not track invalidations made while applying a batch (`C-7`).
+- **R-SPI-37** WHEN Keycloak's user cache on a node of the source cluster sends an invalidation for a user to the other nodes of its cluster, and no item of the same Keycloak transaction names that user, THE SPI SHALL send a batch with a `USER_UPSERT` for that user, or a `USER_DELETE` if it no longer exists, read and sent under `R-SPI-28` (`L-13`).
+- **R-SPI-38** THE SPI SHALL see these invalidations by wrapping the `ClusterProvider` that Keycloak would otherwise select, so it sees only the invalidations that the node itself sends, once per change and cluster, with an embedded or an external Infinispan and with the `stateless` feature; it SHALL not track invalidations sent while applying a batch (`C-7`, `D-34`).
 - **R-SPI-39** WHEN a node invalidates all cached users of a realm, THE SPI SHALL log one `WARN` line with the realm and count it, because the invalidation names no user, and the operator resyncs the affected users (`R-RSY-1`).
-- **R-SPI-40** WHERE Keycloak uses an external Infinispan, THE SPI SHALL log one `INFO` line at startup that user changes without events are not tracked (`L-14`).
+- **R-SPI-40** WHERE Keycloak's user cache is disabled, THE SPI SHALL log one `INFO` line at startup that user changes without events are not tracked (`L-21`).
 
 ### Ordering (proxy)
 
@@ -110,7 +110,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Documentation
 
-- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard and its switch, the cost measured by `R-PRF-1`, the replicated single-use records and their credential material, the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-14`), and the [routing table](#routing-of-protocol-steps-while-draining).
+- **R-DOC-2** THE SYSTEM SHALL extend `docs/operations.md` with the guard and its switch, the cost measured by `R-PRF-1`, the replicated single-use records and their credential material, the hold and its options, the tracking of user changes without events and its limits (`R-SPI-39`, `L-21`), and the [routing table](#routing-of-protocol-steps-while-draining).
 
 ## Routing of protocol steps while draining
 
@@ -161,7 +161,8 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 
 - **A-24** Each write to `SingleUseObjectProvider` that matters across clusters runs in a Keycloak transaction, and the provider's own write takes effect only at the commit (`InfinispanSingleUseObjectProviderFactory`, `RemoteInfinispanSingleUseObjectProviderFactory`, `JpaSingleUseObjectProvider` in 26.8.2).
 - **A-25** Keycloak resolves the single-use store through `session.getProvider(SingleUseObjectProvider.class)` (`DefaultDatastoreProvider` in 26.8.2), so a provider of higher order can wrap the provider that would otherwise be selected.
-- **A-26** `UserCacheSession` sends its invalidations from its `commit()` after the database commit, and the embedded `InfinispanClusterProvider` puts each of them into the `work` cache, also with one node; a listener registered directly on that cache sees the node's own puts, which Keycloak's cluster listeners ignore (`UserCacheSession`, `InfinispanClusterProvider` and `WrapperClusterEvent` in 26.8.2).
+- **A-26** `UserCacheSession` sends its invalidations from its `commit()`, after the database commit, with one call to `session.getProvider(ClusterProvider.class).notify(…)` on the node that made the change (`UserCacheSession` and `CacheManager` in 26.8.2); this holds for the embedded and the external Infinispan and for the database-based `ClusterProvider` of the `stateless` feature, so a provider of higher order can wrap it as in `A-25`.
+  It also sends them after a rollback, which is harmless, because the SPI reads the current state.
 - **A-27** A periodic user federation sync invalidates each user it changes by ID, not the whole realm; the end-to-end test verifies this for LDAP, and `R-SPI-39` covers the other case.
 - **A-28** The payloads of the `KEYCLOAK_IDENTITY` cookie and of refresh, access and ID tokens are JWTs whose `sub` and `sid` the proxy can read without a key (`AuthenticationManager` in 26.8.2); lightweight access tokens and some grants omit `sid`, and requests without these names are not held.
 - **A-29** The guard's lock waits behind Keycloak's own writes to the same user row, including its deletes, so a snapshot read under the guard includes every change that committed before it.
@@ -178,8 +179,9 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **L-17** A single-use record of a batch that the SPI could not send is not resynced, because it lives at most its short lifespan; until then, the other cluster accepts the record's token, code or proof once more (`R-SPI-25`).
 - **L-18** An unguarded batch (`R-SPI-29`, `R-SPI-31`) can still deliver an older snapshot after a newer one, as in `L-7`, also for two batches of one node, because the JVM-local locks are gone (`D-31`); the `WARN` line of `R-SPI-31` carries the resync request body that heals it.
 - **L-19** A request that names neither a user nor a session (for example a device poll or a CIBA poll) is not held, so during a backlog it can still fail as in `L-2`.
+- **L-21** Without Keycloak's user cache, which the `stateless` feature disables by default, Keycloak sends no invalidations, so user changes without events reach the other cluster only with the user's next login (`R-SPI-1`), a later event for the user, or a resync (`R-RSY-1`); a token refresh does not carry the user (`R-SPI-2`).
 
-This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`) and `L-13` (except `L-14` and `R-SPI-39`).
+This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `L-11`, `L-12` (except `L-17`), `L-13` (except `L-21` and `R-SPI-39`) and `L-14`.
 
 ## Constitution amendments
 
@@ -190,6 +192,7 @@ This spec removes `L-2` (except `L-19`), `L-7` (except `L-18`), `L-9`, `L-10`, `
 
 - The guard is on by default, because production clusters with one node are rare, and the SPI drops the JVM-local user locks (`D-31`).
 - The SPI does not replicate authorization code records and refresh locks (`D-32`, `A-30`).
+- User changes without events are tracked by wrapping `ClusterProvider` instead of listening on the embedded `work` cache, which also covers an external Infinispan (`D-34`).
 - Revoked tokens are captured at `RevokedTokenProvider`, so they replicate with and without Keycloak's `stateless` feature (`D-33`).
 - The hold reads unverified token payloads and is active only while draining; a forged name delays only the request that carries it (`TM-15`).
 
