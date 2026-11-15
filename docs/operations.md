@@ -3,6 +3,49 @@
 This guide is for operators who upgrade a Keycloak 26.x deployment with keycloak-switchyard.
 It covers one upgrade: `BLUE` runs the current version, `GREEN` the new one on a clone of `BLUE`'s database, and the proxy in front of both switches traffic between them and back.
 To try the procedure on your machine first, use the [developer sandbox](sandbox.md); its helper scripts make the same calls as the commands below.
+The [architecture guide](architecture.md) explains how switchyard works inside Keycloak and the proxy.
+
+## Deployment
+
+```mermaid
+flowchart LR
+    clients["Browsers and applications"] --> lb["Load balancer<br/>(optional, a trusted proxy)"]
+    lb -- "HTTPS" --> proxyPublic
+    operator["Operator"] -- "status, cutover" --> proxyManagement
+
+    subgraph internal["Internal network"]
+        subgraph proxy["switchyard proxy, one instance"]
+            proxyPublic["public port 8080"]
+            proxyManagement["management port 9000<br/>/q/switchyard/…"]
+            delivery["delivery"]
+        end
+        subgraph blue["BLUE cluster"]
+            blueNodes["Keycloak nodes with the SPI<br/>8080 public, 9000 management"]
+            blueDb[("BLUE database")]
+            blueNodes --- blueDb
+        end
+        subgraph green["GREEN cluster"]
+            greenNodes["Keycloak nodes with the SPI<br/>8080 public, 9000 management"]
+            greenDb[("GREEN database, a clone of BLUE's")]
+            greenNodes --- greenDb
+        end
+    end
+
+    proxyPublic -- "traffic" --> blueNodes
+    proxyPublic -- "traffic" --> greenNodes
+    blueNodes -- "batches" --> proxyManagement
+    greenNodes -- "batches" --> proxyManagement
+    delivery -- "apply on 8080,<br/>/health/ready on 9000" --> blueNodes
+    delivery -- "apply on 8080,<br/>/health/ready on 9000" --> greenNodes
+    blueNodes -. "no cluster traffic" .- greenNodes
+```
+
+- Users, applications, administrators and the admin console reach Keycloak only through the proxy's public port.
+- Each Keycloak node sends its changes to the proxy's management port, and the proxy applies them on the other cluster through that cluster's public URL, at `/realms/{realm}/switchyard/apply`.
+- The proxy polls each cluster's `/health/ready` on its management port, and delivers to a cluster and switches to it only while it is ready.
+- Calls between the components carry the shared secret as a bearer token; use TLS for all of them, see [Protect the replicated data](#protect-the-replicated-data).
+- `BLUE` and `GREEN` are separate Keycloak clusters, each with its own database and Infinispan; block the cluster traffic between them.
+- The proxy runs as one instance and keeps its state in memory (`L-4`).
 
 ## Components and options
 
@@ -25,7 +68,7 @@ The event listener `switchyard` is global: it captures the changes of every real
 Don't add it to a realm's event listeners; Keycloak rejects a realm's events configuration that names a global listener.
 Keycloak's `--proxy-headers forwarded` option makes Keycloak read the client address from the `Forwarded` header that the proxy sends.
 
-The SPI also wraps three Keycloak providers to see changes that emit no events: the single-use store, the store of revoked tokens (from Keycloak 26.7) and the cluster provider, which carries the user cache's invalidations.
+The SPI also wraps three Keycloak providers to see changes that emit no events: the single-use store, the store of revoked tokens (from Keycloak 26.7) and the cluster provider.
 Keycloak selects the wrappers by default, also with the `stateless` feature.
 Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider` or `--spi-cluster--provider`: Keycloak then bypasses the wrapper, and the SPI logs at startup:
 
@@ -112,7 +155,7 @@ The batches between the clusters carry credential material:
 
 Configure TLS for every call between the components:
 
-- The SPI: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`; Keycloak makes it the JVM's trust store, which the SPI uses.
+- The SPI: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`, which the SPI uses.
 - The proxy's management port: set `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files`.
   Your own calls to the status and cutover endpoints then use `https` as well.
 - The proxy's calls to the clusters: set the cluster URLs and management URLs to `https` URLs, and give the proxy a trust store with the clusters' CA certificate through `JAVA_OPTS`, for example `-Djavax.net.ssl.trustStore=/opt/truststore.p12 -Djavax.net.ssl.trustStorePassword=…`.
@@ -125,9 +168,7 @@ switchyard's tests and the sandbox use plain HTTP; TLS between the components is
 
 Keycloak 26 stores online user sessions in its database by default (the `persistent-user-sessions` feature).
 Keep it that way during the migration window.
-When an administrator removes a single session, Keycloak's event names only the session ID, and the SPI reads the session's user from the database.
-With sessions only in memory, the removal and its resync request name no user, so the proxy orders the removal by the session alone, not after that user's other changes.
-The [race guard](#the-race-guard) also locks the stored session rows; a session without a row is not locked.
+With sessions only in memory, an administrator's removal of a single session and its resync request don't name the session's user, so the removal can reach the other cluster before that user's earlier changes, and the [race guard](#the-race-guard) does not protect the session.
 
 ### Refresh token rotation
 
@@ -238,8 +279,7 @@ While `GREEN` is active, Keycloak cannot downgrade a database, so resync the use
 
 While the proxy is draining, a request can reach the drained-to cluster before a batch it depends on, for example a refresh of a session whose last update is still queued.
 The proxy then holds the request until no batch queued for that cluster names the request's user or session, and forwards it.
-It reads the user (`sub`) and the session (`sid`) from the `KEYCLOAK_IDENTITY` cookie, and for the token, revocation, introspection and logout endpoints from the `refresh_token`, `token` or `id_token_hint` parameter.
-It reads these without checking signatures, because they only delay the request.
+This covers browser requests with a Keycloak SSO cookie, and requests to the token, revocation, introspection and logout endpoints with a refresh token, token or ID token hint.
 
 - `switchyard.hold.timeout` bounds each hold; after it, the proxy forwards the request anyway, which may then fail as if the session did not exist.
 - `switchyard.hold.max-requests` bounds the requests held at once per target; further requests are forwarded at once.
@@ -261,7 +301,7 @@ Every other step goes to the drained-to cluster, where it works because switchya
 | Refresh, revocation, introspection, user info, logout | mode | sessions are replicated |
 | Device authorization: verification and polling | mode | the device and user code records are replicated |
 | CIBA: callback and polling | mode | the request and result records are replicated |
-| Pushed authorization request, then authorization | mode | the request record is replicated, with its key translated between the Keycloak versions; the authorization request starts a browser flow on the drained-to cluster |
+| Pushed authorization request, then authorization | mode | the request record is replicated; the authorization request starts a browser flow on the drained-to cluster |
 | SAML artifact resolution | mode | the artifact record and the client session note that holds the response are replicated |
 | Action token link from an email | `AUTH_SESSION_ID` marker if the browser has one, otherwise mode | routed to where it started, or the token is signed with the shared keys and its single-use record is replicated; a token bound to a login that only the other cluster has starts a new flow, or fails for an identity provider account link (`L-16`) |
 
@@ -269,7 +309,7 @@ Every other step goes to the drained-to cluster, where it works because switchya
 
 A sign-out on one cluster can race with a session update that the other cluster read before the sign-out reached it.
 The proxy drops such session updates from the queue (`droppedItems`), and while draining it also sends each sign-out and revoked grant back to the cluster it came from, after every batch for that cluster that names the session or the user (`echoedLogouts`).
-For a sign-out of all of a user's sessions or a revoked grant, this also removes the sessions that the user started on that cluster in the moment before the echo arrived, and the user logs in again (`L-22`).
+A session that the user starts at the same moment as a sign-out of all of the user's sessions, or as a revoked grant, may be signed out as well, as if the sign-out had come a moment later.
 
 ## Failed dispatches and resync
 
@@ -354,16 +394,13 @@ Fix the cause, usually a structural change that broke the freeze, and resync the
 ## The race guard
 
 A Keycloak cluster with several nodes can change the same user or session on two nodes at the same moment.
-To keep the other cluster from ending up with the older change, the SPI sends each batch under a lock, the race guard:
-
-1. After the Keycloak transaction has committed, the SPI starts a new transaction and locks the stored rows of the batch's users, in ID order, and then those of its online and offline sessions.
-2. It reads the users and sessions under the lock, sends the batch to the proxy, and releases the lock once the proxy has answered or the dispatch timeout has passed.
-
-A change on another node waits for the lock, so it reads its snapshot only after the earlier batch has its place in the proxy's queue.
-Keycloak's own writes to these rows wait for the lock as well, at most for the dispatch timeout.
-The lock never blocks a Keycloak thread: the SPI asks for it without waiting, and retries with a short random backoff until the dispatch timeout has passed since the commit.
-So a Keycloak request can wait up to about twice the dispatch timeout after its commit, once for the lock and once for the proxy.
+To keep the other cluster from ending up with the older change, the SPI sends each batch under a database lock on the batch's users and sessions, the race guard; the [architecture guide](architecture.md#the-race-guard) describes how.
 The guard is always on and has no option.
+
+What you may notice:
+
+- A Keycloak request can wait up to about twice the dispatch timeout after its commit, once for the lock and once for the proxy.
+- Keycloak's own writes to a locked user or session wait as well, at most for the dispatch timeout.
 
 If the lock stays taken for the whole dispatch timeout, for example during a long write to the same user, the SPI reads and sends the batch without it, marks it unguarded, and logs:
 
@@ -381,8 +418,7 @@ If two nodes change such a user at the same moment, resync the user.
 
 A batch that holds only single-use records or revoked tokens needs no lock and is sent right after the commit.
 
-The lock is a pessimistic row lock without waiting, which Hibernate renders for each database.
-switchyard's tests run on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server, the guard relies on Hibernate's rendering for that database.
+switchyard's tests run on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server, the guard relies on Hibernate's support for row locks on that database.
 
 ## Single-use records
 
@@ -396,21 +432,15 @@ switchyard replicates them, so a step that one cluster started can finish on the
 - used action tokens, such as a password reset link, used OTP codes, client assertions and DPoP proofs;
 - revoked tokens, also with the `stateless` feature, which keeps them in the database instead of the single-use store.
 
-Authorization codes and Keycloak's internal refresh locks stay on the cluster that wrote them, because the proxy routes a code's redemption to the cluster that issued it, and a refresh lock lasts seconds.
-
-Some single-use writes take effect at once, so the SPI sends them even when the Keycloak transaction that wrote them rolls back.
-The records carry credential material, see [Protect the replicated data](#protect-the-replicated-data).
-The proxy orders the batches of one record by the hash of its key, and the logs show only that hash.
+Authorization codes stay on the cluster that issued them, because the proxy routes their redemption there.
+The records carry credential material, see [Protect the replicated data](#protect-the-replicated-data); the logs show only the hash of their keys.
 
 ## User changes without events
 
 Some changes to a user emit no Keycloak event: a login with a recovery code, a counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
-Keycloak's user cache tells the other nodes of its cluster about each of these changes, and the SPI listens to these messages on the node that made the change.
-It then sends the user's current state to the other cluster, or a removal if the user no longer exists.
-This works with an embedded and an external Infinispan.
+The SPI detects them through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
 
-Some messages name no user, for example when an administrator clears the user cache, which Keycloak does for all realms.
-The SPI cannot tell which users changed, and logs:
+When an administrator clears the user cache, which Keycloak does for all realms, the SPI cannot tell which users changed, and logs:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Keycloak invalidated the cached users of all realms, which names no user; resync the users changed without an event
@@ -420,7 +450,7 @@ For a single realm, the line names the realm's ID instead of `all realms`.
 Resync the users that changed without an event around that time, for example the users of a federation sync that ran then.
 Don't clear the user cache during the migration window.
 
-When Keycloak's user cache is disabled, for example by the `stateless` feature, these messages don't exist, and the SPI logs at startup:
+When Keycloak's user cache is disabled, for example by the `stateless` feature, the SPI cannot detect these changes, and logs at startup:
 
 ```text
 INFO  [org.keycloak.switchyard.spi.capture.Dispatcher] (main) Keycloak's user cache is disabled, so user changes without events reach the other cluster only with the user's next login or refresh
@@ -459,15 +489,11 @@ Events and history:
 - **L-3** With stored events enabled, each cluster's event history shows only what happened on it; after a switch, the history of the window is split between both.
   Milestone 2d mirrors the stored events.
 
-Sign-outs, revocations and single-use records:
+Single-use records:
 
-- **L-5** An administrator's **Sign out** of a user removes all of the user's online sessions on the other cluster, including one the user started there a moment later while the proxy was draining.
-  Keycloak follow-up `KF-5` would name the removed sessions.
 - **L-17** Single-use records of a batch that could not be delivered are not resynced, because the logs show only the hash of their keys.
   Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
   Not planned.
-- **L-22** While draining, a sign-out of all of a user's sessions or a revoked grant also removes the sessions that the user started a moment later on the cluster where it happened, see [Sign-outs while draining](#sign-outs-while-draining).
-  The user logs in again.
 
 Changes that need a resync:
 

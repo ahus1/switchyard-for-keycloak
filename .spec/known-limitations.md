@@ -36,9 +36,6 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 
 Users see an error, log in again, or see outdated data.
 
-- **L-5** `USER_LOGOUT` removes every online session of the user on the target, including one created there in a draining mode after the source applied the sign-out.
-  The window is the delivery latency of one batch.
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, the window is one batch's delivery latency; not planned, `KF-5` would remove it.
 - **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted for users of a user federation without import; planned for Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`); `KF-4` would remove it.
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
@@ -48,9 +45,6 @@ Users see an error, log in again, or see outdated data.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-19** A request that names neither a user nor a session, for example a device poll or a CIBA poll, is not held, so during a backlog it can still fail as if the session did not exist.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
-- **L-22** While draining, the echo of a sign-out of all of a user's sessions (`USER_LOGOUT`) or a revoked grant (`GRANT_REVOKE`) to the cluster it came from (`R-PRX-27`) also removes the user's online sessions, or the offline sessions with the client, that started on that cluster after the logout and before the echo was applied there, so the user logs in again.
-  The window is the delivery latency of the echo, and the status counts the echoed items.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted, user decision (`D-55`); not planned.
 
 ## Operators and administrators
 
@@ -86,5 +80,7 @@ Operators plan around a constraint or do extra work.
 - **L-12** Single-use records and revoked tokens kept on one cluster: removed by Milestone 2b (`R-SPI-34`, `R-SPI-41`), except for `L-17`.
 - **L-13** User changes without events not replicated: removed by Milestone 2b, the user cache invalidations (`R-SPI-37`, `D-34`), except for `L-21` and the invalidation of all users of a realm (`R-SPI-39`).
 - **L-14** No tracking of user changes without events with an external Infinispan: removed by Milestone 2b, which uses Keycloak's `ClusterProvider` (`R-SPI-38`, `D-34`).
+- **L-5** A sign-out of all of a user's online sessions that also removes a session the user started at the same moment on the other cluster while draining: not a limitation, because nobody can tell it from a sign-out a moment later (`D-56`).
+- **L-22** The echo of a sign-out of all of a user's sessions or a revoked grant while draining that also removes a session the user started at the same moment on the cluster it came from: not a limitation, for the same reason (`D-56`).
 
 The [003 spec](specs/003-multi-node/spec.md) has the requirements; the [002 spec](specs/002-single-upgrade/spec.md) and the [001 spec](specs/001-walking-skeleton/spec.md) have the original wording.

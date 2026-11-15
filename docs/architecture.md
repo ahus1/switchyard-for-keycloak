@@ -1,0 +1,158 @@
+# Architecture guide
+
+This guide gives operators and contributors a mental model of keycloak-switchyard and explains how it works inside Keycloak.
+The [operations guide](operations.md) describes how to deploy, configure and run it, and the [constitution](../.spec/constitution.md) and the [specifications](../.spec/specs/) are the source of truth.
+
+## Overview
+
+```mermaid
+flowchart LR
+    users["Browsers and applications"] --> public
+    operator["Operator"] -- "status, cutover" --> management
+
+    subgraph proxy["switchyard proxy"]
+        public["Router<br/>routes by mode and marker,<br/>holds while draining"]
+        management["Sequencer<br/>ingests batches,<br/>assigns the seqId"]
+        queueBlue[("Queue for BLUE")]
+        queueGreen[("Queue for GREEN")]
+        management --> queueBlue
+        management --> queueGreen
+    end
+
+    subgraph blue["BLUE: current version"]
+        blueNodes["Keycloak nodes<br/>with the SPI"]
+        blueDb[("BLUE database")]
+        blueNodes --- blueDb
+    end
+
+    subgraph green["GREEN: new version, on a clone"]
+        greenNodes["Keycloak nodes<br/>with the SPI"]
+        greenDb[("GREEN database")]
+        greenNodes --- greenDb
+    end
+
+    public -- "traffic" --> blueNodes
+    public -- "traffic" --> greenNodes
+    blueNodes -- "batch after each commit" --> management
+    greenNodes -- "batch after each commit" --> management
+    queueGreen -- "apply while ready" --> greenNodes
+    queueBlue -- "apply while ready" --> blueNodes
+```
+
+Two independent Keycloak clusters run side by side, each with its own database and its own Infinispan.
+They never talk to each other; everything goes through the proxy:
+
+- **Traffic**: users and applications reach Keycloak only through the proxy's public port.
+  The mode decides which cluster gets the traffic, and while draining, a login finishes on the cluster where it started.
+- **Replication**: the SPI on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed.
+  The proxy puts it in order and applies it on the other cluster, usually before the user's request completes.
+- **Control**: the operator switches the mode through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
+
+Both clusters keep the same state for users and sessions, so a session, a token or a cookie from one works on the other, in both directions.
+Realm configuration is not replicated, which is why it is frozen during the migration window.
+
+## How a change travels
+
+1. A Keycloak request changes a user or a session, for example a login, and Keycloak emits an event or writes to a wrapped provider.
+2. Inside the Keycloak transaction, the SPI records which users, sessions and single-use records changed.
+3. After the transaction has committed, the SPI takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, and sends it as one batch to the proxy.
+   The user's request waits for this at most for the dispatch timeout, and succeeds even if the proxy cannot be reached.
+4. The proxy gives the batch the next `seqId`, the only sequence number in the system, and stores it in the queue of the other cluster.
+5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the SPI.
+   Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster reports ready on `/health/ready`.
+6. The other cluster applies the batch in one transaction through its SPI's apply endpoint.
+   It marks the Keycloak session as applying a batch, so it captures nothing of it and sends nothing back.
+
+A batch carries the state, not the change: the current user and session as the source read them.
+Applying an older state after a newer one would lose a change, so the order matters.
+
+## Ordering
+
+The proxy delivers the batches of one target in `seqId` order whenever they share a user, a session or a single-use record, and delivers unrelated batches concurrently.
+A failed delivery is retried with backoff and blocks only the later batches that share something with it.
+
+### The race guard
+
+The `seqId` reflects the order in which the batches reach the proxy.
+On one node, Keycloak serializes changes to the same rows; across the nodes of one cluster, two transactions can commit in one order and reach the proxy in the other.
+The race guard makes the order in which batches reach the proxy match the order of the snapshots they carry:
+
+1. After the commit, the SPI starts a new transaction and locks the stored rows of the batch's users, in ID order, and then those of its online and offline sessions.
+2. It reads the users and sessions under the lock, sends the batch to the proxy, and releases the lock once the proxy has answered or the dispatch timeout has passed.
+
+A change on another node waits for the lock, so it reads its snapshot only after the earlier batch has its place in the proxy's queue.
+The lock is a pessimistic row lock that doesn't wait, which Hibernate renders for each database; the SPI retries it with a short random backoff until the dispatch timeout has passed since the commit, so it never blocks a Keycloak thread.
+
+If the lock cannot be taken in time, the SPI sends the batch without it and marks it unguarded.
+A batch whose users and sessions have no stored rows, for example users of a user federation without import, has nothing to lock and is unguarded as well.
+A batch that holds only single-use records or revoked tokens carries only what its transaction wrote and needs no lock.
+
+### Sign-outs and session updates
+
+A sign-out on one cluster can race with a session update that the other cluster read just before the sign-out reached it.
+When the proxy ingests a sign-out, it drops the queued updates of the signed-out sessions for the cluster the sign-out goes to, and drops later updates of them that the other cluster read before the sign-out arrived there.
+A batch whose items were all dropped stays in the queue, empty, so the order of the remaining batches is unchanged.
+
+While draining, both clusters serve the user, so the proxy also sends each sign-out and revoked grant back to the cluster it came from, after every batch for that cluster that names the session or the user.
+This errs on the side of signing out: a session that the user started there at the same moment is removed as well, as a sign-out a moment later would.
+
+## What the SPI captures
+
+The SPI captures through Keycloak's own extension points, so Keycloak runs unchanged:
+
+| Source | Captures |
+|---|---|
+| User events and admin events | logins, refreshes, sign-outs, profile and credential changes, consents and administrator changes to users |
+| Model events | role mappings, group and organization memberships, identity provider links and removals of users, also when no admin event fires |
+| Wrapped single-use store | device and CIBA requests, pushed authorization requests, SAML artifacts, used action tokens, OTP codes, client assertions and DPoP proofs |
+| Wrapped revoked token store | revoked tokens with Keycloak 26.7 and later, also with the `stateless` feature |
+| Wrapped cluster provider | the user cache's invalidations, which reveal user changes without an event |
+
+The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working.
+Selecting a provider by option bypasses the wrapper, and the SPI warns at startup.
+
+### User changes without events
+
+Some changes to a user emit no event, for example a login with a recovery code, the counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
+Keycloak's user cache tells the other nodes of its cluster about each of these changes, and the SPI sees these messages through the wrapped cluster provider on the node that sends them, with an embedded and an external Infinispan.
+It then sends the user's current state, or a removal if the user no longer exists.
+Invalidations sent while applying a batch are ignored, so applying never echoes back.
+
+A message that names no user, such as clearing the user cache, leaves the SPI without a user to send, so it logs a warning.
+Without the user cache, for example with the `stateless` feature, there are no messages, and the SPI sends the user with every refresh instead.
+Milestone 2d wraps the user provider to capture credential writes directly (`D-54`).
+
+### Single-use records
+
+Single-use records live outside the user and session data, in Keycloak's single-use store.
+The SPI replicates them so that a step started on one cluster can finish on the other, and a record used up on one cluster cannot be used again on the other.
+
+- Some single-use writes take effect at once, before the transaction commits, so the SPI sends them even when the Keycloak transaction that wrote them rolls back.
+- Keycloak 26.6 and 26.8 name pushed authorization requests differently, so the apply side translates their keys.
+- A key can be a bearer secret, so the proxy orders the batches of one record by the hash of its key, and the logs show only that hash.
+- Authorization codes and Keycloak's internal refresh locks are not replicated: the proxy routes a code's redemption to the cluster that issued it, and a refresh lock lasts seconds.
+
+### Sessions in the database
+
+Keycloak 26 stores online user sessions in its database by default.
+When an administrator removes a single session, Keycloak's event names only the session ID, and the SPI reads the session's user from the database, so the proxy can order the removal after that user's other changes.
+The race guard also locks the stored session rows.
+
+## Routing
+
+| Mode | Regular traffic goes to | Login flows and code redemptions started on the other cluster go to |
+|---|---|---|
+| `BLUE` | `BLUE` | `BLUE` |
+| `DRAINING_TO_GREEN` | `GREEN` | `BLUE`, where they started |
+| `GREEN` | `GREEN` | `GREEN` |
+| `DRAINING_TO_BLUE` | `BLUE` | `GREEN`, where they started |
+
+The proxy marks the `AUTH_SESSION_ID` cookie and the authorization code with the cluster that issued them, and while draining routes a request with a marker to that cluster.
+Every other request follows the mode, and works on either cluster because its state is replicated.
+
+### The hold
+
+While draining, a request can reach the drained-to cluster before a batch it depends on, for example a refresh of a session whose last update is still queued.
+The proxy reads the user (`sub`) and the session (`sid`) from the `KEYCLOAK_IDENTITY` cookie, and for the token, revocation, introspection and logout endpoints from the `refresh_token`, `token` or `id_token_hint` parameter.
+It reads them without checking signatures, because they only delay the request.
+While a batch queued for that cluster names the user or the session, the proxy holds the request, up to the hold timeout, and then forwards it.

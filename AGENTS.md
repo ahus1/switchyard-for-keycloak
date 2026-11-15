@@ -11,6 +11,8 @@ The specifications are the source of truth, and the code follows them.
 
 - `docs/prfaq.md`: press release and FAQ that state the goal and what success looks like.
   Keep it current when a decision changes the goal, the scope or what users experience.
+- `docs/architecture.md`: the mental model and how switchyard works inside Keycloak and the proxy; `docs/operations.md` covers deployment, configuration, behavior and what operators observe.
+  Keep Keycloak internals in the architecture guide, not in the operations guide.
 - `.spec/constitution.md`: non-negotiable rules (`C-*`).
 - `.spec/specs/NNN-<feature>/spec.md`: EARS requirements (`R-*`), scope, assumptions (`A-*`) and open questions for one feature.
 - `.spec/specs/NNN-<feature>/plan.md`: technical plan, design decisions (`D-*`) and the requirement → test mapping.

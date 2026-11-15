@@ -124,7 +124,7 @@ A request reaches the new cluster before a batch it depends on, for example a re
 - Mitigation: while draining, the proxy holds a request whose cookie or token names a user or session of a batch still queued for the request's target, until the batch is delivered or the hold timeout expires (`R-PRX-19`).
 - Mitigation: a logout batch is ordered after every earlier snapshot of its sessions, and the proxy drops session snapshots that a logout supersedes (`R-SPI-43`, `R-PRX-24`, `R-PRX-25`).
 - Residual: `L-19`, and requests whose hold timed out or that the limit of held requests let through (`R-PRX-21`); the request fails as if the session did not exist, so the effect is a new login, not wider access.
-- Residual: a sign-out of all of a user's sessions or a revoked grant while draining also removes the sessions the user started a moment later on the same cluster (`L-22`); the effect is a new login, not wider access.
+- Residual: a sign-out of all of a user's sessions or a revoked grant while draining also removes a session the user started at the same moment, as a sign-out a moment later would (`D-56`); the effect is a new login, not wider access.
 
 ### TM-11 The clone joins `BLUE`'s cluster
 
