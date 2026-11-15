@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
- * The public reverse proxy on the main HTTP server (R-PRX-1, R-PRX-2, R-PRX-8, R-PRX-9, R-PRX-14, R-PRX-16).
+ * The public reverse proxy on the main HTTP server (R-PRX-1, R-PRX-2, R-PRX-8, R-PRX-9, R-PRX-14, R-PRX-16, R-PRX-17, R-PRX-18).
  * Bodies stream through, except small token request forms (R-PRX-6); the origin request is created asynchronously, so no thread waits for an upstream.
  */
 @ApplicationScoped
@@ -52,8 +52,10 @@ public class PublicRoutes {
     ModeStore modes;
 
     private HttpClient client;
+    private TrustedProxies trustedProxies = TrustedProxies.NONE;
 
     void register(@Observes Router router) {
+        trustedProxies = TrustedProxies.parse(config.trustedProxies().orElse(List.of()));
         client = vertx.createHttpClient(new HttpClientOptions().setMaxPoolSize(MAX_POOL_SIZE));
         HttpProxy proxy = HttpProxy.reverseProxy(client);
         proxy.origin(this::originRequest);
@@ -166,12 +168,30 @@ public class PublicRoutes {
         if (authority != null) {
             request.setAuthority(authority);
         }
+        ForwardedParser.Client client = client(request, incoming);
         for (String name : new ArrayList<>(request.headers().names())) {
             if (name.equalsIgnoreCase("Forwarded") || name.regionMatches(true, 0, "X-Forwarded-", 0, 12)) {
                 request.headers().remove(name);
             }
         }
-        request.putHeader("Forwarded", forwarded(incoming, authority));
+        request.putHeader("Forwarded", forwarded(client, incoming, authority));
+    }
+
+    /** The client named by a trusted peer's headers, otherwise the peer itself (R-PRX-17, R-PRX-18). */
+    private ForwardedParser.Client client(ProxyRequest request, HttpServerRequest incoming) {
+        String peer = incoming.remoteAddress() == null ? null : incoming.remoteAddress().host();
+        if (peer != null && !trustedProxies.isEmpty() && trustedProxies.contains(peer)) {
+            var headers = request.headers();
+            var client = switch (config.trustedProxyHeaders()) {
+                case FORWARDED -> ForwardedParser.forwarded(headers.getAll("Forwarded"), trustedProxies);
+                case XFORWARDED -> ForwardedParser.xForwarded(headers.getAll("X-Forwarded-For"), headers.getAll("X-Forwarded-Proto"),
+                        headers.getAll("X-Forwarded-Host"), trustedProxies);
+            };
+            if (client.isPresent()) {
+                return client.get();
+            }
+        }
+        return new ForwardedParser.Client(peer, null, null);
     }
 
     private Future<HttpClientRequest> originRequest(ProxyContext context) {
@@ -182,16 +202,17 @@ public class PublicRoutes {
         return context.client().request(new RequestOptions().setHost(url.getHost()).setPort(port).setSsl(ssl));
     }
 
-    /** Builds the RFC 7239 header from the client connection. */
-    private static String forwarded(HttpServerRequest incoming, HostAndPort authority) {
+    /** Builds the RFC 7239 header; the connection supplies {@code proto} and {@code host} where the client does not name them. */
+    private static String forwarded(ForwardedParser.Client client, HttpServerRequest incoming, HostAndPort authority) {
         var value = new StringBuilder();
-        if (incoming.remoteAddress() != null && incoming.remoteAddress().host() != null) {
-            String address = incoming.remoteAddress().host();
+        String address = client.address();
+        if (address != null) {
             value.append("for=").append(quote(address.indexOf(':') >= 0 ? "[" + address + "]" : address)).append(';');
         }
-        value.append("proto=").append(incoming.isSSL() ? "https" : "http");
-        if (authority != null) {
-            value.append(";host=").append(quote(authority.toString()));
+        value.append("proto=").append(client.proto() != null ? client.proto() : incoming.isSSL() ? "https" : "http");
+        String host = client.host() != null ? client.host() : authority != null ? authority.toString() : null;
+        if (host != null) {
+            value.append(";host=").append(quote(host));
         }
         return value.toString();
     }

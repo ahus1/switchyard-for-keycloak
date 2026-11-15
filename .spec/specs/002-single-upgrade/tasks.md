@@ -28,7 +28,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The event store orders on user and session keys (`D-25`, `R-DLV-2`, `R-DLV-5`); ingestion accepts an absent `sessionIds` and rejects one with `null`; a `resync` batch gets `409` unless the mode is steady and names its source cluster (`R-RSY-3`).
   Done when: `InMemoryEventStoreTest` and `DeliveryTest` cover two batches that share only a session ID, and `IngestionTest` covers the new validation and every mode for a resync batch.
 
-- [ ] **T-23 Trusted proxies.**
+- [x] **T-23 Trusted proxies.**
   `switchyard.trusted-proxies` and `switchyard.trusted-proxy-headers`, `TrustedProxies`, and the `Forwarded` and `X-Forwarded-*` parser (`R-PRX-1`, `R-PRX-17`, `R-PRX-18`, `R-CFG-1`).
   Done when: `TrustedProxiesTest` covers IPv4 and IPv6 addresses and ranges, `ForwardedParserTest` covers quoted values, IPv6 in brackets, ports, several elements and malformed input, and `RoutingTest` covers a trusted and an untrusted peer with both header types and the removal of received headers.
 

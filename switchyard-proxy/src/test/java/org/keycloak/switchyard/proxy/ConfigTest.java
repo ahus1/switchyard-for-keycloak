@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
@@ -40,6 +41,8 @@ class ConfigTest {
         assertEquals(URI.create("http://blue:9000"), config.clusters().blueCluster().managementUrl());
         assertEquals(URI.create("http://green:8080"), config.clusters().greenCluster().url());
         assertEquals(URI.create("http://green:9000"), config.clusters().greenCluster().managementUrl());
+        assertTrue(config.trustedProxies().isEmpty());
+        assertEquals(SwitchyardConfig.TrustedProxyHeaders.FORWARDED, config.trustedProxyHeaders());
     }
 
     @Test
@@ -49,10 +52,14 @@ class ConfigTest {
         properties.put("switchyard.forward-timeout", "150ms");
         properties.put("switchyard.delivery.concurrency", "3");
         properties.put("switchyard.token-body-limit", "16K");
+        properties.put("switchyard.trusted-proxies", "10.0.0.1,fd00::/8");
+        properties.put("switchyard.trusted-proxy-headers", "xforwarded");
         SwitchyardConfig config = map(properties);
         assertEquals(Mode.GREEN, config.initialMode());
         assertEquals(Duration.ofMillis(150), config.forwardTimeout());
         assertEquals(3, config.delivery().concurrency());
         assertEquals(16 * 1024, config.tokenBodyLimit().asLongValue());
+        assertEquals(java.util.List.of("10.0.0.1", "fd00::/8"), config.trustedProxies().orElseThrow());
+        assertEquals(SwitchyardConfig.TrustedProxyHeaders.XFORWARDED, config.trustedProxyHeaders());
     }
 }

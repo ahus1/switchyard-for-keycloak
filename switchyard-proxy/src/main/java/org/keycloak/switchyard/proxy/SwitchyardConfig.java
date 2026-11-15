@@ -7,6 +7,8 @@ import io.smallrye.config.WithDefault;
 import io.smallrye.config.WithName;
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
 import org.keycloak.switchyard.common.ClusterName;
 
 /** Proxy configuration (R-CFG-1). The public and management ports are {@code quarkus.http.port} and {@code quarkus.management.port}. */
@@ -30,6 +32,18 @@ public interface SwitchyardConfig {
     MemorySize tokenBodyLimit();
 
     Clusters clusters();
+
+    /** Addresses and CIDR ranges of upstream proxies whose forwarding headers name the client (R-PRX-17); none by default. */
+    Optional<List<String>> trustedProxies();
+
+    /** Which headers a trusted proxy sends: {@code forwarded} or {@code xforwarded}. */
+    @WithDefault("forwarded")
+    TrustedProxyHeaders trustedProxyHeaders();
+
+    enum TrustedProxyHeaders {
+        FORWARDED,
+        XFORWARDED
+    }
 
     interface Delivery {
         /** Maximum concurrent deliveries per target. */

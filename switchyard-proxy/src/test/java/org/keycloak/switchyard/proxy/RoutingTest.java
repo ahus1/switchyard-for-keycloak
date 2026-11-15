@@ -153,6 +153,11 @@ class RoutingTest {
     }
 
     private HttpResponse<String> send(String method, String path, String body, String... headers) throws Exception {
+        return send(http, method, path, body, headers);
+    }
+
+    private HttpResponse<String> send(java.net.http.HttpClient http, String method, String path, String body, String... headers)
+            throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + path))
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         for (int i = 0; i < headers.length; i += 2) {
@@ -200,13 +205,32 @@ class RoutingTest {
     }
 
     @Test
-    void replacesForwardedAndRemovesXForwardedHeaders() throws Exception {
-        send("GET", "/", null, "Forwarded", "for=6.6.6.6;proto=https;host=evil.example", "X-Forwarded-For", "6.6.6.6",
+    void replacesForwardedAndRemovesXForwardedHeadersOfAnUntrustedPeer() throws Exception {
+        // the test configuration trusts 127.0.0.1 only
+        var untrusted = java.net.http.HttpClient.newBuilder().localAddress(java.net.InetAddress.getByName("127.0.0.2")).build();
+        send(untrusted, "GET", "/", null, "Forwarded", "for=6.6.6.6;proto=https;host=evil.example", "X-Forwarded-For", "6.6.6.6",
                 "X-Forwarded-Proto", "https", "X-Forwarded-Host", "evil.example", "X-Forwarded-Port", "1");
         Seen request = seen.get(0);
-        assertEquals("for=127.0.0.1;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"", request.header("Forwarded"));
+        assertEquals("for=127.0.0.2;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"", request.header("Forwarded"));
         assertEquals(1, request.headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase("Forwarded")).count());
         assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+    }
+
+    @Test
+    void takesTheClientFromTheForwardedHeaderOfATrustedPeer() throws Exception {
+        send("GET", "/", null, "Forwarded", "for=192.0.2.1;proto=https;host=idp.example.org, for=127.0.0.1",
+                "X-Forwarded-For", "6.6.6.6", "X-Forwarded-Host", "evil.example");
+        Seen request = seen.get(0);
+        assertEquals("for=192.0.2.1;proto=https;host=idp.example.org", request.header("Forwarded"));
+        assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+    }
+
+    @Test
+    void usesATrustedPeerItselfWhenItsForwardedHeaderIsMissingOrMalformed() throws Exception {
+        String own = "for=127.0.0.1;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"";
+        send("GET", "/", null, "X-Forwarded-For", "192.0.2.1");
+        send("GET", "/", null, "Forwarded", "for=192.0.2.1;proto=gopher");
+        assertEquals(List.of(own, own), seen.stream().map(request -> request.header("Forwarded")).toList());
     }
 
     @Test
