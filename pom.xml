@@ -52,6 +52,7 @@
         <shade-plugin.version>3.6.2</shade-plugin.version>
         <exec-plugin.version>3.7.0</exec-plugin.version>
         <dependency-plugin.version>3.11.0</dependency-plugin.version>
+        <build-helper-plugin.version>3.6.1</build-helper-plugin.version>
     </properties>
 
     <dependencyManagement>
@@ -128,6 +129,11 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-dependency-plugin</artifactId>
                     <version>${dependency-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>build-helper-maven-plugin</artifactId>
+                    <version>${build-helper-plugin.version}</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>

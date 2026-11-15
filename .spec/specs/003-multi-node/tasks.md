@@ -12,7 +12,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 
 ## Phase A: risk
 
-- [ ] **T-39 Spike: providers, locks and session close.**
+- [x] **T-39 Spike: providers, locks and session close.**
   Under the `spike` profile, prove the facts the plan marks "spike":
   the three wrapper factories as default providers on 26.6.4 and 26.8.2, and on 26.8.2 also with `stateless` (`D-39`);
   a NOWAIT pessimistic lock through JPQL that fails at once while another transaction writes the row, and a session-row delete that waits for it, on PostgreSQL (`A-34`, `D-38`);

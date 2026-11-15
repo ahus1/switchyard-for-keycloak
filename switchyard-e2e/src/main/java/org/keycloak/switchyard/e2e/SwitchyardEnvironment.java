@@ -52,6 +52,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private final SandboxAddress sandbox;
     private final String blueVersion;
     private final Map<String, String> blueEnv;
+    private final Map<String, String> nodeEnv;
     private String publicUrl;
     private String ingestionUrl;
     private String dispatchTimeout;
@@ -68,12 +69,14 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private KeycloakNode secondBlueNode;
     private Future<String> blueImage;
 
-    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox, String blueVersion, Map<String, String> blueEnv) {
+    private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox, String blueVersion, Map<String, String> blueEnv,
+            Map<String, String> nodeEnv) {
         this.settings = settings;
         this.secrets = secrets;
         this.sandbox = sandbox;
         this.blueVersion = blueVersion;
         this.blueEnv = blueEnv;
+        this.nodeEnv = nodeEnv;
     }
 
     /**
@@ -90,7 +93,16 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     public static SwitchyardEnvironment startWithProxy() {
         E2eSettings settings = E2eSettings.load();
-        return start(new SwitchyardEnvironment(settings, Secrets.generate(), null, settings.keycloakBaselineVersion(), Map.of()));
+        return start(new SwitchyardEnvironment(settings, Secrets.generate(), null, settings.keycloakBaselineVersion(), Map.of(), Map.of()));
+    }
+
+    /**
+     * Starts the environment of the providers, locks and session close spike (T-39): like {@link #startWithProxy()}, with
+     * the given additional environment variables on every Keycloak node of both clusters.
+     */
+    public static SwitchyardEnvironment startForProbeSpike(Map<String, String> nodeEnv) {
+        E2eSettings settings = E2eSettings.load();
+        return start(new SwitchyardEnvironment(settings, Secrets.generate(), null, settings.keycloakBaselineVersion(), Map.of(), nodeEnv));
     }
 
     /**
@@ -100,7 +112,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     public static SwitchyardEnvironment startForSpike(Map<String, String> blueEnv) {
         E2eSettings settings = E2eSettings.load();
-        return start(new SwitchyardEnvironment(settings, Secrets.generate(), null, settings.keycloakLatestVersion(), blueEnv));
+        return start(new SwitchyardEnvironment(settings, Secrets.generate(), null, settings.keycloakLatestVersion(), blueEnv, Map.of()));
     }
 
     /**
@@ -110,7 +122,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     public static SwitchyardEnvironment startSandbox(SandboxAddress address) {
         E2eSettings settings = E2eSettings.load();
-        return start(new SwitchyardEnvironment(settings, Secrets.generate(), address, settings.keycloakBaselineVersion(), Map.of()));
+        return start(new SwitchyardEnvironment(settings, Secrets.generate(), address, settings.keycloakBaselineVersion(), Map.of(), Map.of()));
     }
 
     private static SwitchyardEnvironment start(SwitchyardEnvironment environment) {
@@ -198,6 +210,20 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
+     * Starts {@code GREEN} on the cloned database with the {@code stateless} feature, which needs its own image because
+     * features are build options (SC-3); {@code env} adds runtime options.
+     */
+    public KeycloakNode startStatelessGreen(Map<String, String> env) {
+        if (!cloned) {
+            throw new IllegalStateException("Clone the BLUE database first");
+        }
+        cloned = false;
+        Future<String> image = keycloakImage("GREEN", settings.keycloakLatestVersion(), "--features=stateless");
+        greenNode = startKeycloak("GREEN", "GREEN", "kc-green", image, "db-green", false, env);
+        return greenNode;
+    }
+
+    /**
      * Starts a second node of {@code BLUE} on the same database; it joins the first node's Keycloak cluster through the
      * default {@code jdbc-ping} discovery. The proxy keeps checking and delivering to the first node only.
      */
@@ -217,6 +243,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     /** Runs a query on the {@code BLUE} database and returns its rows, one per line, with {@code |} between columns. */
     public String queryBlueDatabase(String sql) {
         return exec(blueDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-tA", "-c", sql);
+    }
+
+    /** Runs a query on the {@code GREEN} database and returns its rows, one per line, with {@code |} between columns. */
+    public String queryGreenDatabase(String sql) {
+        return exec(greenDatabase, "psql", "-U", DATABASE, "-d", DATABASE, "-tA", "-c", sql);
     }
 
     /** The IDs of the containers that are running, so a test can check that closing removes them (R-SBX-6). */
@@ -306,7 +337,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * In the sandbox, the image also has an account theme whose logo names the cluster.
      */
     private Future<String> keycloakImage(String cluster, String version) {
-        String name = sandbox == null ? "switchyard-keycloak-e2e-" + version : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + version;
+        return keycloakImage(cluster, version, null);
+    }
+
+    private Future<String> keycloakImage(String cluster, String version, String features) {
+        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + version : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + version)
+                + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""));
         ImageFromDockerfile image = new ImageFromDockerfile(name, true)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar());
         if (sandbox == null) {
@@ -323,7 +359,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             } else {
                 builder.copy("theme/", "/opt/keycloak/themes/" + SANDBOX_THEME + "/");
             }
-            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true");
+            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true" + (features == null ? "" : " " + features));
         });
     }
 
@@ -338,6 +374,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     private KeycloakNode startKeycloak(String name, String cluster, String alias, Future<String> image, String databaseAlias, boolean importRealm) {
+        return startKeycloak(name, cluster, alias, image, databaseAlias, importRealm, Map.of());
+    }
+
+    private KeycloakNode startKeycloak(String name, String cluster, String alias, Future<String> image, String databaseAlias, boolean importRealm,
+            Map<String, String> env) {
         GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(get(image)))
                 .withNetwork(network)
                 .withNetworkAliases(alias)
@@ -361,6 +402,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if ("BLUE".equals(cluster)) {
             container.withEnv(blueEnv);
         }
+        container.withEnv(nodeEnv);
+        container.withEnv(env);
         if (sandbox != null) {
             int adminPort = "BLUE".equals(name) ? sandbox.blueAdminPort() : sandbox.greenAdminPort();
             container.setPortBindings(List.of(sandbox.binding(adminPort, 8080)));

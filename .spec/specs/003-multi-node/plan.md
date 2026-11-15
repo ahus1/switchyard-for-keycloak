@@ -4,7 +4,7 @@ Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [002 plan](../002-single-upgrade/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-38` and are collected in [decisions.md](../../decisions.md) once accepted.
-Facts marked "verified" were checked in the Keycloak source of 26.6.4 and 26.8.2; facts marked "spike" are proven by the first task before anything depends on them.
+Facts marked "verified" were checked in the Keycloak source of 26.6.4 and 26.8.2; facts marked "spike" were proven by T-39 before anything depended on them.
 
 ## Spec changes
 
@@ -27,10 +27,10 @@ Unchanged from the 001 plan (`D-1`): `BLUE` 26.6.4, `GREEN` 26.8.2, SPI compiled
 Verified differences across the range that touch this milestone:
 
 - `RevokedTokenProvider` and `stateless`: see `SC-1`.
-- Refresh token reuse beyond the allowed count: 26.6.4 detaches the client session in the request's transaction, which the error response rolls back (`KeycloakErrorHandler` sets rollback-only), so `BLUE` keeps the client session; 26.8.2 detaches it in a new transaction after the rollback (`KeycloakModelUtils.enlistAfterRollback` in `AbstractRefreshTokenProvider`).
+- Refresh token reuse beyond the allowed count: both versions remove the client session (spike, T-39); 26.8.2 detaches it in a new transaction after the request's rollback (`KeycloakModelUtils.enlistAfterRollback` in `AbstractRefreshTokenProvider`).
 - Both versions send an error event to the listeners in a new transaction that commits at once (`EventBuilder.error` with `sendImmediately`), before the request's transaction ends.
 - Both versions send the user cache's invalidations with `ClusterProvider.notify(String, Collection, boolean)` under the task key `USER_INVALIDATION_EVENTS`, and a full clear under `USER_CLEAR_CACHE_EVENTS` (`CacheManager.sendInvalidationEvents`, `UserCacheSession`).
-- Without `stateless`, exactly one `ClusterProvider` factory is supported (embedded or remote Infinispan); with it, none (`InfinispanClusterProviderFactory.isSupported`).
+- Exactly one Keycloak `ClusterProvider` factory is supported: embedded or remote Infinispan, or with `stateless` and embedded Infinispan `infinispan-db` (`DatabaseAwareClusterProviderFactory`, spike, T-39).
 
 ## switchyard-common
 
@@ -53,6 +53,7 @@ Verified differences across the range that touch this milestone:
 - **D-38** The guard runs in `KeycloakModelUtils.runJobInTransaction` after the triggering transaction commits, with the realm of its context, and locks with JPQL on `UserEntity` and then `PersistentUserSessionEntity` (both forms), each ordered by ID, with `LockModeType.PESSIMISTIC_WRITE` and the hint `jakarta.persistence.lock.timeout` set to `0`, which Hibernate renders as `NOWAIT` (`R-SPI-28`, `R-SPI-30`).
   A failed attempt leaves the transaction unusable on PostgreSQL, so each attempt runs in a transaction of its own; the backoff starts at 5 ms and doubles up to 50 ms, with full jitter, until the dispatch timeout has passed since the commit.
   Under the lock, it reads the snapshots as today and sends the batch; the job's commit releases the lock.
+  Hibernate renders the lock on PostgreSQL as `FOR NO KEY UPDATE … NOWAIT`, which conflicts with another guard's lock, an update and a delete of the row, and fails with `LockTimeoutException` on 26.6.4 and `PessimisticLockException` on 26.8.2, so the guard catches both (spike, T-39).
   Why: NOWAIT never blocks a Keycloak thread on another node's lock and cannot deadlock, so the ID order only keeps attempts predictable; JPQL works on every database Keycloak supports, unlike the spike's native SQL.
   Alternatives: a lock timeout greater than zero (not portable: MySQL and PostgreSQL take it per session, Oracle and SQL Server per statement).
 - If the lock attempts run out, the SPI reads and sends in a new transaction without locks, sets `unguarded`, and logs the `WARN` line of `R-SPI-31`; if the batch's rows don't exist, it does the same with a `DEBUG` line and a counter (`R-SPI-29`).
@@ -68,8 +69,8 @@ Verified differences across the range that touch this milestone:
 - **D-39** Three factories wrap the providers Keycloak would otherwise select: `SwitchyardSingleUseObjectProviderFactory`, `SwitchyardRevokedTokenProviderFactory` and `SwitchyardClusterProviderFactory`, each with ID `switchyard` and an order above every Keycloak factory (Keycloak's highest is `InfinispanUtils.PROVIDER_ORDER`, `1`).
   `create(session)` creates the delegate from the supported factory with the highest order other than its own, chosen once in `postInit`; every method delegates, and only the writes record items (`R-SPI-35`, `R-SPI-38`, `R-SPI-41`).
   `postInit` logs one `WARN` line if the session factory's default provider for the SPI is not the wrapper, for example because the operator set `--spi-single-use-object--provider`; the [operations guide](../../../docs/operations.md) says not to.
-  The cluster wrapper is supported only without `stateless`, where Keycloak has a `ClusterProvider` to wrap, so it never adds one where Keycloak runs without (`DefaultComponentFactoryProviderFactory` checks for its presence).
-  Spike: Keycloak selects the wrapper as the default provider in the Quarkus distribution, and no Keycloak code casts these providers (verified for casts in 26.8.2).
+  The cluster wrapper is always supported, as Keycloak always has a `ClusterProvider` to wrap (see Versions).
+  Verified: Keycloak selects the three wrappers as default providers in the Quarkus distribution of 26.6.4 and 26.8.2, also with `stateless` (spike, T-39), and no Keycloak code casts these providers (26.8.2 source).
 - **D-41** `RevokedTokenProvider` and `RevokedTokenProviderFactory` exist only from 26.7, so the SPI compiles its wrapper against stub copies of both interfaces in `src/stub/java`, which the shade plugin leaves out of the JAR.
   On 26.6.4 Keycloak never reads the wrapper's service file, as no SPI declares it.
   Why: the SPI keeps compiling against the oldest version (`D-1`) and uses exactly the two interfaces it needs from the newer one.
@@ -146,13 +147,13 @@ Verified differences across the range that touch this milestone:
 - `MultiNodeIT` (`R-E2E-5`) promotes the spike's harness into a test of the `extended` profile: two `BLUE` nodes on 26.6.4 that share PostgreSQL and form one cluster with `jdbc-ping`, `GREEN` on a clone, 20 runs per scenario, and the comparison of `R-E2E-3` after the queue drains.
   The cluster-view check of the spike stays (`C-14`).
 - `FlowsIT` (`R-E2E-6`) runs in the shared environment:
-  - step 1 sets the realm's refresh token revocation with a maximum reuse of `0` for the test client and asserts that `GREEN` shows the same client sessions as `BLUE`, because `BLUE` on 26.6.4 keeps the client session (see Versions);
+  - step 1 sets the realm's refresh token revocation with a maximum reuse of `0` for the test client and asserts that `GREEN` no longer shows the client session of that client and still shows the other (see Versions);
   - step 2 drives the device flow with the existing browser helper;
   - **D-49** step 4 logs in with a recovery code on `BLUE`, which removes the code through the credential manager without a user event (verified: `RecoveryAuthnCodesFormAuthenticator`; the feature is on by default in 26.6.4), and the user cache's invalidation carries it to `GREEN`;
   - step 5 holds `GREEN`'s apply with a `SELECT … FOR UPDATE` on the session's row in `GREEN`'s database from the test, released after one second, and asserts the status's hold counters and the refresh's success; no test-only provider is needed.
   Why for D-49: login-time credential changes (recovery codes, HOTP and WebAuthn counters, password rehashing) are the changes without events that matter most for security, and the test needs no LDAP server; `A-27` is verified in the source instead.
   Alternatives: an LDAP changed-users sync (an LDAP container in the shared environment); an HOTP login (changes the shared realm's OTP policy).
-- **D-48** `StatelessIT` (`R-E2E-7`), in the `extended` profile, starts its own environment, `BLUE` 26.6.4 as usual and `GREEN` 26.8.2 with `--features=stateless`.
+- **D-48** `StatelessIT` (`R-E2E-7`), in the `extended` profile, starts its own environment, `BLUE` 26.6.4 as usual and `GREEN` 26.8.2 with `--features=stateless` and `--cache-embedded-cluster-name`, which 26.8.2 requires with `stateless` and embedded Infinispan (spike, T-39).
   It switches to `NEW`, so `GREEN` captures and `BLUE` applies, and repeats steps 3 and 4 on `GREEN`, with a refresh after the recovery code login (`SC-3`, `R-SPI-42`).
   Why: the shared versions stay (`D-1`), no third Keycloak version is needed, and the rollback direction covers the apply of `TOKEN_REVOKE` into 26.6.4.
   Alternatives: `stateless` on a `BLUE` 26.8.1 (a third version, and the fallback apply stays untested).
@@ -166,15 +167,13 @@ Verified differences across the range that touch this milestone:
 
 ## Spike setup
 
-The first task proves the facts marked "spike" before anything depends on them, as `MultiNodeRaceSpike` did for 2a, under the existing `spike` profile:
+T-39 proved these facts with `ProvidersLocksSpike` under the `spike` profile, which T-46 removes:
 
-- Keycloak 26.6.4 and 26.8.2 select the three wrappers as default providers, and 26.8.2 also with `stateless`.
-- 26.8.2 with `stateless` starts on a database cloned from 26.6.4 and needs no options beyond the feature (`SC-3`).
-- A session-row delete waits for a NOWAIT-held pessimistic lock on PostgreSQL (`A-34`), and the lock attempt fails at once while another transaction writes the row.
-- The listener provider's `close()` runs after the 26.8.2 after-rollback detach (`D-44`).
-- `GREEN`'s apply waits on a row lock that the test holds (step 5).
-
-The results go into the commit message and, where they change a decision, into this plan.
+- Verified: Keycloak 26.6.4 and 26.8.2 select the three wrappers as default providers, and 26.8.2 also with `stateless`, where the delegates are `jpa` and `infinispan-db`.
+- Verified: 26.8.2 with `stateless` starts on a database cloned from 26.6.4 once `cache-embedded-cluster-name` is set (`SC-3`).
+- Verified: the NOWAIT attempt fails within 12 ms while another transaction holds the row, and a session-row delete waits for a held lock, on PostgreSQL with both versions (`A-34`).
+- Verified: the listener provider's `close()` runs on the event's thread after the client session is detached, on both versions (`D-44`).
+- Verified: `GREEN`'s apply waits on a row lock that the test holds, and delivers without a failure once it is released (step 5).
 
 ## Documentation
 
