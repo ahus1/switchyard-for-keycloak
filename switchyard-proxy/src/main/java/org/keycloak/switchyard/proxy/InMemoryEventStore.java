@@ -13,11 +13,17 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.stream.Collectors;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.GrantRevoke;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserLogout;
 
 /**
  * Single-instance {@link SwitchyardEventStore} with per-user and per-session scheduling (D-8, D-25).
@@ -27,34 +33,21 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     private static final class Entry {
         final long seqId;
-        final SwitchyardBatch batch;
+        SwitchyardBatch batch;
         final long size;
         final Set<String> keys;
         boolean claimed;
         Instant notBefore = Instant.MIN;
 
-        Entry(long seqId, SwitchyardBatch batch, long size) {
+        Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys) {
             this.seqId = seqId;
             this.batch = batch;
             this.size = size;
-            this.keys = keys(batch);
+            this.keys = keys;
         }
 
         boolean sharesKey(Set<String> others) {
             return keys.stream().anyMatch(others::contains);
-        }
-
-        // D-25: the prefixes keep user IDs, session IDs and single-use key hashes apart
-        private static Set<String> keys(SwitchyardBatch batch) {
-            Set<String> keys = new HashSet<>();
-            batch.userIds().forEach(id -> keys.add("u:" + id));
-            if (batch.sessionIds() != null) {
-                batch.sessionIds().forEach(id -> keys.add("s:" + id));
-            }
-            if (batch.singleUseKeys() != null) {
-                batch.singleUseKeys().forEach(hash -> keys.add("k:" + hash));
-            }
-            return Set.copyOf(keys);
         }
 
         QueuedBatch view() {
@@ -68,6 +61,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long delivered;
         long openBytes;
         long rejected;
+        long droppedItems;
+        long echoedLogouts;
         String lastError;
     }
 
@@ -85,7 +80,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
-    public OptionalLong store(SwitchyardBatch batch, long size, long maxBytes) {
+    public OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining) {
         Objects.requireNonNull(batch);
         synchronized (lock) {
             Queue queue = queues.get(batch.sourceCluster().peer());
@@ -93,11 +88,105 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 queue.rejected++;
                 return OptionalLong.empty();
             }
+            Queue origin = queues.get(batch.sourceCluster());
+            List<SwitchyardPayload> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
+            if (!logouts.isEmpty()) {
+                supersede(origin, logouts);
+            }
+            SwitchyardBatch stored = dropSuperseded(origin, queue, batch);
             long seqId = sequencer.next();
-            queue.open.put(seqId, new Entry(seqId, batch, size));
+            queue.open.put(seqId, new Entry(seqId, stored, size, keys(batch)));
             queue.openBytes += size;
+            if (draining) {
+                echo(origin, batch);
+            }
             return OptionalLong.of(seqId);
         }
+    }
+
+    // D-25: the prefixes keep user IDs, session IDs and single-use key hashes apart
+    private static Set<String> keys(SwitchyardBatch batch) {
+        Set<String> keys = new HashSet<>();
+        batch.userIds().forEach(id -> keys.add("u:" + id));
+        if (batch.sessionIds() != null) {
+            batch.sessionIds().forEach(id -> keys.add("s:" + id));
+        }
+        if (batch.singleUseKeys() != null) {
+            batch.singleUseKeys().forEach(hash -> keys.add("k:" + hash));
+        }
+        return Set.copyOf(keys);
+    }
+
+    private static boolean isLogout(SwitchyardPayload item) {
+        return item instanceof SessionLogout || item instanceof UserLogout || item instanceof GrantRevoke;
+    }
+
+    private static boolean offline(Boolean offline) {
+        return Boolean.TRUE.equals(offline);
+    }
+
+    // R-PRX-24: whether the logout removes the snapshot's session
+    private static boolean removes(SwitchyardPayload logout, SessionSync sync) {
+        return switch (logout) {
+            case SessionLogout l -> Objects.equals(l.sessionId(), sync.sessionId()) && offline(l.offline()) == offline(sync.offline());
+            case UserLogout l -> !offline(sync.offline()) && Objects.equals(l.userId(), sync.userId());
+            case GrantRevoke g -> offline(sync.offline()) && Objects.equals(g.userId(), sync.userId())
+                    && sync.clientSessions() != null && sync.clientSessions().stream().anyMatch(c -> Objects.equals(c.clientId(), g.clientId()));
+            default -> false;
+        };
+    }
+
+    private static List<SwitchyardPayload> without(List<SwitchyardPayload> items, List<SwitchyardPayload> logouts) {
+        return items.stream().filter(i -> !(i instanceof SessionSync sync) || logouts.stream().noneMatch(l -> removes(l, sync))).toList();
+    }
+
+    private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardPayload> items) {
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.realm(), batch.createdAt(),
+                batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
+    }
+
+    /** R-PRX-24: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts remove. */
+    private void supersede(Queue queue, List<SwitchyardPayload> logouts) {
+        for (Entry entry : queue.open.values()) {
+            if (entry.claimed) {
+                continue;
+            }
+            List<SwitchyardPayload> kept = without(entry.batch.items(), logouts);
+            if (kept.size() != entry.batch.items().size()) {
+                queue.droppedItems += entry.batch.items().size() - kept.size();
+                entry.batch = withItems(entry.batch, kept);
+            }
+        }
+    }
+
+    /** R-PRX-25: drops the batch's snapshots that an open logout in the source cluster's queue removes, claimed ones included. */
+    private SwitchyardBatch dropSuperseded(Queue origin, Queue target, SwitchyardBatch batch) {
+        if (batch.items().stream().noneMatch(SessionSync.class::isInstance)) {
+            return batch;
+        }
+        List<SwitchyardPayload> logouts = origin.open.values().stream().flatMap(e -> e.batch.items().stream())
+                .filter(InMemoryEventStore::isLogout).toList();
+        List<SwitchyardPayload> kept = without(batch.items(), logouts);
+        if (kept.size() == batch.items().size()) {
+            return batch;
+        }
+        target.droppedItems += batch.items().size() - kept.size();
+        return withItems(batch, kept);
+    }
+
+    /** R-PRX-27: queues the session logouts for the cluster they came from, after every batch already queued there. */
+    private void echo(Queue origin, SwitchyardBatch batch) {
+        List<SwitchyardPayload> logouts = batch.items().stream().filter(SessionLogout.class::isInstance).toList();
+        if (logouts.isEmpty()) {
+            return;
+        }
+        List<String> userIds = logouts.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
+        List<String> sessionIds = logouts.stream().map(l -> ((SessionLogout) l).sessionId()).distinct().toList();
+        SwitchyardBatch echo = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), batch.sourceCluster().peer(),
+                batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
+        long seqId = sequencer.next();
+        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo)));
+        origin.echoedLogouts += logouts.size();
     }
 
     @Override
@@ -212,7 +301,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             long inFlight = queue.open.values().stream().filter(e -> e.claimed).count();
             OptionalLong oldest = queue.open.isEmpty() ? OptionalLong.empty() : OptionalLong.of(queue.open.firstKey());
             return new TargetStats(queue.open.size() - inFlight, inFlight, queue.delivered, queue.failed.size(), queue.rejected,
-                    oldest, queue.lastError);
+                    queue.droppedItems, queue.echoedLogouts, oldest, queue.lastError);
         }
     }
 

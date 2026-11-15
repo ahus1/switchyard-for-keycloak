@@ -32,9 +32,10 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The event store's key `k:<hash>`, and ingestion's rejection of a `singleUseKeys` list with `null` (`R-DLV-2`, `R-DLV-5`).
   Done when: `InMemoryEventStoreTest` and `DeliveryTest` cover two batches that share only a key hash, and `IngestionTest` covers the validation.
 
-- [ ] **T-42 Logout ordering.**
+- [x] **T-42 Logout ordering.**
   Superseding and the logout echo in the event store, and the status counters (`R-PRX-24` … `R-PRX-27`, `D-46`).
-  Done when: `InMemoryEventStoreTest` covers each matching rule of `R-PRX-24`, a claimed batch in the other queue (`R-PRX-25`), an emptied batch (`R-PRX-26`) and the echo with its `seqId` while draining and its absence in steady modes (`R-PRX-27`); `FlowsIT` passes step 6.
+  Done when: `InMemoryEventStoreTest` covers each matching rule of `R-PRX-24`, a claimed batch in the other queue (`R-PRX-25`), an emptied batch (`R-PRX-26`) and the echo with its `seqId` while draining and its absence in steady modes (`R-PRX-27`); `FlowsIT` has step 6, disabled until T-45.
+  Step 6 needs the guard's session-row lock: without it, a snapshot read on `GREEN` before the logout's apply can reach the proxy after that logout was delivered, so `R-PRX-25` finds nothing to match.
 
 - [ ] **T-43 Per-request hold.**
   The hold in the public routes, its options and status counters (`R-PRX-19` … `R-PRX-22`, `R-CFG-1`, `D-47`).
@@ -48,7 +49,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 - [ ] **T-45 Race guard.**
   The guarded send after the commit, the unguarded fallback with its `WARN` line, the batches without rows and those with only single-use items, and the guarded resync (`R-SPI-28` … `R-SPI-32`, `R-SPI-43`, `R-RSY-2`, `D-38`).
   Remove the prepare hook, `UserLocks` and its test, and the system property `switchyard.spike.guard`.
-  Done when: `GuardIT` holds a user's row lock from the test and shows the retries, the release before the timeout, and the unguarded send with its `WARN` line after it; `ResyncIT` covers a resync that fails on a held lock.
+  Done when: `GuardIT` holds a user's row lock from the test and shows the retries, the release before the timeout, and the unguarded send with its `WARN` line after it; `ResyncIT` covers a resync that fails on a held lock; `FlowsIT` passes step 6, enabled again.
 
 - [ ] **T-46 Multi-node test.**
   The `extended` profile and `MultiNodeIT`, promoted from `MultiNodeRaceSpike`, which is removed with any spike code of T-39 no later task needs (`R-E2E-5`, `D-50`).

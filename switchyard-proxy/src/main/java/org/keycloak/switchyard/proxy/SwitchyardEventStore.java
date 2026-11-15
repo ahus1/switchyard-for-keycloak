@@ -20,14 +20,17 @@ public interface SwitchyardEventStore {
 
     /** Assigns the next {@code seqId} and queues the batch for the peer of its source cluster; the {@code seqId} order is the call order. */
     default long store(SwitchyardBatch batch) {
-        return store(batch, 0, Long.MAX_VALUE).orElseThrow();
+        return store(batch, 0, Long.MAX_VALUE, false).orElseThrow();
     }
 
     /**
      * As {@link #store(SwitchyardBatch)}, unless the target's open batches already take {@code maxBytes} or more,
      * counted by the {@code size} given for each (R-DLV-10); then it stores nothing, counts the rejection and returns empty.
+     * The batch's logouts drop the sessions they supersede from queued batches, and a stored session snapshot that
+     * an open logout supersedes is dropped (R-PRX-24, R-PRX-25); the dropped items are counted per target (R-PRX-26).
+     * If {@code draining}, each session logout is also queued for the source cluster (R-PRX-27).
      */
-    OptionalLong store(SwitchyardBatch batch, long size, long maxBytes);
+    OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining);
 
     /** Claims up to {@code limit} eligible batches of the target, lowest {@code seqId} first. */
     List<QueuedBatch> claimNext(ClusterName target, int limit);

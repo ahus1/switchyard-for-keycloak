@@ -6,5 +6,9 @@ public enum Mode {
     BLUE,
     DRAINING_TO_GREEN,
     GREEN,
-    DRAINING_TO_BLUE
+    DRAINING_TO_BLUE;
+
+    public boolean draining() {
+        return this == DRAINING_TO_GREEN || this == DRAINING_TO_BLUE;
+    }
 }

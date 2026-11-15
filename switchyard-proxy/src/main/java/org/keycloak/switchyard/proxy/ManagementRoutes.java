@@ -118,7 +118,8 @@ public class ManagementRoutes {
                     .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason()))
                     .toList();
             targets.put(cluster, new StatusResponse.Target(versions.get(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
-                    stats.failed(), stats.rejected(), stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
+                    stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
+                    stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.inFlight(), stats.lastError(), failures));
         }
         try {
