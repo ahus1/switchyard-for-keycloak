@@ -2,8 +2,10 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -128,6 +130,18 @@ class Guard {
             }
             job.run(session, realm);
         });
+    }
+
+    /** The realm ID of each user that has a stored row, read in a transaction of its own (R-SPI-37). */
+    Map<String, String> realms(KeycloakSession origin, Collection<String> userIds) {
+        Map<String, String> realms = new HashMap<>();
+        KeycloakModelUtils.runJobInTransaction(origin.getKeycloakSessionFactory(), origin.getContext(), session ->
+                session.getProvider(JpaConnectionProvider.class).getEntityManager()
+                        .createQuery("SELECT u.id, u.realmId FROM UserEntity u WHERE u.id IN :ids", Object[].class)
+                        .setParameter("ids", userIds)
+                        .getResultList()
+                        .forEach(row -> realms.put((String) row[0], (String) row[1])));
+        return realms;
     }
 
     /** Locks the rows that exist without waiting, users first, each kind in ID order. */

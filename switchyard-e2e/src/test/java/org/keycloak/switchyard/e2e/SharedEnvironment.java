@@ -67,11 +67,15 @@ final class SharedEnvironment {
         return environment == null ? "no environment" : environment.diagnostics();
     }
 
-    static TestUser createUser(KeycloakNode node) {
+    /** Creates a user with a password and the given stored credentials, each as a credential representation. */
+    @SafeVarargs
+    static TestUser createUser(KeycloakNode node, Map<String, Object>... credentials) {
         String username = "user-" + UUID.randomUUID();
         String password = "pw-" + UUID.randomUUID();
+        List<Map<String, Object>> all = new ArrayList<>(List.of(Map.of("type", "password", "value", password, "temporary", false)));
+        all.addAll(List.of(credentials));
         String id = node.admin().create(REALM_PATH + "/users", Map.of("username", username, "enabled", true, "email", username + "@example.org",
-                "firstName", "Test", "lastName", "User", "credentials", List.of(Map.of("type", "password", "value", password, "temporary", false))));
+                "firstName", "Test", "lastName", "User", "credentials", all));
         JsonNode role = node.admin().get(REALM_PATH + "/roles/switchyard-user");
         node.admin().post(REALM_PATH + "/users/" + id + "/role-mappings/realm", List.of(role));
         return new TestUser(id, username, password);

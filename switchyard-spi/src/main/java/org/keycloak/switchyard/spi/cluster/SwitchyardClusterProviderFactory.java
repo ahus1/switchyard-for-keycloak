@@ -9,6 +9,7 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.provider.ProviderFactory;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.Wrapping;
+import org.keycloak.switchyard.spi.singleuse.SwitchyardSingleUseObjectProviderFactory;
 
 /**
  * Wraps the cluster provider that Keycloak would otherwise select (D-39, R-SPI-38): embedded or remote Infinispan, or
@@ -20,7 +21,9 @@ public final class SwitchyardClusterProviderFactory implements ClusterProviderFa
 
     @Override
     public ClusterProvider create(KeycloakSession session) {
-        return new SwitchyardClusterProvider(session.getProvider(ClusterProvider.class, delegateId(session.getKeycloakSessionFactory())));
+        KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
+        return new SwitchyardClusterProvider(session, session.getProvider(ClusterProvider.class, delegateId(factory)),
+                SwitchyardSingleUseObjectProviderFactory.dispatcher(factory));
     }
 
     // another factory's postInit may create a provider before this factory's postInit has run

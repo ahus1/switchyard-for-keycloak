@@ -27,7 +27,7 @@ public final class SwitchyardSingleUseObjectProviderFactory implements SingleUse
     }
 
     // The listener's factory creates the dispatcher in its init, which runs before any provider is created.
-    static Dispatcher dispatcher(KeycloakSessionFactory factory) {
+    public static Dispatcher dispatcher(KeycloakSessionFactory factory) {
         return factory.getProviderFactory(EventListenerProvider.class, Switchyard.PROVIDER_ID) instanceof SwitchyardEventListenerProviderFactory listener
                 ? listener.dispatcher().orElse(null) : null;
     }

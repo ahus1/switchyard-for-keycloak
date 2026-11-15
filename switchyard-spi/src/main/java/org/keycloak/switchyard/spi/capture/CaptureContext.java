@@ -141,11 +141,57 @@ public final class CaptureContext {
             case LOGIN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION);
             case CODE_TO_TOKEN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION)
                     .captureOffline(event);
-            case REFRESH_TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
+            case REFRESH_TOKEN -> refresh(of(session, dispatcher, event.getRealmId()), event);
             case LOGOUT -> logout(session, dispatcher, event);
             default -> {
             }
         }
+    }
+
+    // R-SPI-42: without the user cache, no invalidation reports changes without events, so each refresh also sends the user
+    private static void refresh(CaptureContext context, Event event) {
+        if (context.dispatcher.isUserCacheDisabled()) {
+            context.captureUser(event.getUserId());
+        }
+        context.captureSession(event, Kind.SESSION).captureOffline(event);
+    }
+
+    /**
+     * Sends, in a batch of their own per realm, the users whose cached copies the node invalidated and that no capture of the
+     * session names (R-SPI-37); the realm of each comes from its stored row, or for a user without one from the event, which
+     * then sends a {@code USER_DELETE}.
+     */
+    public static void invalidated(KeycloakSession session, Dispatcher dispatcher, Map<String, String> users) {
+        if (mirrored(session)) {
+            return;
+        }
+        Set<String> named = new HashSet<>();
+        session.getAttributes().values().forEach(value -> {
+            if (value instanceof CaptureContext context) {
+                context.targets.keySet().stream().filter(key -> key.startsWith("user:")).forEach(key -> named.add(key.substring("user:".length())));
+            }
+        });
+        Map<String, String> unnamed = new LinkedHashMap<>(users);
+        unnamed.keySet().removeAll(named);
+        if (unnamed.isEmpty()) {
+            return;
+        }
+        Map<String, CaptureContext> contexts = new LinkedHashMap<>();
+        try {
+            Map<String, String> stored = dispatcher.guard().realms(session, unnamed.keySet());
+            unnamed.forEach((userId, eventRealmId) -> {
+                String realmId = stored.get(userId);
+                if (realmId != null) {
+                    contexts.computeIfAbsent(realmId, id -> new CaptureContext(session, dispatcher, id)).captureUser(userId);
+                } else if (eventRealmId != null) {
+                    contexts.computeIfAbsent(eventRealmId, id -> new CaptureContext(session, dispatcher, id)).captureDelete(userId);
+                }
+            });
+        } catch (RuntimeException e) {
+            dispatcher.captureFailed("unknown", unnamed.keySet().toString(), e);
+            return;
+        }
+        contexts.values().forEach(CaptureContext::sendAfterCommit);
     }
 
     // R-SPI-33: Keycloak detaches the client session for the error after this event, so the session is read once the request's session closes

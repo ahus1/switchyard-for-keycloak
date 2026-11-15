@@ -13,8 +13,15 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -125,6 +132,67 @@ class FlowsIT {
         awaitNoBacklog();
         assertFalse(browser(blue).active(accessToken, clientSecret), "the token on BLUE");
         assertFalse(browser(green).active(accessToken, clientSecret), "the token on GREEN");
+    }
+
+    /** Step 4: a recovery code used in a login on {@code BLUE} is rejected on {@code GREEN} (R-SPI-37, D-49). */
+    @Test
+    void recoveryCodeUsedOnBlueIsRejectedOnGreen() throws JsonProcessingException {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String clientSecret = environment.secrets().clientSecret();
+        List<String> codes = List.of("RECOVERY1AAAA", "RECOVERY2BBBB", "RECOVERY3CCCC");
+        TestUser user = createUser(blue, recoveryCodes(codes));
+        awaitNoBacklog();
+        offerRecoveryCodes(true);
+        try {
+            browser(blue).recoveryCode(codes.get(0)).login(user.username(), user.password(), clientSecret);
+            awaitNoBacklog();
+            assertEquals(2, new ObjectMapper().readTree(recoveryCodeData(blue, user.id())).get("remainingCodes").asInt(), "the remaining codes on BLUE");
+            assertEquals(recoveryCodeData(blue, user.id()), recoveryCodeData(green, user.id()), "the remaining codes on GREEN");
+            assertThrows(IllegalStateException.class,
+                    () -> browser(green).recoveryCode(codes.get(0)).login(user.username(), user.password(), clientSecret), "the used code on GREEN");
+        } finally {
+            offerRecoveryCodes(false);
+        }
+    }
+
+    // The stored form of recovery codes, as Keycloak's RecoveryAuthnCodesCredentialModel writes it
+    private static Map<String, Object> recoveryCodes(List<String> codes) {
+        List<Map<String, Object>> hashed = new ArrayList<>();
+        try {
+            for (int i = 0; i < codes.size(); i++) {
+                byte[] hash = MessageDigest.getInstance("SHA-512").digest(codes.get(i).getBytes(StandardCharsets.UTF_8));
+                hashed.add(Map.of("number", i + 1, "encodedHashedValue", Base64.getEncoder().encodeToString(hash)));
+            }
+            ObjectMapper mapper = new ObjectMapper();
+            return Map.of("type", "recovery-authn-codes",
+                    "credentialData", mapper.writeValueAsString(Map.of("algorithm", "SHA-512", "remaining", codes.size(), "total", codes.size())),
+                    "secretData", mapper.writeValueAsString(Map.of("codes", hashed)));
+        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String recoveryCodeData(KeycloakNode node, String userId) {
+        for (JsonNode credential : node.admin().get(SharedEnvironment.REALM_PATH + "/users/" + userId + "/credentials")) {
+            if (credential.get("type").asText().equals("recovery-authn-codes")) {
+                return credential.get("credentialData").asText();
+            }
+        }
+        return null;
+    }
+
+    // The browser flow's recovery code form is disabled by default; configuration is not replicated, so each cluster gets it
+    private static void offerRecoveryCodes(boolean enabled) {
+        String executions = SharedEnvironment.REALM_PATH + "/authentication/flows/browser/executions";
+        for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
+            for (JsonNode execution : node.admin().get(executions)) {
+                if ("auth-recovery-authn-code-form".equals(execution.path("providerId").asText())) {
+                    ((ObjectNode) execution).put("requirement", enabled ? "ALTERNATIVE" : "DISABLED");
+                    node.admin().put(executions, execution);
+                }
+            }
+        }
     }
 
     /** Step 5: the proxy holds a refresh while a queued batch names its session, because GREEN's apply waits on a row lock (R-PRX-19 … R-PRX-22). */

@@ -67,7 +67,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   The deferred capture of `R-SPI-33` and the removal of unlisted client sessions on every `SESSION_SYNC` (`R-APL-16`, `D-44`).
   Done when: `FlowsIT` passes step 1, and `ApplyIT` shows a `SESSION_SYNC` removing an unlisted client session.
 
-- [ ] **T-50 User changes without events.**
+- [x] **T-50 User changes without events.**
   The cluster wrapper, the realm-wide `WARN` line, the disabled-cache detection and the refresh capture (`R-SPI-37` … `R-SPI-40`, `R-SPI-42`, `D-45`), and recovery codes for the test user (`D-49`).
   Done when: `FlowsIT` passes step 4, and `CaptureIT` shows the `WARN` line for a realm-wide invalidation.
 

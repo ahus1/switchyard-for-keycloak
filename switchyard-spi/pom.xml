@@ -52,6 +52,13 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <!-- the user cache's invalidation events, which the SPI reads by name (R-SPI-37) -->
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-model-infinispan</artifactId>
+            <version>${keycloak.baseline.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>

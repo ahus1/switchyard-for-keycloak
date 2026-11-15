@@ -74,6 +74,7 @@ class CaptureContextTest {
     private final AtomicInteger lockedRows = new AtomicInteger(1);
     private final AtomicInteger attempts = new AtomicInteger();
     private volatile boolean sessionRowsGone;
+    private final List<String> realmLookups = new ArrayList<>();
     private HttpServer ingestion;
     private Dispatcher dispatcher;
 
@@ -82,6 +83,14 @@ class CaptureContextTest {
         @Override
         void transaction(KeycloakSession origin, String realmId, Job job) {
             job.run(origin, origin.realms().getRealm(realmId));
+        }
+
+        @Override
+        Map<String, String> realms(KeycloakSession origin, java.util.Collection<String> userIds) {
+            realmLookups.addAll(userIds);
+            Map<String, String> realms = new HashMap<>();
+            userIds.stream().filter(id -> id.startsWith("user-") && !id.equals("user-gone")).forEach(id -> realms.put(id, "realm-1"));
+            return realms;
         }
 
         @Override
@@ -419,6 +428,55 @@ class CaptureContextTest {
         assertEquals(List.of("user-4"), batch.userIds());
     }
 
+    // R-SPI-37: a user that the transaction's capture names is not sent twice, and one without a stored row is deleted
+    @Test
+    void invalidatedUsersThatNoCaptureNamesAreSentInABatchOfTheirOwn() throws IOException {
+        List<String> read = new ArrayList<>();
+        Transaction committed = record(EventType.LOGIN, "user-1", "session-1", localUsers(read), session -> {
+            Map<String, String> invalidated = new java.util.LinkedHashMap<>();
+            invalidated.put("user-1", null);
+            invalidated.put("user-2", null);
+            invalidated.put("user-gone", "realm-1");
+            invalidated.put("cache-key", null);
+            CaptureContext.invalidated(session, dispatcher, invalidated);
+        });
+
+        assertEquals(List.of("user-2", "user-gone", "cache-key"), realmLookups);
+        assertEquals(List.of("user-2"), read, "the invalidated user without a capture");
+        assertEquals(1, received.get());
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of(new UserDelete("user-gone")), batch.items());
+
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+        assertEquals(List.of("user-2", "user-1"), read, "the login's own batch reads its user");
+    }
+
+    // R-SPI-42, D-45
+    @Test
+    void refreshSendsTheUserWhenTheUserCacheIsDisabled() {
+        dispatcher.userCacheDisabled();
+        List<String> read = new ArrayList<>();
+        Transaction committed = record(EventType.REFRESH_TOKEN, "user-5", "session-5", localUsers(read));
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+        assertEquals(List.of("user-5"), read);
+    }
+
+    private static SessionHandler localUsers(List<String> read) {
+        UserProvider localUsers = stub(UserProvider.class, (name, args) -> {
+            if (name.equals("getUserById")) {
+                read.add((String) args[1]);
+            }
+            return null;
+        });
+        UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) -> null);
+        return (session, name, args) -> switch (name) {
+            case "getProvider" -> args[0] == DatastoreProvider.class ? new DefaultDatastoreProvider(null, session)
+                    : args[0] == UserProvider.class ? localUsers : null;
+            case "sessions" -> sessions;
+            default -> throw new UnsupportedOperationException(name);
+        };
+    }
+
     private static Event reuseError(String reason) {
         Event event = new Event();
         event.setType(EventType.REFRESH_TOKEN_ERROR);
@@ -478,6 +536,7 @@ class CaptureContextTest {
         KeycloakSession session = stub(KeycloakSession.class, (name, args) -> switch (name) {
             case "getAttribute" -> attributes.get((String) args[0]);
             case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            case "getAttributes" -> attributes;
             case "getTransactionManager" -> manager;
             case "realms" -> realms;
             default -> more.handle(self.get(), name, args);

@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 
@@ -12,19 +13,28 @@ import org.keycloak.cluster.ClusterEvent;
 import org.keycloak.cluster.ClusterListener;
 import org.keycloak.cluster.ClusterProvider;
 import org.keycloak.cluster.ExecutionResult;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.capture.CaptureContext;
+import org.keycloak.switchyard.spi.capture.Dispatcher;
 
 /**
- * Delegates every call to the cluster provider that Keycloak would otherwise use (D-39).
+ * Delegates every call to the cluster provider that Keycloak would otherwise use (D-39), and sends the users whose cached
+ * copies the node invalidates (R-SPI-37 … R-SPI-39).
  */
 final class SwitchyardClusterProvider implements ClusterProvider {
 
     private static final MethodHandle IS_PRIMARY_CLUSTER = method("isPrimaryCluster");
     private static final MethodHandle IS_PRIMARY_CLUSTER_SUPPORTED = method("isPrimaryClusterSupported");
 
+    private final KeycloakSession session;
     private final ClusterProvider delegate;
+    private final Dispatcher dispatcher;
 
-    SwitchyardClusterProvider(ClusterProvider delegate) {
+    SwitchyardClusterProvider(KeycloakSession session, ClusterProvider delegate, Dispatcher dispatcher) {
+        this.session = session;
         this.delegate = delegate;
+        this.dispatcher = dispatcher;
     }
 
     @Override
@@ -53,22 +63,41 @@ final class SwitchyardClusterProvider implements ClusterProvider {
     @SuppressWarnings("removal")
     public void notify(String taskKey, ClusterEvent event, boolean ignoreSender, DCNotify dcNotify) {
         delegate.notify(taskKey, event, ignoreSender, dcNotify);
+        sent(taskKey, List.of(event));
     }
 
     @Override
     public void notify(String taskKey, ClusterEvent event, boolean ignoreSender) {
         delegate.notify(taskKey, event, ignoreSender);
+        sent(taskKey, List.of(event));
     }
 
     @Override
     @SuppressWarnings("removal")
     public void notify(String taskKey, Collection<? extends ClusterEvent> events, boolean ignoreSender, DCNotify dcNotify) {
         delegate.notify(taskKey, events, ignoreSender, dcNotify);
+        sent(taskKey, events);
     }
 
     @Override
     public void notify(String taskKey, Collection<? extends ClusterEvent> events, boolean ignoreSender) {
         delegate.notify(taskKey, events, ignoreSender);
+        sent(taskKey, events);
+    }
+
+    // C-7: invalidations of the apply path are not tracked; the user cache sends them after the transaction has ended
+    private void sent(String taskKey, Collection<? extends ClusterEvent> events) {
+        if (dispatcher == null || session.getAttribute(Switchyard.MIRROR_INBOUND_APPLY) != null) {
+            return;
+        }
+        UserInvalidations invalidations = UserInvalidations.of(taskKey, events);
+        if (invalidations.isEmpty()) {
+            return;
+        }
+        invalidations.realms.forEach(dispatcher::realmInvalidated);
+        if (!invalidations.users.isEmpty()) {
+            CaptureContext.invalidated(session, dispatcher, invalidations.users);
+        }
     }
 
     // The interface has these default methods only from Keycloak 26.7; on such versions, these public methods override them.

@@ -46,6 +46,7 @@ final class Browser {
     private String scope = "openid";
     private String clientId = SwitchyardEnvironment.CLIENT_ID;
     private String otpSecret;
+    private String recoveryCode;
 
     Browser(String publicUrl, String targetUrl) {
         this.publicUrl = publicUrl;
@@ -71,6 +72,12 @@ final class Browser {
     /** Sets the secret of the user's OTP credential, from which later logins compute the code; Keycloak uses its UTF-8 bytes. */
     Browser otpSecret(String otpSecret) {
         this.otpSecret = otpSecret;
+        return this;
+    }
+
+    /** Sets the recovery code that later logins enter when Keycloak asks for one. */
+    Browser recoveryCode(String recoveryCode) {
+        this.recoveryCode = recoveryCode;
         return this;
     }
 
@@ -155,10 +162,12 @@ final class Browser {
 
     /**
      * Follows Keycloak's pages until it redirects to the client and returns that {@code Location}.
-     * It enters the OTP code, submits a required action's form with its values unchanged, and grants a consent.
+     * It enters the OTP code or the recovery code, submits a required action's form with its values unchanged, and grants a consent.
+     * A recovery code that Keycloak asks for again was rejected, which throws.
      * With {@code untilPage}, a page without any of these forms ends it too, as the device flow ends on a page, and it returns {@code null}.
      */
     private String complete(HttpResponse<String> response, boolean untilPage) {
+        boolean recoveryCodeEntered = false;
         for (int hops = 0; hops < 10; hops++) {
             String location = response.headers().firstValue("Location").orElse(null);
             if (location != null) {
@@ -176,6 +185,13 @@ final class Browser {
                     throw new IllegalStateException("Keycloak asks for an OTP code, and the browser has no OTP secret");
                 }
                 extra.put("otp", totp(otpSecret, System.currentTimeMillis()));
+            } else if (page != null && (form = page.selectFirst("form:has(input[name=recoveryCodeInput])")) != null) {
+                if (recoveryCode == null || recoveryCodeEntered) {
+                    throw new IllegalStateException(recoveryCode == null ? "Keycloak asks for a recovery code, and the browser has none"
+                            : "Keycloak rejected the recovery code");
+                }
+                recoveryCodeEntered = true;
+                extra.put("recoveryCodeInput", recoveryCode);
             } else if (page != null && (form = page.selectFirst("form#kc-update-profile-form")) == null) {
                 form = page.selectFirst("form:has(input[name=code]):has([name=accept])");
                 extra.put("accept", "Yes");
