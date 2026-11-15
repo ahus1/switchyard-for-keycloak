@@ -108,9 +108,9 @@ Requirements use EARS.
 
 ### Capture and dispatch (SPI on the source cluster)
 
-- **R-SPI-1** WHEN a `LOGIN` or `CODE_TO_TOKEN` event succeeds in a realm that has the switchyard event listener enabled, THE SPI SHALL add a `USER_UPSERT` for the event's user and a `SESSION_SYNC` for the event's user session to the current transaction's batch.
-- **R-SPI-2** WHEN a `REFRESH_TOKEN` event succeeds in such a realm, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
-- **R-SPI-3** WHEN a `LOGOUT` event succeeds in such a realm, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID and user ID to the current transaction's batch.
+- **R-SPI-1** WHEN a `LOGIN` or `CODE_TO_TOKEN` event succeeds in any realm, THE SPI SHALL add a `USER_UPSERT` for the event's user and a `SESSION_SYNC` for the event's user session to the current transaction's batch.
+- **R-SPI-2** WHEN a `REFRESH_TOKEN` event succeeds, THE SPI SHALL add a `SESSION_SYNC` for the event's user session to the current transaction's batch.
+- **R-SPI-3** WHEN a `LOGOUT` event succeeds, THE SPI SHALL add a `SESSION_LOGOUT` for the event's session ID and user ID to the current transaction's batch.
 - **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
 - **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
 - **R-SPI-6** WHEN the SPI builds a `USER_UPSERT`, THE SPI SHALL include the user ID, username, email, email-verified flag, first name, last name, enabled flag, creation timestamp, the password credential (ID, type, created date, `secretData`, `credentialData`) if one exists, and the names of the directly assigned realm roles.
@@ -200,7 +200,7 @@ Requirements use EARS.
 - **R-CFG-1** THE PROXY SHALL take as configuration the public and management ports, for each cluster the base URL and the management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, the token request body limit, and the initial mode.
 - **R-CFG-2** IF the proxy has no shared secret configured, THEN THE PROXY SHALL refuse to start.
 - **R-CFG-3** THE SPI SHALL take as Keycloak SPI options its cluster name (`BLUE` or `GREEN`), the proxy ingestion URL, the shared secret and the dispatch timeout.
-- **R-CFG-6** THE SPI SHALL register both its event listener, which administrators enable per realm, and its apply endpoint under the provider ID `switchyard`.
+- **R-CFG-6** THE SPI SHALL register both its event listener, as a global listener that receives the events of every realm (`D-27`), and its apply endpoint under the provider ID `switchyard`.
 - **R-CFG-4** THE SYSTEM SHALL compare shared secrets in constant time, and never write them, `secretData` or `credentialData` to logs, status output or error responses (`C-11`).
 - **R-CFG-5** THE PROXY SHALL keep queued batches behind a `SwitchyardEventStore` interface, `seqId` assignment behind a sequencer interface, and the cutover mode behind a mode store interface that changes the mode only by compare-and-set, each with an in-memory implementation (`C-12`).
 
@@ -209,7 +209,7 @@ Requirements use EARS.
 One Testcontainers test (`R-E2E-1`) runs on a private network with generated secrets and no fixed sleeps (`C-15`).
 Every step waits for an observable condition with a bounded timeout.
 
-1. Start a PostgreSQL database and `BLUE` (the older Keycloak version) with the SPI, `--hostname` set to the proxy's public URL, and a realm that has the switchyard event listener enabled, one user with a password and a realm role, and one confidential client using the authorization code flow, with refresh token rotation off.
+1. Start a PostgreSQL database and `BLUE` (the older Keycloak version) with the SPI, `--hostname` set to the proxy's public URL, and a realm with one user with a password and a realm role, and one confidential client using the authorization code flow, with refresh token rotation off.
 2. Start the proxy in mode `BLUE`, with `GREEN` not running.
 3. Clone the `BLUE` database into a second PostgreSQL container with `pg_dump` and `pg_restore`.
 4. Through the proxy, log the user in on `BLUE` with the authorization code flow, and keep the refresh token and the SSO cookies.
@@ -280,7 +280,7 @@ It is built on the end-to-end test environment so that what a developer explores
   The locks are not owned by a thread, because the prepare hook and the post-commit step are not guaranteed to run on the same thread.
 - **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman and a JDK, which the build needs anyway; the scripts hide the Maven wrapper invocation.
 - **A-11** Any consistent copy of the `BLUE` database can be the starting point of `GREEN`: `pg_dump` and `pg_restore` as in the tests, a storage or cloud snapshot, or a promoted streaming replica.
-  The copy must be taken after the switchyard event listener was enabled (`C-14`) and while the proxy is accepting batches, which it queues for `GREEN` whether `GREEN` is running or not; then every change missing from the copy is in the queue.
+  The copy must be taken after the SPI was installed and configured on every `BLUE` node (`C-14`) and while the proxy is accepting batches, which it queues for `GREEN` whether `GREEN` is running or not; then every change missing from the copy is in the queue.
   Batches whose changes the copy already contains are applied again, which is harmless: items are state snapshots applied in `seqId` order, so the last one wins, and `GREEN` serves no traffic before the queue has drained (`R-PRX-12`).
   The copy can therefore be taken well before the upgrade, so its cost is off the critical path; the queue holds the changes meanwhile, and a proxy restart in between loses them and requires a new copy (`L-4`).
 

@@ -4,8 +4,7 @@
   "revokeRefreshToken": false,
   "eventsEnabled": true,
   "eventsListeners": [
-    "jboss-logging",
-    "switchyard"
+    "jboss-logging"
   ],
   "organizationsEnabled": true,
   "roles": {

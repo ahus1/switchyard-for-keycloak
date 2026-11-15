@@ -306,6 +306,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withNetworkAliases("kc-" + name.toLowerCase())
                 .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
                 .withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", secrets.adminPassword())
+                .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_ID", AdminClient.CLIENT_ID)
+                .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_SECRET", secrets.adminPassword())
                 .withEnv("KC_DB_URL", "jdbc:postgresql://" + databaseAlias + ":5432/" + DATABASE)
                 .withEnv("KC_DB_USERNAME", DATABASE)
                 .withEnv("KC_DB_PASSWORD", secrets.databasePassword())

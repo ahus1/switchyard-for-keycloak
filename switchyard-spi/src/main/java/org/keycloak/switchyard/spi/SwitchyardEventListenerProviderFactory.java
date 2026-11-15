@@ -14,7 +14,7 @@ import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 
 /**
- * The {@code switchyard} event listener; it also holds the configuration that the apply endpoint uses (R-CFG-3, R-CFG-6).
+ * The {@code switchyard} event listener, global for all realms; it also holds the configuration that the apply endpoint uses (R-CFG-3, R-CFG-6).
  */
 public final class SwitchyardEventListenerProviderFactory implements EventListenerProviderFactory {
 
@@ -62,10 +62,15 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
     @Override
     public void postInit(KeycloakSessionFactory factory) {
-        // D-20: model events reach every realm, not only those that list this event listener
         if (dispatcher != null) {
             factory.register(event -> CaptureContext.record(dispatcher, event));
         }
+    }
+
+    // D-27: Keycloak sends every realm's user and admin events to a global listener, as the model events of D-20
+    @Override
+    public boolean isGlobal() {
+        return true;
     }
 
     @Override

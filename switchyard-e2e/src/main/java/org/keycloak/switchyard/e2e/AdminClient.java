@@ -15,19 +15,22 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * Minimal client for the Keycloak admin REST API of one node, authenticated as the bootstrap admin.
+ * Minimal client for the Keycloak admin REST API of one node, authenticated as the bootstrap admin service account.
+ * The client credentials grant creates no user session, so the tests' admin calls add no batches to the queue (D-27).
  */
 public final class AdminClient {
+
+    static final String CLIENT_ID = "switchyard-test-admin";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final String baseUrl;
-    private final String password;
+    private final String clientSecret;
 
-    AdminClient(String baseUrl, String password) {
+    AdminClient(String baseUrl, String clientSecret) {
         this.baseUrl = baseUrl;
-        this.password = password;
+        this.clientSecret = clientSecret;
     }
 
     /**
@@ -121,7 +124,7 @@ public final class AdminClient {
     }
 
     private String token() {
-        String form = "grant_type=password&client_id=admin-cli&username=admin&password=" + URLEncoder.encode(password, StandardCharsets.UTF_8);
+        String form = "grant_type=client_credentials&client_id=" + CLIENT_ID + "&client_secret=" + URLEncoder.encode(clientSecret, StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/realms/master/protocol/openid-connect/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .timeout(Duration.ofSeconds(30))

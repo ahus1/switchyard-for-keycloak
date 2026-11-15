@@ -21,7 +21,8 @@ Both clusters run the `switchyard-spi` provider JAR in Keycloak's `providers` di
 As environment variables, the options are `KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER` and so on.
 Without the cluster, the URL or the secret, the SPI logs one `WARN` at startup, captures nothing and rejects every apply request.
 
-Enable the event listener `switchyard` on each realm to synchronize, under **Realm settings → Events → Event listeners**, on `BLUE` and before you clone its database.
+The event listener `switchyard` is global: it captures the changes of every realm, including `master`, as soon as the SPI is configured, so you don't enable it per realm.
+Don't add it to a realm's event listeners; Keycloak rejects a realm's events configuration that names a global listener.
 Keycloak's `--proxy-headers forwarded` option makes Keycloak read the client address from the `Forwarded` header that the proxy sends.
 
 ### The proxy
@@ -59,6 +60,9 @@ switchyard.trusted-proxies=10.0.0.0/24,192.168.10.5
 switchyard.trusted-proxy-headers=xforwarded
 ```
 
+This example is for a load balancer that sends `X-Forwarded-*` headers.
+The default, `forwarded`, reads the standard `Forwarded` header instead; then `switchyard.trusted-proxies` alone is enough.
+
 The proxy then takes the client from the headers of the configured type, walking the `for` or `X-Forwarded-For` values from right to left to the first address that is not a trusted proxy.
 It takes the protocol and host from the same `Forwarded` element, or from the last `X-Forwarded-Proto` and `X-Forwarded-Host` values.
 If the headers are missing or malformed, it uses the peer, as for an untrusted one.
@@ -68,7 +72,7 @@ List only proxies that overwrite or append these headers, because a client can s
 
 During the migration window, from cloning `BLUE`'s database until you stop the cluster you no longer need, keep these:
 
-- Start `GREEN` from a database clone of `BLUE` taken after you enabled the `switchyard` event listener on the realms.
+- Start `GREEN` from a database clone of `BLUE` taken after you installed and configured the SPI on every `BLUE` node.
 - Don't rotate, add or reprioritize realm keys; the clone shares them, so tokens from one cluster are valid on the other.
 - Give both clusters the same public hostname (`--hostname`), so the token issuer and the cookies are the same.
 - Run periodic LDAP and user federation syncs only on the active cluster.
@@ -132,7 +136,7 @@ The proxy answers `200` with the new mode, `401` for a wrong secret, and `409` w
 
 The procedure:
 
-1. Install the SPI on `BLUE`, enable the `switchyard` event listener on the realms, and route all traffic through the proxy in mode `BLUE`.
+1. Install and configure the SPI on every `BLUE` node, and route all traffic through the proxy in mode `BLUE`.
 2. Clone `BLUE`'s database and start `GREEN`, the new version, on the clone, with the SPI and the cluster name `GREEN`.
    `GREEN` migrates the database when it starts.
    The proxy queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.

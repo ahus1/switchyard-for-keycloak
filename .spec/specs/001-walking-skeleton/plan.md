@@ -185,7 +185,7 @@ A missing secret fails startup through config validation.
 
 - `SwitchyardEnvironment` builds the private network, two PostgreSQL containers, `BLUE`, `GREEN` and the proxy, with generated secrets and admin passwords, and exposes typed handles (URLs, admin clients, `cloneBlueDatabase()`, `startGreen()`).
 - Keycloak runs from `quay.io/keycloak/keycloak:<version>` with the SPI JAR copied into `/opt/keycloak/providers/` and `start --db=postgres --hostname=<public URL> --proxy-headers=forwarded --http-enabled=true --health-enabled=true --spi-events-listener--switchyard--…`.
-- The realm is imported from `src/main/resources/realm-test.json`: event listener `switchyard` enabled, refresh token rotation off, one user with password and realm role, one confidential client.
+- The realm is imported from `src/main/resources/realm-test.json`: refresh token rotation off, one user with password and realm role, one confidential client.
 - **D-10** The proxy runs as a container built with `ImageFromDockerfile` from `switchyard-proxy/target/quarkus-app` on `registry.access.redhat.com/ubi9/openjdk-21-runtime`, so all components share the private network (`C-15`).
   The proxy starts first, so the Keycloak `--hostname` can use its mapped port; the sandbox binds port 8080 instead (`R-SBX-7`).
   Why: on the private network, Keycloak reaches the proxy and the proxy reaches Keycloak by container name, as in a real deployment; a proxy in the test JVM would need host ports exposed in both directions and would not test the packaged application.

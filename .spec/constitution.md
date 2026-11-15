@@ -184,7 +184,7 @@ Neither module duplicates its contracts.
 
 keycloak-switchyard assumes the following during a migration window, and its documentation requires them:
 
-- `GREEN` starts from a database clone of `BLUE` taken after the switchyard event listener was enabled on the synchronized realms.
+- `GREEN` starts from a database clone of `BLUE` taken after the SPI was installed and configured on every `BLUE` node; the SPI then captures every realm (`CA-6`).
 - Realm keys (signing, HMAC and encryption keys, which the clone already shares) are not rotated, added or reprioritized.
 - Both clusters see the same public hostname, so `iss` and cookie settings are identical.
 - Periodic LDAP and user federation syncs run only on the active cluster.
