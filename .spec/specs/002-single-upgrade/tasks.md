@@ -78,7 +78,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
   Requested during the review of T-30: the proxy logs the batches a graceful shutdown discards (`R-DLV-9`).
   Done when: `ShutdownReportTest` passes and the sandbox shows the lines on a proxy stop.
 
-- [ ] **T-31 Spike: multi-node race.**
+- [x] **T-31 Spike: multi-node race.**
   The `spike` profile and `MultiNodeRaceSpike` with two `BLUE` nodes (`R-SPK-1` … `R-SPK-3`).
   Done when: the spike runs each scenario of `R-SPK-2` with a configurable count and prints the differences per scenario, and the regular build does not run it.
 
