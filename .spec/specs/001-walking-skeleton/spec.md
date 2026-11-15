@@ -1,6 +1,6 @@
 # 001 Walking skeleton (Milestone 1)
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 ## Goal
 

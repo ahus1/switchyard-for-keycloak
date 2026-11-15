@@ -21,7 +21,7 @@ The specifications are the source of truth, and the code follows them.
   Created with the first plan.
   Every decision and deviation records why it was made, the alternatives it rejects, and when to revisit it, so it can be reconsidered later.
 
-Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1, implemented, awaiting review).
+Current feature: `.spec/specs/001-walking-skeleton/` (Milestone 1, accepted); next: Milestone 2a.
 
 ## Milestones
 

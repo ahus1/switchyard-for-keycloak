@@ -1,6 +1,6 @@
 # 001 Walking skeleton: tasks
 
-Status: implemented; awaiting milestone review (T-19).
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -111,6 +111,6 @@ Every task:
   `BLUE` takes the role of `OLD` in the scenarios.
   Done when: no `OLD`/`NEW` cluster names remain outside `attic/` and the decision log's history, and `./mvnw -B verify` is green.
 
-- [ ] **T-19 Close the milestone.**
+- [x] **T-19 Close the milestone.**
   Check that every requirement in the plan's mapping has its test, remove tests that only repeat what another test covers, and report the duration of `./mvnw -B verify`; set the spec, plan and tasks status to implemented, and update `docs/prfaq.md` and `AGENTS.md` where the result differs from what they describe.
   Done when: the user has reviewed the milestone.
