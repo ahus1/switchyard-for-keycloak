@@ -454,6 +454,8 @@ public final class CaptureContext {
         if (context == null) {
             context = new CaptureContext(session, dispatcher, realmId);
             session.setAttribute(attribute, context);
+            // D-62: creating the session provider enlists Keycloak's after-completion step that writes the sessions before this one
+            session.sessions();
             session.getTransactionManager().enlistAfterCompletion(context.new AfterCompletion());
         }
         return context;

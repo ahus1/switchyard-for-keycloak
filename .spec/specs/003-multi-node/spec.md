@@ -197,6 +197,7 @@ A second test (`R-E2E-6`) runs in the shared environment of Milestone 1 (`D-12`)
 - **A-32** The `stateless` feature disables Keycloak's user cache, and enabling the user cache with it is an invalid configuration, so with `stateless` there are never user invalidations (user statement).
 - **A-33** A user of a user federation without import, for example LDAP with import off, has no row in Keycloak's user table, while a live user session has a row in the session table, because persistent user sessions are enabled (`A-2`).
 - **A-34** Keycloak never reuses a session ID, and Keycloak's delete of a session row, by a local logout or by an applied one, waits for a pessimistic lock that another transaction holds on that row; so a snapshot read under the guard is either sent before the logout's batch or finds the session gone.
+- **A-35** Keycloak commits the after-completion steps of a transaction in the order they were enlisted, and its user session provider enlists the step that writes persistent sessions when it is created; verified in 26.6.4 and 26.8.2 (`DefaultKeycloakTransactionManager`, `DefaultInfinispanTransactionProviderFactory`, `D-62`).
 
 ## Known limitations
 

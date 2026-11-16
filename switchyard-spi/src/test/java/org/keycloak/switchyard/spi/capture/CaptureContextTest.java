@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -139,6 +140,14 @@ class CaptureContextTest {
         rolledBack.afterCompletion.forEach(KeycloakTransaction::rollback);
         assertEquals(0, received.get());
         assertEquals(0, attempts.get(), "no lock taken");
+    }
+
+    // D-62: the capture reads sessions only after Keycloak has written them in its own after-completion step
+    @Test
+    void captureCommitsAfterKeycloaksSessionWrites() {
+        Transaction transaction = logout();
+        assertEquals(2, transaction.afterCompletion.size());
+        assertSame(SESSION_WRITES, transaction.afterCompletion.get(0));
     }
 
     @Test
@@ -487,6 +496,9 @@ class CaptureContextTest {
         return event;
     }
 
+    // stands for Keycloak's InfinispanTransactionProvider, which the session provider enlists and which writes the sessions
+    private static final KeycloakTransaction SESSION_WRITES = stub(KeycloakTransaction.class, (name, args) -> null);
+
     private record Transaction(List<KeycloakTransaction> afterCompletion) {
     }
 
@@ -539,10 +551,25 @@ class CaptureContextTest {
             case "getAttributes" -> attributes;
             case "getTransactionManager" -> manager;
             case "realms" -> realms;
+            case "sessions" -> {
+                if (transaction.afterCompletion.stream().noneMatch(tx -> tx == SESSION_WRITES)) {
+                    transaction.afterCompletion.add(SESSION_WRITES);
+                }
+                yield sessionsOf(more, self.get(), args);
+            }
             default -> more.handle(self.get(), name, args);
         });
         self.set(session);
         return session;
+    }
+
+    // a test that reads no sessions doesn't stub them
+    private static Object sessionsOf(SessionHandler more, KeycloakSession session, Object[] args) {
+        try {
+            return more.handle(session, "sessions", args);
+        } catch (UnsupportedOperationException e) {
+            return null;
+        }
     }
 
     private interface Handler {
