@@ -57,7 +57,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
   - Status: open, not filed upstream.
 - **KF-13** Validating a credential can update it without an event: a HOTP code advances the counter (`OTPCredentialProvider.isValid`), a recovery code is marked as used (`RecoveryAuthnCodesCredentialProvider.isValid`), and a WebAuthn assertion stores the signature counter (`WebAuthnCredentialProvider.isValid`).
-  A login that completes emits `LOGIN`, which carries the change, but a login that the user abandons or fails after the validation emits none.
+  A login that completes emits `LOGIN`, which carries the change, but Keycloak emits it only after any later step, required action or consent screen, so a login that the user abandons or that fails at one of these emits none.
   - Workaround: the invalidation of Keycloak's user cache (`R-SPI-37`); without the user cache, the user's next login, refresh or event, or a resync (`L-21`); Milestone 2d wraps the `UserProvider` to capture the write (`D-54`).
   - Proposal: emit the existing user event `UPDATE_CREDENTIAL`, with the `credential_type` detail, when a validation changes the stored credential, as for changing a credential's user label (`KF-4`).
   - Status: open, not filed upstream.

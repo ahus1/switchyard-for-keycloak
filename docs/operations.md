@@ -498,6 +498,6 @@ Changes that need a resync:
   Resync the users and sessions of the `Guard timed out` lines, and the users without a stored row that two nodes changed at the same moment.
   Not planned.
 - **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
-  A HOTP or recovery code used in a login that the user then abandons or fails works once more on the other cluster.
+  A HOTP or recovery code works once more on the other cluster if the user enters it and then abandons the login at a later step, such as a required action or the consent screen.
   Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
   Milestone 2d captures credential writes.
