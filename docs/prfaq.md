@@ -1,8 +1,8 @@
-# PRFAQ: keycloak-switchyard
+# PRFAQ: Switchyard - zero-downtime upgrades for Keycloak
 
 Status: draft, kept current as the goal evolves.
 This document describes the target state, not what has shipped.
-It aligns everyone on why keycloak-switchyard exists and what success looks like.
+It aligns everyone on why Switchyard exists and what success looks like.
 The constitution (`.spec/constitution.md`) and the feature specifications define how; if they and this document disagree, raise it.
 
 The press release and the external FAQ are written for end users and will become the basis of the user-facing documentation.
@@ -10,7 +10,7 @@ Before that, the internal FAQ moves out of the published documentation, and stat
 
 ## Press release
 
-### keycloak-switchyard: upgrade Keycloak without logging anyone out, and roll back the same way
+### Switchyard: upgrade Keycloak without logging anyone out, and roll back the same way
 
 *Operators can now move live Keycloak 26.x traffic from one version to the next, and back, while users stay signed in.*
 
@@ -18,7 +18,7 @@ Today, upgrading Keycloak across minor versions means downtime.
 The new version migrates the database schema and cannot share an Infinispan cluster with the old one, so both versions can't serve traffic at the same time.
 Operators schedule maintenance windows, users get logged out, and if the new version misbehaves, rolling back means restoring a backup and losing everything that happened since.
 
-keycloak-switchyard runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
+Switchyard runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
 A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the switchyard proxy, which replays them on the other cluster, usually before the user's request completes.
 The same proxy sits in front of both clusters and lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.
@@ -27,7 +27,7 @@ Users keep their sessions and refresh tokens, and applications notice nothing.
 If the new version shows a problem, the operator switches back the same way.
 Because the clusters keep synchronizing in both directions, sessions created on the new version still work on the old one.
 
-"An upgrade should be a routine traffic switch with an undo button, not a maintenance window," said the keycloak-switchyard maintainers.
+"An upgrade should be a routine traffic switch with an undo button, not a maintenance window," said the Switchyard maintainers.
 
 To try it, clone the database of the running cluster, start the new version on the clone with the switchyard extension, put the switchyard proxy in front of both, and switch when the new cluster is ready.
 Developers can explore all of this locally in a sandbox that starts both clusters and the proxy with one script.
@@ -39,7 +39,7 @@ Operators of self-hosted Keycloak 26.x who need upgrades without downtime and wi
 
 **Which upgrades does it cover?**
 Any pair of Keycloak 26.x versions, including different minor versions.
-Both clusters run the same keycloak-switchyard version.
+Both clusters run the same Switchyard version.
 Later, the proxy can stay in place between upgrades with the extension asleep, so patch releases and releases of your own extensions use the same switch.
 
 **Will my users be logged out?**

@@ -1,6 +1,6 @@
 # Agent instructions
 
-keycloak-switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x with bidirectional rollback.
+Switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x with bidirectional rollback.
 Two independent clusters, `BLUE` and `GREEN`, stay synchronized for users and sessions through a Keycloak SPI and a Quarkus proxy.
 The proxy also switches public traffic between them.
 

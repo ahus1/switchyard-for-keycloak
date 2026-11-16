@@ -1,6 +1,6 @@
 # Architecture guide
 
-This guide gives operators and contributors a mental model of keycloak-switchyard and explains how it works inside Keycloak.
+This guide gives operators and contributors a mental model of Switchyard and explains how it works inside Keycloak.
 The [operations guide](operations.md) describes how to deploy, configure and run it, and the [constitution](../.spec/constitution.md) and the [specifications](../.spec/specs/) are the source of truth.
 
 ## Overview

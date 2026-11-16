@@ -1,12 +1,12 @@
-# keycloak-switchyard constitution
+# Switchyard constitution
 
-These are the rules for keycloak-switchyard that cannot be negotiated.
+These are the rules for Switchyard that cannot be negotiated.
 Every specification, plan, task and line of code must follow them.
 A rule changes only through an explicit amendment (see [Governance](#governance)), never as a side effect of implementation work.
 
 ## Purpose
 
-keycloak-switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x across minor and major versions, where two versions cannot share a database or an Infinispan cluster.
+Switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x across minor and major versions, where two versions cannot share a database or an Infinispan cluster.
 It keeps two independent clusters, `BLUE` and `GREEN`, synchronized for users and sessions.
 It lets an operator switch live traffic `BLUE` → `GREEN` and roll back `GREEN` → `BLUE` without logging users out.
 
@@ -46,7 +46,7 @@ Neither module duplicates its contracts.
 - `switchyard-proxy` targets Quarkus 3.40 LTS.
 - `switchyard-spi` compiles against the oldest supported Keycloak 26.x version.
   The same SPI JAR must load and work on every supported 26.x version.
-- Both clusters run the same keycloak-switchyard version during a migration window.
+- Both clusters run the same Switchyard version during a migration window.
 - The test suite exercises at least one pair of Keycloak 26.x versions with different minor versions as `BLUE` and `GREEN`.
 
 ## C-3 Transaction safety
@@ -76,7 +76,7 @@ Neither module duplicates its contracts.
 
 ## C-5 Fail-safe on the request path
 
-- Problems in keycloak-switchyard (proxy unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`).
+- Problems in Switchyard (proxy unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`).
 - A batch that cannot be dispatched is logged at `WARN`, with enough identifiers to reconcile it later, and counted.
   The SPI does not retry it on the request path.
 - The proxy never fails over to the other cluster on its own.
@@ -150,7 +150,7 @@ Neither module duplicates its contracts.
 ## C-11 Plane separation and security
 
 - The public listener only reverse-proxies Keycloak traffic.
-  It never exposes keycloak-switchyard control functions, and it refuses to forward requests to the SPI's inbound apply endpoint.
+  It never exposes Switchyard control functions, and it refuses to forward requests to the SPI's inbound apply endpoint.
 - Event ingestion, status and cutover live only on the proxy's management interface.
 - All machine-to-machine calls (SPI → proxy, proxy → SPI) and all management calls are authenticated with a shared secret.
   The secret is compared in constant time.
@@ -178,7 +178,7 @@ Neither module duplicates its contracts.
 
 ## C-14 Operational preconditions
 
-keycloak-switchyard assumes the following during a migration window, and its documentation requires them:
+Switchyard assumes the following during a migration window, and its documentation requires them:
 
 - `GREEN` starts from a database clone of `BLUE` taken after the SPI was installed and configured on every `BLUE` node; the SPI then captures every realm (`CA-6`).
 - Realm keys (signing, HMAC and encryption keys, which the clone already shares) are not rotated, added or reprioritized.

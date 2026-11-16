@@ -1,6 +1,6 @@
 # Operations guide
 
-This guide is for operators who upgrade a Keycloak 26.x deployment with keycloak-switchyard.
+This guide is for operators who upgrade a Keycloak 26.x deployment with Switchyard.
 It covers one upgrade: `BLUE` runs the current version, `GREEN` the new one on a clone of `BLUE`'s database, and the proxy in front of both switches traffic between them and back.
 To try the procedure on your machine first, use the [developer sandbox](sandbox.md); its helper scripts make the same calls as the commands below.
 The [architecture guide](architecture.md) explains how switchyard works inside Keycloak and the proxy.

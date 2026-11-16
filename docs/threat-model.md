@@ -1,6 +1,6 @@
 # Threat model
 
-This document lists the threats that keycloak-switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
+This document lists the threats that Switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
 It covers Milestones 2a and 2b; later milestones update it when they add trust paths.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
@@ -16,7 +16,7 @@ In scope:
 Out of scope:
 
 - Keycloak's own threats, for which Keycloak's security policy and documentation apply;
-- changes made directly in the database, which neither Keycloak nor keycloak-switchyard supports;
+- changes made directly in the database, which neither Keycloak nor Switchyard supports;
 - the infrastructure: the network, the container platform, the database and the operators' workstations.
 
 ## Assets
