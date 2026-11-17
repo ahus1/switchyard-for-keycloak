@@ -42,6 +42,7 @@ Current feature: `.spec/specs/004-operating/` (Milestone 2c, spec accepted, plan
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 - Future enhancement, not scheduled: end-to-end encryption of the credential material in batches with a key that only the Keycloak nodes hold, so the proxy cannot read it (threat model `TM-2`).
+- Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so switchyard can set opinionated defaults and validate them (`D-79`).
 
 Don't implement anything from a later milestone while working on an earlier one.
 

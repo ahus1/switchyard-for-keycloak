@@ -104,7 +104,7 @@ Verified across the range for this milestone:
   Why: the extension brings the exporter, the sampler and the HTTP server spans with standard configuration.
   The operator configures tracing with Quarkus's own `quarkus.otel.*` properties, as the ports with `quarkus.http.port` and `quarkus.management.port`; `switchyard.*` holds only what Quarkus does not know, and the operations guide names the few Quarkus properties an operator needs.
   Alternatives: the OpenTelemetry SDK by hand (its own configuration and lifecycle); `switchyard.tracing.*` options that map to Quarkus's (two names for one setting, documentation to keep in step, and options that lag behind Quarkus).
-  Revisit when operators need one configuration style for the whole proxy, or when a Quarkus upgrade renames the properties they use.
+  Revisit for a polished product version: a future enhancement, not scheduled, wraps every Quarkus property an operator needs in `switchyard.*` options with opinionated defaults and validation (see AGENTS.md); also revisit when a Quarkus upgrade renames the properties operators use.
 
 ## switchyard-e2e
 
