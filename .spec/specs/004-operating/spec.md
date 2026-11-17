@@ -151,6 +151,7 @@ The shared container environment (`D-12`) records in both clusters by default, s
 ## Decisions from the review
 
 - `D-71`: the capture record has no epoch; the per-cluster key handles a cloned database, and the single proxy (`D-60`) is the only writer.
+- Nodes re-read the capture record every refresh interval in addition to the cluster notification, because a node that starts during a change can read the old record and join after the notification, and cluster events are lost in a network split; the interval lets the grace period bound when every node records, at the cost of one small database read per node and interval.
 - The capture request carries only the state, and the SPI stores it under its own cluster name; a proxy with swapped upstream URLs is a misconfiguration that switchyard does not detect here, as it does not on apply.
 
 ## Known limitations
