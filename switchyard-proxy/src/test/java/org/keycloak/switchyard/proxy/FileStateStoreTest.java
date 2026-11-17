@@ -43,6 +43,16 @@ class FileStateStoreTest {
     }
 
     @Test
+    void adoptsTheCaptureStateOnlyWhileUnknownAndKeepsItAcrossStarts() {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(store.adoptCapture(CaptureState.RECORDING, "adoption"));
+        assertFalse(store.adoptCapture(CaptureState.SLEEPING, "adoption"));
+        store.setCapture(CaptureState.SLEEPING, "capture");
+        var restarted = FileStateStore.open(dir, Mode.GREEN, CLOCK);
+        assertEquals(new StateStore.State(Mode.BLUE, CaptureState.SLEEPING, CLOCK.instant(), "capture"), restarted.current());
+    }
+
+    @Test
     void writesTheFileAtomicallyAndAnotherStartReadsItBack() throws IOException {
         var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
         assertFalse(store.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE, "cutover"));

@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.runtime.Startup;
+import io.vertx.core.Future;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.ext.web.client.HttpRequest;
+import io.vertx.ext.web.client.WebClient;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+
+/**
+ * Reads each cluster's capture report on the readiness tick and sends the desired capture state to a cluster that reports another one
+ * or does not answer, with the delivery's backoff between attempts (R-CAP-8, R-CAP-9, D-78).
+ * While the desired state is unknown, it pushes nothing and adopts the state from the reports (R-PRX-29).
+ */
+@ApplicationScoped
+@Startup
+public class CaptureMonitor {
+
+    private static final Logger LOG = Logger.getLogger(CaptureMonitor.class);
+    private static final String PATH = "/realms/master/switchyard/capture";
+
+    /** The last answer of a cluster; {@code report} is {@code null} until the first one, and {@code reachable} tells whether the last attempt succeeded. */
+    public record Observed(CaptureReport report, boolean reachable) {
+        public boolean recording() {
+            return reachable && report != null && report.record() != null && report.record().state() == CaptureState.RECORDING;
+        }
+    }
+
+    private static final class Cluster {
+        volatile Observed observed = new Observed(null, false);
+        // System.nanoTime() may be negative, so a due push is not marked by a zero deadline
+        boolean backingOff;
+        long nextPushAt;
+        int failures;
+    }
+
+    private final Vertx vertx;
+    private final SwitchyardConfig config;
+    private final StateStore states;
+    private final ObjectMapper mapper;
+    private final WebClient client;
+    private final Map<ClusterName, Cluster> clusters = new EnumMap<>(ClusterName.class);
+    private volatile boolean closed;
+
+    @Inject
+    public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ObjectMapper mapper) {
+        this.vertx = vertx;
+        this.config = config;
+        this.states = states;
+        this.mapper = mapper;
+        this.client = WebClient.create(vertx);
+        for (ClusterName name : ClusterName.values()) {
+            clusters.put(name, new Cluster());
+        }
+    }
+
+    @PostConstruct
+    void start() {
+        for (ClusterName name : ClusterName.values()) {
+            tick(name);
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        closed = true;
+        client.close();
+    }
+
+    public Observed observed(ClusterName cluster) {
+        return clusters.get(cluster).observed;
+    }
+
+    /** Sends the desired capture state to both clusters at once and completes when both have answered or failed; it never fails. */
+    Future<Void> pushAll() {
+        return Future.all(Arrays.stream(ClusterName.values()).map(name -> {
+            Cluster cluster = clusters.get(name);
+            synchronized (cluster) {
+                cluster.backingOff = false;
+            }
+            return exchange(name, states.current().capture());
+        }).toList()).<Void>mapEmpty();
+    }
+
+    private void tick(ClusterName name) {
+        if (closed) {
+            return;
+        }
+        CaptureState desired = states.current().capture();
+        exchange(name, desired != null && due(name, desired) ? desired : null).onComplete(result -> {
+            if (desired == null) {
+                adopt();
+            }
+            if (!closed) {
+                vertx.setTimer(Math.max(1, config.readiness().interval().toMillis()), id -> tick(name));
+            }
+        });
+    }
+
+    private boolean due(ClusterName name, CaptureState desired) {
+        Cluster cluster = clusters.get(name);
+        Observed observed = cluster.observed;
+        boolean differs = !observed.reachable() || observed.report() == null || observed.report().record().state() != desired;
+        synchronized (cluster) {
+            return differs && (!cluster.backingOff || System.nanoTime() - cluster.nextPushAt >= 0);
+        }
+    }
+
+    /** Reads the report, or posts {@code push} and reads the report from the answer; completes without failing. */
+    private Future<Void> exchange(ClusterName name, CaptureState push) {
+        Cluster cluster = clusters.get(name);
+        String url = config.clusters().of(name).url().toString().replaceAll("/+$", "") + PATH;
+        HttpRequest<Buffer> request = push == null ? client.getAbs(url) : client.postAbs(url);
+        request.putHeader("Authorization", "Bearer " + config.secret()).timeout(config.readiness().timeout().toMillis());
+        Future<io.vertx.ext.web.client.HttpResponse<Buffer>> response = push == null ? request.send()
+                : request.putHeader("Content-Type", "application/json").sendBuffer(Buffer.buffer("{\"state\":\"" + push + "\"}"));
+        return response.transform(result -> {
+            CaptureReport report = null;
+            String error = null;
+            if (result.failed()) {
+                error = result.cause().toString();
+            } else if (result.result().statusCode() != 200) {
+                error = "HTTP " + result.result().statusCode();
+            } else {
+                try {
+                    report = mapper.readValue(result.result().bodyAsBuffer().getBytes(), CaptureReport.class);
+                    if (report.record() == null || report.record().state() == null) {
+                        report = null;
+                        error = "report without a state";
+                    }
+                } catch (Exception e) {
+                    error = "unreadable report: " + e;
+                }
+            }
+            Observed before = cluster.observed;
+            boolean answered = report != null;
+            cluster.observed = new Observed(answered ? report : before.report(), answered);
+            if (answered != before.reachable()) {
+                LOG.infof("Cluster %s %s", name, answered ? "answers on its capture endpoint" : "does not answer on its capture endpoint: " + error);
+            } else if (!answered) {
+                LOG.debugf("Cannot read the capture state of %s: %s", name, error);
+            }
+            if (push != null) {
+                synchronized (cluster) {
+                    cluster.failures = answered && report.record().state() == push ? 0 : cluster.failures + 1;
+                    cluster.backingOff = cluster.failures > 0;
+                    if (cluster.backingOff) {
+                        cluster.nextPushAt = System.nanoTime() + backoff(cluster.failures).toNanos();
+                    }
+                }
+            }
+            return Future.succeededFuture();
+        });
+    }
+
+    private Duration backoff(int attempt) {
+        Duration max = config.delivery().maxBackoff();
+        Duration delay = config.delivery().initialBackoff();
+        for (int i = 1; i < attempt && delay.compareTo(max) < 0; i++) {
+            delay = delay.multipliedBy(2);
+        }
+        return delay.compareTo(max) > 0 ? max : delay;
+    }
+
+    /**
+     * Adopts RECORDING as soon as a cluster reports it, and SLEEPING once every cluster has answered and none records, so a cluster
+     * that records and starts later is never put to sleep by an early answer of the other one (R-PRX-29).
+     */
+    private void adopt() {
+        boolean all = true;
+        boolean recording = false;
+        for (ClusterName name : ClusterName.values()) {
+            CaptureReport report = clusters.get(name).observed.report();
+            all &= report != null;
+            recording |= report != null && report.record().state() == CaptureState.RECORDING;
+        }
+        if (!recording && !all) {
+            return;
+        }
+        CaptureState adopted = recording ? CaptureState.RECORDING : CaptureState.SLEEPING;
+        vertx.executeBlocking(() -> {
+            try {
+                if (states.adoptCapture(adopted, "adoption")) {
+                    LOG.infof("Adopted the capture state %s from the reports of the clusters", adopted);
+                }
+            } catch (StateStore.StateWriteException e) {
+                LOG.warnf("Cannot write the adopted capture state %s, the proxy retries: %s", adopted, e.getMessage());
+            }
+            return null;
+        }, false);
+    }
+}

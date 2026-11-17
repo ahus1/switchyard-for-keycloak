@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
@@ -61,6 +62,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Future<String> greenImage;
     private boolean cloned;
     private ProxyNode proxy;
+    private JsonNode capturedBeforeWaking;
     private KeycloakNode blueNode;
     private KeycloakNode greenNode;
     private KeycloakNode secondBlueNode;
@@ -119,11 +121,32 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.blueDatabase = blueDatabase.join();
             environment.greenDatabase = greenDatabase.join();
             environment.blueNode = environment.startKeycloak("BLUE", "BLUE", "kc-blue", blueImage, "db-blue", true);
+            environment.wake();
             return environment;
         } catch (RuntimeException e) {
             environment.close();
             throw e instanceof CompletionException && e.getCause() instanceof RuntimeException cause ? cause : e;
         }
+    }
+
+    /**
+     * Wakes switchyard through the proxy as an operator would (D-80): it keeps the proxy's status from before, waits until
+     * {@code BLUE} stores the {@code RECORDING} record, and returns, so a clone of the {@code BLUE} database carries the record to {@code GREEN}.
+     */
+    private void wake() {
+        Await.until(Duration.ofMinutes(1), "the proxy has read the capture report of BLUE",
+                () -> proxy.status().path("targets").path("BLUE").path("capture").has("state"));
+        capturedBeforeWaking = proxy.status();
+        proxy.capture("RECORDING");
+        Await.until(Duration.ofMinutes(1), "BLUE reports a stored RECORDING record to the proxy", () -> {
+            JsonNode capture = proxy.status().path("targets").path("BLUE").path("capture");
+            return "RECORDING".equals(capture.path("state").asText()) && capture.path("stored").asBoolean();
+        });
+    }
+
+    /** The proxy's status as it was after {@code BLUE} started and before switchyard was woken: {@code BLUE} sleeps without a record. */
+    public JsonNode statusBeforeWaking() {
+        return capturedBeforeWaking;
     }
 
     public Secrets secrets() {
@@ -370,8 +393,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
-                // until the proxy wakes switchyard (T-59), the nodes record without a capture record
-                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DEFAULT_CAPTURE_STATE", "RECORDING")
                 // a DEBUG line per dispatched batch, with its item identifiers
                 .withEnv("KC_LOG_LEVEL", "info,org.keycloak.switchyard:debug")
                 .withExposedPorts(8080, 9000)

@@ -13,11 +13,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import io.vertx.core.Vertx;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -38,6 +43,21 @@ class StatusTest {
 
     @Inject
     ObjectMapper mapper;
+
+    private static Vertx vertx;
+    private static FakeCluster blue;
+
+    @BeforeAll
+    static void startBlue() throws Exception {
+        vertx = Vertx.vertx();
+        blue = new FakeCluster(vertx, ClusterName.BLUE, 18081, CaptureState.SLEEPING, true);
+        blue.start();
+    }
+
+    @AfterAll
+    static void stopBlue() throws Exception {
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -105,6 +125,28 @@ class StatusTest {
         assertFalse(get("Bearer test-secret").body().contains("secret-session-id"));
 
         assertTrue(root.get("targets").get("BLUE").has("pending"));
+    }
+
+    @Test
+    void showsTheCapturReportsAndTheDesiredState() throws Exception {
+        JsonNode root = null;
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (root == null || !root.get("targets").get("BLUE").get("capture").has("state")) {
+            assertTrue(System.nanoTime() < deadline, "no capture report in time");
+            Thread.sleep(20);
+            root = status();
+        }
+        JsonNode capture = root.get("targets").get("BLUE").get("capture");
+        assertTrue(capture.get("reachable").asBoolean());
+        assertEquals("SLEEPING", capture.get("state").asText());
+        assertTrue(capture.get("stored").asBoolean());
+        assertEquals(5, capture.get("ageMillis").asLong());
+        assertEquals(60000, capture.get("refreshIntervalMillis").asLong());
+
+        JsonNode silent = root.get("targets").get("GREEN").get("capture");
+        assertFalse(silent.get("reachable").asBoolean());
+        assertEquals(1, silent.size());
+        assertTrue(root.path("capture").isMissingNode(), "the desired state is unknown while a cluster is silent and none records");
     }
 
     @Test

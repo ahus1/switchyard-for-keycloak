@@ -29,6 +29,7 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -58,16 +59,29 @@ class CutoverTest {
 
     private static final class Stub {
         final HttpServer server;
+        final ClusterName name;
         volatile boolean ready;
         volatile Promise<Void> gate;
+        volatile CaptureState capture = CaptureState.RECORDING;
+        volatile boolean acceptsCapture = true;
 
-        Stub(Vertx vertx, int port) throws Exception {
+        Stub(Vertx vertx, ClusterName name, int port) throws Exception {
+            this.name = name;
             server = vertx.createHttpServer().requestHandler(request -> {
                 if (request.path().equals("/health/ready")) {
                     request.response().setStatusCode(ready ? 200 : 503).end();
                     return;
                 }
                 request.body().onSuccess(body -> {
+                    if (request.path().equals("/realms/master/switchyard/capture")) {
+                        if (request.method().name().equals("POST") && acceptsCapture) {
+                            capture = CaptureState.valueOf(body.toJsonObject().getString("state"));
+                        }
+                        request.response().putHeader("Content-Type", "application/json").end(
+                                "{\"cluster\":\"" + this.name + "\",\"record\":{\"state\":\"" + capture + "\",\"storedAt\":1},"
+                                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");
+                        return;
+                    }
                     Promise<Void> g = gate;
                     if (g == null) {
                         request.response().setStatusCode(204).end();
@@ -97,13 +111,16 @@ class CutoverTest {
     @Inject
     Ingestion ingestion;
 
+    @Inject
+    CaptureMonitor captures;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     @BeforeAll
     static void startStubs() throws Exception {
         vertx = Vertx.vertx();
-        STUBS.put(ClusterName.BLUE, new Stub(vertx, BLUE_PORT));
-        STUBS.put(ClusterName.GREEN, new Stub(vertx, GREEN_PORT));
+        STUBS.put(ClusterName.BLUE, new Stub(vertx, ClusterName.BLUE, BLUE_PORT));
+        STUBS.put(ClusterName.GREEN, new Stub(vertx, ClusterName.GREEN, GREEN_PORT));
     }
 
     @AfterAll
@@ -127,7 +144,26 @@ class CutoverTest {
     private void setReady(boolean blueReady, boolean greenReady) throws Exception {
         STUBS.get(ClusterName.BLUE).ready = blueReady;
         STUBS.get(ClusterName.GREEN).ready = greenReady;
-        await(() -> readiness.isReady(ClusterName.BLUE) == blueReady && readiness.isReady(ClusterName.GREEN) == greenReady);
+        await(() -> readiness.isReady(ClusterName.BLUE) == blueReady && readiness.isReady(ClusterName.GREEN) == greenReady
+                && captures.observed(ClusterName.BLUE).recording() && captures.observed(ClusterName.GREEN).recording());
+    }
+
+    private void setCaptureReports(CaptureState blue, CaptureState green) throws Exception {
+        STUBS.get(ClusterName.BLUE).capture = blue;
+        STUBS.get(ClusterName.GREEN).capture = green;
+        await(() -> reported(ClusterName.BLUE) == blue && reported(ClusterName.GREEN) == green);
+    }
+
+    private CaptureState reported(ClusterName cluster) {
+        var observed = captures.observed(cluster);
+        return observed.report() == null ? null : observed.report().record().state();
+    }
+
+    private HttpResponse<String> capture(CaptureState state) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
+                .header("Authorization", "Bearer test-secret")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private void setMode(Mode mode) {
@@ -242,6 +278,55 @@ class CutoverTest {
             gate.complete();
         }
         await(() -> ingestion.synchronousSeqIds().isEmpty());
+    }
+
+    @Test
+    void rejectsADrainingModeWhileAClusterDoesNotRecord() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        STUBS.values().forEach(stub -> stub.acceptsCapture = false);
+        try {
+            setCaptureReports(CaptureState.RECORDING, CaptureState.SLEEPING);
+            var response = cutover(Mode.DRAINING_TO_GREEN);
+            assertEquals(409, response.statusCode());
+            assertTrue(response.body().contains("GREEN does not report the capture state RECORDING"), response.body());
+            assertEquals(Mode.BLUE, modes.current().mode());
+
+            setMode(Mode.GREEN);
+            setCaptureReports(CaptureState.SLEEPING, CaptureState.RECORDING);
+            response = cutover(Mode.DRAINING_TO_BLUE);
+            assertEquals(409, response.statusCode());
+            assertTrue(response.body().contains("BLUE does not report"), response.body());
+            assertEquals(Mode.GREEN, modes.current().mode());
+        } finally {
+            STUBS.values().forEach(stub -> stub.acceptsCapture = true);
+            setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);
+        }
+        assertEquals(200, cutover(Mode.DRAINING_TO_BLUE).statusCode());
+    }
+
+    @Test
+    void rejectsACaptureChangeWhileDrainingAndAcceptsItOtherwise() throws Exception {
+        setReady(true, true);
+        setMode(Mode.DRAINING_TO_GREEN);
+        var response = capture(CaptureState.SLEEPING);
+        assertEquals(409, response.statusCode());
+        assertTrue(response.body().contains("DRAINING_TO_GREEN"), response.body());
+        assertEquals(CaptureState.RECORDING, STUBS.get(ClusterName.BLUE).capture);
+
+        setMode(Mode.GREEN);
+        try {
+            response = capture(CaptureState.SLEEPING);
+            assertEquals(200, response.statusCode());
+            assertEquals(CaptureState.SLEEPING, modes.current().capture());
+            assertEquals(CaptureState.SLEEPING, STUBS.get(ClusterName.BLUE).capture);
+            assertEquals(CaptureState.SLEEPING, STUBS.get(ClusterName.GREEN).capture);
+            assertEquals(409, cutover(Mode.DRAINING_TO_BLUE).statusCode());
+        } finally {
+            assertEquals(200, capture(CaptureState.RECORDING).statusCode());
+            setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);
+        }
+        assertEquals(200, cutover(Mode.DRAINING_TO_BLUE).statusCode());
     }
 
     @Test

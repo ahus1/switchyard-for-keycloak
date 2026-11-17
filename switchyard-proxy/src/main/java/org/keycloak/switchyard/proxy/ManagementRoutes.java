@@ -14,7 +14,12 @@ import java.io.IOException;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
@@ -56,10 +61,16 @@ public class ManagementRoutes {
     ReadinessMonitor readiness;
 
     @Inject
+    CaptureMonitor captures;
+
+    @Inject
     RequestHold hold;
 
     @Inject
     ClusterVersions versions;
+
+    @Inject
+    SwitchyardConfig config;
 
     void register(@Observes ManagementInterface management) {
         var router = management.router();
@@ -69,6 +80,9 @@ public class ManagementRoutes {
                 .handler(this::ingest);
         router.get("/q/switchyard/status").handler(this::status);
         router.post("/q/switchyard/cutover").blockingHandler(this::cutover, false);
+        router.post("/q/switchyard/capture")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
+                .blockingHandler(this::capture, false);
         router.post("/q/switchyard/queue/purge")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::purge, false);
@@ -131,11 +145,11 @@ public class ManagementRoutes {
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
                     hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
-                    stats.inFlight(), stats.lastError(), failures));
+                    stats.inFlight(), stats.lastError(), failures, captureStatus(cluster)));
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new StatusResponse(modes.current().mode(), targets)));
+                    .end(mapper.writeValueAsString(new StatusResponse(modes.current().mode(), modes.current().capture(), targets)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -159,6 +173,14 @@ public class ManagementRoutes {
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(next)) {
             conflict(ctx, "transition " + current + " -> " + next + " is not allowed");
             return;
+        }
+        if (next == Mode.DRAINING_TO_GREEN || next == Mode.DRAINING_TO_BLUE) {
+            for (ClusterName cluster : ClusterName.values()) {
+                if (!captures.observed(cluster).recording()) {
+                    conflict(ctx, "cluster " + cluster + " does not report the capture state RECORDING");
+                    return;
+                }
+            }
         }
         ClusterName target = Routing.defaultCluster(next);
         if (!readiness.isReady(target)) {
@@ -187,6 +209,65 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private StatusResponse.Capture captureStatus(ClusterName cluster) {
+        CaptureMonitor.Observed observed = captures.observed(cluster);
+        CaptureReport report = observed.report();
+        if (report == null) {
+            return new StatusResponse.Capture(false, null, null, null, null);
+        }
+        return new StatusResponse.Capture(observed.reachable(), report.record().state(), report.stored(), report.ageMillis(),
+                report.refreshIntervalMillis());
+    }
+
+    private void capture(RoutingContext ctx) {
+        synchronized (stateChange) {
+            changeCapture(ctx);
+        }
+    }
+
+    private void changeCapture(RoutingContext ctx) {
+        CaptureState next;
+        try {
+            next = CaptureState.valueOf(mapper.readTree(ctx.body().buffer().getBytes()).path("state").asText());
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "missing or unknown state");
+            return;
+        }
+        Mode mode = modes.current().mode();
+        if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
+            conflict(ctx, "the capture state cannot be changed while the mode is " + mode);
+            return;
+        }
+        try {
+            modes.setCapture(next, "capture");
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("Capture change to %s failed, the previous state stays: %s", next, e.getMessage());
+            ctx.response().setStatusCode(503).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain").end(e.getMessage());
+            return;
+        }
+        LOG.infof("Desired capture state set to %s", next);
+        try {
+            captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
+        }
+        var targets = new EnumMap<ClusterName, StatusResponse.Capture>(ClusterName.class);
+        for (ClusterName cluster : ClusterName.values()) {
+            targets.put(cluster, captureStatus(cluster));
+        }
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new CaptureResponse(next, targets)));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
+    record CaptureResponse(CaptureState capture, Map<ClusterName, StatusResponse.Capture> targets) {
     }
 
     private void purge(RoutingContext ctx) {

@@ -90,7 +90,7 @@ class HoldTest {
         vertx = Vertx.vertx();
         for (int port : new int[] {BLUE_PORT, GREEN_PORT}) {
             STUBS.add(vertx.createHttpServer().requestHandler(request -> {
-                if (request.path().equals("/health/ready")) {
+                if (request.path().equals("/health/ready") || request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(503).end();
                     return;
                 }

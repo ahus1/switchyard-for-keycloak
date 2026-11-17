@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
+import jakarta.inject.Inject;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+
+/** The capture monitor against stub clusters: the adoption without a state file, the push, a late cluster and a cluster that reports another state (R-PRX-29, R-CAP-7 … R-CAP-9). */
+@QuarkusTest
+@TestProfile(CaptureMonitorTest.Profile.class)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class CaptureMonitorTest {
+
+    private static final int BLUE_PORT = 19093;
+    private static final int GREEN_PORT = 19094;
+
+    public static class Profile implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of(
+                    "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
+                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.clusters.blue.management-url", "http://localhost:" + BLUE_PORT,
+                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.readiness.interval", "20ms",
+                    "switchyard.delivery.initial-backoff", "20ms",
+                    "switchyard.delivery.max-backoff", "100ms");
+        }
+    }
+
+    private static Vertx vertx;
+    private static FakeCluster blue;
+    private static FakeCluster green;
+
+    @ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
+    @Inject
+    StateStore states;
+
+    @Inject
+    ObjectMapper mapper;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeAll
+    static void createStubs() {
+        vertx = Vertx.vertx();
+        blue = new FakeCluster(vertx, ClusterName.BLUE, BLUE_PORT, CaptureState.SLEEPING, false);
+        green = new FakeCluster(vertx, ClusterName.GREEN, GREEN_PORT, CaptureState.RECORDING, true);
+    }
+
+    @AfterAll
+    static void stopStubs() throws Exception {
+        blue.stop();
+        green.stop();
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private static void await(BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "condition not met in time");
+            Thread.sleep(5);
+        }
+    }
+
+    @Inject
+    CaptureMonitor monitor;
+
+    @Test
+    @Order(1)
+    void pushesNothingWhileUnknownAndAdoptsRecordingFromAClusterThatAnswersLate() throws Exception {
+        blue.start();
+        await(() -> monitor.observed(ClusterName.BLUE).reachable());
+        assertEquals(CaptureState.SLEEPING, monitor.observed(ClusterName.BLUE).report().record().state());
+        Thread.sleep(300);
+        assertNull(states.current().capture(), "a sleeping cluster alone does not decide while the other one is silent");
+        assertTrue(blue.posts.isEmpty());
+
+        green.start();
+        await(() -> states.current().capture() != null);
+        assertEquals(CaptureState.RECORDING, states.current().capture());
+        assertEquals("adoption", states.current().changedBy());
+        await(() -> blue.state == CaptureState.RECORDING);
+        assertEquals(java.util.List.of(CaptureState.RECORDING), blue.posts, "the adopted state reaches the sleeping cluster");
+        assertTrue(green.posts.isEmpty(), "the recording cluster is not sent anything");
+    }
+
+    @Test
+    @Order(2)
+    void pushesTheDesiredStateToAClusterThatReportsAnother() throws Exception {
+        green.state = CaptureState.SLEEPING;
+        await(() -> green.state == CaptureState.RECORDING);
+        assertEquals(java.util.List.of(CaptureState.RECORDING), green.posts);
+    }
+
+    @Test
+    @Order(3)
+    void retriesWithBackoffUntilTheClusterStoresTheState() throws Exception {
+        green.acceptsCapture = false;
+        green.state = CaptureState.SLEEPING;
+        green.posts.clear();
+        await(() -> green.posts.size() >= 3);
+        green.acceptsCapture = true;
+        await(() -> green.state == CaptureState.RECORDING);
+        int total = green.posts.size();
+        Thread.sleep(300);
+        assertEquals(total, green.posts.size(), "no more pushes once the cluster reports the desired state");
+    }
+
+    @Test
+    @Order(4)
+    void aClusterThatStartsAfterTheChangeReceivesIt() throws Exception {
+        green.stop();
+        await(() -> !monitor.observed(ClusterName.GREEN).reachable());
+        var response = capture("SLEEPING");
+        assertEquals(200, response.statusCode());
+        JsonNode body = mapper.readTree(response.body());
+        assertEquals("SLEEPING", body.get("capture").asText());
+        assertEquals("SLEEPING", body.get("targets").get("BLUE").get("state").asText());
+        assertTrue(body.get("targets").get("BLUE").get("reachable").asBoolean());
+        assertFalse(body.get("targets").get("GREEN").get("reachable").asBoolean());
+        assertEquals(CaptureState.SLEEPING, states.current().capture());
+        assertEquals(CaptureState.SLEEPING, blue.state);
+
+        green.state = CaptureState.RECORDING;
+        green.posts.clear();
+        green.start();
+        await(() -> green.state == CaptureState.SLEEPING);
+        assertEquals(java.util.List.of(CaptureState.SLEEPING), green.posts);
+    }
+
+    @Test
+    @Order(5)
+    void rejectsABadRequest() throws Exception {
+        assertEquals(400, capture("AWAKE").statusCode());
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
+                .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"RECORDING\"}"));
+        assertEquals(401, http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+        assertEquals(CaptureState.SLEEPING, states.current().capture());
+    }
+
+    private HttpResponse<String> capture(String state) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
+                .header("Authorization", "Bearer test-secret")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+}

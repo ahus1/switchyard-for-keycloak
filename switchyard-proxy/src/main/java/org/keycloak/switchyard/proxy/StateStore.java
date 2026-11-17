@@ -28,6 +28,20 @@ public interface StateStore {
      */
     boolean compareAndSet(Mode expected, Mode next, String source);
 
+    /**
+     * Sets the desired capture state; the mode stays as it is.
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    void setCapture(CaptureState next, String source);
+
+    /**
+     * Sets the desired capture state only while it is unknown; returns whether it did (R-PRX-29).
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    boolean adoptCapture(CaptureState next, String source);
+
     /** The state could not be written. */
     class StateWriteException extends RuntimeException {
         public StateWriteException(String message, Throwable cause) {

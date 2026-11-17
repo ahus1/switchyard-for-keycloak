@@ -114,6 +114,23 @@ public final class FileStateStore implements StateStore {
         return true;
     }
 
+    @Override
+    public synchronized void setCapture(CaptureState next, String source) {
+        State before = state;
+        State after = new State(before.mode(), Objects.requireNonNull(next), clock.instant(), source);
+        write(after);
+        state = after;
+    }
+
+    @Override
+    public synchronized boolean adoptCapture(CaptureState next, String source) {
+        if (state.capture() != null) {
+            return false;
+        }
+        setCapture(next, source);
+        return true;
+    }
+
     private void write(State value) {
         var node = MAPPER.createObjectNode();
         node.put("formatVersion", FORMAT_VERSION);

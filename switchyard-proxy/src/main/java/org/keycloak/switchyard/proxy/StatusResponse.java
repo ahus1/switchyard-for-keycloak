@@ -5,10 +5,22 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
-/** Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents. */
-public record StatusResponse(Mode mode, Map<ClusterName, Target> targets) {
+/**
+ * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
+ * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29).
+ */
+public record StatusResponse(Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture, Map<ClusterName, Target> targets) {
+
+    /**
+     * What a cluster last reported on its capture endpoint (R-STA-1); the report fields are absent until the first answer,
+     * and {@code reachable} tells whether the last attempt succeeded.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Capture(boolean reachable, CaptureState state, Boolean stored, Long ageMillis, Long refreshIntervalMillis) {
+    }
 
     /**
      * The state of one cluster and the queue towards it; {@code oldestPendingSeqId} and {@code lastError} are null when there are none,
@@ -29,7 +41,8 @@ public record StatusResponse(Mode mode, Map<ClusterName, Target> targets) {
             @JsonInclude(JsonInclude.Include.ALWAYS) Long oldestPendingSeqId,
             long inFlight,
             @JsonInclude(JsonInclude.Include.ALWAYS) String lastError,
-            List<Failure> failedBatches) {
+            List<Failure> failedBatches,
+            Capture capture) {
     }
 
     public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason) {

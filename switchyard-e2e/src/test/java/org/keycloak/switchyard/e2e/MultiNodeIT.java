@@ -67,18 +67,18 @@ class MultiNodeIT {
         }
     }
 
-    // R-CAP-1: a capture record stored through one node reaches the other node by the cluster notification, long before its refresh
+    // R-CAP-1: a capture record stored through one node reaches the other node by the cluster notification, long before its refresh;
+    // the proxy keeps sending its desired state, so the change goes through the proxy
     @Test
     void captureStateReachesEveryNodeOfTheCluster() throws IOException {
-        String secret = environment.secrets().switchyardSecret();
         try {
-            assertEquals(200, SharedEnvironment.capture(first, "master", secret, "{\"state\":\"SLEEPING\"}").statusCode());
+            environment.proxy().capture("SLEEPING");
             JsonNode report = capture(second);
             assertTrue(report.get("refreshIntervalMillis").asLong() >= 60_000, "the notification, not the refresh, must carry the record");
             Await.until(Duration.ofSeconds(10), "the second BLUE node sleeps", () -> "SLEEPING".equals(capture(second).get("record").get("state").asText()));
             assertTrue(capture(second).get("stored").asBoolean());
         } finally {
-            assertEquals(200, SharedEnvironment.capture(first, "master", secret, "{\"state\":\"RECORDING\"}").statusCode());
+            environment.proxy().capture("RECORDING");
             Await.until(Duration.ofSeconds(10), "the second BLUE node records again", () -> "RECORDING".equals(capture(second).get("record").get("state").asText()));
         }
     }

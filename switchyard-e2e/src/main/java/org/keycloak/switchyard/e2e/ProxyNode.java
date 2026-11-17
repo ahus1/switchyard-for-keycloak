@@ -49,6 +49,17 @@ public final class ProxyNode {
         return read(response.body());
     }
 
+    /** Sets the desired capture state ({@code RECORDING} or {@code SLEEPING}) as an operator would; returns the capture status of both clusters. */
+    public JsonNode capture(String state) {
+        HttpResponse<String> response = send(authorized("/q/switchyard/capture")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}")));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Capture " + state + " returned " + response.statusCode() + ": " + response.body());
+        }
+        return read(response.body());
+    }
+
     /** Switches the mode; throws when the proxy refuses the transition. */
     public void cutover(String mode) {
         HttpResponse<String> response = send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));

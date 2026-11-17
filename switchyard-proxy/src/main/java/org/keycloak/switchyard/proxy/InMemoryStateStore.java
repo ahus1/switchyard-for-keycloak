@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import org.keycloak.switchyard.common.CaptureState;
+
 import java.time.Clock;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,6 +30,21 @@ public final class InMemoryStateStore implements StateStore {
             return false;
         }
         state.set(new State(Objects.requireNonNull(next), before.capture(), clock.instant(), source));
+        return true;
+    }
+
+    @Override
+    public synchronized void setCapture(CaptureState next, String source) {
+        State before = state.get();
+        state.set(new State(before.mode(), Objects.requireNonNull(next), clock.instant(), source));
+    }
+
+    @Override
+    public synchronized boolean adoptCapture(CaptureState next, String source) {
+        if (state.get().capture() != null) {
+            return false;
+        }
+        setCapture(next, source);
         return true;
     }
 }
