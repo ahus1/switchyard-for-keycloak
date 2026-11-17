@@ -283,6 +283,8 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 The proxy removes every batch queued for that cluster that is not being delivered, logs a `WARN` line with their number and `seqId` range, and answers with the same.
 It answers `409` while the mode is draining, and for the cluster that the mode routes to.
+The purge is an escape hatch, for example when the queue of a stopped cluster fills up before you start cloning its successor.
+The proxy does not check whether that cluster is still running or will return, so purge only the queue of a cluster that you will replace with a fresh clone.
 
 ### The state file
 
