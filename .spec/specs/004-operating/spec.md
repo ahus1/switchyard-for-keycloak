@@ -45,7 +45,6 @@ In addition:
 - **Capture state**: whether a cluster's SPI captures changes (`RECORDING`) or not (`SLEEPING`).
 - **Desired capture state**: the capture state the operator last set through the proxy; it is the same for both clusters.
 - **Capture record**: a cluster's capture state and the time it was stored, as the SPI stores it in Keycloak's `SERVER_CONFIG` table under one key that does not name the cluster, so a cluster started on a cloned database inherits the capture state of the cluster it was cloned from.
-- **Grace period**: how long a cluster's capture record must have been `RECORDING` before the proxy counts the cluster as recording, so every node has read the record.
 - **State file**: the proxy's local JSON file with its mode and the desired capture state.
 
 ## Requirements
@@ -57,7 +56,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `sourceVersion` (the full Keycloak version of the source node, as Keycloak reports it, including the patch version), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds`, `sessionIds`, `singleUseKeys`, where an absent list means none, and an ordered list `items` (`C-6`, `C-8`, `CA-9`, `D-65`, `D-70`).
   An envelope without `sourceVersion` is malformed (`R-ING-4`).
-- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the capture state (`SLEEPING` or `RECORDING`) and the time it was stored, and a capture report as the reporting cluster's name, its capture record and how long ago the record was stored.
+- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the capture state (`SLEEPING` or `RECORDING`) and the time it was stored, and a capture report as the reporting cluster's name, its capture record, how long ago the record was stored, and the cluster's capture refresh interval.
 
 ### Source version (SPI)
 
@@ -87,10 +86,8 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-CAP-7** WHEN the proxy receives an authenticated `POST /q/switchyard/capture` with a capture state, THE PROXY SHALL write it as the desired capture state to the state file (`R-PRX-31`), send it to the capture endpoints of both clusters, and respond with the capture status of both clusters.
 - **R-CAP-8** WHILE a cluster reports a capture state that differs from the desired one, or cannot be reached, THE PROXY SHALL send the desired capture state to the cluster again with backoff until the cluster stores it, so a cluster that starts later receives it.
 - **R-CAP-9** THE PROXY SHALL read each cluster's capture report when it starts, after each capture change, and at least every capture refresh interval.
-- **R-CAP-10** THE PROXY SHALL count a cluster as recording when the cluster last reported a `RECORDING` record that was stored at least the grace period before, derived from the cluster's report and not from the state file, so a restarted proxy, and a cluster started on a clone of a recording cluster, count as recording at once.
-- **R-CAP-11** WHILE a cluster is not counted as recording, THE PROXY SHALL accept the batches it sends and discard them, count them in the status, and not queue them; WHILE the proxy has no report from a cluster since it started, THE PROXY SHALL queue the cluster's batches instead.
-- **R-CAP-12** IF a capture change is requested while the mode is draining, THEN THE PROXY SHALL reject it with `409` and the reason.
-- **R-CAP-13** IF a cutover to a draining mode is requested while either cluster is not counted as recording, THEN THE PROXY SHALL reject it with `409` and the reason (`C-9`).
+- **R-CAP-10** IF a capture change is requested while the mode is draining, THEN THE PROXY SHALL reject it with `409` and the reason.
+- **R-CAP-11** IF a cutover to a draining mode is requested while either cluster does not report `RECORDING`, THEN THE PROXY SHALL reject it with `409` and the reason (`C-9`).
 
 ### Tracing
 
@@ -103,15 +100,15 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Status
 
-- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode, the desired capture state and, for each cluster, its readiness, its Keycloak version, its reported capture state, whether it is counted as recording and since when, the number of batches discarded while it was not recording, and its queue statistics as before.
+- **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode, the desired capture state and, for each cluster, its readiness, its Keycloak version, its reported capture state with the age of its record and its capture refresh interval, and its queue statistics as before.
 
 ### Configuration
 
-- **R-CFG-7** THE PROXY SHALL take as configuration the path of the state file and the grace period, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval, which is shorter than the grace period.
+- **R-CFG-7** THE PROXY SHALL take as configuration the path of the state file, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval.
 
 ### Documentation
 
-- **R-DOC-3** THE operations guide SHALL describe installing switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting for the grace period before cloning that cluster's database, so the new cluster records from its first request, putting switchyard to sleep after an upgrade, keeping the state file on a persistent volume, replacing the proxy while switchyard sleeps, and enabling tracing in Keycloak and the proxy.
+- **R-DOC-3** THE operations guide SHALL describe installing switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting switchyard to sleep after an upgrade, keeping the state file on a persistent volume, replacing the proxy while switchyard sleeps, and enabling tracing in Keycloak and the proxy.
 
 ## Delivery order
 
@@ -124,8 +121,8 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ## End-to-end scenario
 
 1. Start `BLUE` with the SPI and no capture record, and the proxy without a state file: `BLUE` sleeps, and a login through the proxy creates no batch.
-2. Wake switchyard: the status shows `BLUE` recording only after the grace period; a login after that is queued for `GREEN`.
-3. Clone `BLUE`'s database and start `GREEN` on it: `GREEN` inherits the capture record, records from its first request, and counts as recording at once.
+2. Wake switchyard: a login is queued for `GREEN`.
+3. Clone `BLUE`'s database and start `GREEN` on it: `GREEN` inherits the capture record and records from its first request.
 4. Request `DRAINING_TO_GREEN` and `GREEN`; the session from step 2 works on `GREEN`, as in the earlier scenarios.
 5. Restart the proxy: it keeps mode `GREEN` from its state file.
 6. Put switchyard to sleep; a login creates no batch.
@@ -153,20 +150,19 @@ The shared container environment (`D-12`) records in both clusters by default, s
 
 - `D-71`: the capture record has no epoch; the single proxy (`D-60`) is the only writer.
 - `D-72`: one capture state for both clusters, stored under a key that does not name the cluster, so a cluster started on a cloned database records from its first request if the cluster it was cloned from records.
-- Nodes re-read the capture record every refresh interval in addition to the cluster notification, because a node that starts during a change can read the old record and join after the notification, and cluster events are lost in a network split; the interval lets the grace period bound when every node records, at the cost of one small database read per node and interval.
-- The proxy derives whether a cluster counts as recording from the age of the cluster's capture record (`R-CAP-10`), not from its own state file, so a restart neither restarts the grace period nor discards batches; the age comes from the node's clock, so the clocks of the proxy and Keycloak need not agree.
+- Nodes re-read the capture record every refresh interval in addition to the cluster notification, because a node that starts during a change can read the old record and join after the notification, and cluster events are lost in a network split; the interval bounds when every node records, at the cost of one small database read per node and interval.
+- There is no grace period in the proxy: the cutover gate needs only both clusters to report `RECORDING`, because a clone inherits the record and each node reads it at startup; when to clone after waking is guidance in the operations guide, and the status shows the record's age and the refresh interval for it. The proxy queues every batch it receives from the moment a node records: the batches queued before the clone bring the clone up to date with the changes the database clone does not hold, so none may be discarded.
 
 ## Known limitations
 
-- A node that misses the notification and every refresh, for example because its database is unreachable, captures in its previous state until it reads the record again; the grace period covers a missed notification, not a longer outage.
-- The proxy discards the batches of a cluster that is not yet counted as recording (`R-CAP-11`), so changes in the grace period are lost for the other cluster; the operator clones the database only after the grace period.
+- A node that misses the notification and every refresh, for example because its database is unreachable, captures in its previous state until it reads the record again; waiting one refresh interval covers a missed notification, not a longer outage, so the operator clones a cluster's database only while all its nodes are healthy.
 
 ## Traceability
 
 | Constitution | Requirements |
 |---|---|
 | `C-6` | `R-WIRE-1`, `R-WIRE-12`, `R-SPI-45`, `R-APL-18` |
-| `C-9` | `R-CAP-13` |
+| `C-9` | `R-CAP-11` |
 | `C-10` | `R-PRX-28` … `R-PRX-32` |
 | `C-11` | `R-CAP-6`, `R-PRX-33`, `R-TRC-4` |
 | `C-12` | `R-PRX-28` … `R-PRX-33` |
