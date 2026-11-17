@@ -111,6 +111,7 @@ The proxy is a Quarkus application; each option is a property or an environment 
 
 The public port serves all traffic to Keycloak.
 The management port serves the ingestion endpoint for the extension and the status, cutover, capture and purge endpoints for you; each call needs the shared secret as a bearer token.
+Open the management URL in a browser to see a read-only Switchyard page with the mode, the desired capture state and, for each cluster, its URLs, its readiness, its capture state and its pending batches; it needs no secret and has no controls.
 Expose the management port and the Keycloak instances only on the internal network.
 
 ### Trusted proxies

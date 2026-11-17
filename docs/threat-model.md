@@ -9,7 +9,7 @@ The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-
 In scope:
 
 - the proxy's public listener, which carries all Keycloak traffic;
-- the proxy's management interface, with the ingestion, status, cutover, capture and purge endpoints;
+- the proxy's management interface, with the ingestion, status, cutover, capture and purge endpoints and the status page;
 - the proxy's state file;
 - the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture and resync endpoints, and its capture record;
 - the trace data that the extension and the proxy export;
@@ -41,6 +41,7 @@ Out of scope:
 |---|---|---|
 | Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none |
 | Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge) | Shared secret as a bearer token |
+| Status page (`:9000/`) | Operators with a browser | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators | Keycloak admin token with `manage-users` of the realm |
@@ -178,3 +179,10 @@ Someone with write access to the proxy's state directory, or a volume left from 
 
 - Mitigation: the proxy reads the file only at startup, refuses to start on a file it cannot parse or with an unknown format version, and logs its mode at startup (`R-PRX-30`); the file holds no queue data, no `seqId` and no secret (`R-PRX-33`), so its directory needs only the proxy's permissions; the status shows the mode and the capture state; a wrong mode routes to a cluster of the same deployment, and a switch from it follows the usual checks (`R-PRX-12`).
 - Residual: the proxy cannot tell a stale file from a current one; the operator mounts the state directory of this deployment only, writable by the proxy's user only.
+
+### TM-17 The status page without credentials
+
+The status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness and pending batches, and the internal URLs of both clusters, including that an upgrade is underway.
+
+- Mitigation: the page shows no secret, Keycloak version, error message, batch detail or control, escapes every value, and sends headers that forbid scripts and framing (`R-STA-3`); it is read-only, and the endpoints that change anything still need the secret (`R-STA-2`).
+- Residual: the management port is exposed only on the internal network, as the operations guide says; whoever reaches it sees the page, and there is no option to turn it off.

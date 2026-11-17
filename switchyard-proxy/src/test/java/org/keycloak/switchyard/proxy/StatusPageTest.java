@@ -23,7 +23,7 @@ class StatusPageTest {
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("switchyard.clusters.blue.url", "http://localhost:18081/?a=1&b=<i>x</i>");
+            return Map.of("switchyard.clusters.blue.url", "http://localhost:18081/?a=1&b='x'");
         }
     }
 
@@ -53,8 +53,8 @@ class StatusPageTest {
     @Test
     void valuesAreEscaped() throws Exception {
         String body = get("/").body();
-        assertTrue(body.contains("http://localhost:18081/?a=1&amp;b=&lt;i&gt;x&lt;/i&gt;"));
-        assertFalse(body.contains("<i>x</i>"));
+        assertTrue(body.contains("http://localhost:18081/?a=1&amp;b=&#39;x&#39;"));
+        assertFalse(body.contains("a=1&b="));
     }
 
     @Test

@@ -82,6 +82,7 @@ public class ManagementRoutes {
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
         router.get("/q/switchyard/status").handler(this::status);
+        router.get("/").handler(this::statusPage);
         router.post("/q/switchyard/cutover").blockingHandler(this::cutover, false);
         router.post("/q/switchyard/capture")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
@@ -156,6 +157,42 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): a fixed template, every value escaped, no version, error or control. */
+    private void statusPage(RoutingContext ctx) {
+        var page = new StringBuilder("""
+                <!DOCTYPE html>
+                <html lang="en"><head><meta charset="utf-8"><title>Switchyard</title>
+                <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}</style></head>
+                <body><h1>Switchyard</h1>
+                """);
+        var current = modes.current();
+        page.append("<p>Mode: <strong>").append(escape(current.mode().name())).append("</strong></p>\n");
+        page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
+                .append("</strong></p>\n");
+        page.append("<table><tr><th>Cluster</th><th>URL</th><th>Management URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th></tr>\n");
+        for (ClusterName cluster : ClusterName.values()) {
+            CaptureMonitor.Observed observed = captures.observed(cluster);
+            String reported = observed.report() == null ? "unknown" : observed.report().record().state().name();
+            page.append("<tr><td>").append(escape(cluster.name()))
+                    .append("</td><td>").append(escape(config.clusters().of(cluster).url().toString()))
+                    .append("</td><td>").append(escape(config.clusters().of(cluster).managementUrl().toString()))
+                    .append("</td><td>").append(readiness.isReady(cluster) ? "yes" : "no")
+                    .append("</td><td>").append(escape(reported))
+                    .append("</td><td>").append(store.stats(cluster).pending())
+                    .append("</td></tr>\n");
+        }
+        page.append("</table>\n</body></html>\n");
+        ctx.response()
+                .putHeader(HttpHeaders.CONTENT_TYPE, "text/html; charset=utf-8")
+                .putHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+                .putHeader("X-Content-Type-Options", "nosniff")
+                .end(page.toString());
+    }
+
+    static String escape(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
     private void cutover(RoutingContext ctx) {
