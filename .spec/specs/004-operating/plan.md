@@ -8,11 +8,7 @@ Facts marked "verified" were checked in the Keycloak source of 26.6.4 and 26.8.2
 
 ## Spec changes
 
-- **SC-1** `A-38` assumes that a node can read its capture record in a provider factory's `postInit`.
-  Keycloak initializes the factories, and so calls `postInit`, before its bootstrap, which migrates the database under the boot lock, so on a new installation, or on a cloned database that a newer version upgrades, the read may run before the database is ready or race with another node's migration.
-  Keycloak publishes `PostMigrationEvent` after the bootstrap (verified: `KeycloakApplication.startup` in both versions).
-  Change: `A-38` names `PostMigrationEvent` instead of `postInit`; until then, the node sleeps.
-  Keycloak's `BootstrapFilter` rejects requests and its readiness check reports not ready until the flag that it sets right before it publishes the event (verified), so a request can reach the node before the read only in that short window, and only if a load balancer ignores readiness.
+None.
 
 ## Versions
 
@@ -20,6 +16,7 @@ Unchanged from the 001 plan (`D-1`): `BLUE` 26.6.4, `GREEN` 26.8.2, SPI compiled
 Verified across the range for this milestone:
 
 - `ServerConfigStorageProvider` (`keycloak-model-storage`, already a `provided` dependency through `keycloak-model-storage-private`) offers `find`, `store`, `remove`, `loadOrCreate` and `replace` in both versions.
+- The JPA connection factory creates or updates the schema in its `postInit`, and Keycloak runs the `postInit` of the providers a factory names in `dependsOn` first; `DefaultJGroupsCertificateProviderFactory` reads `SERVER_CONFIG` in its `postInit` this way (`A-38`).
 - `TracingProvider` has the same methods in both versions: `getCurrentSpan`, `startSpan`, `trace`, `getTracer`; it returns no-op spans while tracing is disabled (`A-37`).
 - Keycloak's HTTP server continues an incoming W3C `traceparent` while tracing is enabled, so the apply request's span is already a child of the proxy's delivery span.
 - `tracing-enabled` is a build-time option; the endpoint, the protocol (`grpc` by default) and the sampler ratio are runtime options.
@@ -55,7 +52,8 @@ Verified across the range for this milestone:
   The state is read when a transaction first captures; a transaction that started capturing before the node went to sleep still sends its batch.
   Why: one check covers all paths, since every path already takes the dispatcher; a batch in flight is harmless because the proxy queues it like any other.
   Alternatives: a check per listener and wrapper (easy to miss one).
-- The node reads the record on `PostMigrationEvent` (`SC-1`), on the notification of `D-74`, and every capture refresh interval with Keycloak's local `TimerProvider` in a transaction of its own (`R-CAP-2`); a failed read logs a `WARN` and keeps the previous state.
+- The listener factory names `ServerConfigStorageProvider` and `ClusterProvider` in `dependsOn` and reads the record in its `postInit`, where it also registers the cluster listener of `D-74`; the wrapped cluster provider's factory names no dependencies, so this adds no cycle.
+  The node reads the record again on the notification of `D-74`, and every capture refresh interval with Keycloak's local `TimerProvider` in a transaction of its own (`R-CAP-2`); a failed read logs a `WARN` and keeps the previous state.
 - The resync endpoint answers `409` while the node sleeps, because a sleeping node sends no batches.
 - Options (`R-CFG-7`): `--spi-events-listener--switchyard--default-capture-state` (`SLEEPING`) and `--spi-events-listener--switchyard--capture-refresh-interval` (`60s`), read into `SwitchyardConfig`.
 
