@@ -56,7 +56,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 - [ ] **T-63 Trace end to end.**
   Jaeger in the shared environment and the sandbox, the Keycloak images built with tracing, the proxy with tracing enabled, and `TracingIT` (`D-82`).
-  Done when: `TracingIT` finds one trace of a login with the five spans and their attributes; the full verify's duration is reported against the previous one.
+  Done when: `TracingIT` finds one trace of a login with the five spans and their attributes; the sandbox traces by default and prints the Jaeger UI's URL; the full verify's duration is reported against the previous one.
 
 ## Phase E: documentation and closing
 
