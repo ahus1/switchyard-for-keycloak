@@ -72,6 +72,10 @@ Operators plan around a constraint or do extra work.
 - **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.
   Waiting one capture refresh interval before cloning a cluster's database covers a missed notification, not a longer outage, so the operator clones only while all the cluster's nodes are healthy.
   - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
+- **L-24** A stored event in a batch that the SPI or the proxy could not deliver is not resynced, so the other cluster's stored event history misses it; the log line of the failed batch names the event's ID and type.
+  - Source: [005 spec](specs/005-completeness/spec.md); status: accepted, as for `L-17`; not planned.
+- **L-25** A user provider that does not implement the interfaces Keycloak casts it to stays unwrapped (`R-SPI-50`), so its credential writes without events reach the other cluster only with the user's next captured change or a resync.
+  - Source: [005 spec](specs/005-completeness/spec.md); status: accepted for custom user providers; not planned.
 
 ## Removed
 
