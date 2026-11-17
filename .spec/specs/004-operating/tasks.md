@@ -40,7 +40,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   The e2e environments and the sandbox wake switchyard through the proxy and keep the report from before (`D-80`), and the temporary default of T-58 goes away.
   Done when: `CaptureMonitorTest` covers the push, a cluster that answers late, a cluster that reports a different state, and the adoption; `CutoverTest` covers the `409` while a cluster does not record and the capture change while draining; `StatusTest` shows the reports.
 
-- [ ] **T-60 Operating scenario.**
+- [x] **T-60 Operating scenario.**
   `OperatingIT` with the restart of the proxy on the same host ports (`D-81`).
   Done when: `OperatingIT` passes steps 1 to 7 and leaves the shared environment in mode `BLUE` with both clusters recording.
 

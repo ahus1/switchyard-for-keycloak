@@ -23,21 +23,25 @@ public final class ProxyNode {
 
     private final GenericContainer<?> container;
     private final String secret;
+    private final String publicUrl;
+    private final String managementUrl;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     ProxyNode(GenericContainer<?> container, String secret) {
         this.container = container;
         this.secret = secret;
+        this.publicUrl = "http://" + container.getHost() + ":" + container.getMappedPort(8080);
+        this.managementUrl = "http://" + container.getHost() + ":" + container.getMappedPort(9000);
     }
 
     /** The public listener as mapped to the test JVM; it is also the {@code --hostname} of both clusters. */
     public String publicUrl() {
-        return "http://" + container.getHost() + ":" + container.getMappedPort(8080);
+        return publicUrl;
     }
 
     /** The management interface as mapped to the test JVM. */
     public String managementUrl() {
-        return "http://" + container.getHost() + ":" + container.getMappedPort(9000);
+        return managementUrl;
     }
 
     /** The body of {@code GET /q/switchyard/status}. */
@@ -68,6 +72,13 @@ public final class ProxyNode {
         }
     }
 
+    /** Requests {@code POST /q/switchyard/queue/purge} for a target cluster and returns the response. */
+    public HttpResponse<String> purge(String target) {
+        return send(authorized("/q/switchyard/queue/purge")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"target\":\"" + target + "\"}")));
+    }
+
     /** Freezes the proxy with {@code docker pause}, so its ports accept connections but nothing answers. */
     public void pause() {
         DockerClientFactory.instance().client().pauseContainerCmd(container.getContainerId()).exec();
@@ -75,6 +86,10 @@ public final class ProxyNode {
 
     public void unpause() {
         DockerClientFactory.instance().client().unpauseContainerCmd(container.getContainerId()).exec();
+    }
+
+    GenericContainer<?> container() {
+        return container;
     }
 
     public String logs() {

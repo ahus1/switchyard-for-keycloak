@@ -44,6 +44,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private static final int LOG_TAIL_LINES = 60;
     private static final String PROXY_ALIAS = "switchyard-proxy";
+    private static final String STATE_FILE = "/deployments/data/switchyard-state.json";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
     private static final String SANDBOX_THEME = "switchyard";
@@ -61,6 +62,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private PostgreSQLContainer greenDatabase;
     private Future<String> greenImage;
     private boolean cloned;
+    private ImageFromDockerfile proxyImage;
     private ProxyNode proxy;
     private JsonNode capturedBeforeWaking;
     private KeycloakNode blueNode;
@@ -287,8 +289,24 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return "--- last log lines of " + name + "\n" + String.join("\n", Arrays.copyOfRange(lines, from, lines.length)) + "\n";
     }
 
+    /**
+     * Replaces the proxy as an operator would (D-81): copies its state file out, stops it, and starts a new proxy with the
+     * file and the same host ports, so the clusters' {@code --hostname} still matches. The queue in memory is lost.
+     */
+    public ProxyNode restartProxy() {
+        GenericContainer<?> old = proxy.container();
+        byte[] state = old.copyFileFromContainer(STATE_FILE, InputStream::readAllBytes);
+        List<String> bindings = List.of(old.getMappedPort(8080) + ":8080", old.getMappedPort(9000) + ":9000");
+        synchronized (containers) {
+            containers.remove(old);
+        }
+        old.stop();
+        proxy = startProxy(state, bindings);
+        return proxy;
+    }
+
     private ProxyNode startProxy() {
-        ImageFromDockerfile image = new ImageFromDockerfile("switchyard-proxy-e2e", true)
+        proxyImage = new ImageFromDockerfile("switchyard-proxy-e2e", true)
                 .withFileFromPath("quarkus-app", settings.proxyApp())
                 .withDockerfileFromBuilder(builder -> builder
                         .from("registry.access.redhat.com/ubi9/openjdk-21-runtime")
@@ -299,7 +317,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                         .user("185")
                         .entryPoint("java", "-jar", "/deployments/quarkus-run.jar")
                         .build());
-        GenericContainer<?> container = new GenericContainer<>(image)
+        return startProxy(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.publicPort(), 8080)));
+    }
+
+    private ProxyNode startProxy(byte[] state, List<String> bindings) {
+        GenericContainer<?> container = new GenericContainer<>(proxyImage)
                 .withNetwork(network)
                 .withNetworkAliases(PROXY_ALIAS)
                 .withEnv("SWITCHYARD_SECRET", secrets.switchyardSecret())
@@ -310,8 +332,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL", "http://kc-green:9000")
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
-        if (sandbox != null) {
-            container.setPortBindings(List.of(sandbox.binding(sandbox.publicPort(), 8080)));
+        if (bindings != null) {
+            container.setPortBindings(bindings);
+        }
+        if (state != null) {
+            container.withCopyToContainer(Transferable.of(state, 0666), STATE_FILE);
         }
         forwardLogs(container, "proxy");
         start(container);
