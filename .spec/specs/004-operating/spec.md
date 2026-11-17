@@ -72,12 +72,14 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-PRX-31** WHEN the proxy changes its mode or the desired capture state, THE PROXY SHALL first write the state file, as a temporary file in the same directory that it syncs to disk and renames over the old file, and only then act in the new state.
 - **R-PRX-32** IF the proxy cannot write the state file, THEN THE PROXY SHALL log a `WARN` that names the file and the cause, keep its previous state, and answer the request that asked for the change with `503` and the cause.
 - **R-PRX-33** THE PROXY SHALL write the state file with a format version, the mode, the desired capture state, and for the last change its time and its source (for example `cutover` or `capture`), and no queue data, no `seqId` and no secret.
+- **R-PRX-34** WHEN the proxy starts with the state file enabled, THE PROXY SHALL create the state directory if it does not exist, and IF it cannot create it or cannot write to it, THEN THE PROXY SHALL log an `ERROR` that names the directory and the cause, and refuse to start.
+- **R-PRX-35** WHERE the proxy runs in the Quarkus `dev` or `test` profile, THE PROXY SHALL keep its state only in memory and use no state file, unless the state file is enabled explicitly.
 
 ### Queue purge (proxy)
 
-- **R-PRX-34** THE PROXY SHALL not discard queued batches when the capture state or the mode changes, or while their target cluster is unreachable or gone; it removes a batch only when the target acknowledges it, when `R-PRX-24` drops it, or on an explicit purge (`R-PRX-35`).
-- **R-PRX-35** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, log a `WARN` with the number of batches and their `seqId` range, and respond with the same.
-- **R-PRX-36** IF a purge is requested while the mode is draining, or for the cluster that the mode routes to, THEN THE PROXY SHALL reject it with `409` and the reason.
+- **R-PRX-36** THE PROXY SHALL not discard queued batches when the capture state or the mode changes, or while their target cluster is unreachable or gone; it removes a batch only when the target acknowledges it, when `R-PRX-24` drops it, or on an explicit purge (`R-PRX-37`).
+- **R-PRX-37** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, log a `WARN` with the number of batches and their `seqId` range, and respond with the same.
+- **R-PRX-38** IF a purge is requested while the mode is draining, or for the cluster that the mode routes to, THEN THE PROXY SHALL reject it with `409` and the reason.
 
 ### Capture state (SPI)
 
@@ -111,7 +113,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Configuration
 
-- **R-CFG-7** THE PROXY SHALL take as configuration the state directory, which defaults to `data` relative to the proxy's working directory, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval.
+- **R-CFG-7** THE PROXY SHALL take as configuration the state directory, which defaults to `data` relative to the proxy's working directory, and whether the state file is enabled, which it is by default, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval.
 
 ### Documentation
 
@@ -120,7 +122,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ## Delivery order
 
 1. The source version (`R-WIRE-1`, `R-SPI-45`, `R-APL-18`): small and independent.
-2. The state file (`R-PRX-28` … `R-PRX-33`) and the queue purge (`R-PRX-34` … `R-PRX-36`): replaces the in-memory mode store behind the mode store seam (`C-12`).
+2. The state file (`R-PRX-28` … `R-PRX-35`) and the queue purge (`R-PRX-36` … `R-PRX-38`): replaces the in-memory mode store behind the mode store seam (`C-12`).
 3. The capture state (`R-WIRE-12`, `R-CAP-*`, `R-STA-1`, `R-CFG-7`): the SPI side first, then the proxy, which builds on the state file.
 4. Tracing (`R-TRC-*`): last, because it touches every hop and is easiest to verify once the hops are final.
 5. Documentation (`R-DOC-3`).
@@ -146,12 +148,13 @@ The shared container environment (`D-12`) records in both clusters by default, s
 
 ## Open questions
 
-- **Q-1** Should the proxy keep its state only in memory unless configured otherwise, or always write the state file?
+None.
 
 ## Decisions from the review
 
+- The proxy writes the state file by default and keeps its state only in memory in the `dev` and `test` profiles (`R-PRX-35`), so production survives a restart while tests and the sandbox need no writable directory and pick up no stale file; a state directory that is not writable stops the proxy at startup (`R-PRX-34`), not at the first cutover.
 - The state file lives in a state directory of its own, `data` relative to the working directory by default, so an operator can mount the directory from a persistent volume, and the temporary file of `R-PRX-31` is on the same file system as the state file.
-- The proxy never discards queued batches implicitly, for example when a cluster goes to sleep or is gone after an upgrade; an operator who needs to drop the batches for a cluster that will not return uses the explicit purge (`R-PRX-35`).
+- The proxy never discards queued batches implicitly, for example when a cluster goes to sleep or is gone after an upgrade; an operator who needs to drop the batches for a cluster that will not return uses the explicit purge (`R-PRX-37`).
 - The capture state reaches the nodes as `D-14` describes: the proxy sends it to one node, which stores it in `SERVER_CONFIG` and notifies the other nodes with a cluster event, not a static SPI option, because a rolling restart to wake or sleep is slow and cannot be triggered through the proxy's API.
 - `D-71`: the capture record has no epoch; the single proxy (`D-60`) is the only writer.
 - `D-72`: one capture state for both clusters, stored under a key that does not name the cluster, so a cluster started on a cloned database records from its first request if the cluster it was cloned from records.
@@ -170,4 +173,4 @@ The shared container environment (`D-12`) records in both clusters by default, s
 | `C-9` | `R-CAP-11` |
 | `C-10` | `R-PRX-28` … `R-PRX-32` |
 | `C-11` | `R-CAP-6`, `R-PRX-33`, `R-TRC-4` |
-| `C-12` | `R-PRX-28` … `R-PRX-33` |
+| `C-12` | `R-PRX-28` … `R-PRX-35` |
