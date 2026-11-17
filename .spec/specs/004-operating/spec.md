@@ -45,7 +45,8 @@ In addition:
 - **Capture state**: whether a cluster's SPI captures changes (`RECORDING`) or not (`SLEEPING`).
 - **Desired capture state**: the capture state the operator last set through the proxy; it is the same for both clusters.
 - **Capture record**: a cluster's capture state and the time it was stored, as the SPI stores it in Keycloak's `SERVER_CONFIG` table under one key that does not name the cluster, so a cluster started on a cloned database inherits the capture state of the cluster it was cloned from.
-- **State file**: the proxy's local JSON file with its mode and the desired capture state.
+- **State file**: the proxy's local JSON file with its mode and the desired capture state, `switchyard-state.json` in the state directory.
+- **State directory**: a directory that holds only the state file and its temporary file, so an operator can mount it from a persistent volume.
 
 ## Requirements
 
@@ -110,7 +111,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Configuration
 
-- **R-CFG-7** THE PROXY SHALL take as configuration the path of the state file, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval.
+- **R-CFG-7** THE PROXY SHALL take as configuration the state directory, which defaults to `data` relative to the proxy's working directory, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval.
 
 ### Documentation
 
@@ -145,10 +146,11 @@ The shared container environment (`D-12`) records in both clusters by default, s
 
 ## Open questions
 
-- **Q-1** The default path of the state file: a path relative to the proxy's working directory, or none by default, so the proxy keeps its state only in memory unless the operator configures a file?
+- **Q-1** Should the proxy keep its state only in memory unless configured otherwise, or always write the state file?
 
 ## Decisions from the review
 
+- The state file lives in a state directory of its own, `data` relative to the working directory by default, so an operator can mount the directory from a persistent volume, and the temporary file of `R-PRX-31` is on the same file system as the state file.
 - The proxy never discards queued batches implicitly, for example when a cluster goes to sleep or is gone after an upgrade; an operator who needs to drop the batches for a cluster that will not return uses the explicit purge (`R-PRX-35`).
 - The capture state reaches the nodes as `D-14` describes: the proxy sends it to one node, which stores it in `SERVER_CONFIG` and notifies the other nodes with a cluster event, not a static SPI option, because a rolling restart to wake or sleep is slow and cannot be triggered through the proxy's API.
 - `D-71`: the capture record has no epoch; the single proxy (`D-60`) is the only writer.
