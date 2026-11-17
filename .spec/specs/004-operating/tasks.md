@@ -12,7 +12,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 ## Phase A: source version
 
-- [ ] **T-55 Source version.**
+- [x] **T-55 Source version.**
   `sourceVersion` in `SwitchyardBatch`, `SCHEMA_VERSION` `2` and no convenience constructor; the SPI sets it in capture and resync batches; the apply rejects a batch without it and passes it in its apply context; ingestion rejects it as malformed; the proxy's echo batches keep the original's version (`R-WIRE-1`, `R-SPI-45`, `R-APL-18`, `D-70`).
   Done when: `WireContractTest` covers the round trip and a batch without the field; `CaptureContextTest` and `ResyncTest` show the version; `IngestionTest` rejects a batch without it; `InMemoryEventStoreTest` shows the echo's version; `ApplyIT` shows a batch without it rejected with nothing changed.
 

@@ -33,12 +33,15 @@ final class BatchApplier {
 
     private final KeycloakSession session;
     private final RealmModel realm;
+    // R-APL-18: every conversion between Keycloak versions reads the version that captured the items; none exists yet
+    private final String sourceVersion;
     private final SessionWriter sessions = new SessionWriter();
     private final UserWriter users;
 
-    BatchApplier(KeycloakSession session, RealmModel realm) {
+    BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion) {
         this.session = session;
         this.realm = realm;
+        this.sourceVersion = sourceVersion;
         this.users = new UserWriter(session, realm);
     }
 

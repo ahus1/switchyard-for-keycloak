@@ -141,7 +141,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardPayload> items) {
-        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.realm(), batch.createdAt(),
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.realm(), batch.createdAt(),
                 batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
     }
 
@@ -183,7 +183,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         List<String> userIds = logouts.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
         List<String> sessionIds = logouts.stream().filter(SessionLogout.class::isInstance)
                 .map(l -> ((SessionLogout) l).sessionId()).distinct().toList();
-        SwitchyardBatch echo = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), batch.sourceCluster().peer(),
+        SwitchyardBatch echo = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
                 batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
         long seqId = sequencer.next();
         origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo)));

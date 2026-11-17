@@ -26,10 +26,10 @@ class ShutdownReportTest {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, first, ClusterName.BLUE, "realm", 0L,
-                List.of("u1"), List.of(), List.of(new UserLogout("u1")), null));
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, second, ClusterName.BLUE, "realm", 0L,
-                List.of("u2"), List.of("s1"), List.of(new SessionLogout("s1", "u2")), null));
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, first, ClusterName.BLUE, "26.6.4", "realm", 0L,
+                List.of("u1"), List.of(), null, List.of(new UserLogout("u1")), null, null));
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, second, ClusterName.BLUE, "26.6.4", "realm", 0L,
+                List.of("u2"), List.of("s1"), null, List.of(new SessionLogout("s1", "u2")), null, null));
         store.claim(ClusterName.GREEN, 1);
 
         assertEquals(List.of(
@@ -45,7 +45,7 @@ class ShutdownReportTest {
     void reportsHashesAndTokenIdsNeverKeysOrNotes() {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID id = UUID.randomUUID();
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "realm", 0L, List.of(), List.of(),
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "realm", 0L, List.of(), List.of(),
                 List.of(SingleUseKeys.hash("secret-key"), SingleUseKeys.revokedTokenHash("t1")),
                 List.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), new SingleUseRemove("secret-key"), new TokenRevoke("t1", 7L)),
                 null, null));

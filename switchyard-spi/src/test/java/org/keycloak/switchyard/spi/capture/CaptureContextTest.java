@@ -29,6 +29,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.common.Version;
 import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
@@ -159,6 +160,7 @@ class CaptureContextTest {
         assertEquals(List.of("user-1"), batch.userIds());
         assertEquals(List.of("session-1"), batch.sessionIds());
         assertNull(batch.unguarded());
+        assertEquals(Version.VERSION, batch.sourceVersion(), "R-SPI-45, also for resync batches, which the same builder makes");
     }
 
     @Test

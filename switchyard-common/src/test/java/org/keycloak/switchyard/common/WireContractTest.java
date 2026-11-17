@@ -30,8 +30,8 @@ class WireContractTest {
                 List.of(new OrganizationMembership("acme", OrganizationMembership.MANAGED)),
                 List.of(new OrganizationGroupMembership("acme", "/engineering")),
                 List.of(new ConsentSnapshot("consent-app", List.of("profile", "email"))));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "switchyard",
-                1_700_000_000_000L, List.of("u1"), List.of("s1"), List.of(
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "switchyard",
+                1_700_000_000_000L, List.of("u1"), List.of("s1"), null, List.of(
                         upsert,
                         new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1_700_000_000, 1_700_000_010,
                                 Map.of("n", "v"), List.of(new ClientSessionSnapshot("switchyard-app", "https://app.example/callback", null,
@@ -42,7 +42,7 @@ class WireContractTest {
                         new UserSessions("u1", List.of("s1"), List.of()),
                         new GrantRevoke("u1", "switchyard-app", true),
                         new UserDelete("u1")),
-                true);
+                true, null);
 
         String json = mapper.writeValueAsString(batch);
 
@@ -53,7 +53,7 @@ class WireContractTest {
 
     @Test
     void roundTripOfSingleUseItemsAndEnvelopeFields() throws Exception {
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "switchyard",
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "switchyard",
                 1_700_000_000_000L, List.of(), List.of(), List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), List.of(
                         new SingleUsePut("k1", 1_700_000_060_000L, Map.of("n", "v")),
                         new SingleUsePut("k2", null, Map.of()),
@@ -68,18 +68,6 @@ class WireContractTest {
                 mapper.readTree(json).get("items").valueStream().map(item -> item.get("type").asText()).toList());
         assertNull(mapper.readTree(json).get("items").get(1).get("expiresAt").numberValue(), "a replace has no expiry");
         batch.items().forEach(item -> assertNull(item.userId()));
-    }
-
-    @Test
-    void a2aBatchWithoutTheNewFieldsReads() throws Exception {
-        String json = """
-                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
-                 "userIds":["u1"],"sessionIds":[],"items":[{"type":"USER_LOGOUT","userId":"u1"}],"resync":false}""";
-
-        SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
-
-        assertNull(batch.singleUseKeys(), "an absent list, which means none");
-        assertNull(batch.unguarded(), "an absent flag, which means guarded");
     }
 
     @Test
@@ -108,7 +96,7 @@ class WireContractTest {
     @Test
     void absentFieldsAndFlagsKeepTheirMeaning() throws Exception {
         String json = """
-                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
+                {"schemaVersion":2,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
                  "userIds":["u1"],
                  "items":[{"type":"USER_UPSERT","userId":"u1","username":"alice","realmRoles":["r1"]},
                           {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","started":1,"clientSessions":[]},
@@ -116,8 +104,11 @@ class WireContractTest {
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
+        assertNull(batch.sourceVersion(), "malformed, which the proxy and the SPI reject");
         assertNull(batch.sessionIds(), "an absent list, which means none");
+        assertNull(batch.singleUseKeys(), "an absent list, which means none");
         assertNull(batch.resync(), "an absent flag, which means captured from events");
+        assertNull(batch.unguarded(), "an absent flag, which means guarded");
         UserUpsert upsert = (UserUpsert) batch.items().get(0);
         assertNull(upsert.credentials());
         assertNull(upsert.groups(), "an absent field is not managed by the item");
@@ -137,7 +128,7 @@ class WireContractTest {
     @Test
     void unknownFieldsAreIgnored() throws Exception {
         String json = """
-                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"GREEN","realm":"r","createdAt":1,
+                {"schemaVersion":2,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"GREEN","sourceVersion":"26.8.2","realm":"r","createdAt":1,
                  "future":{"x":1},"userIds":["u1"],
                  "items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1","future":true},
                           {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","clientSessions":[{"clientId":"c","future":1}]},
@@ -154,7 +145,7 @@ class WireContractTest {
     @Test
     void unknownTypeFailsTheBatch() {
         String json = """
-                {"schemaVersion":1,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
+                {"schemaVersion":2,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"r","createdAt":1,
                  "userIds":["u1"],"items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1"},{"type":"USER_MERGE","userId":"u1"}]}""";
 
         assertThrows(InvalidTypeIdException.class, () -> mapper.readValue(json, SwitchyardBatch.class));

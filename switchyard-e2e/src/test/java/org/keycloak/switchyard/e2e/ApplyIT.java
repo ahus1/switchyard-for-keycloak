@@ -408,17 +408,30 @@ class ApplyIT {
     @Test
     void unknownItemTypeIsNotApplicable() {
         String body = """
-                {"schemaVersion":1,"batchId":"%s","sourceCluster":"BLUE","realm":"%s","createdAt":0,"userIds":[],
+                {"schemaVersion":2,"batchId":"%s","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"%s","createdAt":0,"userIds":[],
                  "items":[{"type":"FUTURE_THING","userId":"x"}]}""".formatted(UUID.randomUUID(), SwitchyardEnvironment.REALM);
         HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
         assertEquals(422, response.statusCode());
         assertEquals("not_applicable", read(response.body()).get("error").asText());
     }
 
+    @Test
+    void batchWithoutSourceVersionIsRejected() {
+        String username = "nova-" + UUID.randomUUID();
+        String body = """
+                {"schemaVersion":2,"batchId":"%s","sourceCluster":"BLUE","realm":"%s","createdAt":0,"userIds":["%s"],
+                 "items":[{"type":"USER_UPSERT","userId":"%s","username":"%s","enabled":true}]}"""
+                .formatted(UUID.randomUUID(), SwitchyardEnvironment.REALM, username, username, username);
+        HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
+        assertEquals(400, response.statusCode());
+        assertEquals("invalid_batch", read(response.body()).get("error").asText());
+        assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing applied");
+    }
+
     private static SwitchyardBatch batch(SwitchyardPayload... items) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), sessionIds(items), List.of(items),
-                null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM,
+                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), sessionIds(items), null, List.of(items),
+                null, null);
     }
 
     private static KeycloakNode node(ClusterName cluster) {

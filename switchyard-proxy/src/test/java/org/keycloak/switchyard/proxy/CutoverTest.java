@@ -143,8 +143,8 @@ class CutoverTest {
     }
 
     private static SwitchyardBatch batchFrom(ClusterName source) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "cutover-realm", 1L,
-                List.of("cutover-user"), List.of("cutover-session"), List.of(new SessionLogout("cutover-session", "cutover-user")), null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "cutover-realm", 1L,
+                List.of("cutover-user"), List.of("cutover-session"), null, List.of(new SessionLogout("cutover-session", "cutover-user")), null, null);
     }
 
     @Test

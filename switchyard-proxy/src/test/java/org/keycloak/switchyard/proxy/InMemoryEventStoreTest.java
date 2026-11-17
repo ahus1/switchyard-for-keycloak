@@ -61,17 +61,17 @@ class InMemoryEventStoreTest {
     final InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), clock);
 
     static SwitchyardBatch batch(ClusterName source, String... users) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "realm", 0L,
-                List.of(users), List.of(), List.of(), null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "realm", 0L,
+                List.of(users), List.of(), null, List.of(), null, null);
     }
 
     static SwitchyardBatch sessionBatch(String user, String... sessions) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "realm", 0L,
-                List.of(user), List.of(sessions), List.of(), null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "realm", 0L,
+                List.of(user), List.of(sessions), null, List.of(), null, null);
     }
 
     static SwitchyardBatch keyBatch(String user, String... hashes) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "realm", 0L,
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "realm", 0L,
                 List.of(user), List.of(), List.of(hashes), List.of(), null, null);
     }
 
@@ -192,8 +192,8 @@ class InMemoryEventStoreTest {
     void userAndSessionKeysDoNotCollide() {
         long user = store.store(sessionBatch("x"));
         long session = store.store(sessionBatch("y", "x"));
-        long noSessions = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE,
-                "realm", 0L, List.of("z"), null, List.of(), null));
+        long noSessions = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
+                "realm", 0L, List.of("z"), null, null, List.of(), null, null));
 
         assertEquals(List.of(user, session, noSessions), ids(store.claimNext(ClusterName.GREEN, 10)));
     }
@@ -375,7 +375,7 @@ class InMemoryEventStoreTest {
             case SessionLogout logout -> logout.sessionId();
             default -> null;
         }).filter(java.util.Objects::nonNull).distinct().toList();
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "realm", 0L, users, sessions, List.of(items), null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "realm", 0L, users, sessions, null, List.of(items), null, null);
     }
 
     static SessionSync sync(String session, String user, boolean offline, String... clients) {
@@ -488,6 +488,7 @@ class InMemoryEventStoreTest {
         assertTrue(echo.seqId() > original);
         assertEquals(ClusterName.GREEN, echo.batch().sourceCluster());
         assertEquals("realm", echo.batch().realm());
+        assertEquals("26.6.4", echo.batch().sourceVersion(), "the items come from the original batch");
         assertEquals(List.of(logout, new UserLogout("v")), echo.batch().items());
         assertEquals(List.of("u", "v"), echo.batch().userIds());
         assertEquals(List.of("s1"), echo.batch().sessionIds());

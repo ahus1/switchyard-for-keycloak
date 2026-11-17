@@ -275,8 +275,8 @@ class CaptureIT {
         UserUpsert managed = new UserUpsert(userId, username, username + "@acme.example", true, "Managed", "Member", true, System.currentTimeMillis(),
                 null, null, null, null, null, null, List.of(new IdentityProviderLink(IDP, "idp-" + userId, username, null)), null, null,
                 List.of(new OrganizationMembership(ORGANIZATION, "MANAGED")), null, null);
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), List.of(userId), List.of(), List.of(managed), null);
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM,
+                System.currentTimeMillis(), List.of(userId), List.of(), null, List.of(managed), null, null);
         for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
             assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
             assertEquals("MANAGED", node.admin().get(REALM_PATH + "/organizations/" + organizationId(node) + "/members/" + userId)
@@ -383,8 +383,8 @@ class CaptureIT {
         awaitNoBacklog();
         UserUpsert consent = new UserUpsert(user.id(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, List.of(new ConsentSnapshot(SwitchyardEnvironment.CLIENT_ID, List.of("profile"))));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), List.of(user.id()), List.of(), List.of(consent), null);
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM,
+                System.currentTimeMillis(), List.of(user.id()), List.of(), null, List.of(consent), null, null);
         for (KeycloakNode node : List.of(blueNode, greenNode)) {
             assertEquals(204, apply(node, environment.secrets().switchyardSecret(), batch).statusCode(), node.name());
         }

@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * The envelope of the items one Keycloak transaction captured (R-WIRE-1).
  *
+ * @param sourceVersion the full Keycloak version of the node that built the batch; mandatory (D-65, D-70)
  * @param createdAt epoch milliseconds
  * @param userIds    the IDs of all users the items name
  * @param sessionIds the IDs of all sessions the items touch; absent means none (C-8)
@@ -21,6 +22,7 @@ public record SwitchyardBatch(
         int schemaVersion,
         UUID batchId,
         ClusterName sourceCluster,
+        String sourceVersion,
         String realm,
         long createdAt,
         List<String> userIds,
@@ -30,11 +32,5 @@ public record SwitchyardBatch(
         Boolean resync,
         Boolean unguarded) {
 
-    public static final int SCHEMA_VERSION = 1;
-
-    /** A batch without single-use keys, guarded. */
-    public SwitchyardBatch(int schemaVersion, UUID batchId, ClusterName sourceCluster, String realm, long createdAt, List<String> userIds,
-            List<String> sessionIds, List<SwitchyardPayload> items, Boolean resync) {
-        this(schemaVersion, batchId, sourceCluster, realm, createdAt, userIds, sessionIds, null, items, resync, null);
-    }
+    public static final int SCHEMA_VERSION = 2;
 }

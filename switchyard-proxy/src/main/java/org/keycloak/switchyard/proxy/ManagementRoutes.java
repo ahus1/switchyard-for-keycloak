@@ -187,6 +187,9 @@ public class ManagementRoutes {
         if (batch.sourceCluster() == null) {
             return "missing sourceCluster";
         }
+        if (batch.sourceVersion() == null || batch.sourceVersion().isBlank()) {
+            return "missing sourceVersion";
+        }
         if (batch.realm() == null || batch.realm().isBlank()) {
             return "missing realm";
         }

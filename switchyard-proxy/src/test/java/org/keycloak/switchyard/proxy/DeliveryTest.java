@@ -153,17 +153,17 @@ class DeliveryTest {
     }
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "my realm", 1L, List.of(user),
-                List.of(label), List.of(new SessionLogout(label, user)), null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "my realm", 1L, List.of(user),
+                List.of(label), null, List.of(new SessionLogout(label, user)), null, null);
     }
 
     private Future<IngestResponse> toGreen(String user, String label, String session) {
-        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "my realm",
-                1L, List.of(user), List.of(session), List.of(new SessionLogout(label, user)), null), 100);
+        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "my realm",
+                1L, List.of(user), List.of(session), null, List.of(new SessionLogout(label, user)), null, null), 100);
     }
 
     private Future<IngestResponse> toGreenWithKey(String user, String label, String hash) {
-        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "my realm",
+        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "my realm",
                 1L, List.of(user), List.of(), List.of(hash), List.of(new SessionLogout(label, user)), null, null), 100);
     }
 

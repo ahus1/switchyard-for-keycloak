@@ -16,6 +16,7 @@ import java.util.function.BiFunction;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.keycloak.Config;
+import org.keycloak.common.Version;
 import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
@@ -551,7 +552,7 @@ public final class CaptureContext {
 
     static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, Boolean resync,
             boolean unguarded) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), realm.getName(),
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), Version.VERSION, realm.getName(),
                 System.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), items, resync, unguarded ? Boolean.TRUE : null);
     }
 

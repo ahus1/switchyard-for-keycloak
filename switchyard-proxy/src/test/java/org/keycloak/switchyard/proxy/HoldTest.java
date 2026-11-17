@@ -135,8 +135,8 @@ class HoldTest {
     }
 
     private long queue(String batchUser, String batchSession) {
-        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "hold-realm", 1L,
-                List.of(batchUser), List.of(batchSession), List.of(new SessionLogout(batchSession, batchUser)), null));
+        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "hold-realm", 1L,
+                List.of(batchUser), List.of(batchSession), null, List.of(new SessionLogout(batchSession, batchUser)), null, null));
     }
 
     private void deliver(long seqId) {

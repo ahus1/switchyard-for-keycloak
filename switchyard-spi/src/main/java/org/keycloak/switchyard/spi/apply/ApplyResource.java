@@ -82,10 +82,13 @@ final class ApplyResource implements RealmResourceProvider {
         } catch (IOException e) {
             return error(400, "invalid_batch", null, "the batch cannot be read");
         }
+        if (batch.sourceVersion() == null || batch.sourceVersion().isBlank()) {
+            return error(400, "invalid_batch", null, "the batch has no sourceVersion");
+        }
         if (!realm.getName().equals(batch.realm())) {
             return notApplicable(null, "the batch is for realm " + batch.realm());
         }
-        BatchApplier applier = new BatchApplier(session, realm);
+        BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion());
         List<SwitchyardPayload> items = batch.items() == null ? List.of() : batch.items();
         for (int i = 0; i < items.size(); i++) {
             try {

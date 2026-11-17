@@ -85,9 +85,9 @@ class ResyncIT {
         awaitNoBacklog();
         // The proxy may still read the timed-out request after the pause, so put GREEN back to the state that missed the update.
         apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
-                ClusterName.BLUE, SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()), List.of(),
+                ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()), List.of(), null,
                 List.of(new UserUpsert(user.id(), null, null, null, "Test", null, null, null, null, null, null, null, null, null, null, null, null,
-                        null, null, null)), null));
+                        null, null, null)), null, null));
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
 
         // A-17: the administrator reaches the active cluster through the proxy.
@@ -113,8 +113,8 @@ class ResyncIT {
         String revokedId = Browser.claims(revoked).get("jti").asText();
         long expiresAt = Browser.claims(revoked).get("exp").asLong() * 1000;
         apply(blueNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
-                ClusterName.GREEN, SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(), List.of(),
-                List.of(new TokenRevoke(revokedId, expiresAt)), null));
+                ClusterName.GREEN, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(), List.of(), null,
+                List.of(new TokenRevoke(revokedId, expiresAt)), null, null));
         Browser onGreen = new Browser(environment.publicUrl(), greenNode.baseUrl());
         assertFalse(new Browser(environment.publicUrl(), blueNode.baseUrl()).active(revoked, clientSecret), "the token on BLUE");
         assertTrue(onGreen.active(revoked, clientSecret), "the token on GREEN before the resync");
@@ -147,8 +147,8 @@ class ResyncIT {
                 // R-APL-16: the batch lists the client sessions of sid, so it keeps the one of the login
                 leftover(sid, user, now, null, "account", SwitchyardEnvironment.CLIENT_ID));
         assertEquals(204, apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION,
-                UUID.randomUUID(), ClusterName.BLUE, SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()),
-                List.of(signedOut, offline, sid), List.copyOf(leftovers), null)).statusCode());
+                UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()),
+                List.of(signedOut, offline, sid), null, List.copyOf(leftovers), null, null)).statusCode());
         assertNotNull(session(greenNode, user.id(), signedOut), "the session left by the lost sign-out");
         assertNotNull(offlineSession(greenNode, user.id(), offline), "the offline session left by the lost sign-out");
         assertEquals(List.of("account", SwitchyardEnvironment.CLIENT_ID), clients(greenNode, user.id(), sid), "the client session left by the lost revocation");
