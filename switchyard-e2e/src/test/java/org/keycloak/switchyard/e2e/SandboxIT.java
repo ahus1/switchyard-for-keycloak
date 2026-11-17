@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
@@ -76,6 +77,10 @@ class SandboxIT {
 
             String statusOutput = runScript("status.sh", envFile);
             assertTrue(statusOutput.contains("\"mode\":\"BLUE\""), statusOutput);
+            String wakeOutput = runScript("wake.sh", envFile);
+            assertTrue(wakeOutput.contains("\"capture\":\"RECORDING\""), wakeOutput);
+            String purgeOutput = runScript("purge.sh", envFile, "GREEN");
+            assertTrue(purgeOutput.contains("\"target\":\"GREEN\""), purgeOutput);
 
             String issuer = address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
             HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");
@@ -112,8 +117,10 @@ class SandboxIT {
         assertFalse(Files.exists(envFile), "the sandbox file outlived the sandbox");
     }
 
-    private static String runScript(String script, Path envFile) throws IOException, InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder(Path.of("..", "dev", script).toString()).redirectErrorStream(true);
+    private static String runScript(String script, Path envFile, String... args) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of(Path.of("..", "dev", script).toString()));
+        command.addAll(List.of(args));
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("SANDBOX_ENV_FILE", envFile.toString());
         Process process = builder.start();
         String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

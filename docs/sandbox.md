@@ -42,6 +42,10 @@ Helper scripts, run from another terminal:
 - `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
 - `dev/cutover.sh <mode>` requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`.
   The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
+- `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
+  The sandbox starts awake, and the proxy refuses with `409` while the mode is draining.
+- `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`, for example for `GREEN` before you start it again on a fresh clone.
+  The proxy refuses with `409` while the mode is draining, and for the cluster that the mode routes to.
 
 ## Walkthrough
 
