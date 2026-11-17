@@ -72,6 +72,12 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-PRX-32** IF the proxy cannot write the state file, THEN THE PROXY SHALL log a `WARN` that names the file and the cause, keep its previous state, and answer the request that asked for the change with `503` and the cause.
 - **R-PRX-33** THE PROXY SHALL write the state file with a format version, the mode, the desired capture state, and for the last change its time and its source (for example `cutover` or `capture`), and no queue data, no `seqId` and no secret.
 
+### Queue purge (proxy)
+
+- **R-PRX-34** THE PROXY SHALL not discard queued batches when the capture state or the mode changes, or while their target cluster is unreachable or gone; it removes a batch only when the target acknowledges it, when `R-PRX-24` drops it, or on an explicit purge (`R-PRX-35`).
+- **R-PRX-35** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, log a `WARN` with the number of batches and their `seqId` range, and respond with the same.
+- **R-PRX-36** IF a purge is requested while the mode is draining, or for the cluster that the mode routes to, THEN THE PROXY SHALL reject it with `409` and the reason.
+
 ### Capture state (SPI)
 
 - **R-CAP-1** WHEN the SPI receives an authenticated request on its capture endpoint with a capture state that differs from the stored one, THE SPI SHALL store it with the current time as the capture record in `SERVER_CONFIG`, notify the other nodes of its cluster, and respond with its capture report.
@@ -108,12 +114,12 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Documentation
 
-- **R-DOC-3** THE operations guide SHALL describe installing switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting switchyard to sleep after an upgrade, keeping the state file on a persistent volume, replacing the proxy while switchyard sleeps, and enabling tracing in Keycloak and the proxy.
+- **R-DOC-3** THE operations guide SHALL describe installing switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting switchyard to sleep after an upgrade, purging the batches queued for a cluster that will not return, keeping the state file on a persistent volume, replacing the proxy while switchyard sleeps, and enabling tracing in Keycloak and the proxy.
 
 ## Delivery order
 
 1. The source version (`R-WIRE-1`, `R-SPI-45`, `R-APL-18`): small and independent.
-2. The state file (`R-PRX-28` … `R-PRX-33`): replaces the in-memory mode store behind the mode store seam (`C-12`).
+2. The state file (`R-PRX-28` … `R-PRX-33`) and the queue purge (`R-PRX-34` … `R-PRX-36`): replaces the in-memory mode store behind the mode store seam (`C-12`).
 3. The capture state (`R-WIRE-12`, `R-CAP-*`, `R-STA-1`, `R-CFG-7`): the SPI side first, then the proxy, which builds on the state file.
 4. Tracing (`R-TRC-*`): last, because it touches every hop and is easiest to verify once the hops are final.
 5. Documentation (`R-DOC-3`).
@@ -139,11 +145,11 @@ The shared container environment (`D-12`) records in both clusters by default, s
 
 ## Open questions
 
-- **Q-1** Should queued batches for a cluster be discarded when the cluster that sent them goes to sleep after an upgrade, for example when the old cluster is already gone, or stay until delivered or until the proxy restarts?
-- **Q-2** The default path of the state file: a path relative to the proxy's working directory, or none by default, so the proxy keeps its state only in memory unless the operator configures a file?
+- **Q-1** The default path of the state file: a path relative to the proxy's working directory, or none by default, so the proxy keeps its state only in memory unless the operator configures a file?
 
 ## Decisions from the review
 
+- The proxy never discards queued batches implicitly, for example when a cluster goes to sleep or is gone after an upgrade; an operator who needs to drop the batches for a cluster that will not return uses the explicit purge (`R-PRX-35`).
 - The capture state reaches the nodes as `D-14` describes: the proxy sends it to one node, which stores it in `SERVER_CONFIG` and notifies the other nodes with a cluster event, not a static SPI option, because a rolling restart to wake or sleep is slow and cannot be triggered through the proxy's API.
 - `D-71`: the capture record has no epoch; the single proxy (`D-60`) is the only writer.
 - `D-72`: one capture state for both clusters, stored under a key that does not name the cluster, so a cluster started on a cloned database records from its first request if the cluster it was cloned from records.
