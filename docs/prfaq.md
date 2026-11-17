@@ -86,7 +86,7 @@ Keycloak migrates the schema on startup and does not support mixed versions on o
 One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
 The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while Switchyard sleeps.
 
-**How do I see what Switchyard costs?**
+**How do I see how much latency Switchyard adds?**
 With OpenTelemetry tracing enabled in Keycloak and the proxy, one trace follows each change from the login or refresh that made it, through the proxy, to the other cluster, and shows how long each hop takes.
 
 **Why synchronous replication instead of a queue?**
