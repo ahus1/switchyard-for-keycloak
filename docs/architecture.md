@@ -8,15 +8,18 @@ The [operations guide](operations.md) describes how to deploy, configure and run
 ```mermaid
 flowchart LR
     users["Browsers and applications"] --> public
-    operator["Operator"] -- "status, cutover, capture" --> management
+    operator["Operator"] -- "status, cutover,<br/>wake, sleep, purge" --> proxy
 
     subgraph proxy["Switchyard proxy"]
-        public["Router<br/>routes by mode and marker,<br/>holds while draining"]
+        public["Router<br/>routes by mode and marker"]
         management["Sequencer<br/>ingests batches,<br/>assigns the seqId"]
         queueBlue[("Queue for BLUE")]
         queueGreen[("Queue for GREEN")]
+        public ~~~ management
         management --> queueBlue
         management --> queueGreen
+        public -. "holds while queued" .-> queueBlue
+        public -. "holds while queued" .-> queueGreen
     end
 
     subgraph blue["BLUE: current version"]
@@ -35,8 +38,8 @@ flowchart LR
     public -- "traffic" --> greenNodes
     blueNodes -- "batch after each commit" --> management
     greenNodes -- "batch after each commit" --> management
-    queueGreen -- "apply while ready" --> greenNodes
     queueBlue -- "apply while ready" --> blueNodes
+    queueGreen -- "apply while ready" --> greenNodes
 ```
 
 Two independent Keycloak clusters run side by side, each with its own database and its own Infinispan.
@@ -44,9 +47,10 @@ They never talk to each other; everything goes through the proxy:
 
 - **Traffic**: users and applications reach Keycloak only through the proxy's public port.
   The mode decides which cluster gets the traffic, and while draining, a login finishes on the cluster where it started.
+  While draining, the router also checks the queue of the drained-to cluster and [holds](#the-hold) a request whose user or session still has a batch queued there.
 - **Replication**: the Switchyard extension, a Keycloak provider JAR built from `switchyard-spi`, on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed.
   The proxy puts it in order and applies it on the other cluster, usually before the user's request completes.
-- **Control**: the operator switches the mode, and wakes Switchyard or puts it to sleep, through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
+- **Control**: the operator switches the mode, wakes Switchyard or puts it to sleep, and purges the queue of a stopped cluster, through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
 
 Both clusters keep the same state for users and sessions, so a session, a token or a cookie from one works on the other, in both directions.
 Realm configuration is not replicated, which is why it is frozen during the migration window.
