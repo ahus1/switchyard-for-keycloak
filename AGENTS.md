@@ -34,7 +34,7 @@ Current feature: `.spec/specs/003-multi-node/` (Milestone 2b, accepted); previou
 - Milestone 2, hardening, in four parts:
   - 2a, correct for one real upgrade: trusted `Forwarded`, `USER_DELETE` and event-based user changes, full user fidelity, offline sessions, manual resync of batches Keycloak could not send, and a spike measuring the multi-node race.
   - 2b, high risk: multi-node race guards, dirty tracking, stickiness for other flows, a per-request hold.
-  - 2c, convenience: a recording and sleeping mode per cluster, so an administrator can add switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, and OpenTelemetry tracing that shows the added latency, stored event mirroring, and the proxy's mode persisted through the SPI in both clusters, so a restarted proxy routes to the right cluster (`D-53`).
+  - 2c, convenience: a recording and sleeping mode per cluster, so an administrator can add switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, and OpenTelemetry tracing that shows the added latency, stored event mirroring, and the proxy's mode persisted in a local file, so a restarted proxy routes to the right cluster (`D-53`, `D-64`).
   - 2d, can wait: diff-based apply, transient and service-account sessions, capture of credential writes through a wrapped `UserProvider` (`D-54`).
 - Milestone 3, persistent queue: the JDBC queue.
 - Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while switchyard sleeps (`D-60`).
