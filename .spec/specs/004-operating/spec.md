@@ -1,6 +1,6 @@
 # 004 Operating between upgrades (Milestone 2c)
 
-Status: draft, for review.
+Status: accepted.
 
 ## Goal
 
