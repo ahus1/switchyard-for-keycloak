@@ -261,7 +261,7 @@ The proxy refuses a switch to a draining mode while either cluster does not repo
 ### Sleep after an upgrade
 
 1. When you no longer need a rollback, set the capture state `SLEEPING` while the mode is steady, here `GREEN`.
-2. Stop `BLUE`.
+2. Stop `BLUE`, and wait until the status shows it as not ready.
 3. [Purge](#purge-the-queue-of-a-cluster-that-will-not-return) the batches still queued for `BLUE`.
 
 Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the proxy keeps trying to send it the capture state, which does no harm.
@@ -281,9 +281,9 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 ```
 
 The proxy removes every batch queued for that cluster that is not being delivered, logs a `WARN` line with their number and `seqId` range, and answers with the same.
-It answers `409` while the mode is draining, and for the cluster that the mode routes to.
+It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The purge is an escape hatch, for example when the queue of a stopped cluster fills up before you start cloning its successor.
-The proxy does not check whether that cluster is still running or will return, so purge only the queue of a cluster that you will replace with a fresh clone.
+The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so purge only the queue of a cluster that you will replace with a fresh clone.
 
 ### The state file
 
@@ -361,7 +361,7 @@ The procedure:
    Changes on `GREEN` now flow to `BLUE`, so `BLUE` stays ready for a rollback.
 7. To roll back, request `DRAINING_TO_BLUE` and then `BLUE`, the same way.
    From `DRAINING_TO_GREEN` or `DRAINING_TO_BLUE`, you can also return to the mode you came from.
-8. When you no longer need the rollback, [put Switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster and purge its queue.
+8. When you no longer need the rollback, [put Switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster, wait until the status shows it as not ready, and purge its queue.
    Leave the proxy in place for the next upgrade, or remove it from the traffic path.
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.

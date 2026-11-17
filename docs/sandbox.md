@@ -45,7 +45,7 @@ Helper scripts, run from another terminal:
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
   The sandbox starts awake, and the proxy refuses with `409` while the mode is draining.
 - `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`, for example for `GREEN` before you start it again on a fresh clone.
-  The proxy refuses with `409` while the mode is draining, and for the cluster that the mode routes to.
+  The proxy refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
 
 ## Walkthrough
 

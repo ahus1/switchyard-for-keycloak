@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
 import jakarta.inject.Inject;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,12 +18,15 @@ import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
-/** Purge requests (R-PRX-37, R-PRX-38); the clusters never become ready, so the delivery worker leaves the batches alone. */
+/** Purge requests (R-PRX-37, R-PRX-38); GREEN is a stub that is not ready unless a test says so, so the delivery worker leaves the batches alone. */
 @QuarkusTest
 @TestProfile(PurgeTest.Profile.class)
 class PurgeTest {
@@ -30,7 +34,41 @@ class PurgeTest {
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("switchyard.initial-mode", "BLUE");
+            return Map.of("switchyard.initial-mode", "BLUE",
+                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.readiness.interval", "20ms");
+        }
+    }
+
+    private static final int GREEN_PORT = 19093;
+    private static volatile boolean greenReady;
+    private static Vertx vertx;
+
+    @BeforeAll
+    static void startGreenStub() throws Exception {
+        vertx = Vertx.vertx();
+        vertx.createHttpServer()
+                .requestHandler(request -> request.response().setStatusCode(
+                        request.path().equals("/health/ready") && greenReady ? 200 : 503).end())
+                .listen(GREEN_PORT).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @AfterAll
+    static void stopGreenStub() throws Exception {
+        greenReady = false;
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @Inject
+    ReadinessMonitor readiness;
+
+    private void awaitGreenReady(boolean expected) throws Exception {
+        greenReady = expected;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (readiness.isReady(ClusterName.GREEN) != expected) {
+            assertTrue(System.nanoTime() < deadline, "GREEN readiness did not become " + expected);
+            Thread.sleep(10);
         }
     }
 
@@ -141,5 +179,20 @@ class PurgeTest {
         assertEquals(200, purge("BLUE").statusCode());
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
+    }
+
+    @Test
+    void rejectsAPurgeForAClusterThatIsReadyUntilItIsDown() throws Exception {
+        setMode(Mode.BLUE);
+        store.purge(ClusterName.GREEN);
+        awaitGreenReady(true);
+        try {
+            var response = purge("GREEN");
+            assertEquals(409, response.statusCode());
+            assertTrue(response.body().contains("is ready"));
+        } finally {
+            awaitGreenReady(false);
+        }
+        assertEquals(200, purge("GREEN").statusCode());
     }
 }

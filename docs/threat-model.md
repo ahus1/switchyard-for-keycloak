@@ -105,7 +105,7 @@ An attacker, or simply a long outage of the target, can fill the proxy's memory;
 An attacker with the secret switches the traffic, for example back to the old version; puts Switchyard to sleep, so changes silently stop reaching the other cluster; or purges a cluster's queue, so the changes in it never arrive.
 
 - Mitigation: the secret (`R-PRX-13`, `R-CAP-6`); only the transitions of `R-PRX-11`, and none to a cluster that is not ready or has pending batches (`R-PRX-12`).
-- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to (`R-CAP-10`, `R-PRX-38`); no switch to a draining mode unless both clusters record (`R-CAP-11`); the proxy and each node log every capture change, the proxy logs every purge with the number of batches and their `seqId` range, and the status shows the desired and each cluster's capture state.
+- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to or of a cluster that is ready (`R-CAP-10`, `R-PRX-38`); no switch to a draining mode unless both clusters record (`R-CAP-11`); the proxy and each node log every capture change, the proxy logs every purge with the number of batches and their `seqId` range, and the status shows the desired and each cluster's capture state.
 - Residual: as for `TM-1`.
   A sleep while both clusters are in sync and the mode is steady leaves the other cluster behind without blocking anything until the next switch, which is then refused until Switchyard records again; the changes made while it slept are not replicated, and the operator clones the database again or resyncs the affected users.
 

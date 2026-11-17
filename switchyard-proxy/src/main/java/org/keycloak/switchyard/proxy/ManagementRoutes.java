@@ -296,6 +296,10 @@ public class ManagementRoutes {
             conflict(ctx, "the queue of " + target + " cannot be purged while the mode " + mode + " routes to it");
             return;
         }
+        if (readiness.isReady(target)) {
+            conflict(ctx, "cluster " + target + " is ready; stop it before purging its queue");
+            return;
+        }
         SwitchyardEventStore.Purged purged = store.purge(target);
         LOG.warnf("Purged %d queued batches for %s, seqId range %s", purged.count(), target,
                 purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId());

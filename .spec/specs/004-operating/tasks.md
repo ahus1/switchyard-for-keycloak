@@ -60,7 +60,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 ## Phase E: documentation and closing
 
-- [ ] **T-66 Purge only a cluster that is down.**
+- [x] **T-66 Purge only a cluster that is down.**
   The purge refuses a target that the `ReadinessMonitor` reports ready (`R-PRX-38`, `D-83`); the operations guide's purge steps stop the cluster first.
   Done when: `PurgeTest` covers the `409` for a ready target and the purge of a target that is not ready; `OperatingIT` step 6 shows both `409` answers.
 
@@ -68,7 +68,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   `GET /` on the management port with the page, its escaping and its headers, the page's line in `docs/operations.md`, and `TM-17` in the threat model (`R-STA-2`, `R-STA-3`, `D-84`); goes to a Sonnet sub-agent.
   Done when: `StatusPageTest` covers the page without a secret, its fields, a value that needs escaping, the headers, and the absence of versions, errors and controls.
 
-- [ ] **T-68 Sandbox scripts.**
+- [x] **T-68 Sandbox scripts.**
   `dev/sleep.sh`, `dev/wake.sh` and `dev/purge.sh <cluster>` in the form of `dev/cutover.sh`, and their lines in `docs/sandbox.md` (`R-SBX-10`).
   Done when: `SandboxIT` runs `dev/wake.sh` and `dev/purge.sh GREEN` against the sandbox.
 

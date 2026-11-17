@@ -116,8 +116,9 @@ class OperatingIT {
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
 
-        // Step 6: the queue of the cluster that the mode routes to cannot be purged (R-PRX-38).
+        // Step 6: neither the cluster that the mode routes to nor a cluster that is ready can be purged (R-PRX-38).
         assertEquals(409, restarted.purge("GREEN").statusCode());
+        assertEquals(409, restarted.purge("BLUE").statusCode());
 
         // Step 7: back to BLUE, where the session still works.
         awaitNoBacklog();
