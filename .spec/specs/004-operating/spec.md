@@ -139,15 +139,12 @@ The shared container environment (`D-12`) records in both clusters by default, s
 
 ## Open questions
 
-- **Q-1** `D-64` keeps the proxy's mode out of the clusters, but the capture state still needs to reach every node of a cluster, which the proxy cannot address one by one.
-  This draft keeps `D-14`: the proxy pushes a capture record, the SPI stores it in `SERVER_CONFIG` and notifies its cluster.
-  The simpler alternative is a static SPI option per node, changed with a rolling restart of the cluster: no capture endpoint, but a restart of every node to wake or sleep, and the proxy cannot see a node's state.
-  Which one?
-- **Q-2** Should queued batches for a cluster be discarded when the cluster that sent them goes to sleep after an upgrade, for example when the old cluster is already gone, or stay until delivered or until the proxy restarts?
-- **Q-3** The default path of the state file: a path relative to the proxy's working directory, or none by default, so the proxy keeps its state only in memory unless the operator configures a file?
+- **Q-1** Should queued batches for a cluster be discarded when the cluster that sent them goes to sleep after an upgrade, for example when the old cluster is already gone, or stay until delivered or until the proxy restarts?
+- **Q-2** The default path of the state file: a path relative to the proxy's working directory, or none by default, so the proxy keeps its state only in memory unless the operator configures a file?
 
 ## Decisions from the review
 
+- The capture state reaches the nodes as `D-14` describes: the proxy sends it to one node, which stores it in `SERVER_CONFIG` and notifies the other nodes with a cluster event, not a static SPI option, because a rolling restart to wake or sleep is slow and cannot be triggered through the proxy's API.
 - `D-71`: the capture record has no epoch; the single proxy (`D-60`) is the only writer.
 - `D-72`: one capture state for both clusters, stored under a key that does not name the cluster, so a cluster started on a cloned database records from its first request if the cluster it was cloned from records.
 - Nodes re-read the capture record every refresh interval in addition to the cluster notification, because a node that starts during a change can read the old record and join after the notification, and cluster events are lost in a network split; the interval bounds when every node records, at the cost of one small database read per node and interval.
