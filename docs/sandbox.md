@@ -8,7 +8,7 @@ It uses the same container environment as the end-to-end tests (`SwitchyardEnvir
 - JDK 21 or later, with `JAVA_HOME` set.
 - A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
 - `curl` for the helper scripts.
-- Free ports 8080 to 8083 on `localhost`.
+- Free ports 8080 to 8084 on `localhost`.
 
 The Maven wrapper provides Maven; the first start downloads the Keycloak, PostgreSQL and Java images.
 
@@ -28,14 +28,14 @@ The file is git-ignored, readable only by you, and removed when the sandbox stop
 | Admin console of `BLUE`, directly | `http://localhost:8081/admin/` |
 | Admin console of `GREEN`, directly, once started | `http://localhost:8082/admin/` |
 | Jaeger UI with the traces of both clusters and the proxy | `http://localhost:8083/` |
-| Proxy management interface | `MANAGEMENT_URL` in the file, on a random port |
+| Proxy management interface, with the status page | `http://localhost:8084/` |
 
 Commands in the sandbox console:
 
 - `green` clones the `BLUE` database and starts `GREEN` on the clone; run it again, in mode `BLUE`, to replace `GREEN` with a fresh clone.
 - Enter or `stop` stops the sandbox and removes its containers and network; Ctrl+C does the same.
 
-To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, and the Jaeger UI the third.
+To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, and the proxy's management interface the fourth.
 
 Helper scripts, run from another terminal:
 

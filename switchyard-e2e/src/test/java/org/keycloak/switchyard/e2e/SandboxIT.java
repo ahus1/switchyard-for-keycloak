@@ -70,7 +70,8 @@ class SandboxIT {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(envFile)));
             Properties values = read(envFile);
             assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
-            for (String key : List.of("MANAGEMENT_URL", "BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
+            assertEquals(address.managementUrl(), values.getProperty("MANAGEMENT_URL"));
+            for (String key : List.of("BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
                     "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
@@ -151,18 +152,18 @@ class SandboxIT {
         return values;
     }
 
-    /** A free port whose next two ports are free as well, for the admin consoles. */
+    /** A free port whose next four ports are free as well, for the admin consoles, the Jaeger UI and the management interface. */
     private static int freePorts() throws IOException {
         for (int attempt = 0; attempt < 20; attempt++) {
             int port;
             try (ServerSocket socket = new ServerSocket(0)) {
                 port = socket.getLocalPort();
             }
-            if (port < 65532 && free(port + 1) && free(port + 2) && free(port + 3)) {
+            if (port < 65531 && free(port + 1) && free(port + 2) && free(port + 3) && free(port + 4)) {
                 return port;
             }
         }
-        throw new IllegalStateException("No four consecutive free ports");
+        throw new IllegalStateException("No five consecutive free ports");
     }
 
     private static boolean free(int port) {

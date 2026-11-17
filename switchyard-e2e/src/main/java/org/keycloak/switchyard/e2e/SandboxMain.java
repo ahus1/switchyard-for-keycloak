@@ -71,7 +71,7 @@ public final class SandboxMain {
             started.accept(environment);
             writeEnvFile(environment, address, envFile);
             out.println("Public URL:        " + address.publicUrl());
-            out.println("Management URL:    " + environment.proxy().managementUrl());
+            out.println("Management URL:    " + address.managementUrl());
             out.println("BLUE admin console: " + address.adminUrl("BLUE") + "/admin/");
             out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'green')");
             out.println("Jaeger UI:         " + address.jaegerUrl());
@@ -140,7 +140,7 @@ public final class SandboxMain {
         Secrets secrets = environment.secrets();
         Map<String, String> values = new LinkedHashMap<>();
         values.put("PUBLIC_URL", address.publicUrl());
-        values.put("MANAGEMENT_URL", environment.proxy().managementUrl());
+        values.put("MANAGEMENT_URL", address.managementUrl());
         values.put("BLUE_ADMIN_URL", address.adminUrl("BLUE") + "/admin/");
         values.put("GREEN_ADMIN_URL", address.adminUrl("GREEN") + "/admin/");
         values.put("JAEGER_URL", address.jaegerUrl());

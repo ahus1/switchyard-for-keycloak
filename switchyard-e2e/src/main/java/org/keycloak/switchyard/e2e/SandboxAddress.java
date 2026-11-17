@@ -5,19 +5,21 @@ import java.net.URI;
 
 /**
  * The host ports of the sandbox: the proxy's public listener, which is also the {@code --hostname} of both clusters,
- * the direct listeners of {@code BLUE} and {@code GREEN} for their admin consoles (R-SBX-7), and the Jaeger UI (D-82).
+ * the direct listeners of {@code BLUE} and {@code GREEN} for their admin consoles (R-SBX-7), the Jaeger UI (D-82),
+ * and the proxy's management interface.
  */
-public record SandboxAddress(String host, int publicPort, int blueAdminPort, int greenAdminPort, int jaegerPort) {
+public record SandboxAddress(String host, int publicPort, int blueAdminPort, int greenAdminPort, int jaegerPort, int managementPort) {
 
     public static final String DEFAULT_PUBLIC_URL = "http://localhost:8080";
 
-    /** The address for a public URL such as {@code http://localhost:8080}; the admin consoles use the next two ports, the Jaeger UI the third. */
+    /** The address for a public URL such as {@code http://localhost:8080}; the admin consoles use the next two ports, the Jaeger UI the third,
+     * and the proxy's management interface the fourth. */
     public static SandboxAddress of(String publicUrl) {
         URI uri = URI.create(publicUrl);
         if (!"http".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() < 0) {
             throw new IllegalArgumentException("Expected a public URL like " + DEFAULT_PUBLIC_URL + ", got " + publicUrl);
         }
-        return new SandboxAddress(uri.getHost(), uri.getPort(), uri.getPort() + 1, uri.getPort() + 2, uri.getPort() + 3);
+        return new SandboxAddress(uri.getHost(), uri.getPort(), uri.getPort() + 1, uri.getPort() + 2, uri.getPort() + 3, uri.getPort() + 4);
     }
 
     public String publicUrl() {
@@ -26,6 +28,10 @@ public record SandboxAddress(String host, int publicPort, int blueAdminPort, int
 
     public String jaegerUrl() {
         return url(jaegerPort);
+    }
+
+    public String managementUrl() {
+        return url(managementPort);
     }
 
     public String adminUrl(String cluster) {

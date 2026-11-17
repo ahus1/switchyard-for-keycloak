@@ -328,7 +328,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                         .user("185")
                         .entryPoint("java", "-jar", "/deployments/quarkus-run.jar")
                         .build());
-        return startProxy(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.publicPort(), 8080)));
+        return startProxy(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.publicPort(), 8080), sandbox.binding(sandbox.managementPort(), 9000)));
     }
 
     private ProxyNode startProxy(byte[] state, List<String> bindings) {
