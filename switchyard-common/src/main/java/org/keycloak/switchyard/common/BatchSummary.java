@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * What a log line may say about a batch: its ID, realm and item identifiers, never credential material (R-CFG-4, R-SPI-12),
@@ -16,6 +17,30 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
 
     public static BatchSummary of(UUID batchId, String realm, List<SwitchyardPayload> payloads) {
         return new BatchSummary(batchId, realm, payloads.stream().map(BatchSummary::identify).toList(), resync(payloads));
+    }
+
+    /** The item types with their counts in order of first appearance, for example {@code USER_UPSERT=1,SESSION_SYNC=2} (R-TRC-4). */
+    public static String itemCounts(List<SwitchyardPayload> payloads) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        if (payloads != null) {
+            payloads.forEach(payload -> counts.merge(type(payload), 1, Integer::sum));
+        }
+        return counts.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(","));
+    }
+
+    private static String type(SwitchyardPayload payload) {
+        return switch (payload) {
+            case UserUpsert u -> UserUpsert.TYPE;
+            case SessionSync s -> SessionSync.TYPE;
+            case SessionLogout l -> SessionLogout.TYPE;
+            case UserDelete d -> UserDelete.TYPE;
+            case UserLogout l -> UserLogout.TYPE;
+            case UserSessions s -> UserSessions.TYPE;
+            case GrantRevoke g -> GrantRevoke.TYPE;
+            case SingleUsePut p -> SingleUsePut.TYPE;
+            case SingleUseRemove r -> SingleUseRemove.TYPE;
+            case TokenRevoke t -> TokenRevoke.TYPE;
+        };
     }
 
     private static String identify(SwitchyardPayload payload) {

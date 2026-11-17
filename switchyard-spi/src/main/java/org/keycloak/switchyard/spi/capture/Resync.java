@@ -15,13 +15,17 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
 import org.jboss.logging.Logger;
+import org.keycloak.common.Version;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardPayload;
@@ -84,6 +88,17 @@ public final class Resync {
      * Reads and sends the batch under the guard; a validated request is expected (R-RSY-2).
      */
     public static Outcome send(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
+        Span span = Tracing.startDispatch(session);
+        try (Scope ignored = span.makeCurrent()) {
+            Outcome outcome = guardAndSend(session, realm, dispatcher, request);
+            Tracing.outcome(span, outcome.status() / 100 == 2 ? "sent" : "rejected");
+            return outcome;
+        } finally {
+            span.end();
+        }
+    }
+
+    private static Outcome guardAndSend(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
         List<String> users = request.users() == null ? List.of() : request.users();
         List<ResyncRequest.Session> sessions = request.sessions() == null ? List.of() : request.sessions();
         Set<String> lockedUsers = new LinkedHashSet<>(users);
@@ -116,6 +131,8 @@ public final class Resync {
             UUID batchId = UUID.randomUUID();
             byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows));
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
+            ClusterName source = dispatcher.config().cluster();
+            Tracing.describe(Span.current(), batchId, realm.getName(), source, source.peer(), Version.VERSION, items, !withoutRows);
             if (withoutRows) {
                 dispatcher.sentWithoutRows(summary);
             }

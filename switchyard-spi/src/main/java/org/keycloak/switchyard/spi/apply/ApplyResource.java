@@ -22,6 +22,8 @@ import jakarta.ws.rs.core.Response;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
@@ -36,6 +38,7 @@ import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.Tracing;
 
 /**
  * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in the request's transaction (R-APL-1);
@@ -73,7 +76,19 @@ final class ApplyResource implements RealmResourceProvider {
         if (!authorized(authorization)) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
-        return Response.fromResponse(applyBatch(body)).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
+        // R-TRC-3: a child of the span that Keycloak's HTTP server continued from the delivery
+        Span span = Tracing.startApply(session);
+        try (Scope ignored = span.makeCurrent()) {
+            Response response = applyBatch(body);
+            Tracing.outcome(span, switch (response.getStatus()) {
+                case 204 -> "applied";
+                case 422 -> "not_applicable";
+                default -> "invalid";
+            });
+            return Response.fromResponse(response).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
+        } finally {
+            span.end();
+        }
     }
 
     @GET
@@ -129,8 +144,10 @@ final class ApplyResource implements RealmResourceProvider {
         if (!realm.getName().equals(batch.realm())) {
             return notApplicable(null, "the batch is for realm " + batch.realm());
         }
-        BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion());
         List<SwitchyardPayload> items = batch.items() == null ? List.of() : batch.items();
+        Tracing.describe(Span.current(), batch.batchId(), realm.getName(), batch.sourceCluster(), config.map(SwitchyardConfig::cluster).orElse(null),
+                batch.sourceVersion(), items, !Boolean.TRUE.equals(batch.unguarded()));
+        BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion());
         for (int i = 0; i < items.size(); i++) {
             try {
                 applier.apply(items.get(i));

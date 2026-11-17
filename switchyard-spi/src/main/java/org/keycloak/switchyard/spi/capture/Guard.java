@@ -14,6 +14,9 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.LockTimeoutException;
 import jakarta.persistence.PessimisticLockException;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.trace.Span;
 import org.jboss.logging.Logger;
 import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.KeycloakSession;
@@ -32,6 +35,7 @@ class Guard {
     private static final Logger LOG = Logger.getLogger(Guard.class);
     private static final long FIRST_BACKOFF_MILLIS = 5;
     private static final long MAX_BACKOFF_MILLIS = 50;
+    private static final AttributeKey<Long> ATTEMPT = AttributeKey.longKey("switchyard.attempt");
 
     /** The work in the guard's transaction; {@code rows} is {@code null} when it runs without the lock. */
     @FunctionalInterface
@@ -87,6 +91,8 @@ class Guard {
                 }
                 return true;
             } catch (LockFailed e) {
+                // D-76: an event on the dispatch span
+                Span.current().addEvent("switchyard.guard.retry", Attributes.of(ATTEMPT, (long) attempt));
                 LOG.debugf("Guard attempt %d for users %s and sessions %s failed: %s", attempt, userIds, sessionIds,
                         e.getCause().getClass().getSimpleName());
             }

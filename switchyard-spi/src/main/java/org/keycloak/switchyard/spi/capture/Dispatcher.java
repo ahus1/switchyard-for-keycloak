@@ -67,21 +67,24 @@ public final class Dispatcher {
 
     /**
      * Sends the batch and waits at most the dispatch timeout; never throws, so the end-user request completes (C-5).
+     * Returns the outcome for the dispatch span: {@code sent}, {@code rejected} or {@code failed} (R-TRC-4).
      */
-    void send(BatchSummary summary, byte[] body) {
+    String send(BatchSummary summary, byte[] body) {
         try {
             HttpResponse<Void> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
-            } else {
-                dispatchFailed(summary, "the proxy responded " + response.statusCode());
+                return "sent";
             }
+            dispatchFailed(summary, "the proxy responded " + response.statusCode());
+            return "rejected";
         } catch (IOException e) {
             dispatchFailed(summary, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             dispatchFailed(summary, "interrupted");
         }
+        return "failed";
     }
 
     /**
@@ -91,14 +94,16 @@ public final class Dispatcher {
         return http.send(request(body, RESYNC_TIMEOUT), HttpResponse.BodyHandlers.ofString());
     }
 
+    // R-TRC-1: the context of the current span, which is the dispatch span
     private HttpRequest request(byte[] body, Duration timeout) {
-        return HttpRequest.newBuilder(config.ingestionUrl())
+        HttpRequest.Builder request = HttpRequest.newBuilder(config.ingestionUrl())
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + config.secret())
                 .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        Tracing.inject(request);
+        return request.build();
     }
 
     // R-SPI-25: the line carries the resync request that heals the batch

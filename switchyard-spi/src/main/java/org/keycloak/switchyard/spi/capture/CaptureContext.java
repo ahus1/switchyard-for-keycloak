@@ -15,6 +15,8 @@ import java.util.function.BiFunction;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
 import org.keycloak.events.Details;
@@ -37,6 +39,7 @@ import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.provider.ProviderEvent;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -506,8 +509,17 @@ public final class CaptureContext {
         targets.putIfAbsent("grant:" + userId + ":" + clientId, new Target(Kind.GRANT_REVOKE, userId, null, false, false, clientId));
     }
 
-    // R-SPI-28 … R-SPI-31, R-SPI-43
+    // R-SPI-28 … R-SPI-31, R-SPI-43; R-TRC-1: one span for the capture and dispatch of the batch
     private void sendAfterCommit() {
+        Span span = Tracing.startDispatch(session);
+        try (Scope ignored = span.makeCurrent()) {
+            guardAndSend();
+        } finally {
+            span.end();
+        }
+    }
+
+    private void guardAndSend() {
         long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
         // A removed session without a stored row has no user (R-SPI-21).
         Set<String> users = new HashSet<>();
@@ -530,6 +542,7 @@ public final class CaptureContext {
                 guard.unguarded(session, realmId, (guarded, realm, rows) -> send(guarded, realm, null, Mode.TIMED_OUT));
             }
         } catch (RuntimeException e) {
+            Tracing.outcome(Span.current(), "capture_failed");
             dispatcher.captureFailed(realmId, targets.keySet().toString(), e);
         }
     }
@@ -539,21 +552,32 @@ public final class CaptureContext {
     // Without rows, nothing is locked, so the session reads fall back to the session provider.
     private void send(KeycloakSession guarded, RealmModel realm, Guard.Rows rows, Mode mode) {
         try {
+            Span span = Span.current();
             List<SwitchyardPayload> items = read(guarded, realm, mode == Mode.GUARDED ? rows : null);
             if (items.isEmpty()) {
+                Tracing.outcome(span, "empty");
                 return;
             }
             UUID batchId = UUID.randomUUID();
             byte[] body = MAPPER.writeValueAsBytes(batch(batchId, dispatcher, realm, items, null, mode != Mode.GUARDED));
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
+            ClusterName source = dispatcher.config().cluster();
+            Tracing.describe(span, batchId, realm.getName(), source, source.peer(), Version.VERSION, items, mode == Mode.GUARDED);
             switch (mode) {
-                case WITHOUT_ROWS -> dispatcher.sentWithoutRows(summary);
-                case TIMED_OUT -> dispatcher.guardTimedOut(summary);
+                case WITHOUT_ROWS -> {
+                    span.addEvent("switchyard.guard.without_rows");
+                    dispatcher.sentWithoutRows(summary);
+                }
+                case TIMED_OUT -> {
+                    span.addEvent("switchyard.guard.timed_out");
+                    dispatcher.guardTimedOut(summary);
+                }
                 case GUARDED -> {
                 }
             }
-            dispatcher.send(summary, body);
+            Tracing.outcome(span, dispatcher.send(summary, body));
         } catch (RuntimeException | JsonProcessingException e) {
+            Tracing.outcome(Span.current(), "capture_failed");
             dispatcher.captureFailed(realm.getName(), targets.keySet().toString(),
                     e instanceof RuntimeException r ? r : new IllegalStateException(e));
         }

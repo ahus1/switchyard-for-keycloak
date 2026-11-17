@@ -46,7 +46,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 ## Phase D: tracing
 
-- [ ] **T-61 Tracing in the SPI.**
+- [x] **T-61 Tracing in the SPI.**
   The dispatch and apply spans, the injected `traceparent`, the guard's events and the attributes (`R-TRC-1`, `R-TRC-3`, `R-TRC-4`, `R-TRC-6`, `D-76`).
   Done when: `DispatcherTest` shows a `traceparent` for a valid span context and none for an invalid one, and the attributes without user, session or key IDs.
 
