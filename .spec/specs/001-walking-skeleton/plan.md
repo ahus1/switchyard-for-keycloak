@@ -20,7 +20,7 @@ Facts marked "verified" were checked in the Keycloak source of the named version
 | Build | Maven, JDK 25, `--release 21` | `C-2`. |
 
 - **D-1** The supported range of Milestone 1 is Keycloak 26.6.x to 26.8.x, tested as 26.6.4 → 26.8.2 and back.
-  Verified differences across this range that touch switchyard:
+  Verified differences across this range that touch Switchyard:
   - `KC_AUTH_SESSION_HASH` changed from SHA-256 to SHA-384 in 26.7; it is computed on the server from the decoded ID, so the cookie marker is unaffected.
   - 26.8 additionally checks that an authorization code belongs to the session's user; codes are redeemed on the issuing cluster (`R-PRX-7`), so this is unaffected.
   - `TokenManager` was refactored, but the refresh token checks against the user and client session start times are the same in all three versions.
@@ -128,8 +128,8 @@ It has no REST framework; all endpoints are Vert.x routes.
 ### Listeners
 
 - Public listener: the main Quarkus HTTP server, port 8080; one catch-all route with the routing handler.
-- Management interface: `quarkus.management.enabled=true`, port 9000; the switchyard routes are added to `ManagementInterface.router()` under `/q/switchyard/` (`C-11`).
-- `R-PRX-9` follows from registering no switchyard route on the main router; `R-PRX-8` is a public route for `/realms/*/switchyard/*` that answers `404`.
+- Management interface: `quarkus.management.enabled=true`, port 9000; the Switchyard routes are added to `ManagementInterface.router()` under `/q/switchyard/` (`C-11`).
+- `R-PRX-9` follows from registering no Switchyard route on the main router; `R-PRX-8` is a public route for `/realms/*/switchyard/*` that answers `404`.
 
 ### State seams (`C-12`, `R-CFG-5`)
 

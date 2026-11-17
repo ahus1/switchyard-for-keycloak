@@ -113,13 +113,13 @@ Verified across the range for this milestone:
 
 ## switchyard-e2e
 
-- **D-80** The shared environment wakes switchyard through the proxy as an operator would, right after `BLUE` starts and before it clones `BLUE`'s database, and keeps the report it read before, which shows `BLUE` sleeping without a record; the extended environments and the sandbox do the same.
+- **D-80** The shared environment wakes Switchyard through the proxy as an operator would, right after `BLUE` starts and before it clones `BLUE`'s database, and keeps the report it read before, which shows `BLUE` sleeping without a record; the extended environments and the sandbox do the same.
   Why: existing tests keep their batches, the clone inherits the record (`D-72`), and the real path runs in every test run.
   Alternatives: the SPI's default set to `RECORDING` in the tests (the push and the inheritance stay untested in most runs).
 - The proxy image sets `WORKDIR /deployments` and creates `/deployments/data` for its user, so the state file is enabled in the containers as in production.
 - **D-81** `OperatingIT` runs the scenario in the shared environment:
   1. the report kept by `D-80` shows `BLUE` sleeping without a record;
-  2. put switchyard to sleep: a login creates no batch, and the status's counters stay; wake it: a login is queued for `GREEN`;
+  2. put Switchyard to sleep: a login creates no batch, and the status's counters stay; wake it: a login is queued for `GREEN`;
   3. replace `GREEN` with a fresh clone (existing helper): it reports `RECORDING` with the record stored before the clone;
   4. cut over to `GREEN`; the session from step 2 works there;
   5. restart the proxy: copy the state file out, stop the container, and start a new one with the file copied in and the same host ports, so the clusters' `--hostname` still matches; the status shows `GREEN`;
@@ -130,10 +130,10 @@ Verified across the range for this milestone:
 - **D-82** The shared environment and the sandbox run a Jaeger all-in-one container; the Keycloak images are built with `--tracing-enabled=true` and export to it, and the proxy has tracing enabled.
   The sandbox does this by default, with no option to set, and prints the Jaeger UI's URL next to the proxy's and the clusters' URLs.
   `TracingIT` logs in while recording and reads the trace from Jaeger's query API: one trace with the request's span, `switchyard dispatch`, `switchyard ingest`, `switchyard deliver` and `switchyard apply`, the attributes of `R-TRC-4`, and no user or session ID in any attribute.
-  Why: the sandbox shows the latency switchyard adds, which is what an operator wants to see; Jaeger starts in parallel with the databases.
+  Why: the sandbox shows the latency Switchyard adds, which is what an operator wants to see; Jaeger starts in parallel with the databases.
   Alternatives: `TracingIT` with its own environment in the `extended` profile (the default build would not check tracing).
 - **D-84** `GET /` on the management router renders the status page on the server from the same sources as the status endpoint, as HTML with a fixed template and escaped values, no JavaScript, no stylesheet beyond inline styles, and the headers `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`; it needs no secret and has no option to turn it off.
-  Why: an operator opens the management URL in a browser and sees at a glance where switchyard routes and whether both clusters are ready, without a tool that sends the bearer token; Keycloak's management interface serves health and metrics without credentials as well, and the port is internal.
+  Why: an operator opens the management URL in a browser and sees at a glance where Switchyard routes and whether both clusters are ready, without a tool that sends the bearer token; Keycloak's management interface serves health and metrics without credentials as well, and the port is internal.
   The page leaves out what helps an attacker or exposes data: the Keycloak versions (known vulnerabilities), the last errors and failed batches (realm names, host names and user details from apply errors), and every control, which would put the secret in the browser and need protection against cross-site requests.
   Alternatives: the page behind the secret (a browser cannot send a bearer token without a script or a login), behind HTTP basic authentication with the secret (the browser keeps it), an option to turn it off (one more option for a page that shows nothing the clusters' own health endpoints do not hint at).
   Revisit: when the page shows more than `R-STA-2` lists, or when operators expose the management port beyond the internal network.
@@ -144,7 +144,7 @@ Verified across the range for this milestone:
 - `docs/architecture.md`: the capture record, the cluster notification and the refresh, the gate in the dispatcher, the state file and the trace's spans.
 - [known-limitations.md](../../known-limitations.md): add `L-23`, the node that misses the notification and every refresh.
 - [threat-model.md](../../../docs/threat-model.md): extend `TM-7` with the capture and purge endpoints (silently stopping the capture or dropping batches with the secret); add `TM-16` for a tampered or stale state file on the volume (the proxy routes to a cluster the operator did not choose; the file holds no secret, and its directory needs the proxy's permissions only); note in `TM-13` that spans carry no user, session or key IDs, and that the proxy continues a `traceparent` a public client sends.
-- `docs/prfaq.md`: check that it describes installing switchyard once and leaving it asleep.
+- `docs/prfaq.md`: check that it describes installing Switchyard once and leaving it asleep.
 - The status page (`D-84`): `docs/operations.md` names the management URL as the page to open in a browser, and `docs/threat-model.md` adds `TM-17` for the page without credentials (it reveals the mode, the readiness and the internal URLs to anyone who reaches the management port, including that an upgrade is underway).
 
 ## Requirement → test mapping

@@ -37,7 +37,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 - [x] **T-59 Capture state in the proxy.**
   `CaptureMonitor` on the readiness tick with retries (`D-78`), `POST /q/switchyard/capture`, the adoption of the reported state without a state file, the gates of `R-CAP-10` and `R-CAP-11`, and the status (`R-CAP-7` … `R-CAP-11`, `R-PRX-29`, `R-STA-1`).
-  The e2e environments and the sandbox wake switchyard through the proxy and keep the report from before (`D-80`), and the temporary default of T-58 goes away.
+  The e2e environments and the sandbox wake Switchyard through the proxy and keep the report from before (`D-80`), and the temporary default of T-58 goes away.
   Done when: `CaptureMonitorTest` covers the push, a cluster that answers late, a cluster that reports a different state, and the adoption; `CutoverTest` covers the `409` while a cluster does not record and the capture change while draining; `StatusTest` shows the reports.
 
 - [x] **T-60 Operating scenario.**

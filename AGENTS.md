@@ -1,7 +1,7 @@
 # Agent instructions
 
 Switchyard enables zero-downtime blue-green minor and major upgrades of Keycloak with bidirectional rollback.
-Two independent clusters, `BLUE` and `GREEN`, stay synchronized for users and sessions through a Keycloak SPI and a Quarkus proxy.
+Two independent clusters, `BLUE` and `GREEN`, stay synchronized for users and sessions through a Keycloak extension (`switchyard-spi`) and a Quarkus proxy.
 The proxy also switches public traffic between them.
 
 This repository is developed spec-driven, following the GitHub Spec Kit flow: constitution → specification → technical plan → tasks → implementation.
@@ -11,7 +11,7 @@ The specifications are the source of truth, and the code follows them.
 
 - `docs/prfaq.md`: press release and FAQ that state the goal and what success looks like.
   Keep it current when a decision changes the goal, the scope or what users experience.
-- `docs/architecture.md`: the mental model and how switchyard works inside Keycloak and the proxy; `docs/operations.md` covers deployment, configuration, behavior and what operators observe.
+- `docs/architecture.md`: the mental model and how Switchyard works inside Keycloak and the proxy; `docs/operations.md` covers deployment, configuration, behavior and what operators observe.
   Keep Keycloak internals in the architecture guide, not in the operations guide.
 - `.spec/constitution.md`: non-negotiable rules (`C-*`).
 - `.spec/specs/NNN-<feature>/spec.md`: EARS requirements (`R-*`), scope, assumptions (`A-*`) and open questions for one feature.
@@ -34,15 +34,15 @@ Current feature: `.spec/specs/004-operating/` (Milestone 2c, accepted); previous
 - Milestone 2, hardening, in four parts:
   - 2a, correct for one real upgrade: trusted `Forwarded`, `USER_DELETE` and event-based user changes, full user fidelity, offline sessions, manual resync of batches Keycloak could not send, and a spike measuring the multi-node race.
   - 2b, high risk: multi-node race guards, dirty tracking, stickiness for other flows, a per-request hold.
-  - 2c, operating: a recording and sleeping mode per cluster, so an administrator can add switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, the proxy's mode persisted in a local file, so a restarted proxy routes to the right cluster, the source Keycloak version in every batch, and OpenTelemetry tracing that shows the added latency (`D-53`, `D-64`, `D-65`, `D-69`).
+  - 2c, operating: a recording and sleeping mode per cluster, so an administrator can add Switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, the proxy's mode persisted in a local file, so a restarted proxy routes to the right cluster, the source Keycloak version in every batch, and OpenTelemetry tracing that shows the added latency (`D-53`, `D-64`, `D-65`, `D-69`).
   - 2d, completeness: capture of credential writes through a wrapped `UserProvider`, service-account sessions with refresh tokens, and stored event mirroring (`D-54`, `D-58`, `D-68`, `D-69`).
   - 2e, can wait: diff-based apply, transient sessions.
 - Milestone 3, persistent queue: the JDBC queue, and the idea of answering the SPI before the peer applies a batch outside draining, to refine (`D-67`).
-- Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while switchyard sleeps (`D-60`).
+- Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while Switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 - Future enhancement, not scheduled: end-to-end encryption of the credential material in batches with a key that only the Keycloak nodes hold, so the proxy cannot read it (threat model `TM-2`).
-- Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so switchyard can set opinionated defaults and validate them (`D-79`).
+- Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
 
 Don't implement anything from a later milestone while working on an earlier one.
 
@@ -98,4 +98,7 @@ Don't implement anything from a later milestone while working on an earlier one.
 ## Style
 
 - Markdown: one sentence per line.
+- Write Switchyard with a capital S in prose; identifiers, paths, options and span names keep their case.
+- The user-facing docs call the provider JAR from `switchyard-spi` the Switchyard extension, or the extension; the specs keep "SPI" for it.
+- The operations guide describes what operators set and observe, not internal wiring; Keycloak internals belong in the architecture guide.
 - Comment only code that needs it.

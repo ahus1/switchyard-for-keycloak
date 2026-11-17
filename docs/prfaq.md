@@ -19,7 +19,7 @@ The new version migrates the database schema and cannot share an Infinispan clus
 Operators schedule maintenance windows, users get logged out, and if the new version misbehaves, rolling back means restoring a backup and losing everything that happened since.
 
 Switchyard runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
-A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the switchyard proxy, which replays them on the other cluster, usually before the user's request completes.
+A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the Switchyard proxy, which replays them on the other cluster, usually before the user's request completes.
 The same proxy sits in front of both clusters and lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.
 Users keep their sessions and refresh tokens, and applications notice nothing.
@@ -29,7 +29,7 @@ Because the clusters keep synchronizing in both directions, sessions created on 
 
 "An upgrade should be a routine traffic switch with an undo button, not a maintenance window," said the Switchyard maintainers.
 
-To try it, clone the database of the running cluster, start the new version on the clone with the switchyard extension, put the switchyard proxy in front of both, and switch when the new cluster is ready.
+To try it, clone the database of the running cluster, start the new version on the clone with the Switchyard extension, put the Switchyard proxy in front of both, and switch when the new cluster is ready.
 Developers can explore all of this locally in a sandbox that starts both clusters and the proxy with one script.
 
 ## External FAQ
@@ -40,7 +40,7 @@ Operators of self-hosted Keycloak who need upgrades without downtime and with a 
 **Which upgrades does it cover?**
 Minor and major upgrades of Keycloak, starting with Keycloak 26; the tested pairs are listed in the operations guide, and a major version such as 27.0 is supported once it is tested.
 Both clusters run the same Switchyard version.
-You install switchyard once and leave it asleep between upgrades, where it adds no overhead; you wake it before an upgrade, so patch releases and releases of your own extensions use the same switch.
+You install Switchyard once and leave it asleep between upgrades, where it adds no overhead; you wake it before an upgrade, so patch releases and releases of your own extensions use the same switch.
 
 **Will my users be logged out?**
 No.
@@ -55,16 +55,16 @@ Switch the mode back.
 Rollback uses exactly the same mechanism as the forward switch.
 
 **What do I have to do before and during the migration window?**
-Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after installing and configuring the SPI on every node, don't rotate realm keys, use the same public hostname on both clusters, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
+Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after installing and configuring the extension on every node, don't rotate realm keys, use the same public hostname on both clusters, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
 Refresh token rotation may stay on; it behaves as on a single cluster.
 
 **What is synchronized?**
 In the first version: users with their core profile fields, password and realm roles, user sessions with their client sessions, and logouts.
 Later versions add other credential types, federation and identity provider links, client roles, groups, required actions, user deletion and the stored event history.
 
-**What happens if the switchyard proxy is down?**
+**What happens if the Switchyard proxy is down?**
 All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure during the migration window, by design.
-Both clusters keep running, and the switchyard extension never blocks or fails a Keycloak request because the proxy is unreachable.
+Both clusters keep running, and the Switchyard extension never blocks or fails a Keycloak request because the proxy is unreachable.
 Changes made while the proxy couldn't record them aren't replicated and are logged so they can be reconciled.
 In an emergency, the load balancer can send traffic straight to the active cluster.
 Existing single sign-on sessions keep working, but logins in progress have to start over, because their cookies and codes still carry the proxy's cluster markers.
@@ -84,9 +84,9 @@ Keycloak migrates the schema on startup and does not support mixed versions on o
 
 **Why does everything go through one proxy?**
 One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
-The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while switchyard sleeps.
+The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while Switchyard sleeps.
 
-**How do I see what switchyard costs?**
+**How do I see what Switchyard costs?**
 With OpenTelemetry tracing enabled in Keycloak and the proxy, one trace follows each change from the login or refresh that made it, through the proxy, to the other cluster, and shows how long each hop takes.
 
 **Why synchronous replication instead of a queue?**
@@ -104,7 +104,7 @@ The proxy itself: it runs as a single instance, so it cannot be clustered and is
 Mirroring the stored event history, so each cluster's history is complete, service-account sessions with refresh tokens, and capturing credential changes that emit no event come in Milestone 2d.
 Applying only the fields that changed and transient sessions come in Milestone 2e.
 A persistent queue comes in Milestone 3.
-Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while switchyard sleeps.
+Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **How do we know we are done with Milestone 1?**
@@ -120,5 +120,5 @@ A reused refresh token, a device authorization that spans the switch, a revoked 
 The operations guide describes running a migration with several nodes per cluster, and every Milestone 2b requirement has an automated test.
 
 **How do we know we are done with Milestone 2c?**
-A new installation sleeps until an operator wakes it, a cluster started on a clone of a recording cluster's database records from its first request, a restarted proxy keeps its mode, and a sleeping switchyard sends nothing, on real Keycloak containers with two different minor versions.
-A login while recording yields one trace from the Keycloak request to the apply on the other cluster, the operations guide describes installing switchyard asleep, waking it and putting it back to sleep, and every Milestone 2c requirement has an automated test.
+A new installation sleeps until an operator wakes it, a cluster started on a clone of a recording cluster's database records from its first request, a restarted proxy keeps its mode, and a sleeping Switchyard sends nothing, on real Keycloak containers with two different minor versions.
+A login while recording yields one trace from the Keycloak request to the apply on the other cluster, the operations guide describes installing Switchyard asleep, waking it and putting it back to sleep, and every Milestone 2c requirement has an automated test.

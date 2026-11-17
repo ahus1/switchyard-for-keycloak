@@ -10,7 +10,7 @@ flowchart LR
     users["Browsers and applications"] --> public
     operator["Operator"] -- "status, cutover, capture" --> management
 
-    subgraph proxy["switchyard proxy"]
+    subgraph proxy["Switchyard proxy"]
         public["Router<br/>routes by mode and marker,<br/>holds while draining"]
         management["Sequencer<br/>ingests batches,<br/>assigns the seqId"]
         queueBlue[("Queue for BLUE")]
@@ -20,13 +20,13 @@ flowchart LR
     end
 
     subgraph blue["BLUE: current version"]
-        blueNodes["Keycloak nodes<br/>with the SPI"]
+        blueNodes["Keycloak nodes<br/>with the extension"]
         blueDb[("BLUE database")]
         blueNodes --- blueDb
     end
 
     subgraph green["GREEN: new version, on a clone"]
-        greenNodes["Keycloak nodes<br/>with the SPI"]
+        greenNodes["Keycloak nodes<br/>with the extension"]
         greenDb[("GREEN database")]
         greenNodes --- greenDb
     end
@@ -44,26 +44,26 @@ They never talk to each other; everything goes through the proxy:
 
 - **Traffic**: users and applications reach Keycloak only through the proxy's public port.
   The mode decides which cluster gets the traffic, and while draining, a login finishes on the cluster where it started.
-- **Replication**: the SPI on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed.
+- **Replication**: the Switchyard extension, a Keycloak provider JAR built from `switchyard-spi`, on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed.
   The proxy puts it in order and applies it on the other cluster, usually before the user's request completes.
-- **Control**: the operator switches the mode, and wakes switchyard or puts it to sleep, through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
+- **Control**: the operator switches the mode, and wakes Switchyard or puts it to sleep, through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
 
 Both clusters keep the same state for users and sessions, so a session, a token or a cookie from one works on the other, in both directions.
 Realm configuration is not replicated, which is why it is frozen during the migration window.
 
 ## How a change travels
 
-While switchyard sleeps, the SPI captures nothing, and none of this happens; see [Sleeping and recording](#sleeping-and-recording).
+While Switchyard sleeps, the extension captures nothing, and none of this happens; see [Sleeping and recording](#sleeping-and-recording).
 While it records:
 
 1. A Keycloak request changes a user or a session, for example a login, and Keycloak emits an event or writes to a wrapped provider.
-2. Inside the Keycloak transaction, the SPI records which users, sessions and single-use records changed.
-3. After the transaction has committed, the SPI takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, and sends it as one batch to the proxy.
+2. Inside the Keycloak transaction, the extension records which users, sessions and single-use records changed.
+3. After the transaction has committed, the extension takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, and sends it as one batch to the proxy.
    The user's request waits for this at most for the dispatch timeout, and succeeds even if the proxy cannot be reached.
 4. The proxy gives the batch the next `seqId`, the only sequence number in the system, and stores it in the queue of the other cluster.
-5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the SPI.
+5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the extension.
    Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster reports ready on `/health/ready`.
-6. The other cluster applies the batch in one transaction through its SPI's apply endpoint.
+6. The other cluster applies the batch in one transaction through its extension's apply endpoint.
    It marks the Keycloak session as applying a batch, so it captures nothing of it and sends nothing back.
 
 A batch carries the state, not the change: the current user and session as the source read them.
@@ -80,13 +80,13 @@ The `seqId` reflects the order in which the batches reach the proxy.
 On one node, Keycloak serializes changes to the same rows; across the nodes of one cluster, two transactions can commit in one order and reach the proxy in the other.
 The race guard makes the order in which batches reach the proxy match the order of the snapshots they carry:
 
-1. After the commit, the SPI starts a new transaction and locks the stored rows of the batch's users, in ID order, and then those of its online and offline sessions.
+1. After the commit, the extension starts a new transaction and locks the stored rows of the batch's users, in ID order, and then those of its online and offline sessions.
 2. It reads the users and sessions under the lock, sends the batch to the proxy, and releases the lock once the proxy has answered or the dispatch timeout has passed.
 
 A change on another node waits for the lock, so it reads its snapshot only after the earlier batch has its place in the proxy's queue.
-The lock is a pessimistic row lock that doesn't wait, which Hibernate renders for each database; the SPI retries it with a short random backoff until the dispatch timeout has passed since the commit, so it never blocks a Keycloak thread.
+The lock is a pessimistic row lock that doesn't wait, which Hibernate renders for each database; the extension retries it with a short random backoff until the dispatch timeout has passed since the commit, so it never blocks a Keycloak thread.
 
-If the lock cannot be taken in time, the SPI sends the batch without it and marks it unguarded.
+If the lock cannot be taken in time, the extension sends the batch without it and marks it unguarded.
 A batch whose users and sessions have no stored rows, for example users of a user federation without import, has nothing to lock and is unguarded as well.
 A batch that holds only single-use records or revoked tokens carries only what its transaction wrote and needs no lock.
 
@@ -99,9 +99,9 @@ A batch whose items were all dropped stays in the queue, empty, so the order of 
 While draining, both clusters serve the user, so the proxy also sends each sign-out and revoked grant back to the cluster it came from, after every batch for that cluster that names the session or the user.
 This errs on the side of signing out: a session that the user started there at the same moment is removed as well, as a sign-out a moment later would.
 
-## What the SPI captures
+## What the extension captures
 
-The SPI captures through Keycloak's own extension points, so Keycloak runs unchanged:
+The extension captures through Keycloak's own extension points, so Keycloak runs unchanged:
 
 | Source | Captures |
 |---|---|
@@ -112,25 +112,25 @@ The SPI captures through Keycloak's own extension points, so Keycloak runs uncha
 | Wrapped cluster provider | the user cache's invalidations, which reveal user changes without an event |
 
 The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working.
-Selecting a provider by option bypasses the wrapper, and the SPI warns at startup.
+Selecting a provider by option bypasses the wrapper, and the extension warns at startup.
 
 ### User changes without events
 
 Some changes to a user emit no event, for example a login with a recovery code, the counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
-Keycloak's user cache tells the other nodes of its cluster about each of these changes, and the SPI sees these messages through the wrapped cluster provider on the node that sends them, with an embedded and an external Infinispan.
+Keycloak's user cache tells the other nodes of its cluster about each of these changes, and the extension sees these messages through the wrapped cluster provider on the node that sends them, with an embedded and an external Infinispan.
 It then sends the user's current state, or a removal if the user no longer exists.
 Invalidations sent while applying a batch are ignored, so applying never echoes back.
 
-A message that names no user follows a cache clear, which changes no user, or a frozen change, so the SPI ignores it.
-Without the user cache, for example with the `stateless` feature, there are no messages, and the SPI sends the user with every refresh instead.
+A message that names no user follows a cache clear, which changes no user, or a frozen change, so the extension ignores it.
+Without the user cache, for example with the `stateless` feature, there are no messages, and the extension sends the user with every refresh instead.
 Milestone 2d wraps the user provider to capture credential writes directly (`D-54`).
 
 ### Single-use records
 
 Single-use records live outside the user and session data, in Keycloak's single-use store.
-The SPI replicates them so that a step started on one cluster can finish on the other, and a record used up on one cluster cannot be used again on the other.
+The extension replicates them so that a step started on one cluster can finish on the other, and a record used up on one cluster cannot be used again on the other.
 
-- Some single-use writes take effect at once, before the transaction commits, so the SPI sends them even when the Keycloak transaction that wrote them rolls back.
+- Some single-use writes take effect at once, before the transaction commits, so the extension sends them even when the Keycloak transaction that wrote them rolls back.
 - Keycloak 26.6 and 26.8 name pushed authorization requests differently, so the apply side translates their keys.
 - A key can be a bearer secret, so the proxy orders the batches of one record by the hash of its key, and the logs show only that hash.
 - Authorization codes and Keycloak's internal refresh locks are not replicated: the proxy routes a code's redemption to the cluster that issued it, and a refresh lock lasts seconds.
@@ -138,7 +138,7 @@ The SPI replicates them so that a step started on one cluster can finish on the 
 ### Sessions in the database
 
 Keycloak 26 stores online user sessions in its database by default.
-When an administrator removes a single session, Keycloak's event names only the session ID, and the SPI reads the session's user from the database, so the proxy can order the removal after that user's other changes.
+When an administrator removes a single session, Keycloak's event names only the session ID, and the extension reads the session's user from the database, so the proxy can order the removal after that user's other changes.
 The race guard also locks the stored session rows.
 
 ## Sleeping and recording
@@ -204,12 +204,12 @@ With tracing enabled, each hop of a batch records an OpenTelemetry span and pass
 
 ```mermaid
 flowchart LR
-    request["Keycloak request<br/>(BLUE)"] --> dispatch["switchyard dispatch<br/>(SPI on BLUE)"]
+    request["Keycloak request<br/>(BLUE)"] --> dispatch["switchyard dispatch<br/>(extension on BLUE)"]
     dispatch -- "traceparent" --> ingest["switchyard ingest<br/>(proxy)"]
     ingest --> deliver["switchyard deliver<br/>(proxy, per attempt)"]
-    deliver -- "traceparent" --> apply["switchyard apply<br/>(SPI on GREEN)"]
+    deliver -- "traceparent" --> apply["switchyard apply<br/>(extension on GREEN)"]
 ```
 
-The SPI uses Keycloak's `TracingProvider`, so it follows Keycloak's `tracing-enabled` option and sampler: the dispatch span is a child of the request that committed the change, and the apply span a child of the span that Keycloak's HTTP server continued from the delivery.
+The extension uses Keycloak's `TracingProvider`, so it follows Keycloak's `tracing-enabled` option and sampler: the dispatch span is a child of the request that committed the change, and the apply span a child of the span that Keycloak's HTTP server continued from the delivery.
 The proxy uses Quarkus' OpenTelemetry extension, keeps the ingest span's context with the queued batch, and starts each delivery attempt as a child of it, so a batch delivered minutes later still joins its trace.
 The spans name the batch, never the users, sessions or single-use keys in it.

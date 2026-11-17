@@ -175,7 +175,7 @@ Requirements use EARS.
   A flow continuation request is a request whose path starts with `/realms/{realm}/login-actions/` or `/realms/{realm}/broker/`.
   The cookie outlives the flow, so it does not pin a request that starts a new flow, such as one to the authorization endpoint.
 - **R-PRX-8** WHEN a public request targets a path under `/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream (`C-11`).
-- **R-PRX-9** THE PROXY SHALL expose no switchyard endpoint on the public listener.
+- **R-PRX-9** THE PROXY SHALL expose no Switchyard endpoint on the public listener.
 - **R-PRX-10** WHEN the proxy receives `POST /q/switchyard/cutover?mode=<mode>` on the management interface with a valid secret and an allowed transition, THE PROXY SHALL switch to that mode for requests arriving afterwards and respond `200` with the new mode.
 - **R-PRX-11** THE PROXY SHALL allow only these transitions: `BLUE`→`DRAINING_TO_GREEN`, `DRAINING_TO_GREEN`→`GREEN`, `DRAINING_TO_GREEN`→`BLUE`, `GREEN`→`DRAINING_TO_BLUE`, `DRAINING_TO_BLUE`→`BLUE`, `DRAINING_TO_BLUE`→`GREEN`.
 - **R-PRX-12** IF a cutover request names a disallowed transition, or would route regular traffic to a cluster that is not ready or has a backlog, THEN THE PROXY SHALL respond `409` with the reason and keep the current mode.

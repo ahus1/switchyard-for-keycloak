@@ -4,7 +4,7 @@ Status: accepted.
 
 ## Goal
 
-Let an operator install switchyard once and leave it in place between upgrades, without overhead while no upgrade runs, and make its cost visible while one runs.
+Let an operator install Switchyard once and leave it in place between upgrades, without overhead while no upgrade runs, and make its cost visible while one runs.
 Switchyard sleeps or records, as the operator tells the proxy (`D-14`, `D-53`); the proxy keeps its mode and the capture state in a local file, so a restarted proxy routes to the right cluster (`D-64`); every batch names the Keycloak version that captured it (`D-65`); and one trace shows a change from its capture through the queue to its apply on the other cluster (`D-53`).
 The ordering and the cutover state machine stay as they are (`D-69`).
 
@@ -16,7 +16,7 @@ In scope, in the order of delivery (see [Delivery order](#delivery-order)):
 2. The proxy's state file (`D-64`).
 3. The capture state, sleeping or recording, set through the proxy for both clusters at once (`D-14`, `D-53`, `D-72`).
 4. OpenTelemetry tracing from the capture in the SPI through ingestion, queueing and delivery to the apply on the other cluster (`D-53`).
-5. An operations guide for installing switchyard asleep, waking it for an upgrade, putting it back to sleep and replacing the proxy while it sleeps (`D-60`).
+5. An operations guide for installing Switchyard asleep, waking it for an upgrade, putting it back to sleep and replacing the proxy while it sleeps (`D-60`).
 
 Out of scope (Milestone 2d, `D-68`, `D-69`):
 
@@ -42,6 +42,7 @@ Out of scope (not scheduled):
 The terms of the constitution and of the [001](../001-walking-skeleton/spec.md#terms), [002](../002-single-upgrade/spec.md#terms) and [003](../003-multi-node/spec.md#terms) specs apply.
 In addition:
 
+- **SPI**: the Switchyard extension, the Keycloak provider JAR built from `switchyard-spi`; the user-facing docs call it the Switchyard extension.
 - **Capture state**: whether a cluster's SPI captures changes (`RECORDING`) or not (`SLEEPING`).
 - **Desired capture state**: the capture state the operator last set through the proxy; it is the same for both clusters.
 - **Capture record**: a cluster's capture state and the time it was stored, as the SPI stores it in Keycloak's `SERVER_CONFIG` table under one key that does not name the cluster, so a cluster started on a cloned database inherits the capture state of the cluster it was cloned from.
@@ -119,7 +120,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Documentation
 
-- **R-DOC-3** THE operations guide SHALL describe installing switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting switchyard to sleep after an upgrade, purging the batches queued for a cluster that will not return, keeping the state file on a persistent volume, replacing the proxy while switchyard sleeps, and enabling tracing in Keycloak and the proxy.
+- **R-DOC-3** THE operations guide SHALL describe installing Switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting Switchyard to sleep after an upgrade, purging the batches queued for a cluster that will not return, keeping the state file on a persistent volume, replacing the proxy while Switchyard sleeps, and enabling tracing in Keycloak and the proxy.
 
 ## Delivery order
 
@@ -133,11 +134,11 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ## End-to-end scenario
 
 1. Start `BLUE` with the SPI and no capture record, and the proxy without a state file: `BLUE` sleeps, and a login through the proxy creates no batch.
-2. Wake switchyard: a login is queued for `GREEN`.
+2. Wake Switchyard: a login is queued for `GREEN`.
 3. Clone `BLUE`'s database and start `GREEN` on it: `GREEN` inherits the capture record and records from its first request.
 4. Request `DRAINING_TO_GREEN` and `GREEN`; the session from step 2 works on `GREEN`, as in the earlier scenarios.
 5. Restart the proxy: it keeps mode `GREEN` from its state file.
-6. Put switchyard to sleep; a login creates no batch.
+6. Put Switchyard to sleep; a login creates no batch.
 7. With tracing enabled in one test, a login while recording yields one trace with the spans of `R-TRC-1` … `R-TRC-3`.
 
 The shared container environment (`D-12`) records in both clusters by default, so the existing tests keep working; the tests for this milestone change the capture state and restore it.

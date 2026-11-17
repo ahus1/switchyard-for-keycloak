@@ -3,7 +3,7 @@
 This guide is for operators who upgrade a Keycloak deployment with Switchyard.
 It covers one upgrade: `BLUE` runs the current version, `GREEN` the new one on a clone of `BLUE`'s database, and the proxy in front of both switches traffic between them and back.
 To try the procedure on your machine first, use the [developer sandbox](sandbox.md); its helper scripts make the same calls as the commands below.
-The [architecture guide](architecture.md) explains how switchyard works inside Keycloak and the proxy.
+The [architecture guide](architecture.md) explains how Switchyard works inside Keycloak and the proxy.
 
 Switchyard aims at minor and major upgrades of Keycloak.
 It is tested from Keycloak 26.6.4 to 26.8.2 and back; other versions from 26.6 on are expected to work, and a new major version is supported once it is tested.
@@ -17,18 +17,18 @@ flowchart LR
     operator["Operator"] -- "status, cutover, capture" --> proxyManagement
 
     subgraph internal["Internal network"]
-        subgraph proxy["switchyard proxy, one instance"]
+        subgraph proxy["Switchyard proxy, one instance"]
             proxyPublic["public port 8080"]
             proxyManagement["management port 9000<br/>/q/switchyard/…"]
             delivery["delivery"]
         end
         subgraph blue["BLUE cluster"]
-            blueNodes["Keycloak nodes with the SPI<br/>8080 public, 9000 management"]
+            blueNodes["Keycloak nodes with the extension<br/>8080 public, 9000 management"]
             blueDb[("BLUE database")]
             blueNodes --- blueDb
         end
         subgraph green["GREEN cluster"]
-            greenNodes["Keycloak nodes with the SPI<br/>8080 public, 9000 management"]
+            greenNodes["Keycloak nodes with the extension<br/>8080 public, 9000 management"]
             greenDb[("GREEN database, a clone of BLUE's")]
             greenNodes --- greenDb
         end
@@ -53,9 +53,9 @@ flowchart LR
 
 ## Components and options
 
-### The SPI in Keycloak
+### The Switchyard extension in Keycloak
 
-Both clusters run the `switchyard-spi` provider JAR in Keycloak's `providers` directory, with these options:
+Both clusters run the Switchyard extension, the provider JAR `switchyard-spi`, in Keycloak's `providers` directory, with these options:
 
 | Option | Value |
 |---|---|
@@ -64,19 +64,19 @@ Both clusters run the `switchyard-spi` provider JAR in Keycloak's `providers` di
 | `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](#the-race-guard), and then for the proxy; default `300ms`. |
 | `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions and revoked tokens in one resync request; default `100`. |
-| `--spi-events-listener--switchyard--default-capture-state` | `SLEEPING` (default) or `RECORDING`, the capture state while the database holds no [capture record](#sleeping-and-recording). |
-| `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node reads the capture record again, in case it missed a change; default `60s`. |
+| `--spi-events-listener--switchyard--default-capture-state` | `SLEEPING` (default) or `RECORDING`, the [capture state](#sleeping-and-recording) of a new installation until you set one through the proxy. |
+| `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node checks the capture state again, in case it missed a change; default `60s`. |
 
 As environment variables, the options are `KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER` and so on.
-Without the cluster, the URL or the secret, the SPI logs one `WARN` at startup, captures nothing and rejects every apply request.
+Without the cluster, the URL or the secret, the extension logs one `WARN` at startup, captures nothing and rejects every apply request.
 
-The event listener `switchyard` is global: it captures the changes of every realm, including `master`, as soon as the SPI is configured, so you don't enable it per realm.
+The event listener `switchyard` is global: it captures the changes of every realm, including `master`, as soon as the extension is configured, so you don't enable it per realm.
 Don't add it to a realm's event listeners; Keycloak rejects a realm's events configuration that names a global listener.
 Keycloak's `--proxy-headers forwarded` option makes Keycloak read the client address from the `Forwarded` header that the proxy sends.
 
-The SPI also wraps three Keycloak providers to see changes that emit no events: the single-use store, the store of revoked tokens (from Keycloak 26.7) and the cluster provider.
+The extension also wraps three Keycloak providers to see changes that emit no events: the single-use store, the store of revoked tokens (from Keycloak 26.7) and the cluster provider.
 Keycloak selects the wrappers by default, also with the `stateless` feature.
-Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider` or `--spi-cluster--provider`: Keycloak then bypasses the wrapper, and the SPI logs at startup:
+Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider` or `--spi-cluster--provider`: Keycloak then bypasses the wrapper, and the extension logs at startup:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so the SPI does not see its writes; do not select a provider for this SPI
@@ -96,7 +96,7 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s public base URL. |
 | `switchyard.clusters.green.management-url` | `SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL` | `GREEN`'s management base URL. |
 | `switchyard.initial-mode` | `SWITCHYARD_INITIAL_MODE` | The mode after a start; default `BLUE`. |
-| `switchyard.forward-timeout` | `SWITCHYARD_FORWARD_TIMEOUT` | How long the proxy tries to apply a batch on the peer before it answers the SPI; default `200ms`, shorter than the SPI's dispatch timeout. |
+| `switchyard.forward-timeout` | `SWITCHYARD_FORWARD_TIMEOUT` | How long the proxy tries to apply a batch on the peer before it answers the extension; default `200ms`, shorter than the extension's dispatch timeout. |
 | `switchyard.delivery.concurrency` | `SWITCHYARD_DELIVERY_CONCURRENCY` | Concurrent deliveries per target; default `8`. |
 | `switchyard.token-body-limit` | `SWITCHYARD_TOKEN_BODY_LIMIT` | The largest token request body the proxy reads to route a code, and while draining the largest token, revocation, introspection or logout request body it reads to [hold](#the-hold) a request; default `64K`. |
 | `switchyard.hold.timeout` | `SWITCHYARD_HOLD_TIMEOUT` | How long the proxy holds a request while draining and a queued batch names its user or session, see [The hold](#the-hold); default `2s`. |
@@ -110,7 +110,7 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
 
 The public port serves all traffic to Keycloak.
-The management port serves the ingestion endpoint for the SPI and the status, cutover, capture and purge endpoints for you; each call needs the shared secret as a bearer token.
+The management port serves the ingestion endpoint for the extension and the status, cutover, capture and purge endpoints for you; each call needs the shared secret as a bearer token.
 Expose the management port and the Keycloak instances only on the internal network.
 
 ### Trusted proxies
@@ -141,7 +141,7 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
 - Give both clusters the same public hostname (`--hostname`), so the token issuer and the cookies are the same.
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
-  switchyard replicates users, their memberships and their sessions, not the realm configuration.
+  Switchyard replicates users, their memberships and their sessions, not the realm configuration.
 - Don't use **Remove imported users** or **Unlink users** of a user federation; they change users without an event.
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
 - Expose `/health/ready` on both clusters' management port; the proxy delivers to a cluster and switches to it only while it is ready.
@@ -164,12 +164,12 @@ The batches between the clusters carry credential material:
 
 Configure TLS for every call between the components:
 
-- The SPI: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`, which the SPI uses.
+- The extension: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`, which the extension uses.
 - The proxy's management port: set `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files`.
   Your own calls to the status and cutover endpoints then use `https` as well.
 - The proxy's calls to the clusters: set the cluster URLs and management URLs to `https` URLs, and give the proxy a trust store with the clusters' CA certificate through `JAVA_OPTS`, for example `-Djavax.net.ssl.trustStore=/opt/truststore.p12 -Djavax.net.ssl.trustStorePassword=…`.
 
-switchyard's tests and the sandbox use plain HTTP; TLS between the components is not tested yet.
+Switchyard's tests and the sandbox use plain HTTP; TLS between the components is not tested yet.
 
 ## Recommendations
 
@@ -182,7 +182,7 @@ With sessions only in memory, an administrator's removal of a single session and
 ### Refresh token rotation
 
 Refresh token rotation (**Revoke Refresh Token** in the realm's token settings) can stay on.
-switchyard copies its state with the session to the other cluster, so it behaves as on a single cluster.
+Switchyard copies its state with the session to the other cluster, so it behaves as on a single cluster.
 If an update is lost, the other cluster accepts the previous refresh token once more until the next refresh of that client session reaches it, or until you resync the session.
 
 ### Size the queue
@@ -216,14 +216,13 @@ The proxy keeps the queued batches as Java objects, which take more memory than 
 ## Sleeping and recording
 
 Switchyard can stay installed between upgrades.
-While it sleeps, the SPI captures nothing, sends no batches and takes no lock, so it adds no overhead; it still applies the batches it receives.
+While it sleeps, the extension captures nothing, sends no batches and takes no lock, so it adds no overhead; it still applies the batches it receives.
 While it records, it captures every change and sends it to the proxy, as the rest of this guide describes.
 
 You set one capture state for both clusters through the proxy.
-The proxy sends it to each cluster, and the node that receives it stores it as the capture record in Keycloak's `SERVER_CONFIG` table and tells the other nodes of its cluster.
-Each node also reads the record when it starts and again every capture refresh interval, in case it missed the notification.
-A database without a record, as after the first installation, uses `--spi-events-listener--switchyard--default-capture-state`, `SLEEPING` by default.
-A cluster started on a clone of another cluster's database inherits its record, so it records from its first request if the other cluster recorded.
+Every running node follows it within seconds, and at the latest within the capture refresh interval.
+A cluster keeps its capture state across restarts, and a cluster started on a clone of another cluster's database starts in that cluster's capture state, so it records from its first request if the other cluster recorded.
+A new installation sleeps, unless you set `--spi-events-listener--switchyard--default-capture-state` to `RECORDING`.
 
 The commands below use the variables `MANAGEMENT_URL` and `SWITCHYARD_SECRET` of [Cutover](#cutover).
 
@@ -235,15 +234,15 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 ```
 
 The proxy writes the state to its [state file](#the-state-file), sends it to both clusters, and answers `200` with what each cluster reports.
-A cluster that is not running gets the state when it starts: the proxy sends it again with backoff until the cluster stores it.
+A cluster that is not running gets the state when it starts, because the proxy keeps sending it until the cluster confirms it.
 The proxy answers `409` while the mode is draining, and `503` if it cannot write its state file, in which case nothing changes.
-The [status](#cutover) shows the desired capture state as `capture`, and for each cluster what it last reported, under `targets.<cluster>.capture`: `state`, whether a record is `stored`, the record's age in `ageMillis` and the cluster's `refreshIntervalMillis`.
+The [status](#cutover) shows the desired capture state as `capture`, and for each cluster what it last reported, under `targets.<cluster>.capture`: `state`, whether the cluster has `stored` a capture state or still uses its default, how long ago it was set in `ageMillis`, and the cluster's `refreshIntervalMillis`.
 Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state changes.
 
 ### Install asleep
 
-1. Install and configure the SPI on every node of the running cluster, here `BLUE`, and restart its nodes; Keycloak loads providers only at startup.
-   The nodes sleep, because the database holds no capture record.
+1. Install and configure the extension on every node of the running cluster, here `BLUE`, and restart its nodes; Keycloak loads providers only at startup.
+   The nodes sleep, as on every new installation.
 2. Start the proxy with a [state file](#the-state-file) on a persistent volume, and route all traffic through it in mode `BLUE`.
 
 The proxy can now stay in place; `GREEN` does not exist yet, so its status shows it as not ready and unreachable.
@@ -252,10 +251,10 @@ The proxy can now stay in place; `GREEN` does not exist yet, so its status shows
 
 1. Set the capture state `RECORDING` while only the current cluster, here `BLUE`, runs.
 2. Wait until the status shows `BLUE`'s capture `state` as `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
-   By then, every healthy node of `BLUE` records, also one that missed the notification.
+   By then, every healthy node of `BLUE` records, also one that missed the change.
 3. Clone `BLUE`'s database and start `GREEN` on it, as step 2 of the [cutover procedure](#cutover) describes.
-   `GREEN` inherits the record and records from its first request.
-   The batches that the proxy queued for `GREEN` since you woke switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
+   `GREEN` starts in `BLUE`'s capture state and records from its first request.
+   The batches that the proxy queued for `GREEN` since you woke Switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
 
 The proxy refuses a switch to a draining mode while either cluster does not report `RECORDING`.
 
@@ -268,11 +267,11 @@ The proxy refuses a switch to a draining mode while either cluster does not repo
 Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the proxy keeps trying to send it the capture state, which does no harm.
 
 For the next upgrade, the roles swap: `GREEN` runs the current version, and the new version starts as `BLUE` on a clone of `GREEN`'s database.
-The capture record does not name the cluster, so the clone records as soon as `GREEN` does.
+The clone starts in `GREEN`'s capture state, so it records as soon as `GREEN` does.
 
 ### Purge the queue of a cluster that will not return
 
-The proxy never discards queued batches by itself, not when switchyard sleeps and not while their cluster is gone.
+The proxy never discards queued batches by itself, not when Switchyard sleeps and not while their cluster is gone.
 Batches left for a cluster that you stopped would reach the next cluster you start under that name, and overwrite its newer state with an older one.
 Purge them before you start a new cluster under that name:
 
@@ -299,7 +298,7 @@ The directory holds only this file and its temporary file, so mount it from a pe
 
 ### Replace the proxy
 
-Replace or restart the proxy only while switchyard sleeps and the status shows no pending batches, because the queue is in memory (`L-4`).
+Replace or restart the proxy only while Switchyard sleeps and the status shows no pending batches, because the queue is in memory (`L-4`).
 Start the new proxy with the same state volume: it takes the mode and the capture state from the file.
 
 ## Cutover
@@ -338,8 +337,8 @@ It refuses a transition it doesn't allow, one that would send regular traffic to
 
 The procedure:
 
-1. [Install switchyard](#install-asleep) if it is not in place yet, and [wake it](#wake-before-an-upgrade): set the capture state `RECORDING` and wait one capture refresh interval.
-2. Clone `BLUE`'s database and start `GREEN`, the new version, on the clone, with the SPI and the cluster name `GREEN`.
+1. [Install Switchyard](#install-asleep) if it is not in place yet, and [wake it](#wake-before-an-upgrade): set the capture state `RECORDING` and wait one capture refresh interval.
+2. Clone `BLUE`'s database and start `GREEN`, the new version, on the clone, with the extension and the cluster name `GREEN`.
    Before `GREEN` starts, remove `BLUE`'s JGroups discovery rows and certificate from the clone:
 
    ```sql
@@ -362,14 +361,14 @@ The procedure:
    Changes on `GREEN` now flow to `BLUE`, so `BLUE` stays ready for a rollback.
 7. To roll back, request `DRAINING_TO_BLUE` and then `BLUE`, the same way.
    From `DRAINING_TO_GREEN` or `DRAINING_TO_BLUE`, you can also return to the mode you came from.
-8. When you no longer need the rollback, [put switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster and purge its queue.
+8. When you no longer need the rollback, [put Switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster and purge its queue.
    Leave the proxy in place for the next upgrade, or remove it from the traffic path.
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.
 
 The proxy keeps the mode in its [state file](#the-state-file) and the queue in memory.
 After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered.
-On a graceful stop, the proxy logs a `WARN` line for each of them, in the form of the SPI's failed-dispatch line, so resync them as the next section describes.
+On a graceful stop, the proxy logs a `WARN` line for each of them, in the form of the extension's failed-dispatch line, so resync them as the next section describes.
 A crash or a forced kill logs nothing.
 While `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the procedure.
 While `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the last time the status showed no pending batches.
@@ -391,7 +390,7 @@ Raise the timeout if the status shows `holdTimeouts`, for example while the drai
 ### Protocol steps while draining
 
 While draining, the proxy sends a login that started on the drained-from cluster back to it, by the marker on the `AUTH_SESSION_ID` cookie or on the authorization code.
-Every other step goes to the drained-to cluster, where it works because switchyard replicated the state it needs:
+Every other step goes to the drained-to cluster, where it works because Switchyard replicated the state it needs:
 
 | Step | Routed by | Works on the drained-to cluster because |
 |---|---|---|
@@ -412,19 +411,19 @@ A session that the user starts at the same moment as a sign-out of all of the us
 
 ## Failed dispatches and resync
 
-After each Keycloak transaction that changed users or sessions, the SPI sends the changes to the proxy and waits up to the dispatch timeout.
-If that fails, the user's request still succeeds, and the SPI logs a `WARN` line with the request body of a resync that covers every user and session of the change:
+After each Keycloak transaction that changed users or sessions, the extension sends the changes to the proxy and waits up to the dispatch timeout.
+If that fails, the user's request still succeeds, and the extension logs a `WARN` line with the request body of a resync that covers every user and session of the change:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Dispatch failed for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…]: HttpTimeoutException: request timed out; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
-The SPI logs this line also when the proxy rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
+The extension logs this line also when the proxy rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
 The proxy then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
 A full queue usually means the other cluster has not been ready for a long time; resync once its queue drains.
 
 The body names users, sessions and revoked tokens by ID only, without credentials or other personal data, for example `{"users":["1b2c…"],"sessions":[],"revokedTokens":[{"id":"9a7d…","expiresAt":1794778570466}]}`.
-A resync makes the SPI read the current state of these users and sessions and send it to the other cluster.
+A resync makes the extension read the current state of these users and sessions and send it to the other cluster.
 It sends a user that no longer exists as a removal, and a session that no longer exists as a sign-out.
 It sends a revoked token only while the source still has it.
 
@@ -474,9 +473,9 @@ The `admin-cli` token is valid for one minute by default; for a long list, get a
 | `202` | The proxy accepted the resync; the body shows its `seqId` and its `outcome`: `applied` on the other cluster, `queued` for later delivery, or `failed` as not applicable there. |
 | `400` | The body is not a valid resync request. |
 | `401`, `403` | The token is missing or expired, or the administrator lacks `manage-users` in the realm. |
-| `409` | The proxy refused it: the mode is draining, or the active cluster is not the one that sent it; or, with the error `sleeping`, switchyard sleeps on this node. |
-| `502` | The SPI could not reach the proxy; try again. |
-| `503` | The SPI is not configured on this cluster, or, with the error `locked`, the rows of the users or sessions stayed locked for the dispatch timeout; try again. |
+| `409` | The proxy refused it: the mode is draining, or the active cluster is not the one that sent it; or, with the error `sleeping`, Switchyard sleeps on this node. |
+| `502` | The extension could not reach the proxy; try again. |
+| `503` | The extension is not configured on this cluster, or, with the error `locked`, the rows of the users or sessions stayed locked for the dispatch timeout; try again. |
 
 A resync sends the current state, so it heals lost changes but would overwrite a newer change on the other cluster.
 It also makes the other cluster's sessions match: a user's resync sends all the user's sessions and removes the user's other sessions there, and a session's resync removes the client sessions that this cluster no longer has.
@@ -484,7 +483,7 @@ This heals a lost sign-out and a lost consent revocation as well.
 That is why the proxy accepts it only in a steady mode and only from the active cluster, where the other cluster cannot have a newer change.
 After a switch, the resync from the log of the previous cluster no longer applies: check those users on the now active cluster, correct them there if needed, and the correction replicates as usual.
 
-A `WARN` line that starts with `Capture failed in realm` means the SPI could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
+A `WARN` line that starts with `Capture failed in realm` means the extension could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
 Resync those users and sessions with a body you write yourself, for example `{"users":["<user ID>"],"sessions":[{"id":"<session ID>","userId":"<user ID>"}]}`.
 
 Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the proxy logs a `WARN` line `Cluster … rejected batch …` with the reason.
@@ -493,7 +492,7 @@ Fix the cause, usually a structural change that broke the freeze, and resync the
 ## The race guard
 
 A Keycloak cluster with several nodes can change the same user or session on two nodes at the same moment.
-To keep the other cluster from ending up with the older change, the SPI sends each batch under a database lock on the batch's users and sessions, the race guard; the [architecture guide](architecture.md#the-race-guard) describes how.
+To keep the other cluster from ending up with the older change, the extension sends each batch under a database lock on the batch's users and sessions, the race guard; the [architecture guide](architecture.md#the-race-guard) describes how.
 The guard is always on and has no option.
 
 What you may notice:
@@ -501,7 +500,7 @@ What you may notice:
 - A Keycloak request can wait up to about twice the dispatch timeout after its commit, once for the lock and once for the proxy.
 - Keycloak's own writes to a locked user or session wait as well, at most for the dispatch timeout.
 
-If the lock stays taken for the whole dispatch timeout, for example during a long write to the same user, the SPI reads and sends the batch without it, marks it unguarded, and logs:
+If the lock stays taken for the whole dispatch timeout, for example during a long write to the same user, the extension reads and sends the batch without it, marks it unguarded, and logs:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Guard timed out for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…], sending it unguarded; to resync, send {"users":["1b2c…"],"sessions":[]}
@@ -510,23 +509,23 @@ WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Guard
 Such a batch can overtake an older one and deliver the older state last (`L-18`).
 Resync it once the queue has drained, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 
-The SPI also sends a batch without the lock when none of its users and sessions has a stored row.
+The extension also sends a batch without the lock when none of its users and sessions has a stored row.
 This happens for users of a user federation without import, such as LDAP with import off, when the batch names none of their sessions with a stored row.
 These batches log only at `DEBUG`, with `No stored rows to lock for batch …`, because they are expected.
 If two nodes change such a user at the same moment, resync the user.
 
 A batch that holds only single-use records or revoked tokens needs no lock and is sent right after the commit.
 
-switchyard's tests run on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server, the guard relies on Hibernate's support for row locks on that database.
+Switchyard's tests run on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server, the guard relies on Hibernate's support for row locks on that database.
 
 ## Single-use records
 
 Keycloak keeps some short-lived records in its single-use store, outside the user and session data.
-switchyard replicates them, so a step that one cluster started can finish on the other, and a record that one cluster used up cannot be used again on the other:
+Switchyard replicates them, so a step that one cluster started can finish on the other, and a record that one cluster used up cannot be used again on the other:
 
 - device and user codes of the device authorization flow, and their approval;
 - CIBA requests and their results;
-- pushed authorization requests, whose keys switchyard translates between Keycloak 26.6 and 26.8;
+- pushed authorization requests, whose keys Switchyard translates between Keycloak 26.6 and 26.8;
 - SAML artifacts;
 - used action tokens, such as a password reset link, used OTP codes, client assertions and DPoP proofs;
 - revoked tokens, also with the `stateless` feature, which keeps them in the database instead of the single-use store.
@@ -537,12 +536,12 @@ The records carry credential material, see [Protect the replicated data](#protec
 ## User changes without events
 
 Some changes to a user emit no Keycloak event: a login with a recovery code, a counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
-The SPI detects them through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
+The extension detects them through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
 
-An administrator's **Clear user cache** changes no user, so the SPI sends nothing for it.
+An administrator's **Clear user cache** changes no user, so the extension sends nothing for it.
 **Remove imported users** and **Unlink users** of a user federation change users without telling which, so they are frozen, see [Preconditions](#preconditions).
 
-When Keycloak's user cache is disabled, for example by the `stateless` feature, the SPI cannot detect these changes, and logs at startup:
+When Keycloak's user cache is disabled, for example by the `stateless` feature, the extension cannot detect these changes, and logs at startup:
 
 ```text
 INFO  [org.keycloak.switchyard.spi.capture.Dispatcher] (main) Keycloak's user cache is disabled, so user changes without events reach the other cluster only with the user's next login or refresh
@@ -563,7 +562,7 @@ bin/kc.sh build --tracing-enabled=true
 bin/kc.sh start --optimized --tracing-endpoint=http://otel-collector:4317 --tracing-service-name=keycloak-blue
 ```
 
-The SPI uses Keycloak's tracing and has no option of its own.
+The extension uses Keycloak's tracing and has no option of its own.
 Enable it in the proxy with Quarkus' properties:
 
 | Property | Environment variable | Value |
@@ -579,10 +578,10 @@ A trace of a batch has these spans:
 
 | Span | Recorded by | Covers |
 |---|---|---|
-| `switchyard dispatch` | the SPI on the source, as a child of the Keycloak request's span | the race guard's lock, the read of the batch and the call to the proxy, which the Keycloak request waits for after its commit; the guard's retries and timeout are events on it |
+| `switchyard dispatch` | the extension on the source, as a child of the Keycloak request's span | the race guard's lock, the read of the batch and the call to the proxy, which the Keycloak request waits for after its commit; the guard's retries and timeout are events on it |
 | `switchyard ingest` | the proxy | the ingestion, including the immediate delivery when the target is ready |
 | `switchyard deliver` | the proxy, one per attempt | the delivery to the target; a later attempt continues the trace of the batch |
-| `switchyard apply` | the SPI on the target | the apply in Keycloak's transaction |
+| `switchyard apply` | the extension on the target | the apply in Keycloak's transaction |
 
 Each span carries the batch ID (`switchyard.batch.id`), the realm, the source and target cluster, the source's Keycloak version, the item types with their counts, such as `USER_UPSERT=1,SESSION_SYNC=1`, whether the race guard's lock was held, and the outcome; the proxy's spans also carry the `seqId`.
 They carry no user ID, session ID, single-use key or credential material.
@@ -592,7 +591,7 @@ The [developer sandbox](sandbox.md) runs Jaeger and enables tracing by default.
 
 ## What users and operators may notice
 
-These are the open entries of the [known limitations](../.spec/known-limitations.md), with the improvement in switchyard or Keycloak that would remove each.
+These are the open entries of the [known limitations](../.spec/known-limitations.md), with the improvement in Switchyard or Keycloak that would remove each.
 The [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) describe the Keycloak improvements.
 
 Delivery and switching:
@@ -601,11 +600,11 @@ Delivery and switching:
   Inherent in the per-user order.
 - **L-4** The proxy runs as a single instance and keeps the queue in memory; a restart keeps the mode in the [state file](#the-state-file) but loses the queue, and only a graceful stop logs what it lost.
   After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
-  Milestone 3 adds a persistent queue; several proxy instances are not planned, and you [replace the proxy](#replace-the-proxy) only while switchyard sleeps.
-- **L-23** A node that misses the notification of a capture change and every refresh after it, for example because its database is unreachable, captures in its previous state until it reads the record again.
-  Waiting one capture refresh interval before cloning covers a missed notification, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
+  Milestone 3 adds a persistent queue; several proxy instances are not planned, and you [replace the proxy](#replace-the-proxy) only while Switchyard sleeps.
+- **L-23** A node that misses a capture change, for example because its database is unreachable, keeps its previous capture state until it can check again.
+  Waiting one capture refresh interval before cloning covers a missed change, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
   Accepted; not planned.
-- **L-15** One shared secret guards all switchyard endpoints in both directions, and the batches are not signed; whoever holds the secret can change users and sessions on either cluster.
+- **L-15** One shared secret guards all Switchyard endpoints in both directions, and the batches are not signed; whoever holds the secret can change users and sessions on either cluster.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
   Accepted; not planned.
 - **L-19** While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach a cluster before the change it depends on and fail.

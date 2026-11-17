@@ -4,7 +4,7 @@ Improvements to Keycloak that would let the SPI capture user changes from events
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and a resolved entry stays with its status.
 `KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, and `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md).
-Each entry names the current behaviour, the workaround in switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
+Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
 

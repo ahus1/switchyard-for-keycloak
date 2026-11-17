@@ -1,6 +1,6 @@
 # Developer sandbox
 
-The sandbox starts switchyard with two Keycloak clusters on your machine, so you can log in with a browser, switch modes, watch the queue and roll back.
+The sandbox starts Switchyard with two Keycloak clusters on your machine, so you can log in with a browser, switch modes, watch the queue and roll back.
 It uses the same container environment as the end-to-end tests (`SwitchyardEnvironment` in `switchyard-e2e`).
 
 ## Prerequisites
