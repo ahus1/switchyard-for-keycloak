@@ -82,6 +82,11 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-PRX-37** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, log a `WARN` with the number of batches and their `seqId` range, and respond with the same.
 - **R-PRX-38** IF a purge is requested while the mode is draining, for the cluster that the mode routes to, or for a cluster whose `/health/ready` returns `200` (`R-DLV-1`), THEN THE PROXY SHALL reject it with `409` and the reason.
 
+### Public listener (proxy)
+
+- **R-PRX-39** WHEN a public request targets a path under `/admin/realms/{realm}/switchyard/`, THE PROXY SHALL respond `404` without contacting any upstream, as it does for the extension's endpoints under `/realms/{realm}/switchyard/` (`R-PRX-8`).
+- **R-PRX-40** THE PROXY SHALL apply `R-PRX-8` and `R-PRX-39` to every form of a path that Keycloak resolves to an endpoint of the extension, including percent-encoded characters, dot segments, repeated slashes and path parameters.
+
 ### Capture state (SPI)
 
 - **R-CAP-1** WHEN the SPI receives an authenticated request on its capture endpoint with a capture state that differs from the stored one, THE SPI SHALL store it with the current time as the capture record in `SERVER_CONFIG`, notify the other nodes of its cluster, and respond with its capture report.
@@ -125,6 +130,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ### Documentation
 
 - **R-DOC-3** THE operations guide SHALL describe installing Switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting Switchyard to sleep after an upgrade, purging the batches queued for a cluster that will not return, keeping the state file on a persistent volume, replacing the proxy while Switchyard sleeps, and enabling tracing in Keycloak and the proxy.
+- **R-DOC-4** THE operations guide SHALL state that the proxy blocks the extension's paths on its public port, tell operators who run the extension without the proxy in the traffic path to block the same paths in their own load balancer or reverse proxy, and describe sending a resync to the URL of the cluster that sent the batch on the internal network.
 
 ## Delivery order
 
@@ -134,6 +140,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 4. Tracing (`R-TRC-*`): last, because it touches every hop and is easiest to verify once the hops are final.
 5. Documentation (`R-DOC-3`).
 6. The status page (`R-STA-2`, `R-STA-3`) and the sandbox scripts (`R-SBX-10`), added in the review of the documentation.
+7. The block of all the extension's paths on the public port (`R-PRX-39`, `R-PRX-40`, `R-DOC-4`), added in the same review.
 
 ## End-to-end scenario
 
@@ -180,5 +187,5 @@ None.
 | `C-6` | `R-WIRE-1`, `R-WIRE-12`, `R-SPI-45`, `R-APL-18` |
 | `C-9` | `R-CAP-11` |
 | `C-10` | `R-PRX-28` … `R-PRX-32` |
-| `C-11` | `R-CAP-6`, `R-PRX-33`, `R-TRC-4` |
+| `C-11` | `R-CAP-6`, `R-PRX-33`, `R-PRX-39`, `R-PRX-40`, `R-TRC-4` |
 | `C-12` | `R-PRX-28` … `R-PRX-35` |

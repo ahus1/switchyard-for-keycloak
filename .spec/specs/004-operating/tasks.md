@@ -76,6 +76,10 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   `docs/operations.md` (`R-DOC-3`) and `docs/architecture.md` as the plan describes, `L-23` in the known limitations, `TM-7`, `TM-13` and the new `TM-16` in the threat model, and a check of `docs/prfaq.md`.
   Done when: the user has reviewed it.
 
+- [ ] **T-69 Block all the extension's paths.**
+  The public router blocks `/admin/realms/{realm}/switchyard` as well, and matches both prefixes on the resolved path (`R-PRX-39`, `R-PRX-40`, `D-85`); `ResyncIT` sends its resyncs to `BLUE`'s URL; the operations guide and `TM-3` as the plan describes (`R-DOC-4`); goes to a Sonnet sub-agent.
+  Done when: `RoutingTest` covers the variants without reaching the upstream; `PublicBlockIT` shows each variant reaching the extension on `BLUE` directly and `404` through the proxy; `ResyncIT` passes.
+
 - [ ] **T-65 Close the milestone.**
   As T-53: check the requirement → test mapping, remove redundant tests, run `./mvnw -B verify -Pextended`, report the duration of both builds, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.

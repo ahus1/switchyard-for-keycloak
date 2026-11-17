@@ -111,6 +111,17 @@ Verified across the range for this milestone:
   Alternatives: the OpenTelemetry SDK by hand (its own configuration and lifecycle); `switchyard.tracing.*` options that map to Quarkus's (two names for one setting, documentation to keep in step, and options that lag behind Quarkus).
   Revisit for a polished product version: a future enhancement, not scheduled, wraps every Quarkus property an operator needs in `switchyard.*` options with opinionated defaults and validation (see AGENTS.md); also revisit when a Quarkus upgrade renames the properties operators use.
 
+### Public listener
+
+- **D-85** The public router answers `404` for `/realms/{realm}/switchyard` and `/admin/realms/{realm}/switchyard` and every path below them, and matches the path in the form Keycloak resolves: percent-decoded, without dot segments, with repeated slashes collapsed and without path parameters (`;…` in a segment); a path that does not decode answers `400` (`R-PRX-39`, `R-PRX-40`).
+  It forwards the request's original path otherwise, as before.
+  Administrators send a resync to the URL of the cluster that sent the batch, on the internal network; the proxy still accepts it only while the mode is steady and names that cluster (`R-RSY-3`).
+  Why: the extension's endpoints serve only the proxy and administrators on the internal network, so the public port has no reason to reach any of them; the resync also needs an admin token, but blocking it keeps a stolen token from sending batches from outside.
+  A match on the raw path alone lets an encoded or dot-segment variant through to an endpoint that then relies on its secret or token alone.
+  Alternatives: block only the apply and capture endpoints and keep the resync public (an admin token suffices, but nothing outside needs it); reject every request with an encoded slash or path parameters (Keycloak's own paths may use them).
+  Revisit: when administrators need the resync from outside the internal network, or when the extension adds a path outside these two prefixes.
+  This replaces the resync through the proxy of the 002 end-to-end scenario; `ResyncIT` sends it to `BLUE`'s URL.
+
 ## switchyard-e2e
 
 - **D-80** The shared environment wakes Switchyard through the proxy as an operator would, right after `BLUE` starts and before it clones `BLUE`'s database, and keeps the report it read before, which shows `BLUE` sleeping without a record; the extended environments and the sandbox do the same.
@@ -146,6 +157,7 @@ Verified across the range for this milestone:
 - [threat-model.md](../../../docs/threat-model.md): extend `TM-7` with the capture and purge endpoints (silently stopping the capture or dropping batches with the secret); add `TM-16` for a tampered or stale state file on the volume (the proxy routes to a cluster the operator did not choose; the file holds no secret, and its directory needs the proxy's permissions only); note in `TM-13` that spans carry no user, session or key IDs, and that the proxy continues a `traceparent` a public client sends.
 - `docs/prfaq.md`: check that it describes installing Switchyard once and leaving it asleep.
 - The status page (`D-84`): `docs/operations.md` names the management URL as the page to open in a browser, and `docs/threat-model.md` adds `TM-17` for the page without credentials (it reveals the mode, the readiness and the internal URLs to anyone who reaches the management port, including that an upgrade is underway).
+- The block of the extension's paths (`R-DOC-4`, `D-85`): `docs/operations.md` states the block on the public port, adds the rule for a load balancer or reverse proxy in front of Keycloak when the extension runs without the proxy in the traffic path, and sends the resync to the cluster's URL; `docs/threat-model.md` extends `TM-3` and the trust boundaries with the resync endpoint reachable only on the internal network.
 
 ## Requirement → test mapping
 
@@ -163,8 +175,9 @@ Verified across the range for this milestone:
 | `R-STA-1` | `StatusTest` |
 | `R-STA-2`, `R-STA-3` | `StatusPageTest` (Quarkus test: no secret needed, the fields, escaped values, the headers, and no version, error or control) |
 | `R-SBX-10` | `SandboxIT` (`dev/wake.sh` answers with the clusters' reports; `dev/purge.sh GREEN` empties `GREEN`'s queue) |
+| `R-PRX-39`, `R-PRX-40` | `RoutingTest` (each variant answers `404` without reaching the upstream), `PublicBlockIT` (each variant reaches the extension on `BLUE`'s URL directly and answers `404` through the proxy) |
 | `R-CFG-7` | `ConfigTest`, `CaptureStateTest` |
-| `R-DOC-3` | review of `docs/operations.md` |
+| `R-DOC-3`, `R-DOC-4` | review of `docs/operations.md` |
 
 The `extended` profile runs once at the end of this milestone, because the capture gate touches every capture path that `MultiNodeIT` and `StatelessIT` cover.
 
