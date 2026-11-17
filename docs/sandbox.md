@@ -30,6 +30,28 @@ The file is git-ignored, readable only by you, and removed when the sandbox stop
 | Jaeger UI with the traces of both clusters and the proxy | `http://localhost:8083/` |
 | Proxy management interface, with the status page | `http://localhost:8084/` |
 
+```mermaid
+flowchart LR
+    browser["Browser"] -- ":8080" --> proxy["Switchyard proxy"]
+    browser -- ":8083" --> jaeger["Jaeger"]
+    scripts["dev/*.sh"] -- ":8084" --> proxy
+
+    subgraph blue["BLUE: Keycloak 26.6"]
+        blueKc["Keycloak"] --- blueDb[("Database")]
+    end
+
+    subgraph green["GREEN: Keycloak 26.8"]
+        greenKc["Keycloak"] --- greenDb[("Database")]
+    end
+
+    proxy <--> blueKc
+    proxy <--> greenKc
+    blueDb -. "green: clone" .-> greenDb
+```
+
+All containers run on a private network; only the ports in the table are mapped to `localhost`, including the admin consoles of `BLUE` and `GREEN`, which the diagram leaves out.
+The proxy routes the browser's traffic and carries the batches between the clusters; every component sends its traces to Jaeger.
+
 Commands in the sandbox console:
 
 - `green` clones the `BLUE` database and starts `GREEN` on the clone; run it again, in mode `BLUE`, to replace `GREEN` with a fresh clone.
@@ -69,9 +91,10 @@ Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
 
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
 The account console's logo comes from a sandbox-only theme that each cluster's image provides in its own variant; the realm configuration is the same on both clusters.
-This is for observation only: in production, all traffic, including admin traffic, goes through the proxy (`C-14`), and a later milestone may let the proxy block some admin APIs, which may change this.
+This is so you can see which cluster is currently serving the account console.
+In production, all traffic, including admin traffic, goes through the proxy (`C-14`).
 Admin changes to users and their sessions are replicated, even when made directly on one cluster's admin console.
-Changes to the realm configuration are not; the operational preconditions freeze them during a migration window (`C-14`).
+Changes to the realm configuration, clients or groups are not; the operational preconditions freeze them during a migration window (`C-14`).
 
 ## Troubleshooting
 
