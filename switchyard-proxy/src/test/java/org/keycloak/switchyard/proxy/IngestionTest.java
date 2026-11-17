@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.net.URI;
@@ -37,6 +38,9 @@ class IngestionTest {
 
     @Inject
     ObjectMapper mapper;
+
+    @Inject
+    InMemorySpanExporter spans;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -85,6 +89,20 @@ class IngestionTest {
             }
         }
         modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
+    }
+
+    @Test
+    void recordsNoSpanWhileTracingIsDisabled() throws Exception {
+        spans.reset();
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
+                .header("Content-Type", "application/json")
+                .header("Authorization", SECRET)
+                .header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+                .POST(HttpRequest.BodyPublishers.ofString(envelope(ClusterName.BLUE))).build();
+
+        assertEquals(202, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+        assertTrue(spans.getFinishedSpanItems().isEmpty());
     }
 
     @Test

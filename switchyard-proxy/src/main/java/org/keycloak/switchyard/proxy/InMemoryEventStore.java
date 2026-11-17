@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import io.opentelemetry.context.Context;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,9 +38,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final long size;
         final Set<String> keys;
         boolean claimed;
+        final Context context;
         Instant notBefore = Instant.MIN;
 
-        Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys) {
+        Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context) {
+            this.context = context;
             this.seqId = seqId;
             this.batch = batch;
             this.size = size;
@@ -51,7 +54,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
 
         QueuedBatch view() {
-            return new QueuedBatch(seqId, batch);
+            return new QueuedBatch(seqId, batch, context);
         }
     }
 
@@ -80,7 +83,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
-    public OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining) {
+    public OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining, Context context) {
         Objects.requireNonNull(batch);
         synchronized (lock) {
             Queue queue = queues.get(batch.sourceCluster().peer());
@@ -95,7 +98,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             SwitchyardBatch stored = dropSuperseded(origin, queue, batch);
             long seqId = sequencer.next();
-            queue.open.put(seqId, new Entry(seqId, stored, size, keys(batch)));
+            queue.open.put(seqId, new Entry(seqId, stored, size, keys(batch), context));
             queue.openBytes += size;
             if (draining) {
                 echo(origin, batch);
@@ -186,7 +189,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         SwitchyardBatch echo = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
                 batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
         long seqId = sequencer.next();
-        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo)));
+        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root()));
         origin.echoedLogouts += logouts.size();
     }
 

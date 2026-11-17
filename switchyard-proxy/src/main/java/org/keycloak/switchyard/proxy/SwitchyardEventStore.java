@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import io.opentelemetry.context.Context;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -20,7 +21,12 @@ public interface SwitchyardEventStore {
 
     /** Assigns the next {@code seqId} and queues the batch for the peer of its source cluster; the {@code seqId} order is the call order. */
     default long store(SwitchyardBatch batch) {
-        return store(batch, 0, Long.MAX_VALUE, false).orElseThrow();
+        return store(batch, 0, Long.MAX_VALUE, false, Context.root()).orElseThrow();
+    }
+
+    /** As {@link #store(SwitchyardBatch, long, long, boolean, Context)} with no trace context. */
+    default OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining) {
+        return store(batch, size, maxBytes, draining, Context.root());
     }
 
     /**
@@ -29,8 +35,9 @@ public interface SwitchyardEventStore {
      * The batch's logouts drop the sessions they supersede from queued batches, and a stored session snapshot that
      * an open logout supersedes is dropped (R-PRX-24, R-PRX-25); the dropped items are counted per target (R-PRX-26).
      * If {@code draining}, each logout (session, user or grant revoke) is also queued for the source cluster (R-PRX-27, D-55).
+     * The {@code context} is kept with the batch for its delivery spans (R-TRC-2).
      */
-    OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining);
+    OptionalLong store(SwitchyardBatch batch, long size, long maxBytes, boolean draining, Context context);
 
     /** Claims up to {@code limit} eligible batches of the target, lowest {@code seqId} first. */
     List<QueuedBatch> claimNext(ClusterName target, int limit);

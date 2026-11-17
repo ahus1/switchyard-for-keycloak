@@ -49,6 +49,9 @@ public class ManagementRoutes {
     Ingestion ingestion;
 
     @Inject
+    Tracing tracing;
+
+    @Inject
     ObjectMapper mapper;
 
     @Inject
@@ -117,7 +120,7 @@ public class ManagementRoutes {
             }
         }
         versions.record(batch.sourceCluster(), ctx.request().getHeader(WireHeaders.KEYCLOAK_VERSION));
-        ingestion.ingest(batch, ctx.body().length()).onSuccess(response -> {
+        ingestion.ingest(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader)).onSuccess(response -> {
             try {
                 ctx.response().setStatusCode(202)
                         .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")

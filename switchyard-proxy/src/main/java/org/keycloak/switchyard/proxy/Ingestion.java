@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import io.opentelemetry.context.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -8,6 +9,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -38,19 +40,21 @@ public class Ingestion {
     private final Vertx vertx;
     private final SwitchyardConfig config;
     private final StateStore modes;
+    private final Tracing tracing;
     private final Object claimLock;
     private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
     private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
 
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, Vertx vertx,
-            SwitchyardConfig config, StateStore modes) {
+            SwitchyardConfig config, StateStore modes, Tracing tracing) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;
         this.vertx = vertx;
         this.config = config;
         this.modes = modes;
+        this.tracing = tracing;
         this.claimLock = deliverer.claimLock();
     }
 
@@ -87,22 +91,33 @@ public class Ingestion {
      * @param size the size of the batch's JSON, which counts towards the queue's limit
      */
     public Future<IngestResponse> ingest(SwitchyardBatch batch, long size) {
+        return ingest(batch, size, Context.root());
+    }
+
+    /**
+     * As {@link #ingest(SwitchyardBatch, long)}, recording the span {@code switchyard ingest} under {@code parent} while tracing is enabled (R-TRC-2).
+     * The span ends when the response is known.
+     */
+    public Future<IngestResponse> ingest(SwitchyardBatch batch, long size, Context parent) {
+        Context traced = tracing.startIngest(batch, parent);
         ClusterName target = batch.sourceCluster().peer();
         long seqId;
         Optional<QueuedBatch> claimed = Optional.empty();
         synchronized (claimLock) {
             OptionalLong stored = store.store(batch, size, config.queue().maxSize().asLongValue(),
-                    modes.current().mode().draining());
+                    modes.current().mode().draining(), traced);
             if (stored.isEmpty()) {
                 if (full.add(target)) {
                     LOG.warnf("The queue for %s is full (switchyard.queue.max-size) and rejects batches; the SPI logs each with its resync body", target);
                 }
+                tracing.endIngest(traced, "rejected");
                 return Future.failedFuture(new QueueFullException("the queue for " + target + " is full (switchyard.queue.max-size)"));
             }
             if (full.remove(target)) {
                 LOG.infof("The queue for %s accepts batches again", target);
             }
             seqId = stored.getAsLong();
+            tracing.setSeqId(traced, seqId);
             synchronous.put(seqId, target);
             if (readiness.isReady(target) && deliverer.acquireSlots(target, 1) == 1) {
                 claimed = store.claim(target, seqId);
@@ -115,15 +130,22 @@ public class Ingestion {
             }
         }
         if (claimed.isEmpty()) {
+            tracing.endIngest(traced, "queued");
             return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED));
         }
         Promise<IngestResponse> promise = Promise.promise();
         long timer = vertx.setTimer(Math.max(1, config.forwardTimeout().toMillis()),
-                id -> promise.tryComplete(new IngestResponse(seqId, DeliveryOutcome.QUEUED)));
+                id -> {
+                    if (promise.tryComplete(new IngestResponse(seqId, DeliveryOutcome.QUEUED))) {
+                        tracing.endIngest(traced, "queued");
+                    }
+                });
         deliverer.send(target, claimed.get()).onSuccess(outcome -> {
             synchronous.remove(seqId);
             vertx.cancelTimer(timer);
-            promise.tryComplete(new IngestResponse(seqId, outcome));
+            if (promise.tryComplete(new IngestResponse(seqId, outcome))) {
+                tracing.endIngest(traced, outcome.name().toLowerCase(Locale.ROOT));
+            }
         });
         return promise.future();
     }

@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -40,6 +41,7 @@ public class Deliverer {
     private final SwitchyardEventStore store;
     private final ObjectMapper mapper;
     private final ClusterVersions versions;
+    private final Tracing tracing;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final Map<Long, Integer> attempts = new ConcurrentHashMap<>();
@@ -47,12 +49,13 @@ public class Deliverer {
     private final List<Consumer<ClusterName>> finishedListeners = new CopyOnWriteArrayList<>();
 
     @Inject
-    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions) {
+    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions, Tracing tracing) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;
         this.mapper = mapper;
         this.versions = versions;
+        this.tracing = tracing;
         this.client = WebClient.create(vertx);
         for (ClusterName name : ClusterName.values()) {
             slots.put(name, new AtomicInteger());
@@ -104,17 +107,19 @@ public class Deliverer {
      * The future completes after the store is updated with {@code APPLIED}, {@code FAILED}, or {@code QUEUED} for a retry, and never fails.
      */
     Future<DeliveryOutcome> send(ClusterName target, QueuedBatch queued) {
+        Span span = tracing.startDeliver(target, queued);
         Future<HttpResponse<Buffer>> response;
         try {
-            response = client.postAbs(applyUrl(target, queued))
+            var request = client.postAbs(applyUrl(target, queued))
                     .putHeader("Authorization", "Bearer " + config.secret())
                     .putHeader("Content-Type", "application/json")
-                    .timeout(config.delivery().requestTimeout().toMillis())
-                    .sendBuffer(Buffer.buffer(mapper.writeValueAsBytes(queued.batch())));
+                    .timeout(config.delivery().requestTimeout().toMillis());
+            tracing.headers(span).forEach(request::putHeader);
+            response = request.sendBuffer(Buffer.buffer(mapper.writeValueAsBytes(queued.batch())));
         } catch (Exception e) {
             response = Future.failedFuture(e);
         }
-        return response.transform(result -> Future.succeededFuture(finish(target, queued, result.succeeded() ? result.result() : null,
+        return response.transform(result -> Future.succeededFuture(finish(target, queued, span, result.succeeded() ? result.result() : null,
                 result.cause())));
     }
 
@@ -123,9 +128,10 @@ public class Deliverer {
         return config.clusters().of(target).url().toString().replaceAll("/+$", "") + "/realms/" + realm + "/switchyard/apply";
     }
 
-    private DeliveryOutcome finish(ClusterName target, QueuedBatch queued, HttpResponse<Buffer> response, Throwable cause) {
+    private DeliveryOutcome finish(ClusterName target, QueuedBatch queued, Span span, HttpResponse<Buffer> response, Throwable cause) {
         long seqId = queued.seqId();
         DeliveryOutcome outcome;
+        String spanOutcome = "retry";
         try {
             if (response != null && (response.statusCode() == 204 || response.statusCode() == 422)) {
                 versions.record(target, response.getHeader(WireHeaders.KEYCLOAK_VERSION));
@@ -134,12 +140,14 @@ public class Deliverer {
                 store.complete(seqId, DeliveryOutcome.APPLIED, null);
                 attempts.remove(seqId);
                 outcome = DeliveryOutcome.APPLIED;
+                spanOutcome = "applied";
             } else if (response != null && response.statusCode() == 422) {
                 String reason = rejectionReason(response);
                 LOG.warnf("Cluster %s rejected batch %s (seqId %d): %s", target, queued.batch().batchId(), seqId, reason);
                 store.complete(seqId, DeliveryOutcome.FAILED, reason);
                 attempts.remove(seqId);
                 outcome = DeliveryOutcome.FAILED;
+                spanOutcome = "failed";
             } else {
                 String error = response != null ? "HTTP " + response.statusCode() : String.valueOf(cause);
                 Duration backoff = backoff(attempts.merge(seqId, 1, Integer::sum));
@@ -152,6 +160,7 @@ public class Deliverer {
             LOG.errorf(e, "Cannot record the delivery result of seqId %d", seqId);
             outcome = DeliveryOutcome.QUEUED;
         } finally {
+            tracing.endDeliver(span, spanOutcome);
             releaseSlots(target, 1);
         }
         notifyFinished(target);

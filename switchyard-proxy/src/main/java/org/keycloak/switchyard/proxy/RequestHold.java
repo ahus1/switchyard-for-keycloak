@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -77,29 +78,40 @@ public class RequestHold {
         if (c.current.incrementAndGet() > config.hold().maxRequests()) {
             c.current.decrementAndGet();
             c.overflows.incrementAndGet();
+            record(Span.current(), 0, "overflow");
             return Future.succeededFuture();
         }
         c.held.incrementAndGet();
         long deadline = System.nanoTime() + config.hold().timeout().toNanos();
         Promise<Void> done = Promise.promise();
-        recheck(target, keys, c, deadline, done);
+        recheck(target, keys, c, deadline, done, Span.current(), System.nanoTime());
         return done.future();
     }
 
-    private void recheck(ClusterName target, Set<String> keys, Counters c, long deadline, Promise<Void> done) {
+    private void recheck(ClusterName target, Set<String> keys, Counters c, long deadline, Promise<Void> done, Span span, long start) {
         vertx.setTimer(RECHECK_MILLIS, id -> {
             boolean open = store.hasOpen(target, keys);
             boolean expired = System.nanoTime() - deadline >= 0;
             if (open && !expired) {
-                recheck(target, keys, c, deadline, done);
+                recheck(target, keys, c, deadline, done, span, start);
                 return;
             }
             if (open) {
                 c.timeouts.incrementAndGet();
             }
             c.current.decrementAndGet();
+            record(span, (System.nanoTime() - start) / 1_000_000, open ? "timeout" : "released");
             done.complete();
         });
+    }
+
+    /**
+     * Adds the hold to the public request's server span (R-TRC-5): {@code released} when no open batch names the request any longer,
+     * {@code timeout} when the hold timeout passed first, and {@code overflow} (with no wait) when too many requests were already held.
+     */
+    private static void record(Span span, long millis, String outcome) {
+        span.setAttribute("switchyard.hold.millis", millis);
+        span.setAttribute("switchyard.hold.outcome", outcome);
     }
 
     /** The ordering keys {@code u:<sub>} and {@code s:<sid>} that the identity cookie names (R-PRX-20). */

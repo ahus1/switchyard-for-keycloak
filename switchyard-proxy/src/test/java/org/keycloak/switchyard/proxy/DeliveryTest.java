@@ -4,9 +4,20 @@ package org.keycloak.switchyard.proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -54,6 +65,7 @@ class DeliveryTest {
         final Map<String, List<Long>> arrivalTimes = new ConcurrentHashMap<>();
         final List<String> requestLines = new CopyOnWriteArrayList<>();
         final List<String> authorizations = new CopyOnWriteArrayList<>();
+        final List<String> traceparents = new CopyOnWriteArrayList<>();
         final Map<String, Promise<Integer>> gates = new ConcurrentHashMap<>();
         volatile Function<String, Integer> auto = label -> 204;
         volatile String body422 = "{\"error\":\"not_applicable\",\"item\":1,\"reason\":\"nope\"}";
@@ -76,6 +88,7 @@ class DeliveryTest {
                     }
                     requestLines.add(request.method() + " " + request.path());
                     authorizations.add(request.getHeader("Authorization"));
+                    traceparents.add(request.getHeader("traceparent"));
                     arrivalTimes.computeIfAbsent(label, k -> new CopyOnWriteArrayList<>()).add(System.nanoTime());
                     arrivals.add(label);
                     Integer status = auto == null ? null : auto.apply(label);
@@ -105,6 +118,8 @@ class DeliveryTest {
     private Deliverer deliverer;
     private DeliveryWorker worker;
     private Ingestion ingestion;
+    private InMemorySpanExporter spans;
+    private Tracing tracing;
 
     @BeforeAll
     static void startVertx() {
@@ -136,9 +151,12 @@ class DeliveryTest {
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         readiness = new ReadinessMonitor(vertx, config);
-        deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions());
+        spans = InMemorySpanExporter.create();
+        tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
+                SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
+        deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
-        ingestion = new Ingestion(store, readiness, deliverer, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()));
+        ingestion = new Ingestion(store, readiness, deliverer, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
         readiness.start();
         worker.start();
     }
@@ -189,11 +207,109 @@ class DeliveryTest {
         return future.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
+    private static final String TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
+    private static final String CALLER_SPAN_ID = "00f067aa0ba902b7";
+
+    private static Context caller() {
+        return Context.root().with(io.opentelemetry.api.trace.Span.wrap(
+                SpanContext.createFromRemoteParent(TRACE_ID, CALLER_SPAN_ID, TraceFlags.getSampled(), TraceState.getDefault())));
+    }
+
+    private SpanData span(String name) {
+        return spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals(name)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void tracesTheIngestAndTheDeliveryUnderTheReceivedContext() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "my realm", 1L,
+                List.of("secret-user"), List.of("secret-session"), null,
+                List.of(new SessionLogout("secret-session", "secret-user"), new SessionLogout("s2", "secret-user")), null, Boolean.TRUE);
+
+        IngestResponse response = get(ingestion.ingest(batch, 100, caller()));
+
+        assertEquals(DeliveryOutcome.APPLIED, response.outcome());
+        SpanData ingest = span("switchyard ingest");
+        SpanData deliver = span("switchyard deliver");
+        assertEquals(TRACE_ID, ingest.getTraceId());
+        assertEquals(CALLER_SPAN_ID, ingest.getParentSpanId());
+        assertEquals(ingest.getSpanId(), deliver.getParentSpanId());
+        assertEquals(TRACE_ID, deliver.getTraceId());
+        assertEquals("00-" + TRACE_ID + "-" + deliver.getSpanId() + "-01", greenStub.traceparents.getFirst());
+        assertEquals("applied", ingest.getAttributes().get(Tracing.OUTCOME));
+        assertEquals("applied", deliver.getAttributes().get(Tracing.OUTCOME));
+        for (SpanData data : List.of(ingest, deliver)) {
+            var attributes = data.getAttributes();
+            assertEquals(batch.batchId().toString(), attributes.get(io.opentelemetry.api.common.AttributeKey.stringKey("switchyard.batch.id")));
+            assertEquals(response.seqId(), attributes.get(Tracing.SEQ_ID));
+            assertEquals("my realm", attributes.get(io.opentelemetry.api.common.AttributeKey.stringKey("switchyard.realm")));
+            assertEquals("BLUE", attributes.get(io.opentelemetry.api.common.AttributeKey.stringKey("switchyard.source")));
+            assertEquals("GREEN", attributes.get(io.opentelemetry.api.common.AttributeKey.stringKey("switchyard.target")));
+            assertEquals("26.6.4", attributes.get(io.opentelemetry.api.common.AttributeKey.stringKey("switchyard.source_version")));
+            assertEquals("SESSION_LOGOUT=2", attributes.get(io.opentelemetry.api.common.AttributeKey.stringKey("switchyard.items")));
+            assertEquals(Boolean.FALSE, attributes.get(io.opentelemetry.api.common.AttributeKey.booleanKey("switchyard.guarded")));
+            assertFalse(attributes.toString().contains("secret"), "no user or session ID in an attribute");
+        }
+    }
+
+    @Test
+    void keepsTheIngestContextForEachDeliveryAttemptAndMarksARetry() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        AtomicInteger calls = new AtomicInteger();
+        greenStub.auto = label -> calls.incrementAndGet() == 1 ? 503 : 204;
+
+        IngestResponse response = get(ingestion.ingest(batch(ClusterName.BLUE, "u", "x"), 100, caller()));
+
+        assertEquals(DeliveryOutcome.QUEUED, response.outcome());
+        await("the retry", () -> store.stats(ClusterName.GREEN).delivered() == 1);
+        await("both attempts' spans", () -> spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals("switchyard deliver")).count() == 2);
+        SpanData ingest = span("switchyard ingest");
+        var delivers = spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals("switchyard deliver")).toList();
+        assertEquals(List.of("retry", "applied"), delivers.stream().map(s -> s.getAttributes().get(Tracing.OUTCOME)).toList());
+        assertTrue(delivers.stream().allMatch(s -> s.getParentSpanId().equals(ingest.getSpanId())));
+        assertEquals(delivers.stream().map(s -> "00-" + TRACE_ID + "-" + s.getSpanId() + "-01").toList(), greenStub.traceparents);
+    }
+
+    @Test
+    void recordsTheOutcomeOfARejectedDelivery() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        greenStub.auto = label -> 422;
+        assertEquals(DeliveryOutcome.FAILED, get(toGreen("u", "x")).outcome());
+        assertEquals("failed", span("switchyard deliver").getAttributes().get(Tracing.OUTCOME));
+        assertEquals("failed", span("switchyard ingest").getAttributes().get(Tracing.OUTCOME));
+    }
+
+    @Test
+    void recordsNoSpanAndSendsNoTraceparentWhileTracingIsDisabled() throws Exception {
+        Tracing off = new Tracing(OpenTelemetry.noop(), true);
+        Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.secret", "s3cret");
+        properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
+        properties.put("switchyard.clusters.green.management-url", "http://localhost:" + greenStub.port());
+        SwitchyardConfig config = ConfigTest.map(properties);
+        Deliverer plain = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), off);
+        Ingestion untraced = new Ingestion(store, readiness, plain, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), off);
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        Context received = off.extract(name -> name.equals("traceparent") ? "00-" + TRACE_ID + "-" + CALLER_SPAN_ID + "-01" : null);
+        IngestResponse response = get(untraced.ingest(batch(ClusterName.BLUE, "u", "x"), 100, received));
+        plain.close();
+
+        assertEquals(DeliveryOutcome.APPLIED, response.outcome());
+        assertEquals(1, greenStub.traceparents.size());
+        assertNull(greenStub.traceparents.getFirst());
+        assertTrue(spans.getFinishedSpanItems().isEmpty());
+    }
+
     @Test
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.queue.max-size", "150");
-        Ingestion limited = new Ingestion(store, readiness, deliverer, vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()));
+        Ingestion limited = new Ingestion(store, readiness, deliverer, vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -203,6 +319,7 @@ class DeliveryTest {
         assertInstanceOf(Ingestion.QueueFullException.class, rejected.cause());
         assertEquals(2, store.stats(ClusterName.GREEN).pending());
         assertEquals(1, store.stats(ClusterName.GREEN).rejected());
+        assertEquals(1, spans.getFinishedSpanItems().stream().filter(s -> "rejected".equals(s.getAttributes().get(Tracing.OUTCOME))).count());
     }
 
     @Test

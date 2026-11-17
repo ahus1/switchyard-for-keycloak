@@ -9,6 +9,8 @@ import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
 import jakarta.inject.Inject;
@@ -47,6 +49,7 @@ class HoldTest {
 
     private static final int BLUE_PORT = 19191;
     private static final int GREEN_PORT = 19192;
+    private static final AttributeKey<String> HOLD_OUTCOME = AttributeKey.stringKey("switchyard.hold.outcome");
     private static final Duration HOLD_TIMEOUT = Duration.ofSeconds(1);
 
     public static class Profile implements QuarkusTestProfile {
@@ -58,7 +61,9 @@ class HoldTest {
                     "switchyard.clusters.blue.management-url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
                     "switchyard.hold.timeout", HOLD_TIMEOUT.toMillis() + "ms",
-                    "switchyard.hold.max-requests", "2");
+                    "switchyard.hold.max-requests", "2",
+                    "quarkus.otel.sdk.disabled", "false",
+                    "quarkus.otel.simple", "true");
         }
     }
 
@@ -77,6 +82,9 @@ class HoldTest {
 
     @Inject
     RequestHold hold;
+
+    @Inject
+    InMemorySpanExporter spans;
 
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     private final String user = "user-" + UUID.randomUUID();
@@ -176,6 +184,24 @@ class HoldTest {
         assertEquals(204, response.get(5, TimeUnit.SECONDS).statusCode());
         assertEquals(1, FORWARDED.get());
         assertEquals(timeoutsBefore, hold.timeouts(ClusterName.GREEN));
+    }
+
+    @Test
+    void recordsTheHoldOnThePublicRequestsServerSpan() throws Exception {
+        spans.reset();
+        long seqId = queue(user, "other-" + UUID.randomUUID());
+        var response = get("KEYCLOAK_IDENTITY=" + jwt("{\"sub\":\"" + user + "\"}"));
+        awaitHeld(() -> hold.held(ClusterName.GREEN) == heldBefore + 1);
+        Thread.sleep(100);
+        deliver(seqId);
+        assertEquals(204, response.get(5, TimeUnit.SECONDS).statusCode());
+
+        awaitHeld(() -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getAttributes().get(HOLD_OUTCOME) != null));
+        var held = spans.getFinishedSpanItems().stream().filter(s -> s.getAttributes().get(HOLD_OUTCOME) != null).toList();
+        assertEquals(1, held.size());
+        assertEquals("released", held.getFirst().getAttributes().get(HOLD_OUTCOME));
+        assertTrue(held.getFirst().getAttributes().get(AttributeKey.longKey("switchyard.hold.millis")) >= 100);
+        assertTrue(held.getFirst().getKind() == io.opentelemetry.api.trace.SpanKind.SERVER, "the hold is on the request's server span");
     }
 
     @Test
