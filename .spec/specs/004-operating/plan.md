@@ -85,6 +85,11 @@ Verified across the range for this milestone:
 ### Queue purge
 
 - `SwitchyardEventStore.purge(target)` removes the open batches that are not in delivery and returns their count and `seqId` range; `POST /q/switchyard/queue/purge` with `{"target":"GREEN"}` checks `R-PRX-38` first (`R-PRX-36`, `R-PRX-37`).
+- **D-83** The purge takes the target's readiness from the `ReadinessMonitor`'s last tick and refuses a cluster that is ready, so an operator stops a cluster before purging its queue.
+  Why: the purge is an escape hatch for a cluster that will not return, for example when the queue of a stopped `BLUE` fills up before its clone starts; a cluster that answers ready still serves or may serve users, and the purged batches would be missing there for good.
+  Alternatives: no check (an operator could purge a running rollback target by mistake); a check that the cluster is unreachable (a cluster that is up but fails its readiness check, for example because its database is down, could not be purged); a confirmation parameter (an operator sends it by habit).
+  Accepted risk: a cluster that is starting, such as a fresh clone before it is ready, can be purged, which drops the batches it needs since waking; the operations guide warns against it.
+  Revisit: when operators report a purge they needed while the cluster was ready, or a purge that dropped a starting clone's batches.
 
 ### Capture state
 
@@ -118,7 +123,7 @@ Verified across the range for this milestone:
   3. replace `GREEN` with a fresh clone (existing helper): it reports `RECORDING` with the record stored before the clone;
   4. cut over to `GREEN`; the session from step 2 works there;
   5. restart the proxy: copy the state file out, stop the container, and start a new one with the file copied in and the same host ports, so the clusters' `--hostname` still matches; the status shows `GREEN`;
-  6. a purge for `BLUE` while routing to `GREEN` answers `409`;
+  6. a purge for `GREEN`, which the mode routes to, and one for `BLUE`, which is ready, both answer `409`;
   7. cut back to `BLUE`, so the test leaves the environment as it found it.
   Why: the scenario needs a clone and a cutover, which the shared environment already offers; a second environment would add a minute to every run.
   Alternatives: its own environment (slower), a Docker restart of the proxy container (Docker may assign new host ports).

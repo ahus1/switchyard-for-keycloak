@@ -60,6 +60,10 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 ## Phase E: documentation and closing
 
+- [ ] **T-66 Purge only a cluster that is down.**
+  The purge refuses a target that the `ReadinessMonitor` reports ready (`R-PRX-38`, `D-83`); the operations guide's purge steps stop the cluster first.
+  Done when: `PurgeTest` covers the `409` for a ready target and the purge of a target that is not ready; `OperatingIT` step 6 shows both `409` answers.
+
 - [ ] **T-64 Documentation.**
   `docs/operations.md` (`R-DOC-3`) and `docs/architecture.md` as the plan describes, `L-23` in the known limitations, `TM-7`, `TM-13` and the new `TM-16` in the threat model, and a check of `docs/prfaq.md`.
   Done when: the user has reviewed it.
