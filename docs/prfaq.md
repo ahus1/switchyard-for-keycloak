@@ -98,8 +98,8 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window; a restart loses the queue until Milestone 3.
 
 **What are we deliberately not doing yet?**
-A sleeping mode, so you can add switchyard to your infrastructure without it capturing anything and leave the proxy in place between upgrades, end-to-end OpenTelemetry tracing that shows the latency switchyard adds, and mirroring the stored event history, so each cluster's history is complete, come in Milestone 2c.
-Applying only the fields that changed, transient and service-account sessions, and capturing credential changes that emit no event come in Milestone 2d.
+A sleeping mode, so you can add switchyard to your infrastructure without it capturing anything and leave the proxy in place between upgrades, end-to-end OpenTelemetry tracing that shows the latency switchyard adds, and mirroring the stored event history, so each cluster's history is complete, service-account sessions with refresh tokens, and capturing credential changes that emit no event come in Milestone 2c.
+Applying only the fields that changed and transient sessions come in Milestone 2d.
 A persistent queue comes in Milestone 3.
 Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.

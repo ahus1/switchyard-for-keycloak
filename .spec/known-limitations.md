@@ -30,14 +30,14 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   So user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
   For example, Keycloak marks a HOTP or recovery code as used when it validates it, but emits `LOGIN` only when the whole login completes, after any later step, required action or consent screen.
   A login that completes sends the used code with its `LOGIN` event; if the user abandons the login at one of these later steps, or a later step fails, the code works once more on the other cluster.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; planned for Milestone 2d for credential writes, the wrapped `UserProvider` (`D-54`); `KF-13` would remove it for credential writes.
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; planned for Milestone 2c for credential writes, the wrapped `UserProvider` (`D-54`, `D-68`); `KF-13` would remove it for credential writes.
 
 ## Users
 
 Users see an error, log in again, or see outdated data.
 
 - **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted for users of a user federation without import; planned for Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`); `KF-4` would remove it.
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted for users of a user federation without import; planned for Milestone 2c for users with a stored row, the wrapped `UserProvider` (`D-54`, `D-68`); `KF-4` would remove it.
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
   Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).
