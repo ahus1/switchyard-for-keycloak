@@ -50,6 +50,9 @@ public final class ResyncResource {
         if (dispatcher.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
         }
+        if (!dispatcher.get().recording()) {
+            return error(409, "sleeping", "switchyard sleeps on this node and sends no batches");
+        }
         ResyncRequest request;
         try {
             request = MAPPER.readValue(body, ResyncRequest.class);

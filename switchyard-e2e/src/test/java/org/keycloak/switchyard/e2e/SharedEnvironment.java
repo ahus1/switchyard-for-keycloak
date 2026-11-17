@@ -219,6 +219,28 @@ final class SharedEnvironment {
         }
     }
 
+    /** Reads ({@code body} null) or stores the capture state of a node's cluster through the SPI's capture endpoint in a realm. */
+    static HttpResponse<String> capture(KeycloakNode node, String realm, String secret, String body) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + realm + "/switchyard/capture"))
+                .timeout(Duration.ofSeconds(30));
+        if (body == null) {
+            request.GET();
+        } else {
+            request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        }
+        if (secret != null) {
+            request.header("Authorization", "Bearer " + secret);
+        }
+        try {
+            return APPLY_HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     /**
      * Runs a statement on a database in a transaction that stays open for the given seconds; returns once it is open.
      * The seconds tell the transactions apart, so tests that hold rows at the same time use different durations.

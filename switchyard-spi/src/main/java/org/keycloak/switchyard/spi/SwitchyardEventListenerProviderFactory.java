@@ -2,8 +2,11 @@
 package org.keycloak.switchyard.spi;
 
 import java.util.Optional;
+import java.util.Set;
 
+import org.jboss.logging.Logger;
 import org.keycloak.Config;
+import org.keycloak.cluster.ClusterProvider;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.EventListenerProviderFactory;
@@ -11,13 +14,20 @@ import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.cache.UserCache;
+import org.keycloak.models.utils.KeycloakModelUtils;
+import org.keycloak.provider.Provider;
+import org.keycloak.storage.configuration.ServerConfigStorageProvider;
+import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.timer.TimerProvider;
 
 /**
  * The {@code switchyard} event listener, global for all realms; it also holds the configuration that the apply endpoint uses (R-CFG-3, R-CFG-6).
  */
 public final class SwitchyardEventListenerProviderFactory implements EventListenerProviderFactory {
+
+    private static final Logger LOG = Logger.getLogger(SwitchyardEventListenerProviderFactory.class);
 
     private Optional<SwitchyardConfig> config = Optional.empty();
     private Dispatcher dispatcher;
@@ -72,7 +82,31 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
             if (factory.getProviderFactory(UserCache.class) == null) {
                 dispatcher.userCacheDisabled();
             }
+            startCapture(factory, dispatcher.capture());
         }
+    }
+
+    // R-CAP-2, D-74, D-75: read before Keycloak serves requests, on the notification of another node, and every refresh interval
+    private static void startCapture(KeycloakSessionFactory factory, CaptureSwitch capture) {
+        KeycloakModelUtils.runJobInTransaction(factory, capture::read);
+        Runnable reread = () -> {
+            try {
+                KeycloakModelUtils.runJobInTransaction(factory, capture::read);
+            } catch (RuntimeException e) {
+                LOG.warnf("Cannot read the capture record %s: %s", CaptureSwitch.KEY, e.toString());
+            }
+        };
+        KeycloakModelUtils.runJobInTransaction(factory, session -> {
+            session.getProvider(ClusterProvider.class).registerListener(CaptureSwitch.TASK_KEY, event -> reread.run());
+            session.getProvider(TimerProvider.class).schedule(reread, capture.refreshIntervalMillis(), CaptureSwitch.TASK_KEY);
+        });
+        LOG.infof("Switchyard on this node is %s", capture.report());
+    }
+
+    // R-CAP-2: the record is read in postInit, after the database has its schema
+    @Override
+    public Set<Class<? extends Provider>> dependsOn() {
+        return Set.of(ServerConfigStorageProvider.class, ClusterProvider.class);
     }
 
     // D-27: Keycloak sends every realm's user and admin events to a global listener, as the model events of D-20

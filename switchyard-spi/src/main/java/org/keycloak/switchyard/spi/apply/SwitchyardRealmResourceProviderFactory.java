@@ -12,18 +12,20 @@ import org.keycloak.services.resource.RealmResourceProviderFactory;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.SwitchyardEventListenerProviderFactory;
+import org.keycloak.switchyard.spi.capture.Dispatcher;
 
 /**
- * Registers the apply endpoint under {@code /realms/{realm}/switchyard} (R-CFG-6).
+ * Registers the apply and capture endpoints under {@code /realms/{realm}/switchyard} (R-CFG-6).
  * It reads the configuration of the event listener, so the options are set once.
  */
 public final class SwitchyardRealmResourceProviderFactory implements RealmResourceProviderFactory {
 
     private Optional<SwitchyardConfig> config = Optional.empty();
+    private Optional<Dispatcher> dispatcher = Optional.empty();
 
     @Override
     public RealmResourceProvider create(KeycloakSession session) {
-        return new ApplyResource(session, config);
+        return new ApplyResource(session, config, dispatcher);
     }
 
     @Override
@@ -34,6 +36,7 @@ public final class SwitchyardRealmResourceProviderFactory implements RealmResour
     public void postInit(KeycloakSessionFactory factory) {
         if (factory.getProviderFactory(EventListenerProvider.class, Switchyard.PROVIDER_ID) instanceof SwitchyardEventListenerProviderFactory listener) {
             config = listener.config();
+            dispatcher = listener.dispatcher();
         }
     }
 

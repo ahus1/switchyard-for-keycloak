@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -22,19 +23,23 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import org.jboss.logging.Logger;
+import org.keycloak.Config;
 import org.keycloak.common.Version;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resource.RealmResourceProvider;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.capture.Dispatcher;
 
 /**
- * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in the request's transaction (R-APL-1).
+ * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in the request's transaction (R-APL-1);
+ * {@code GET} and {@code POST /realms/master/switchyard/capture}: reports and stores the cluster's capture state (R-CAP-1, R-CAP-5, D-73).
  */
 final class ApplyResource implements RealmResourceProvider {
 
@@ -43,10 +48,12 @@ final class ApplyResource implements RealmResourceProvider {
 
     private final KeycloakSession session;
     private final Optional<SwitchyardConfig> config;
+    private final Optional<Dispatcher> dispatcher;
 
-    ApplyResource(KeycloakSession session, Optional<SwitchyardConfig> config) {
+    ApplyResource(KeycloakSession session, Optional<SwitchyardConfig> config, Optional<Dispatcher> dispatcher) {
         this.session = session;
         this.config = config;
+        this.dispatcher = dispatcher;
     }
 
     @Override
@@ -67,6 +74,40 @@ final class ApplyResource implements RealmResourceProvider {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         return Response.fromResponse(applyBatch(body)).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
+    }
+
+    @GET
+    @Path("capture")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response capture(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized(authorization) || dispatcher.isEmpty()) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        return json(200, dispatcher.get().capture().report());
+    }
+
+    /** The body names the state to store, for example {@code {"state":"RECORDING"}}. */
+    @POST
+    @Path("capture")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response capture(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized(authorization) || dispatcher.isEmpty()) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        CaptureState state;
+        try {
+            state = CaptureState.valueOf(MAPPER.readTree(body).path("state").asText());
+        } catch (IOException | RuntimeException e) {
+            return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING");
+        }
+        return json(200, dispatcher.get().capture().store(session, state));
     }
 
     private Response applyBatch(byte[] body) {
@@ -105,6 +146,14 @@ final class ApplyResource implements RealmResourceProvider {
     private Response notApplicable(Integer item, String reason) {
         session.getTransactionManager().setRollbackOnly();
         return error(422, "not_applicable", item, reason);
+    }
+
+    private static Response json(int status, Object body) {
+        try {
+            return Response.status(status).type(MediaType.APPLICATION_JSON).entity(MAPPER.writeValueAsString(body)).build();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static Response error(int status, String error, Integer item, String reason) {

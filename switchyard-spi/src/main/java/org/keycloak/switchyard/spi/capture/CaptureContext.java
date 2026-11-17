@@ -115,6 +115,9 @@ public final class CaptureContext {
      * Records the targets of a successful user event (R-SPI-1 … R-SPI-4, R-SPI-18, R-SPI-19); ignores other events.
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        if (!dispatcher.recording()) {
+            return;
+        }
         if (event.getType() == EventType.REFRESH_TOKEN_ERROR) {
             reuseExceeded(session, dispatcher, event);
             return;
@@ -163,7 +166,7 @@ public final class CaptureContext {
      * then sends a {@code USER_DELETE}.
      */
     public static void invalidated(KeycloakSession session, Dispatcher dispatcher, Map<String, String> users) {
-        if (mirrored(session)) {
+        if (!dispatcher.recording() || mirrored(session)) {
             return;
         }
         Set<String> named = new HashSet<>();
@@ -263,7 +266,7 @@ public final class CaptureContext {
      * (R-SPI-17, R-SPI-19 … R-SPI-22).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, AdminEvent event) {
-        if (mirrored(session) || event.getError() != null || event.getRealmId() == null || event.getOperationType() == null
+        if (!dispatcher.recording() || mirrored(session) || event.getError() != null || event.getRealmId() == null || event.getOperationType() == null
                 || event.getResourcePath() == null) {
             return;
         }
@@ -321,6 +324,9 @@ public final class CaptureContext {
      * Records the user of a model event (R-SPI-17, R-SPI-19, D-20); ignores other events.
      */
     public static void record(Dispatcher dispatcher, ProviderEvent event) {
+        if (!dispatcher.recording()) {
+            return;
+        }
         switch (event) {
             case GroupModel.GroupMemberJoinEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
             case GroupModel.GroupMemberLeaveEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
@@ -397,6 +403,9 @@ public final class CaptureContext {
     }
 
     private static void tokenRevoke(KeycloakSession session, Dispatcher dispatcher, String id, long lifespanSeconds, boolean atOnce) {
+        if (!dispatcher.recording()) {
+            return;
+        }
         singleUse(session, dispatcher, id + SingleUseKeys.REVOKED_SUFFIX, atOnce,
                 (key, previous) -> new TokenRevoke(id, System.currentTimeMillis() + lifespanSeconds * 1000));
     }
@@ -416,7 +425,7 @@ public final class CaptureContext {
 
     private static void singleUse(KeycloakSession session, Dispatcher dispatcher, String key, boolean atOnce,
             BiFunction<String, SwitchyardPayload, SwitchyardPayload> write) {
-        if (key == null || skipped(key) || mirrored(session) || !session.getTransactionManager().isActive()) {
+        if (!dispatcher.recording() || key == null || skipped(key) || mirrored(session) || !session.getTransactionManager().isActive()) {
             return;
         }
         String realmId = singleUseRealm(session);

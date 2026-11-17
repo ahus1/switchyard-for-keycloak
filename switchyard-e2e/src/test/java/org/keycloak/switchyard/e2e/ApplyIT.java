@@ -405,6 +405,24 @@ class ApplyIT {
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty());
     }
 
+    // R-CAP-1, R-CAP-6: the capture endpoint lives only in the admin realm, behind the shared secret
+    @Test
+    void captureEndpointNeedsTheAdminRealmAndTheSecret() {
+        String secret = environment.secrets().switchyardSecret();
+        assertEquals(404, SharedEnvironment.capture(target, SwitchyardEnvironment.REALM, secret, null).statusCode());
+        assertEquals(401, SharedEnvironment.capture(target, "master", "wrong", null).statusCode());
+        assertEquals(401, SharedEnvironment.capture(target, "master", null, "{\"state\":\"SLEEPING\"}").statusCode());
+        HttpResponse<String> bad = SharedEnvironment.capture(target, "master", secret, "{\"state\":\"AWAKE\"}");
+        assertEquals(400, bad.statusCode());
+        assertEquals("invalid_request", read(bad.body()).get("error").asText());
+        HttpResponse<String> report = SharedEnvironment.capture(target, "master", secret, null);
+        assertEquals(200, report.statusCode());
+        JsonNode body = read(report.body());
+        assertEquals("GREEN", body.get("cluster").asText());
+        assertEquals("RECORDING", body.get("record").get("state").asText());
+        assertTrue(body.get("refreshIntervalMillis").asLong() > 0);
+    }
+
     @Test
     void unknownItemTypeIsNotApplicable() {
         String body = """

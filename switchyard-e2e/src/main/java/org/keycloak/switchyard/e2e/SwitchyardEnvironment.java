@@ -370,6 +370,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
+                // until the proxy wakes switchyard (T-59), the nodes record without a capture record
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DEFAULT_CAPTURE_STATE", "RECORDING")
                 // a DEBUG line per dispatched batch, with its item identifiers
                 .withEnv("KC_LOG_LEVEL", "info,org.keycloak.switchyard:debug")
                 .withExposedPorts(8080, 9000)

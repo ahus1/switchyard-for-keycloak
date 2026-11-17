@@ -71,6 +71,16 @@ class WireContractTest {
     }
 
     @Test
+    void roundTripOfTheCaptureReport() throws Exception {
+        CaptureReport report = new CaptureReport(ClusterName.GREEN, new CaptureRecord(CaptureState.RECORDING, 1_700_000_000_000L), true, 5L, 60_000);
+        assertEquals(report, mapper.readValue(mapper.writeValueAsString(report), CaptureReport.class));
+        CaptureReport unstored = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.SLEEPING, null), false, null, 60_000);
+        String json = mapper.writeValueAsString(unstored);
+        assertEquals(unstored, mapper.readValue(json, CaptureReport.class));
+        assertEquals("{\"state\":\"SLEEPING\"}", mapper.writeValueAsString(unstored.record()), "no storedAt without a record");
+    }
+
+    @Test
     void hashOfARevokedTokenIsThatOfItsRevokedKey() {
         assertEquals(SingleUseKeys.hash("t1.revoked"), SingleUseKeys.revokedTokenHash("t1"));
         assertEquals("n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg", SingleUseKeys.hash("test"));

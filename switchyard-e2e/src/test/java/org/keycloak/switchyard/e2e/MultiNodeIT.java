@@ -3,6 +3,7 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +25,7 @@ import java.util.concurrent.Future;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -61,6 +64,30 @@ class MultiNodeIT {
     static void stop() {
         if (environment != null) {
             environment.close();
+        }
+    }
+
+    // R-CAP-1: a capture record stored through one node reaches the other node by the cluster notification, long before its refresh
+    @Test
+    void captureStateReachesEveryNodeOfTheCluster() throws IOException {
+        String secret = environment.secrets().switchyardSecret();
+        try {
+            assertEquals(200, SharedEnvironment.capture(first, "master", secret, "{\"state\":\"SLEEPING\"}").statusCode());
+            JsonNode report = capture(second);
+            assertTrue(report.get("refreshIntervalMillis").asLong() >= 60_000, "the notification, not the refresh, must carry the record");
+            Await.until(Duration.ofSeconds(10), "the second BLUE node sleeps", () -> "SLEEPING".equals(capture(second).get("record").get("state").asText()));
+            assertTrue(capture(second).get("stored").asBoolean());
+        } finally {
+            assertEquals(200, SharedEnvironment.capture(first, "master", secret, "{\"state\":\"RECORDING\"}").statusCode());
+            Await.until(Duration.ofSeconds(10), "the second BLUE node records again", () -> "RECORDING".equals(capture(second).get("record").get("state").asText()));
+        }
+    }
+
+    private static JsonNode capture(KeycloakNode node) {
+        try {
+            return new ObjectMapper().readTree(SharedEnvironment.capture(node, "master", environment.secrets().switchyardSecret(), null).body());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

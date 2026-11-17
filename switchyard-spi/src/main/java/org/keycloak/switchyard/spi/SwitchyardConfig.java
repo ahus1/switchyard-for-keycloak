@@ -11,15 +11,19 @@ import java.util.function.UnaryOperator;
 
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
  * The SPI options {@code --spi-events-listener--switchyard--*} (R-CFG-3).
  */
-public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries) {
+public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
+        CaptureState defaultCaptureState, Duration captureRefreshInterval) {
 
     public static final Duration DEFAULT_DISPATCH_TIMEOUT = Duration.ofMillis(300);
     public static final int DEFAULT_RESYNC_MAX_ENTRIES = 100;
+    public static final CaptureState DEFAULT_CAPTURE_STATE = CaptureState.SLEEPING;
+    public static final Duration DEFAULT_CAPTURE_REFRESH_INTERVAL = Duration.ofSeconds(60);
     static final String OPTION_PREFIX = "--spi-events-listener--switchyard--";
 
     private static final Logger LOG = Logger.getLogger(SwitchyardConfig.class);
@@ -52,9 +56,13 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
         }
         String timeout = blankToNull(options.apply("dispatch-timeout"));
         String maxEntries = blankToNull(options.apply("resync-max-entries"));
+        String captureState = blankToNull(options.apply("default-capture-state"));
+        String refresh = blankToNull(options.apply("capture-refresh-interval"));
         return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), URI.create(ingestionUrl), secret,
                 timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
-                maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive("resync-max-entries", maxEntries)));
+                maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive("resync-max-entries", maxEntries),
+                captureState == null ? DEFAULT_CAPTURE_STATE : CaptureState.valueOf(captureState.toUpperCase(Locale.ROOT)),
+                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive("capture-refresh-interval", parseDuration(refresh))));
     }
 
     private static int positive(String option, String value) {
@@ -63,6 +71,13 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
             throw new IllegalArgumentException(OPTION_PREFIX + option + " must be at least 1: " + value);
         }
         return parsed;
+    }
+
+    private static Duration positive(String option, Duration value) {
+        if (value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException(OPTION_PREFIX + option + " must be positive: " + value);
+        }
+        return value;
     }
 
     /** Parses {@code 300ms}, {@code 2s} or a plain number of milliseconds. */
@@ -83,6 +98,7 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
 
     @Override
     public String toString() {
-        return "SwitchyardConfig[cluster=" + cluster + ", ingestionUrl=" + ingestionUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries + "]";
+        return "SwitchyardConfig[cluster=" + cluster + ", ingestionUrl=" + ingestionUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries
+                + ", defaultCaptureState=" + defaultCaptureState + ", captureRefreshInterval=" + captureRefreshInterval + "]";
     }
 }

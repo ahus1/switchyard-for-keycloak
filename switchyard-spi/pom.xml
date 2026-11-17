@@ -52,11 +52,11 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <!-- the user cache's invalidation events, which the SPI reads by name (R-SPI-37) -->
+            <!-- ClearCacheEvent for the capture notification (D-74); the user cache's invalidation events are read by name (R-SPI-37) -->
             <groupId>org.keycloak</groupId>
             <artifactId>keycloak-model-infinispan</artifactId>
             <version>${keycloak.baseline.version}</version>
-            <scope>test</scope>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

@@ -22,6 +22,7 @@ import org.jboss.logmanager.ExtLogRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -79,7 +80,8 @@ class DispatcherTest {
     @Test
     void rejectedBatchIsCountedAndLoggedWithoutItsContents() {
         Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES));
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
+                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL));
         BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "realm", List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true), new SessionLogout("s1", "u1"),
                 new SessionLogout("s2", null), new TokenRevoke("t1", 7L)));
 

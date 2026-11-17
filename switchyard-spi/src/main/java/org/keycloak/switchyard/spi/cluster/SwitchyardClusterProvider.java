@@ -85,9 +85,10 @@ final class SwitchyardClusterProvider implements ClusterProvider {
         sent(taskKey, events);
     }
 
-    // C-7: invalidations of the apply path are not tracked; the user cache sends them after the transaction has ended
+    // C-7: invalidations of the apply path are not tracked; the user cache sends them after the transaction has ended.
+    // Other task keys, such as the capture notification of D-74, pass through untouched.
     private void sent(String taskKey, Collection<? extends ClusterEvent> events) {
-        if (dispatcher == null || session.getAttribute(Switchyard.MIRROR_INBOUND_APPLY) != null) {
+        if (dispatcher == null || !dispatcher.recording() || session.getAttribute(Switchyard.MIRROR_INBOUND_APPLY) != null) {
             return;
         }
         UserInvalidations invalidations = UserInvalidations.of(taskKey, events);

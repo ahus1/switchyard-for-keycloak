@@ -30,7 +30,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 ## Phase C: capture state
 
-- [ ] **T-58 Capture state in the SPI.**
+- [x] **T-58 Capture state in the SPI.**
   The capture records of `R-WIRE-12` in `switchyard-common`; the capture endpoint (`D-73`); the record in `SERVER_CONFIG`; the cluster notification (`D-74`); the reads in `postInit` with `dependsOn`, on notification and every refresh interval; the gate in the dispatcher and every capture entry point (`D-75`); `409` for a resync while sleeping; the options `default-capture-state` and `capture-refresh-interval` (`R-CAP-1` … `R-CAP-6`, `R-CFG-7`).
   Until T-59, the e2e environments set the SPI's default capture state to `RECORDING`, so the existing tests keep their batches.
   Done when: `WireContractTest` covers the round trip of the new records; `CaptureStateTest` covers the record format, the default, the gate and the options; `MultiNodeIT` shows a `POST` to one `BLUE` node read by the other through the notification, well within the refresh interval; `./mvnw -B verify -Pextended` is green, because the gate touches every capture path.

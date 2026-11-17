@@ -29,6 +29,7 @@ public final class Dispatcher {
 
     private final SwitchyardConfig config;
     private final Guard guard;
+    private final CaptureSwitch capture;
     private final HttpClient http;
     private final AtomicLong dispatchFailures = new AtomicLong();
     private final AtomicLong captureFailures = new AtomicLong();
@@ -43,6 +44,7 @@ public final class Dispatcher {
     Dispatcher(SwitchyardConfig config, Guard guard) {
         this.config = config;
         this.guard = guard;
+        this.capture = new CaptureSwitch(config, System::currentTimeMillis);
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
     }
 
@@ -52,6 +54,15 @@ public final class Dispatcher {
 
     Guard guard() {
         return guard;
+    }
+
+    public CaptureSwitch capture() {
+        return capture;
+    }
+
+    /** Whether the node captures; every capture entry point returns at once while it does not (R-CAP-3, D-75). */
+    public boolean recording() {
+        return capture.recording();
     }
 
     /**
