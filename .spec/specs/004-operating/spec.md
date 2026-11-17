@@ -1,6 +1,6 @@
 # 004 Operating between upgrades (Milestone 2c)
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 ## Goal
 

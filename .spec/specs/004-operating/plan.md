@@ -1,6 +1,6 @@
 # 004 Operating between upgrades: technical plan
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [003 plan](../003-multi-node/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-73` and are collected in [decisions.md](../../decisions.md) once accepted.

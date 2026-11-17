@@ -1,6 +1,6 @@
 # 004 Operating between upgrades: tasks
 
-Status: implemented; awaiting milestone review.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -80,6 +80,6 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   The public router blocks `/admin/realms/{realm}/switchyard` as well, and matches both prefixes on the resolved path (`R-PRX-39`, `R-PRX-40`, `D-85`); `ResyncIT` sends its resyncs to `BLUE`'s URL; the operations guide and `TM-3` as the plan describes (`R-DOC-4`); goes to a Sonnet sub-agent.
   Done when: `RoutingTest` covers the variants without reaching the upstream; `PublicBlockIT` shows each variant reaching the extension on `BLUE` directly and `404` through the proxy; `ResyncIT` passes.
 
-- [ ] **T-65 Close the milestone.**
+- [x] **T-65 Close the milestone.**
   As T-53: check the requirement → test mapping, remove redundant tests, run `./mvnw -B verify -Pextended`, report the duration of both builds, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.
