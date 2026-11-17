@@ -484,7 +484,7 @@ Logins and email links:
 Events and history:
 
 - **L-3** With stored events enabled, each cluster's event history shows only what happened on it; after a switch, the history of the window is split between both.
-  Milestone 2c mirrors the stored events.
+  Milestone 2d mirrors the stored events.
 
 Single-use records:
 
@@ -496,11 +496,11 @@ Changes that need a resync:
 
 - **L-6** A resync overwrites a newer change on the other cluster; the proxy's checks prevent that case, see above.
 - **L-8** Changing a credential's label or order, or disabling a credential type of a federated user, emits no event, so the other cluster gets the change with the user's next change or a resync.
-  Keycloak follow-up `KF-4` would emit events for them; Milestone 2c captures them for users with a stored row.
+  Keycloak follow-up `KF-4` would emit events for them; Milestone 2d captures them for users with a stored row.
 - **L-18** A batch sent without the lock of the [race guard](#the-race-guard), mostly one for a user of a user federation without import, can deliver an older state after a newer one, including a session after its sign-out.
   Resync the users and sessions of the `Guard timed out` lines, and the users without a stored row that two nodes changed at the same moment.
   Not planned.
 - **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
   A HOTP or recovery code works once more on the other cluster if the user enters it and then abandons the login at a later step, such as a required action or the consent screen.
   Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
-  Milestone 2c captures credential writes.
+  Milestone 2d captures credential writes.

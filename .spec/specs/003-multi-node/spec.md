@@ -19,12 +19,15 @@ In scope, in the order of delivery (see [Delivery order](#delivery-order)):
 6. A table of the protocol steps the proxy attributes to a cluster and the steps that fall back (`C-10`).
 7. An operations guide for the new options.
 
-Out of scope (Milestone 2c, `D-53`, `D-68`):
+Out of scope (Milestone 2c, `D-53`, `D-69`):
 
 - A recording and sleeping mode per cluster, and OpenTelemetry tracing.
-- Service-account sessions with refresh tokens, capture of credential writes through a wrapped `UserProvider`.
 
-Out of scope (Milestone 2d, `D-18`, `D-53`):
+Out of scope (Milestone 2d, `D-68`, `D-69`):
+
+- Service-account sessions with refresh tokens, capture of credential writes through a wrapped `UserProvider`, mirroring of stored events.
+
+Out of scope (Milestone 2e, `D-18`, `D-53`, `D-69`):
 
 - Diff-based apply, transient sessions.
 

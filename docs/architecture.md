@@ -120,7 +120,7 @@ Invalidations sent while applying a batch are ignored, so applying never echoes 
 
 A message that names no user follows a cache clear, which changes no user, or a frozen change, so the SPI ignores it.
 Without the user cache, for example with the `stateless` feature, there are no messages, and the SPI sends the user with every refresh instead.
-Milestone 2c wraps the user provider to capture credential writes directly (`D-54`).
+Milestone 2d wraps the user provider to capture credential writes directly (`D-54`).
 
 ### Single-use records
 
