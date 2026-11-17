@@ -12,7 +12,7 @@ Before that, the internal FAQ moves out of the published documentation, and stat
 
 ### Switchyard: upgrade Keycloak without logging anyone out, and roll back the same way
 
-*Operators can now move live Keycloak 26.x traffic from one version to the next, and back, while users stay signed in.*
+*Operators can now move live Keycloak traffic to a new minor or major version, and back, while users stay signed in.*
 
 Today, upgrading Keycloak across minor versions means downtime.
 The new version migrates the database schema and cannot share an Infinispan cluster with the old one, so both versions can't serve traffic at the same time.
@@ -35,10 +35,10 @@ Developers can explore all of this locally in a sandbox that starts both cluster
 ## External FAQ
 
 **Who is this for?**
-Operators of self-hosted Keycloak 26.x who need upgrades without downtime and with a fast rollback.
+Operators of self-hosted Keycloak who need upgrades without downtime and with a fast rollback.
 
 **Which upgrades does it cover?**
-Any pair of Keycloak 26.x versions, including different minor versions.
+Minor and major upgrades of Keycloak, starting with Keycloak 26; the tested pairs are listed in the operations guide, and a major version such as 27.0 is supported once it is tested.
 Both clusters run the same Switchyard version.
 Later, the proxy can stay in place between upgrades with the extension asleep, so patch releases and releases of your own extensions use the same switch.
 

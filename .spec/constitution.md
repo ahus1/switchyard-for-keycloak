@@ -6,7 +6,7 @@ A rule changes only through an explicit amendment (see [Governance](#governance)
 
 ## Purpose
 
-Switchyard enables zero-downtime blue-green upgrades of Keycloak 26.x across minor and major versions, where two versions cannot share a database or an Infinispan cluster.
+Switchyard enables zero-downtime blue-green minor and major upgrades of Keycloak with bidirectional rollback, where two versions cannot share a database or an Infinispan cluster.
 It keeps two independent clusters, `BLUE` and `GREEN`, synchronized for users and sessions.
 It lets an operator switch live traffic `BLUE` → `GREEN` and roll back `GREEN` → `BLUE` without logging users out.
 
@@ -41,13 +41,13 @@ Neither module duplicates its contracts.
 
 ## C-2 Platform and version compatibility
 
-- All modules compile with `--release 21`, because Keycloak 26.x runs on Java 21.
+- All modules compile with `--release 21`, because Keycloak 26 runs on Java 21; a newer Keycloak major version that requires a newer Java version raises it through an amendment.
   Newer JDKs may run the build.
 - `switchyard-proxy` targets Quarkus 3.40 LTS.
-- `switchyard-spi` compiles against the oldest supported Keycloak 26.x version.
-  The same SPI JAR must load and work on every supported 26.x version.
+- `switchyard-spi` compiles against the oldest supported Keycloak version.
+  The same SPI JAR must load and work on every supported version; when a major version breaks this, a separate SPI build for that major version needs an amendment.
 - Both clusters run the same Switchyard version during a migration window.
-- The test suite exercises at least one pair of Keycloak 26.x versions with different minor versions as `BLUE` and `GREEN`.
+- The test suite exercises at least one pair of supported Keycloak versions with different minor versions as `BLUE` and `GREEN`.
 
 ## C-3 Transaction safety
 
