@@ -66,7 +66,7 @@ Operators plan around a constraint or do extra work.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); the lost mode removed by Milestone 2c, the state file (`D-64`); the lost queue planned for Milestone 3, the JDBC queue.
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
-- **L-15** One shared secret guards the ingestion, apply, status, cutover and resync paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.
+- **L-15** One shared secret guards the ingestion, apply, capture, status, cutover and purge paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.
   Whoever holds the secret can create users, set credentials and create sessions on either cluster ([threat model](../docs/threat-model.md) `TM-1`).
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; not planned.
 - **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.

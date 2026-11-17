@@ -70,8 +70,8 @@ In an emergency, the load balancer can send traffic straight to the active clust
 Existing single sign-on sessions keep working, but logins in progress have to start over, because their cookies and codes still carry the proxy's cluster markers.
 
 **Is it safe to expose?**
-Only the reverse proxy faces the public.
-Ingestion, status and cutover live on an internal management port, and every machine-to-machine and management call needs a shared secret.
+Only the reverse proxy faces the public, and it answers `404` for the Switchyard extension's own endpoints in Keycloak; if you run the extension without the proxy in front, your load balancer blocks them.
+Ingestion, status, cutover, capture and purge live on an internal management port, and every machine-to-machine and management call needs a shared secret; only a read-only status page for the browser needs none.
 
 ## Internal FAQ
 
