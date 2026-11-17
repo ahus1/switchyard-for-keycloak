@@ -40,7 +40,7 @@ Operators of self-hosted Keycloak who need upgrades without downtime and with a 
 **Which upgrades does it cover?**
 Minor and major upgrades of Keycloak, starting with Keycloak 26; the tested pairs are listed in the operations guide, and a major version such as 27.0 is supported once it is tested.
 Both clusters run the same Switchyard version.
-Later, the proxy can stay in place between upgrades with the extension asleep, so patch releases and releases of your own extensions use the same switch.
+You install switchyard once and leave it asleep between upgrades, where it adds no overhead; you wake it before an upgrade, so patch releases and releases of your own extensions use the same switch.
 
 **Will my users be logged out?**
 No.
@@ -86,6 +86,9 @@ Keycloak migrates the schema on startup and does not support mixed versions on o
 One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
 The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while switchyard sleeps.
 
+**How do I see what switchyard costs?**
+With OpenTelemetry tracing enabled in Keycloak and the proxy, one trace follows each change from the login or refresh that made it, through the proxy, to the other cluster, and shows how long each hop takes.
+
 **Why synchronous replication instead of a queue?**
 A browser often follows a login with a request that can land elsewhere.
 Applying the change on the peer before the source cluster answers the user removes that race in the normal case.
@@ -95,10 +98,9 @@ The queue remains the fallback when the peer is slow or down.
 Ignoring the operational preconditions, especially key rotation and structural edits.
 The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
 Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
-The proxy itself: it runs as a single instance that keeps its state in memory, so it cannot be clustered and is a single point of failure during the migration window; a restart loses the queue until Milestone 3.
+The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue until Milestone 3.
 
 **What are we deliberately not doing yet?**
-A sleeping mode, so you can add switchyard to your infrastructure without it capturing anything and leave the proxy in place between upgrades, and end-to-end OpenTelemetry tracing that shows the latency switchyard adds come in Milestone 2c.
 Mirroring the stored event history, so each cluster's history is complete, service-account sessions with refresh tokens, and capturing credential changes that emit no event come in Milestone 2d.
 Applying only the fields that changed and transient sessions come in Milestone 2e.
 A persistent queue comes in Milestone 3.
@@ -116,3 +118,7 @@ A change that could not be sent is healed by a resync from the log line it left,
 Two nodes of one cluster that share a database change the same users and sessions concurrently in at least 20 runs per scenario, and the other cluster ends up with the same users and sessions.
 A reused refresh token, a device authorization that spans the switch, a revoked access token, a used recovery code, a refresh held until its session's change arrived, and a logout that races a refresh on the other cluster all end up the same on both clusters, on real Keycloak containers with two different minor versions, also with Keycloak's `stateless` feature on the new version.
 The operations guide describes running a migration with several nodes per cluster, and every Milestone 2b requirement has an automated test.
+
+**How do we know we are done with Milestone 2c?**
+A new installation sleeps until an operator wakes it, a cluster started on a clone of a recording cluster's database records from its first request, a restarted proxy keeps its mode, and a sleeping switchyard sends nothing, on real Keycloak containers with two different minor versions.
+A login while recording yields one trace from the Keycloak request to the apply on the other cluster, the operations guide describes installing switchyard asleep, waking it and putting it back to sleep, and every Milestone 2c requirement has an automated test.

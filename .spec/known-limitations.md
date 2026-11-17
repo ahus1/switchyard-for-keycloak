@@ -56,19 +56,22 @@ Operators plan around a constraint or do extra work.
 - **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
   After a cutover or rollback, the history of the migration window is split between both clusters.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: not accepted; planned for Milestone 2d, mirroring of stored events (`D-58`, `D-69`).
-- **L-4** The proxy runs as a single instance and is not stateless: it keeps the mode, the `seqId` counter, the queue and in-flight deliveries in memory.
+- **L-4** The proxy runs as a single instance and is not stateless: it keeps the `seqId` counter, the queue and in-flight deliveries in memory, and its mode and the desired capture state in its state file (`R-PRX-28`).
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
-  A restart loses queued batches and starts in the configured initial mode (`R-PRX-15`), which the operator must set to the current mode.
+  A restart loses queued batches; it keeps the mode from the state file, and starts in the configured initial mode (`R-PRX-15`) only without one.
   A graceful stop logs each lost batch with its resync request (`R-DLV-9`); a crash or forced kill does not, so a sign-out or revocation in a lost batch does not hold on the other cluster, and no log line names it.
   While `BLUE` is active, the operator restores the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so the operator resyncs the users who changed since the crash.
   The JDBC queue in Milestone 3 keeps the queue across restarts.
   The single instance is by design: several proxy instances and rolling updates are not planned, and the proxy is replaced only while switchyard sleeps (`D-60`).
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); the lost queue planned for Milestone 3, the JDBC queue.
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); the lost mode removed by Milestone 2c, the state file (`D-64`); the lost queue planned for Milestone 3, the JDBC queue.
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
 - **L-15** One shared secret guards the ingestion, apply, status, cutover and resync paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.
   Whoever holds the secret can create users, set credentials and create sessions on either cluster ([threat model](../docs/threat-model.md) `TM-1`).
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; not planned.
+- **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.
+  Waiting one capture refresh interval before cloning a cluster's database covers a missed notification, not a longer outage, so the operator clones only while all the cluster's nodes are healthy.
+  - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
 
 ## Removed
 

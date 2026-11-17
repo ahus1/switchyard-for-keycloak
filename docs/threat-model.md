@@ -1,7 +1,7 @@
 # Threat model
 
 This document lists the threats that Switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
-It covers Milestones 2a and 2b; later milestones update it when they add trust paths.
+It covers Milestones 2a to 2c; later milestones update it when they add trust paths.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
 ## Scope
@@ -9,8 +9,10 @@ The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-
 In scope:
 
 - the proxy's public listener, which carries all Keycloak traffic;
-- the proxy's management interface, with the ingestion, status and cutover endpoints;
-- the SPI inside each Keycloak node: its capture, its apply endpoint and its resync endpoint;
+- the proxy's management interface, with the ingestion, status, cutover, capture and purge endpoints;
+- the proxy's state file;
+- the SPI inside each Keycloak node: its capture, its apply, capture and resync endpoints, and its capture record;
+- the trace data that the SPI and the proxy export;
 - the data that the SPI replicates, and how the two clusters can disagree during the migration window.
 
 Out of scope:
@@ -28,6 +30,8 @@ Out of scope:
   They also carry single-use records, whose keys can be bearer secrets, such as device codes, and whose notes can hold pending device, CIBA and pushed authorization requests, and the IDs of revoked tokens.
 - **The routing decision.**
   The mode decides which cluster, and so which Keycloak version, serves every request.
+- **The capture state.**
+  While switchyard sleeps, no change reaches the other cluster.
 - **The consistency of the clusters.**
   Security decisions on the inactive cluster, such as a disabled user, a changed password or a revoked session, must hold after a switch or a rollback.
 
@@ -36,10 +40,13 @@ Out of scope:
 | Boundary | Callers | Authentication |
 |---|---|---|
 | Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none |
-| Management interface (`:9000/q/switchyard/*`) | The SPI (ingestion), operators (status, cutover) | Shared secret as a bearer token |
+| Management interface (`:9000/q/switchyard/*`) | The SPI (ingestion), operators (status, cutover, capture, purge) | Shared secret as a bearer token |
 | SPI apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
+| SPI capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
 | SPI resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators | Keycloak admin token with `manage-users` of the realm |
 | Clone of `BLUE`'s database | Operators | Database access |
+| The proxy's state directory | The proxy, operators | File system permissions |
+| Trace collector | The SPI and the proxy export to it | As the collector is configured |
 
 ## Threats
 
@@ -93,12 +100,14 @@ An attacker, or simply a long outage of the target, can fill the proxy's memory;
 - Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB (`R-PRX-16`); the queue per target is limited by `switchyard.queue.max-size`, and a full queue rejects further batches, which the SPI logs with their resync requests (`R-DLV-10`, `D-30`); the status shows the pending and rejected batches.
 - Residual: an attacker who fills the queue makes the proxy reject changes until it drains, and the operator resyncs them; there is no alert threshold beyond the status.
 
-### TM-7 Abuse of the cutover
+### TM-7 Abuse of the cutover, the capture state and the purge
 
-An attacker with the secret switches the traffic, for example back to the old version.
+An attacker with the secret switches the traffic, for example back to the old version; puts switchyard to sleep, so changes silently stop reaching the other cluster; or purges a cluster's queue, so the changes in it never arrive.
 
-- Mitigation: the secret (`R-PRX-13`); only the transitions of `R-PRX-11`, and none to a cluster that is not ready or has pending batches (`R-PRX-12`).
+- Mitigation: the secret (`R-PRX-13`, `R-CAP-6`); only the transitions of `R-PRX-11`, and none to a cluster that is not ready or has pending batches (`R-PRX-12`).
+- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to (`R-CAP-10`, `R-PRX-38`); no switch to a draining mode unless both clusters record (`R-CAP-11`); the proxy and each node log every capture change, the proxy logs every purge with the number of batches and their `seqId` range, and the status shows the desired and each cluster's capture state.
 - Residual: as for `TM-1`.
+  A sleep while both clusters are in sync and the mode is steady leaves the other cluster behind without blocking anything until the next switch, which is then refused until switchyard records again; the changes made while it slept are not replicated, and the operator clones the database again or resyncs the affected users.
 
 ### TM-8 Abuse of the resync
 
@@ -145,7 +154,9 @@ An applied batch is captured again and sent back, and the clusters overwrite eac
 Logs, status output or error responses reveal credential data.
 
 - Mitigation: no secret, `secretData`, `credentialData`, identity provider token, single-use key or note in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`); the hold logs nothing of the cookies and tokens it reads (`R-PRX-20`).
+- Mitigation: switchyard's spans carry the batch ID, the `seqId`, the realm, the clusters, the source version, the item types with their counts and the outcome, and no user ID, session ID, single-use key or credential material (`R-TRC-4`); the end-to-end tests check it.
 - Residual: the failed-dispatch, unguarded-batch and lost-batch log lines name user, session and revoked token IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced (`L-17`).
+- Residual: Keycloak's own spans, which tracing enables, carry what Keycloak puts in them; and the proxy continues a `traceparent` that a public client sends, so a client can choose the trace of its request's spans and, with a sampler that follows the parent, have them sampled.
 
 ### TM-14 Code inside Keycloak
 
@@ -160,3 +171,10 @@ A client sends a `KEYCLOAK_IDENTITY` cookie or a token whose unverified payload 
 
 - Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued (`R-PRX-19`, `R-PRX-20`); it reads only bodies within the token body limit (`R-PRX-16`); each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once (`R-PRX-21`); the status counts holds and timeouts (`R-PRX-22`).
 - Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail as in `L-2`; accepted, user decision.
+
+### TM-16 A tampered or stale state file
+
+Someone with write access to the proxy's state directory, or a volume left from an earlier deployment, makes a started proxy take a mode or a capture state the operator did not choose, so it routes the traffic to the other cluster, or sleeps.
+
+- Mitigation: the proxy reads the file only at startup, refuses to start on a file it cannot parse or with an unknown format version, and logs its mode at startup (`R-PRX-30`); the file holds no queue data, no `seqId` and no secret (`R-PRX-33`), so its directory needs only the proxy's permissions; the status shows the mode and the capture state; a wrong mode routes to a cluster of the same deployment, and a switch from it follows the usual checks (`R-PRX-12`).
+- Residual: the proxy cannot tell a stale file from a current one; the operator mounts the state directory of this deployment only, writable by the proxy's user only.

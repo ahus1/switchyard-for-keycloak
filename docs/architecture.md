@@ -8,7 +8,7 @@ The [operations guide](operations.md) describes how to deploy, configure and run
 ```mermaid
 flowchart LR
     users["Browsers and applications"] --> public
-    operator["Operator"] -- "status, cutover" --> management
+    operator["Operator"] -- "status, cutover, capture" --> management
 
     subgraph proxy["switchyard proxy"]
         public["Router<br/>routes by mode and marker,<br/>holds while draining"]
@@ -46,12 +46,15 @@ They never talk to each other; everything goes through the proxy:
   The mode decides which cluster gets the traffic, and while draining, a login finishes on the cluster where it started.
 - **Replication**: the SPI on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed.
   The proxy puts it in order and applies it on the other cluster, usually before the user's request completes.
-- **Control**: the operator switches the mode through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
+- **Control**: the operator switches the mode, and wakes switchyard or puts it to sleep, through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
 
 Both clusters keep the same state for users and sessions, so a session, a token or a cookie from one works on the other, in both directions.
 Realm configuration is not replicated, which is why it is frozen during the migration window.
 
 ## How a change travels
+
+While switchyard sleeps, the SPI captures nothing, and none of this happens; see [Sleeping and recording](#sleeping-and-recording).
+While it records:
 
 1. A Keycloak request changes a user or a session, for example a login, and Keycloak emits an event or writes to a wrapped provider.
 2. Inside the Keycloak transaction, the SPI records which users, sessions and single-use records changed.
@@ -138,6 +141,44 @@ Keycloak 26 stores online user sessions in its database by default.
 When an administrator removes a single session, Keycloak's event names only the session ID, and the SPI reads the session's user from the database, so the proxy can order the removal after that user's other changes.
 The race guard also locks the stored session rows.
 
+## Sleeping and recording
+
+The operator sets one capture state, `SLEEPING` or `RECORDING`, for both clusters through the proxy, which sends it to each cluster's capture endpoint, `/realms/master/switchyard/capture`, with the shared secret.
+
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant Proxy
+    participant Node1 as BLUE node 1
+    participant Db as BLUE database
+    participant Node2 as BLUE node 2
+    Operator->>Proxy: POST /q/switchyard/capture RECORDING
+    Proxy->>Proxy: write the state file
+    Proxy->>Node1: POST capture RECORDING
+    Node1->>Db: store the capture record in SERVER_CONFIG
+    Node1-->>Node2: cluster notification
+    Node2->>Db: read the capture record
+    Node1-->>Proxy: capture report
+    loop every capture refresh interval
+        Node2->>Db: read the capture record
+    end
+```
+
+- **The capture record**: the node that receives the state stores it with the time in Keycloak's `SERVER_CONFIG` table, under one key that does not name the cluster.
+  A cluster started on a clone of the database inherits the record, so it records from its first request when the cluster it was cloned from records.
+  Without a record, a node uses its configured default, `SLEEPING`, so a new installation sleeps until the operator wakes it.
+- **The notification and the refresh**: the storing node tells the other nodes of its cluster with a cluster event, and each reads the record again in a transaction of its own.
+  Each node also reads the record at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old record and join after the notification, and a cluster event can be lost in a network split.
+- **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the user cache invalidations, the single-use and revoked-token stores and the resync endpoint, returns at once while it sleeps.
+  A sleeping node takes no lock, reads nothing and sends nothing, but still applies the batches it receives.
+- **The proxy**: it reads each cluster's capture report on every readiness check, sends the desired state again with backoff to a cluster that reports another one or cannot be reached, so a cluster that starts later gets it, and refuses a switch to a draining mode unless both clusters record.
+
+## The proxy's state
+
+The proxy keeps its mode and the desired capture state in a state file in a directory of its own, which an operator mounts from a persistent volume.
+It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted proxy routes to the cluster the operator last chose.
+The queue and the `seqId` counter stay in memory until Milestone 3's persistent queue.
+
 ## Routing
 
 | Mode | Regular traffic goes to | Login flows and code redemptions started on the other cluster go to |
@@ -156,3 +197,19 @@ While draining, a request can reach the drained-to cluster before a batch it dep
 The proxy reads the user (`sub`) and the session (`sid`) from the `KEYCLOAK_IDENTITY` cookie, and for the token, revocation, introspection and logout endpoints from the `refresh_token`, `token` or `id_token_hint` parameter.
 It reads them without checking signatures, because they only delay the request.
 While a batch queued for that cluster names the user or the session, the proxy holds the request, up to the hold timeout, and then forwards it.
+
+## Tracing
+
+With tracing enabled, each hop of a batch records an OpenTelemetry span and passes its context on in the W3C `traceparent` header:
+
+```mermaid
+flowchart LR
+    request["Keycloak request<br/>(BLUE)"] --> dispatch["switchyard dispatch<br/>(SPI on BLUE)"]
+    dispatch -- "traceparent" --> ingest["switchyard ingest<br/>(proxy)"]
+    ingest --> deliver["switchyard deliver<br/>(proxy, per attempt)"]
+    deliver -- "traceparent" --> apply["switchyard apply<br/>(SPI on GREEN)"]
+```
+
+The SPI uses Keycloak's `TracingProvider`, so it follows Keycloak's `tracing-enabled` option and sampler: the dispatch span is a child of the request that committed the change, and the apply span a child of the span that Keycloak's HTTP server continued from the delivery.
+The proxy uses Quarkus' OpenTelemetry extension, keeps the ingest span's context with the queued batch, and starts each delivery attempt as a child of it, so a batch delivered minutes later still joins its trace.
+The spans name the batch, never the users, sessions or single-use keys in it.
