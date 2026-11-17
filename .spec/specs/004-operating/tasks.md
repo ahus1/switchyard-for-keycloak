@@ -68,6 +68,10 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   `GET /` on the management port with the page, its escaping and its headers, the page's line in `docs/operations.md`, and `TM-17` in the threat model (`R-STA-2`, `R-STA-3`, `D-84`); goes to a Sonnet sub-agent.
   Done when: `StatusPageTest` covers the page without a secret, its fields, a value that needs escaping, the headers, and the absence of versions, errors and controls.
 
+- [ ] **T-68 Sandbox scripts.**
+  `dev/sleep.sh`, `dev/wake.sh` and `dev/purge.sh <cluster>` in the form of `dev/cutover.sh`, and their lines in `docs/sandbox.md` (`R-SBX-10`).
+  Done when: `SandboxIT` runs `dev/wake.sh` and `dev/purge.sh GREEN` against the sandbox.
+
 - [ ] **T-64 Documentation.**
   `docs/operations.md` (`R-DOC-3`) and `docs/architecture.md` as the plan describes, `L-23` in the known limitations, `TM-7`, `TM-13` and the new `TM-16` in the threat model, and a check of `docs/prfaq.md`.
   Done when: the user has reviewed it.

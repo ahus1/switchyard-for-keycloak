@@ -162,6 +162,7 @@ Verified across the range for this milestone:
 | `R-TRC-5` | `HoldTest` with an in-memory span exporter |
 | `R-STA-1` | `StatusTest` |
 | `R-STA-2`, `R-STA-3` | `StatusPageTest` (Quarkus test: no secret needed, the fields, escaped values, the headers, and no version, error or control) |
+| `R-SBX-10` | `SandboxIT` (`dev/wake.sh` answers with the clusters' reports; `dev/purge.sh GREEN` empties `GREEN`'s queue) |
 | `R-CFG-7` | `ConfigTest`, `CaptureStateTest` |
 | `R-DOC-3` | review of `docs/operations.md` |
 

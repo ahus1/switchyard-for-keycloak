@@ -118,6 +118,10 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-CFG-7** THE PROXY SHALL take as configuration the state directory, which defaults to `data` relative to the proxy's working directory, and whether the state file is enabled, which it is by default, in addition to `R-CFG-1`; THE SPI SHALL take the default capture state and the capture refresh interval.
 
+### Sandbox
+
+- **R-SBX-10** THE SYSTEM SHALL provide scripts under `dev/` that, like those of `R-SBX-5`, put Switchyard to sleep, wake it, and purge the queue of a named cluster through the proxy, and print the proxy's answer.
+
 ### Documentation
 
 - **R-DOC-3** THE operations guide SHALL describe installing Switchyard asleep, waking it before an upgrade while only the running cluster exists, waiting one capture refresh interval before cloning that cluster's database, so the new cluster records from its first request and the batches queued since waking bring it up to date, putting Switchyard to sleep after an upgrade, purging the batches queued for a cluster that will not return, keeping the state file on a persistent volume, replacing the proxy while Switchyard sleeps, and enabling tracing in Keycloak and the proxy.
@@ -129,7 +133,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 3. The capture state (`R-WIRE-12`, `R-CAP-*`, `R-STA-1`, `R-CFG-7`): the SPI side first, then the proxy, which builds on the state file.
 4. Tracing (`R-TRC-*`): last, because it touches every hop and is easiest to verify once the hops are final.
 5. Documentation (`R-DOC-3`).
-6. The status page (`R-STA-2`, `R-STA-3`), added in the review of the documentation.
+6. The status page (`R-STA-2`, `R-STA-3`) and the sandbox scripts (`R-SBX-10`), added in the review of the documentation.
 
 ## End-to-end scenario
 
