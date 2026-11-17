@@ -45,7 +45,7 @@ In addition:
 - **Capture state**: whether a cluster's SPI captures changes (`RECORDING`) or not (`SLEEPING`).
 - **Desired capture state**: the capture state the operator last set for a cluster through the proxy.
 - **Capture record**: the desired capture state of one cluster, as the SPI stores it in Keycloak's `SERVER_CONFIG` table under a key that names the cluster, so a cloned database does not carry a record for the other cluster.
-- **Grace period**: how long the proxy waits after a cluster stored a change to `RECORDING` before it counts the cluster as recording, so every node has read the record.
+- **Grace period**: how long a cluster's capture record must have been `RECORDING` before the proxy counts the cluster as recording, so every node has read the record.
 - **State file**: the proxy's local JSON file with its mode and the desired capture states.
 
 ## Requirements
@@ -57,7 +57,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-WIRE-1** THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `sourceVersion` (the full Keycloak version of the source node, as Keycloak reports it, including the patch version), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds`, `sessionIds`, `singleUseKeys`, where an absent list means none, and an ordered list `items` (`C-6`, `C-8`, `CA-9`, `D-65`, `D-70`).
   An envelope without `sourceVersion` is malformed (`R-ING-4`).
-- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the cluster name and the capture state (`SLEEPING` or `RECORDING`).
+- **R-WIRE-12** THE SYSTEM SHALL represent a capture record as the cluster name, the capture state (`SLEEPING` or `RECORDING`) and the time the record was stored.
 
 ### Source version (SPI)
 
@@ -75,18 +75,19 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 ### Capture state (SPI)
 
-- **R-CAP-1** WHEN the SPI receives an authenticated request on its capture endpoint with a capture state, THE SPI SHALL store it as its cluster's capture record in `SERVER_CONFIG`, notify the other nodes of its cluster, and respond with the stored record.
+- **R-CAP-1** WHEN the SPI receives an authenticated request on its capture endpoint with a capture state, THE SPI SHALL store it as its cluster's capture record in `SERVER_CONFIG` with the current time if it differs from the stored state, notify the other nodes of its cluster, and respond with the stored record.
 - **R-CAP-2** WHEN a node starts, THE SPI SHALL read its cluster's capture record before Keycloak serves requests; WHEN it receives the notification of `R-CAP-1`, it SHALL read the record again; and it SHALL read it again at least every capture refresh interval.
 - **R-CAP-3** WHILE a node's capture state is `SLEEPING`, THE SPI SHALL capture nothing, send no batches and take no guard, and still apply the batches it receives.
 - **R-CAP-4** WHEN a cluster has no capture record, THE SPI SHALL use its configured default capture state, which defaults to `SLEEPING`, so a new installation sleeps until an operator wakes it.
-- **R-CAP-5** WHEN the SPI receives an authenticated `GET` on its capture endpoint, THE SPI SHALL respond with its cluster's stored capture record, or with the default of `R-CAP-4` and a marker that no record is stored.
+- **R-CAP-5** WHEN the SPI receives an authenticated `GET` on its capture endpoint, THE SPI SHALL respond with its cluster's stored capture record and how long ago, by its own clock, the record was stored, or with the default of `R-CAP-4` and a marker that no record is stored.
 - **R-CAP-6** IF a capture request has a missing or wrong secret, THEN THE SPI SHALL respond `401` (`C-11`).
 
 ### Capture state (proxy)
 
 - **R-CAP-7** WHEN the proxy receives an authenticated `POST /q/switchyard/capture` with a cluster and a capture state, THE PROXY SHALL write the new desired state to the state file (`R-PRX-31`), send the capture state to that cluster's capture endpoint, and respond with the cluster's capture status.
 - **R-CAP-8** WHILE a cluster's desired capture state differs from the record the cluster reports, THE PROXY SHALL send the record to the cluster again with backoff until the cluster stores it.
-- **R-CAP-9** WHEN a cluster stored a change to `RECORDING`, THE PROXY SHALL count the cluster as recording only after the grace period has passed; WHEN a cluster stored a change to `SLEEPING`, THE PROXY SHALL count it as sleeping at once.
+- **R-CAP-9** THE PROXY SHALL count a cluster as recording when the cluster last reported a `RECORDING` record that was stored at least the grace period before, and SHALL derive this from the cluster's report, not from its state file, so a restarted proxy counts a cluster that has long been recording at once.
+- **R-CAP-13** THE PROXY SHALL read each cluster's capture record when it starts, after each capture change, and at least every capture refresh interval; WHILE it has no report from a cluster since it started, THE PROXY SHALL queue the cluster's batches rather than discard them.
 - **R-CAP-10** WHILE a cluster is not counted as recording, THE PROXY SHALL accept the batches it sends and discard them, count them in the status, and not queue them.
 - **R-CAP-11** IF a capture change is requested while the mode is draining, or would put the cluster that the mode routes to to sleep while the other cluster still records and its queue holds batches, THEN THE PROXY SHALL reject it with `409` and the reason.
 - **R-CAP-12** IF a cutover to a draining mode is requested while either cluster is not counted as recording, THEN THE PROXY SHALL reject it with `409` and the reason (`C-9`).
@@ -152,6 +153,7 @@ The shared container environment (`D-12`) records in both clusters by default, s
 
 - `D-71`: the capture record has no epoch; the per-cluster key handles a cloned database, and the single proxy (`D-60`) is the only writer.
 - Nodes re-read the capture record every refresh interval in addition to the cluster notification, because a node that starts during a change can read the old record and join after the notification, and cluster events are lost in a network split; the interval lets the grace period bound when every node records, at the cost of one small database read per node and interval.
+- The proxy derives whether a cluster counts as recording from the age of the cluster's capture record (`R-CAP-9`), not from its own state file, so a restart neither restarts the grace period nor discards batches; the age comes from the node's clock, so the clocks of the proxy and Keycloak need not agree.
 - The capture request carries only the state, and the SPI stores it under its own cluster name; a proxy with swapped upstream URLs is a misconfiguration that switchyard does not detect here, as it does not on apply.
 
 ## Known limitations
