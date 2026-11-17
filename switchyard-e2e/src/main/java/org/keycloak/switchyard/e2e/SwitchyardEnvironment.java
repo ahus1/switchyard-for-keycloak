@@ -44,6 +44,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private static final int LOG_TAIL_LINES = 60;
     private static final String PROXY_ALIAS = "switchyard-proxy";
+    private static final String JAEGER_ALIAS = "jaeger";
+    private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
+    private static final int JAEGER_UI_PORT = 16686;
     private static final String STATE_FILE = "/deployments/data/switchyard-state.json";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
@@ -63,6 +66,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Future<String> greenImage;
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
+    private GenericContainer<?> jaeger;
     private ProxyNode proxy;
     private JsonNode capturedBeforeWaking;
     private KeycloakNode blueNode;
@@ -110,6 +114,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             Future<String> blueImage = environment.keycloakImage("BLUE", environment.settings.keycloakBaselineVersion());
             environment.blueImage = blueImage;
             environment.greenImage = environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion());
+            CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
             CompletableFuture<PostgreSQLContainer> blueDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-blue"), executor);
             CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
@@ -117,7 +122,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 get(blueImage);
                 get(environment.greenImage);
             }, executor);
-            CompletableFuture.allOf(proxy, blueDatabase, greenDatabase, images).join();
+            CompletableFuture.allOf(jaeger, proxy, blueDatabase, greenDatabase, images).join();
+            environment.jaeger = jaeger.join();
             environment.proxy = proxy.join();
             environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
             environment.blueDatabase = blueDatabase.join();
@@ -161,6 +167,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     public ProxyNode proxy() {
         return proxy;
+    }
+
+    /** The Jaeger UI and its query API, as mapped to the test JVM (D-82). */
+    public String jaegerUrl() {
+        return sandbox == null ? "http://" + jaeger.getHost() + ":" + jaeger.getMappedPort(JAEGER_UI_PORT) : sandbox.jaegerUrl();
     }
 
     public KeycloakNode blueNode() {
@@ -330,6 +341,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL", "http://kc-blue:9000")
                 .withEnv("SWITCHYARD_CLUSTERS_GREEN_URL", "http://kc-green:8080")
                 .withEnv("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL", "http://kc-green:9000")
+                .withEnv("QUARKUS_OTEL_SDK_DISABLED", "false")
+                .withEnv("QUARKUS_OTEL_SERVICE_NAME", "switchyard-proxy")
+                .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
         if (bindings != null) {
@@ -341,6 +355,20 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         forwardLogs(container, "proxy");
         start(container);
         return new ProxyNode(container, secrets.switchyardSecret());
+    }
+
+    // D-82: all-in-one, which keeps the traces in memory
+    private GenericContainer<?> startJaeger() {
+        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(settings.jaegerImage()))
+                .withNetwork(network)
+                .withNetworkAliases(JAEGER_ALIAS)
+                .withExposedPorts(JAEGER_UI_PORT)
+                .waitingFor(Wait.forHttp("/").forPort(JAEGER_UI_PORT).withStartupTimeout(Duration.ofMinutes(2)));
+        if (sandbox != null) {
+            container.setPortBindings(List.of(sandbox.binding(sandbox.jaegerPort(), JAEGER_UI_PORT)));
+        }
+        start(container);
+        return container;
     }
 
     private PostgreSQLContainer startDatabase(String alias) {
@@ -356,7 +384,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     /**
      * A Keycloak image with the SPI and, for tests only, the time offset provider (D-11), built for PostgreSQL and health
-     * checks, so the container starts with {@code --optimized}; the build runs when the returned future is first read.
+     * checks and tracing (D-82), so the container starts with {@code --optimized}; the build runs when the returned future is first read.
      * In the sandbox, the image also has an account theme whose logo names the cluster.
      */
     private Future<String> keycloakImage(String cluster, String version) {
@@ -382,7 +410,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             } else {
                 builder.copy("theme/", "/opt/keycloak/themes/" + SANDBOX_THEME + "/");
             }
-            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true" + (features == null ? "" : " " + features));
+            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --tracing-enabled=true" + (features == null ? "" : " " + features));
         });
     }
 
@@ -415,6 +443,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_HOSTNAME", publicUrl)
                 .withEnv("KC_HTTP_ENABLED", "true")
                 .withEnv("KC_PROXY_HEADERS", "forwarded")
+                .withEnv("KC_TRACING_ENDPOINT", OTLP_ENDPOINT)
+                .withEnv("KC_TRACING_SERVICE_NAME", "keycloak-" + cluster.toLowerCase())
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())

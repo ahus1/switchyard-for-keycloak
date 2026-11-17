@@ -54,7 +54,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   `quarkus-opentelemetry` off by default, the ingest and deliver spans, the context kept with the queued batch, and the hold's attributes (`R-TRC-2`, `R-TRC-4` … `R-TRC-6`, `D-79`).
   Done when: `IngestionTest` and `DeliveryTest` show the spans' parents and the forwarded `traceparent` with an in-memory span exporter, and none while disabled; `HoldTest` shows the hold's attributes.
 
-- [ ] **T-63 Trace end to end.**
+- [x] **T-63 Trace end to end.**
   Jaeger in the shared environment and the sandbox, the Keycloak images built with tracing, the proxy with tracing enabled, and `TracingIT` (`D-82`).
   Done when: `TracingIT` finds one trace of a login with the five spans and their attributes; the sandbox traces by default and prints the Jaeger UI's URL; the full verify's duration is reported against the previous one.
 

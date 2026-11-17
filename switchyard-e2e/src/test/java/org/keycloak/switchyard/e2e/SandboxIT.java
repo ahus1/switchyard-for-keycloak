@@ -69,7 +69,7 @@ class SandboxIT {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(envFile)));
             Properties values = read(envFile);
             assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
-            for (String key : List.of("MANAGEMENT_URL", "BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
+            for (String key : List.of("MANAGEMENT_URL", "BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
                     "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
@@ -151,11 +151,11 @@ class SandboxIT {
             try (ServerSocket socket = new ServerSocket(0)) {
                 port = socket.getLocalPort();
             }
-            if (port < 65533 && free(port + 1) && free(port + 2)) {
+            if (port < 65532 && free(port + 1) && free(port + 2) && free(port + 3)) {
                 return port;
             }
         }
-        throw new IllegalStateException("No three consecutive free ports");
+        throw new IllegalStateException("No four consecutive free ports");
     }
 
     private static boolean free(int port) {

@@ -74,6 +74,7 @@ public final class SandboxMain {
             out.println("Management URL:    " + environment.proxy().managementUrl());
             out.println("BLUE admin console: " + address.adminUrl("BLUE") + "/admin/");
             out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'green')");
+            out.println("Jaeger UI:         " + address.jaegerUrl());
             out.println("Credentials:       " + envFile.toAbsolutePath());
             out.println("Commands: 'green' clones the BLUE database and starts GREEN; Enter or 'stop' stops the sandbox.");
             if (commands(environment, console, out)) {
@@ -142,6 +143,7 @@ public final class SandboxMain {
         values.put("MANAGEMENT_URL", environment.proxy().managementUrl());
         values.put("BLUE_ADMIN_URL", address.adminUrl("BLUE") + "/admin/");
         values.put("GREEN_ADMIN_URL", address.adminUrl("GREEN") + "/admin/");
+        values.put("JAEGER_URL", address.jaegerUrl());
         values.put("ADMIN_USERNAME", "admin");
         values.put("ADMIN_PASSWORD", secrets.adminPassword());
         values.put("REALM", SwitchyardEnvironment.REALM);
