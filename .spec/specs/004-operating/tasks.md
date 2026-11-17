@@ -18,7 +18,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
 
 ## Phase B: proxy state
 
-- [ ] **T-56 State file.**
+- [x] **T-56 State file.**
   `StateStore` replacing `ModeStore`, `FileStateStore` and `InMemoryStateStore`, the options `switchyard.state.directory` and `switchyard.state.enabled` with the `dev` and `test` defaults, the startup checks, the blocking and serialized cutover route, and the `503` on a failed write (`R-PRX-28` … `R-PRX-35`, `R-CFG-7`, `D-77`).
   The capture state is part of the store and stays unknown until T-59.
   The e2e proxy image sets `WORKDIR /deployments` and creates `/deployments/data` for its user.

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
+import java.nio.file.Path;
 import java.time.Clock;
+import org.jboss.logging.Logger;
 
 /** Wires the single-instance state seams and the clock as CDI beans (C-12). */
 @ApplicationScoped
 class StateBeans {
+
+    private static final Logger LOG = Logger.getLogger(StateBeans.class);
 
     @Produces
     @ApplicationScoped
@@ -27,9 +32,21 @@ class StateBeans {
         return new InMemoryEventStore(sequencer, clock);
     }
 
+    /** Created at startup, so a state directory or file the proxy cannot use stops it (R-PRX-30, R-PRX-34). */
     @Produces
     @ApplicationScoped
-    ModeStore modeStore(SwitchyardConfig config) {
-        return new InMemoryModeStore(config.initialMode());
+    @Startup
+    StateStore stateStore(SwitchyardConfig config, Clock clock) {
+        if (!config.state().enabled()) {
+            return new InMemoryStateStore(config.initialMode(), clock);
+        }
+        try {
+            FileStateStore store = FileStateStore.open(Path.of(config.state().directory()), config.initialMode(), clock);
+            LOG.infof("Starting in mode %s with the state file in %s", store.current().mode(), config.state().directory());
+            return store;
+        } catch (IllegalStateException e) {
+            LOG.error(e.getMessage());
+            throw e;
+        }
     }
 }

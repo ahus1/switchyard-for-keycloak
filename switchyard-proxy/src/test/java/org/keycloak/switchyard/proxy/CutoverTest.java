@@ -86,7 +86,7 @@ class CutoverTest {
     int managementPort;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @Inject
     SwitchyardEventStore store;
@@ -131,7 +131,7 @@ class CutoverTest {
     }
 
     private void setMode(Mode mode) {
-        assertTrue(modes.compareAndSet(modes.current(), mode));
+        assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
     }
 
     private static void await(BooleanSupplier condition) throws Exception {
@@ -150,7 +150,7 @@ class CutoverTest {
     @Test
     @Order(1)
     void startsInTheConfiguredInitialMode() {
-        assertEquals(Mode.GREEN, modes.current());
+        assertEquals(Mode.GREEN, modes.current().mode());
     }
 
     @Test
@@ -169,7 +169,7 @@ class CutoverTest {
             var response = cutover(step.to());
             assertEquals(200, response.statusCode(), step.toString());
             assertEquals("{\"mode\":\"" + step.to() + "\"}", response.body());
-            assertEquals(step.to(), modes.current());
+            assertEquals(step.to(), modes.current().mode());
         }
     }
 
@@ -181,7 +181,7 @@ class CutoverTest {
             var response = cutover(target);
             assertEquals(409, response.statusCode(), target.toString());
             assertTrue(response.body().contains("not allowed"));
-            assertEquals(Mode.BLUE, modes.current());
+            assertEquals(Mode.BLUE, modes.current().mode());
         }
     }
 
@@ -192,12 +192,12 @@ class CutoverTest {
         var response = cutover(Mode.DRAINING_TO_GREEN);
         assertEquals(409, response.statusCode());
         assertTrue(response.body().contains("GREEN is not ready"));
-        assertEquals(Mode.BLUE, modes.current());
+        assertEquals(Mode.BLUE, modes.current().mode());
 
         setMode(Mode.DRAINING_TO_GREEN);
         setReady(false, true);
         assertEquals(409, cutover(Mode.BLUE).statusCode());
-        assertEquals(Mode.DRAINING_TO_GREEN, modes.current());
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
@@ -213,7 +213,7 @@ class CutoverTest {
             var response = cutover(Mode.DRAINING_TO_GREEN);
             assertEquals(409, response.statusCode());
             assertTrue(response.body().contains("backlog"));
-            assertEquals(Mode.BLUE, modes.current());
+            assertEquals(Mode.BLUE, modes.current().mode());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
@@ -236,7 +236,7 @@ class CutoverTest {
             assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
 
             assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
-            assertEquals(Mode.DRAINING_TO_GREEN, modes.current());
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
@@ -250,7 +250,7 @@ class CutoverTest {
         setMode(Mode.BLUE);
         assertEquals(401, cutover("?mode=DRAINING_TO_GREEN", null).statusCode());
         assertEquals(401, cutover("?mode=DRAINING_TO_GREEN", "Bearer wrong").statusCode());
-        assertEquals(Mode.BLUE, modes.current());
+        assertEquals(Mode.BLUE, modes.current().mode());
     }
 
     @Test

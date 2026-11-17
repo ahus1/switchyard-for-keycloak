@@ -57,7 +57,7 @@ class MarkerTest {
     private static HttpClient vertxClient;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @TestHTTPResource
     URL publicUrl;
@@ -84,7 +84,7 @@ class MarkerTest {
     @AfterEach
     void reset() {
         for (Mode mode : Mode.values()) {
-            modes.compareAndSet(mode, Mode.BLUE);
+            modes.compareAndSet(mode, Mode.BLUE, "test");
         }
         seen.clear();
     }
@@ -128,7 +128,7 @@ class MarkerTest {
     }
 
     private HttpResponse<String> redirect(Mode mode, String location) throws Exception {
-        assertTrue(modes.compareAndSet(Mode.BLUE, mode));
+        assertTrue(modes.compareAndSet(Mode.BLUE, mode, "test"));
         HttpResponse<String> response = send("GET", "/redirect?to=" + URLEncoder.encode(location, StandardCharsets.UTF_8), null);
         assertEquals(302, response.statusCode());
         return response;
@@ -139,7 +139,7 @@ class MarkerTest {
     }
 
     private void drain(Mode mode) {
-        assertTrue(modes.compareAndSet(Mode.BLUE, mode));
+        assertTrue(modes.compareAndSet(Mode.BLUE, mode, "test"));
     }
 
     @Test
@@ -167,7 +167,7 @@ class MarkerTest {
             if (mode != Mode.BLUE) {
                 drain(mode == Mode.GREEN ? Mode.DRAINING_TO_GREEN : mode);
                 if (mode == Mode.GREEN) {
-                    assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
+                    assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "test"));
                 }
             }
             send("GET", "/", null, "Cookie", "A=1; AUTH_SESSION_ID=abc.def~sy-blue; B=\"x~sy-green\"");
@@ -279,8 +279,8 @@ class MarkerTest {
     @Test
     void routesByMarkerWhileDrainingToBlue() throws Exception {
         drain(Mode.DRAINING_TO_GREEN);
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
-        assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "test"));
+        assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE, "test"));
         assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
         assertEquals("blue", send("GET", "/realms/master/protocol/openid-connect/auth", null, "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
         assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
@@ -294,8 +294,8 @@ class MarkerTest {
     void ignoresMarkersOutsideDraining() throws Exception {
         assertEquals("blue", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-green").body());
         assertEquals("blue", token("grant_type=authorization_code&code=abc~sy-green").body());
-        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test"));
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "test"));
         assertEquals("green", send("POST", LOGIN_ACTIONS, "", "Cookie", "AUTH_SESSION_ID=a~sy-blue").body());
         assertEquals("green", token("grant_type=authorization_code&code=abc~sy-blue").body());
     }

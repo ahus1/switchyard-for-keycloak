@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpServer;
+import jakarta.inject.Inject;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
+
+/**
+ * Starts the Quarkus application with the state file enabled in a directory that an earlier start left behind (R-PRX-28, R-PRX-31, R-PRX-32).
+ * The profile seeds the directory through a {@link FileStateStore}, as an earlier run of the proxy does, so the new application must keep that mode
+ * and not take {@code switchyard.initial-mode}; the test then shows that a cutover is persisted and a failed write answers {@code 503}.
+ */
+@QuarkusTest
+@TestProfile(StateFileTest.Profile.class)
+class StateFileTest {
+
+    private static final int PORT = 19093;
+    private static final Path DIRECTORY = Path.of("target", "state-file-test").toAbsolutePath();
+    private static Vertx vertx;
+    private static HttpServer stub;
+
+    public static class Profile implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            try {
+                deleteDirectory();
+                var earlier = FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC());
+                earlier.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover");
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+            return Map.of(
+                    "switchyard.state.enabled", "true",
+                    "switchyard.state.directory", DIRECTORY.toString(),
+                    "switchyard.initial-mode", "BLUE",
+                    "switchyard.clusters.green.url", "http://localhost:" + PORT,
+                    "switchyard.clusters.green.management-url", "http://localhost:" + PORT,
+                    "switchyard.readiness.interval", "20ms");
+        }
+
+        private static void deleteDirectory() throws java.io.IOException {
+            if (Files.exists(DIRECTORY)) {
+                try (var files = Files.walk(DIRECTORY)) {
+                    files.sorted(Comparator.reverseOrder()).forEach(p -> {
+                        p.toFile().setWritable(true);
+                        p.toFile().delete();
+                    });
+                }
+            }
+        }
+    }
+
+    @ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
+    @Inject
+    StateStore state;
+
+    @Inject
+    ReadinessMonitor readiness;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeAll
+    static void startStub() throws Exception {
+        vertx = Vertx.vertx();
+        stub = vertx.createHttpServer().requestHandler(r -> r.response().setStatusCode(200).end())
+                .listen(PORT).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @AfterAll
+    static void stopStub() throws Exception {
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private HttpResponse<String> cutover(Mode mode) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover?mode=" + mode))
+                .header("Authorization", "Bearer test-secret")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private Mode modeInFile() throws Exception {
+        return Mode.valueOf(new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).get("mode").asText());
+    }
+
+    @Test
+    void keepsTheModeOfTheEarlierStartAndPersistsEachCutover() throws Exception {
+        assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!readiness.isReady(ClusterName.GREEN)) {
+            assertTrue(System.nanoTime() < deadline, "green not ready");
+            Thread.sleep(5);
+        }
+
+        assumeTrue(DIRECTORY.toFile().setWritable(false) && !Files.isWritable(DIRECTORY));
+        try {
+            HttpResponse<String> response = cutover(Mode.GREEN);
+            assertEquals(503, response.statusCode());
+            assertTrue(response.body().contains("switchyard-state.json"), response.body());
+        } finally {
+            DIRECTORY.toFile().setWritable(true);
+        }
+        assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
+        assertEquals(Mode.DRAINING_TO_GREEN, modeInFile());
+
+        assertEquals(200, cutover(Mode.GREEN).statusCode());
+        assertEquals(Mode.GREEN, state.current().mode());
+        assertEquals(Mode.GREEN, modeInFile());
+        assertEquals("cutover", state.current().changedBy());
+    }
+}

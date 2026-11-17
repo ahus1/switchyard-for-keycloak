@@ -270,6 +270,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withDockerfileFromBuilder(builder -> builder
                         .from("registry.access.redhat.com/ubi9/openjdk-21-runtime")
                         .copy("quarkus-app/", "/deployments/")
+                        .user("root")
+                        .workDir("/deployments")
+                        .run("mkdir -p /deployments/data && chown 185:0 /deployments/data && chmod 770 /deployments/data")
+                        .user("185")
                         .entryPoint("java", "-jar", "/deployments/quarkus-run.jar")
                         .build());
         GenericContainer<?> container = new GenericContainer<>(image)

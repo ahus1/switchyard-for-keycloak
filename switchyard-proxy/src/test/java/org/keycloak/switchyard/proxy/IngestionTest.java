@@ -33,7 +33,7 @@ class IngestionTest {
     SwitchyardEventStore store;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @Inject
     ObjectMapper mapper;
@@ -68,8 +68,8 @@ class IngestionTest {
         long last = 0;
         for (Mode mode : Mode.values()) {
             for (ClusterName source : ClusterName.values()) {
-                Mode before = modes.current();
-                assertTrue(modes.compareAndSet(before, mode));
+                Mode before = modes.current().mode();
+                assertTrue(modes.compareAndSet(before, mode, "test"));
                 long pendingBefore = pending(source.peer());
                 long othersBefore = pending(source);
 
@@ -84,7 +84,7 @@ class IngestionTest {
                 assertEquals(othersBefore + (mode.draining() ? 1 : 0), pending(source), "the echo of the logout while draining (R-PRX-27)");
             }
         }
-        modes.compareAndSet(modes.current(), Mode.BLUE);
+        modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
     }
 
     @Test
@@ -150,7 +150,7 @@ class IngestionTest {
         try {
             for (Mode mode : Mode.values()) {
                 for (ClusterName source : ClusterName.values()) {
-                    assertTrue(modes.compareAndSet(modes.current(), mode));
+                    assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
                     long before = pending(source.peer());
                     boolean allowed = mode.name().equals(source.name());
 
@@ -161,7 +161,7 @@ class IngestionTest {
                 }
             }
         } finally {
-            modes.compareAndSet(modes.current(), Mode.BLUE);
+            modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
         }
     }
 }

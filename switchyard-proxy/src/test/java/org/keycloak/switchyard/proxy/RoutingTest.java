@@ -64,7 +64,7 @@ class RoutingTest {
     private static HttpClient client;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @TestHTTPResource
     URL publicUrl;
@@ -91,7 +91,7 @@ class RoutingTest {
     @AfterEach
     void resetMode() {
         for (Mode mode : Mode.values()) {
-            modes.compareAndSet(mode, Mode.BLUE);
+            modes.compareAndSet(mode, Mode.BLUE, "test");
         }
         seen.clear();
         gates.clear();
@@ -172,7 +172,7 @@ class RoutingTest {
     }
 
     private void switchTo(Mode target) {
-        assertTrue(modes.compareAndSet(Mode.BLUE, target));
+        assertTrue(modes.compareAndSet(Mode.BLUE, target, "test"));
     }
 
     /** One row of the routing table of the multi-node spec (R-PRX-23): the step, a request path of it, and which markers it carries. */
@@ -218,11 +218,11 @@ class RoutingTest {
         assertEquals("blue", send("GET", "/realms/master/account", null).body());
         switchTo(Mode.DRAINING_TO_GREEN);
         assertEquals("green", send("GET", "/", null).body());
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN));
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "test"));
         assertEquals("green", send("GET", "/", null).body());
-        assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
+        assertTrue(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE, "test"));
         assertEquals("blue", send("GET", "/", null).body());
-        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_BLUE, Mode.BLUE));
+        assertTrue(modes.compareAndSet(Mode.DRAINING_TO_BLUE, Mode.BLUE, "test"));
         assertEquals("blue", send("GET", "/", null).body());
     }
 

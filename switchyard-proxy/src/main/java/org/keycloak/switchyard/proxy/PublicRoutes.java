@@ -54,7 +54,7 @@ public class PublicRoutes {
     SwitchyardConfig config;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @Inject
     RequestHold hold;
@@ -93,7 +93,7 @@ public class PublicRoutes {
 
     private Future<Void> prepare(ProxyContext context) {
         ProxyRequest request = context.request();
-        Mode mode = modes.current();
+        Mode mode = modes.current().mode();
         ClusterName cookieMarker = stripCookieMarkers(request);
         List<String> cookies = request.headers().getAll("Cookie");
         return readForm(request, mode.draining()).compose(form -> {

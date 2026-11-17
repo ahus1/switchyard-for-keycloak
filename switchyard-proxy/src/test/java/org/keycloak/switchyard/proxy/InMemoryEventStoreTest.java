@@ -357,15 +357,15 @@ class InMemoryEventStoreTest {
 
     @Test
     void modeChangesOnlyByCompareAndSet() {
-        ModeStore modes = new InMemoryModeStore(Mode.BLUE);
-        assertEquals(Mode.BLUE, modes.current());
+        StateStore modes = new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC());
+        assertEquals(Mode.BLUE, modes.current().mode());
 
-        assertFalse(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE));
-        assertEquals(Mode.BLUE, modes.current());
+        assertFalse(modes.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE, "test"));
+        assertEquals(Mode.BLUE, modes.current().mode());
 
-        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
-        assertFalse(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN));
-        assertEquals(Mode.DRAINING_TO_GREEN, modes.current());
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test"));
+        assertFalse(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test"));
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
     }
 
     static SwitchyardBatch itemBatch(ClusterName source, SwitchyardPayload... items) {

@@ -70,7 +70,7 @@ class HoldTest {
     URL publicUrl;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @Inject
     SwitchyardEventStore store;
@@ -121,7 +121,7 @@ class HoldTest {
     }
 
     private void setMode(Mode mode) {
-        assertTrue(modes.compareAndSet(modes.current(), mode));
+        assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
     }
 
     private static String jwt(String payload) {

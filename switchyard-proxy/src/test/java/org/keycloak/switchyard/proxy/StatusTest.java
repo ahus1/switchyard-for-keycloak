@@ -34,7 +34,7 @@ class StatusTest {
     SwitchyardEventStore store;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @Inject
     ObjectMapper mapper;
@@ -79,7 +79,7 @@ class StatusTest {
         store.release(third, Duration.ofHours(1), "connection refused");
 
         JsonNode root = status();
-        assertEquals(modes.current().name(), root.get("mode").asText());
+        assertEquals(modes.current().mode().name(), root.get("mode").asText());
         JsonNode target = root.get("targets").get("GREEN");
         assertFalse(target.get("ready").asBoolean());
         assertEquals(pendingBefore + 2, target.get("pending").asLong());

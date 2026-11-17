@@ -138,7 +138,7 @@ class DeliveryTest {
         readiness = new ReadinessMonitor(vertx, config);
         deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions());
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
-        ingestion = new Ingestion(store, readiness, deliverer, vertx, config, new InMemoryModeStore(Mode.BLUE));
+        ingestion = new Ingestion(store, readiness, deliverer, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()));
         readiness.start();
         worker.start();
     }
@@ -193,7 +193,7 @@ class DeliveryTest {
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.queue.max-size", "150");
-        Ingestion limited = new Ingestion(store, readiness, deliverer, vertx, ConfigTest.map(properties), new InMemoryModeStore(Mode.BLUE));
+        Ingestion limited = new Ingestion(store, readiness, deliverer, vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()));
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);

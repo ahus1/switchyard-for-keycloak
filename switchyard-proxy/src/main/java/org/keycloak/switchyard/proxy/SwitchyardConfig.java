@@ -37,6 +37,8 @@ public interface SwitchyardConfig {
 
     Clusters clusters();
 
+    StateFile state();
+
     /** Addresses and CIDR ranges of upstream proxies whose forwarding headers name the client (R-PRX-17); none by default. */
     Optional<List<String>> trustedProxies();
 
@@ -47,6 +49,16 @@ public interface SwitchyardConfig {
     enum TrustedProxyHeaders {
         FORWARDED,
         XFORWARDED
+    }
+
+    interface StateFile {
+        /** Directory of the state file, relative to the working directory (R-CFG-7). */
+        @WithDefault("data")
+        String directory();
+
+        /** Whether the proxy persists its state; {@code false} for the {@code dev} and {@code test} profiles (R-PRX-35). */
+        @WithDefault("true")
+        boolean enabled();
     }
 
     interface Queue {

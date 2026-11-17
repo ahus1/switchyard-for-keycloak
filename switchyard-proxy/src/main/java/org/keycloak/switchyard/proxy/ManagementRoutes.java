@@ -33,6 +33,9 @@ public class ManagementRoutes {
             Mode.GREEN, Set.of(Mode.DRAINING_TO_BLUE),
             Mode.DRAINING_TO_BLUE, Set.of(Mode.BLUE, Mode.GREEN));
 
+    /** Serializes the routes that change the state, so a disk write never blocks the event loop and two changes never interleave. */
+    private final Object stateChange = new Object();
+
     @Inject
     BearerAuth auth;
 
@@ -46,7 +49,7 @@ public class ManagementRoutes {
     SwitchyardEventStore store;
 
     @Inject
-    ModeStore modes;
+    StateStore modes;
 
     @Inject
     ReadinessMonitor readiness;
@@ -64,7 +67,7 @@ public class ManagementRoutes {
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
         router.get("/q/switchyard/status").handler(this::status);
-        router.post("/q/switchyard/cutover").handler(this::cutover);
+        router.post("/q/switchyard/cutover").blockingHandler(this::cutover, false);
     }
 
     private void authenticate(RoutingContext ctx) {
@@ -89,7 +92,7 @@ public class ManagementRoutes {
             return;
         }
         if (Boolean.TRUE.equals(batch.resync())) {
-            Mode mode = modes.current();
+            Mode mode = modes.current().mode();
             if (!mode.name().equals(batch.sourceCluster().name())) {
                 conflict(ctx, "a resync batch from " + batch.sourceCluster() + " is accepted only in mode " + batch.sourceCluster() + ", the mode is " + mode);
                 return;
@@ -128,13 +131,19 @@ public class ManagementRoutes {
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new StatusResponse(modes.current(), targets)));
+                    .end(mapper.writeValueAsString(new StatusResponse(modes.current().mode(), targets)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
     }
 
     private void cutover(RoutingContext ctx) {
+        synchronized (stateChange) {
+            changeMode(ctx);
+        }
+    }
+
+    private void changeMode(RoutingContext ctx) {
         Mode next;
         try {
             next = Mode.valueOf(String.valueOf(ctx.request().getParam("mode")));
@@ -142,7 +151,7 @@ public class ManagementRoutes {
             reject(ctx, "missing or unknown mode");
             return;
         }
-        Mode current = modes.current();
+        Mode current = modes.current().mode();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(next)) {
             conflict(ctx, "transition " + current + " -> " + next + " is not allowed");
             return;
@@ -157,8 +166,14 @@ public class ManagementRoutes {
             conflict(ctx, "cluster " + target + " has a backlog of " + backlog + " queued batches");
             return;
         }
-        if (!modes.compareAndSet(current, next)) {
-            conflict(ctx, "the mode changed concurrently, now " + modes.current());
+        try {
+            if (!modes.compareAndSet(current, next, "cutover")) {
+                conflict(ctx, "the mode changed concurrently, now " + modes.current().mode());
+                return;
+            }
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("Cutover to %s failed, the previous mode %s stays: %s", next, current, e.getMessage());
+            ctx.response().setStatusCode(503).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain").end(e.getMessage());
             return;
         }
         LOG.infof("Cutover mode changed from %s to %s", current, next);

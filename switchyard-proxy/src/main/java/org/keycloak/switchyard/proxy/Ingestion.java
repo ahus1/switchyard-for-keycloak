@@ -37,14 +37,14 @@ public class Ingestion {
     private final Deliverer deliverer;
     private final Vertx vertx;
     private final SwitchyardConfig config;
-    private final ModeStore modes;
+    private final StateStore modes;
     private final Object claimLock;
     private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
     private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
 
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, Vertx vertx,
-            SwitchyardConfig config, ModeStore modes) {
+            SwitchyardConfig config, StateStore modes) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;
@@ -92,7 +92,7 @@ public class Ingestion {
         Optional<QueuedBatch> claimed = Optional.empty();
         synchronized (claimLock) {
             OptionalLong stored = store.store(batch, size, config.queue().maxSize().asLongValue(),
-                    modes.current().draining());
+                    modes.current().mode().draining());
             if (stored.isEmpty()) {
                 if (full.add(target)) {
                     LOG.warnf("The queue for %s is full (switchyard.queue.max-size) and rejects batches; the SPI logs each with its resync body", target);

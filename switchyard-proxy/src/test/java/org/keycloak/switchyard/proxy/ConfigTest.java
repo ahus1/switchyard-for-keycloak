@@ -45,6 +45,8 @@ class ConfigTest {
         assertEquals(URI.create("http://green:9000"), config.clusters().greenCluster().managementUrl());
         assertTrue(config.trustedProxies().isEmpty());
         assertEquals(SwitchyardConfig.TrustedProxyHeaders.FORWARDED, config.trustedProxyHeaders());
+        assertEquals("data", config.state().directory());
+        assertTrue(config.state().enabled());
     }
 
     @Test
