@@ -132,6 +132,11 @@ Verified across the range for this milestone:
   `TracingIT` logs in while recording and reads the trace from Jaeger's query API: one trace with the request's span, `switchyard dispatch`, `switchyard ingest`, `switchyard deliver` and `switchyard apply`, the attributes of `R-TRC-4`, and no user or session ID in any attribute.
   Why: the sandbox shows the latency switchyard adds, which is what an operator wants to see; Jaeger starts in parallel with the databases.
   Alternatives: `TracingIT` with its own environment in the `extended` profile (the default build would not check tracing).
+- **D-84** `GET /` on the management router renders the status page on the server from the same sources as the status endpoint, as HTML with a fixed template and escaped values, no JavaScript, no stylesheet beyond inline styles, and the headers `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`; it needs no secret and has no option to turn it off.
+  Why: an operator opens the management URL in a browser and sees at a glance where switchyard routes and whether both clusters are ready, without a tool that sends the bearer token; Keycloak's management interface serves health and metrics without credentials as well, and the port is internal.
+  The page leaves out what helps an attacker or exposes data: the Keycloak versions (known vulnerabilities), the last errors and failed batches (realm names, host names and user details from apply errors), and every control, which would put the secret in the browser and need protection against cross-site requests.
+  Alternatives: the page behind the secret (a browser cannot send a bearer token without a script or a login), behind HTTP basic authentication with the secret (the browser keeps it), an option to turn it off (one more option for a page that shows nothing the clusters' own health endpoints do not hint at).
+  Revisit: when the page shows more than `R-STA-2` lists, or when operators expose the management port beyond the internal network.
 
 ## Documentation
 
@@ -140,6 +145,7 @@ Verified across the range for this milestone:
 - [known-limitations.md](../../known-limitations.md): add `L-23`, the node that misses the notification and every refresh.
 - [threat-model.md](../../../docs/threat-model.md): extend `TM-7` with the capture and purge endpoints (silently stopping the capture or dropping batches with the secret); add `TM-16` for a tampered or stale state file on the volume (the proxy routes to a cluster the operator did not choose; the file holds no secret, and its directory needs the proxy's permissions only); note in `TM-13` that spans carry no user, session or key IDs, and that the proxy continues a `traceparent` a public client sends.
 - `docs/prfaq.md`: check that it describes installing switchyard once and leaving it asleep.
+- The status page (`D-84`): `docs/operations.md` names the management URL as the page to open in a browser, and `docs/threat-model.md` adds `TM-17` for the page without credentials (it reveals the mode, the readiness and the internal URLs to anyone who reaches the management port, including that an upgrade is underway).
 
 ## Requirement → test mapping
 
@@ -155,6 +161,7 @@ Verified across the range for this milestone:
 | `R-TRC-1` … `R-TRC-4`, `R-TRC-6` | `TracingIT`, `DispatcherTest` (no `traceparent` without a valid span), `IngestionTest` with an in-memory span exporter |
 | `R-TRC-5` | `HoldTest` with an in-memory span exporter |
 | `R-STA-1` | `StatusTest` |
+| `R-STA-2`, `R-STA-3` | `StatusPageTest` (Quarkus test: no secret needed, the fields, escaped values, the headers, and no version, error or control) |
 | `R-CFG-7` | `ConfigTest`, `CaptureStateTest` |
 | `R-DOC-3` | review of `docs/operations.md` |
 

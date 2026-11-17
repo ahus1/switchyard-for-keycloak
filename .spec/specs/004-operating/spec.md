@@ -110,6 +110,8 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 ### Status
 
 - **R-STA-1** WHEN the proxy receives `GET /q/switchyard/status` with a valid secret, THE PROXY SHALL respond with the current mode, the desired capture state and, for each cluster, its readiness, its Keycloak version, its reported capture state with the age of its record and its capture refresh interval, and its queue statistics as before.
+- **R-STA-2** WHEN the proxy receives `GET /` on its management port, THE PROXY SHALL respond without requiring the secret with a minimal HTML page titled "Switchyard" that shows the current mode, the desired capture state and, for each cluster, its URL, its management URL, its readiness, its reported capture state and its number of pending batches.
+- **R-STA-3** THE PROXY SHALL show on the page of `R-STA-2` no Keycloak version, no error message, no batch detail and no control, escape every value it shows, and send headers that forbid scripts and framing.
 
 ### Configuration
 
@@ -126,6 +128,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 3. The capture state (`R-WIRE-12`, `R-CAP-*`, `R-STA-1`, `R-CFG-7`): the SPI side first, then the proxy, which builds on the state file.
 4. Tracing (`R-TRC-*`): last, because it touches every hop and is easiest to verify once the hops are final.
 5. Documentation (`R-DOC-3`).
+6. The status page (`R-STA-2`, `R-STA-3`), added in the review of the documentation.
 
 ## End-to-end scenario
 
