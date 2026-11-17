@@ -67,6 +67,16 @@ public interface SwitchyardEventStore {
     /** Whether a pending or in-flight batch of the target has any of the {@code keys} (D-25, R-PRX-19). */
     boolean hasOpen(ClusterName target, Set<String> keys);
 
+    /**
+     * Removes the target's pending batches, backed-off ones included, and leaves those in flight alone (R-PRX-37).
+     * Returns how many it removed and their {@code seqId} range.
+     */
+    Purged purge(ClusterName target);
+
+    /** The outcome of {@link #purge}; the range is null when nothing was removed. */
+    record Purged(long count, Long fromSeqId, Long toSeqId) {
+    }
+
     TargetStats stats(ClusterName target);
 
     /** Failed batches of the target in {@code seqId} order. */

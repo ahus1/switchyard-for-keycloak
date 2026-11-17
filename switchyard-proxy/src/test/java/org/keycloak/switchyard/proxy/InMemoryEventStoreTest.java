@@ -134,6 +134,30 @@ class InMemoryEventStoreTest {
     }
 
     @Test
+    void purgeRemovesThePendingBatchesAndLeavesThoseInDeliveryAlone() {
+        long inDelivery = store.store(batch(ClusterName.BLUE, "a"), 10, 100, false).orElseThrow();
+        long backedOff = store.store(batch(ClusterName.BLUE, "b"), 10, 100, false).orElseThrow();
+        long pending = store.store(batch(ClusterName.BLUE, "c"), 10, 100, false).orElseThrow();
+        long other = store.store(batch(ClusterName.GREEN, "d"));
+        store.claim(ClusterName.GREEN, inDelivery).orElseThrow();
+        store.claim(ClusterName.GREEN, backedOff).orElseThrow();
+        store.release(backedOff, Duration.ofHours(1), "down");
+
+        var purged = store.purge(ClusterName.GREEN);
+
+        assertEquals(2, purged.count());
+        assertEquals(backedOff, purged.fromSeqId());
+        assertEquals(pending, purged.toSeqId());
+        assertEquals(Set.of(inDelivery), store.inFlightSeqIds(ClusterName.GREEN));
+        assertTrue(store.pendingSeqIds(ClusterName.GREEN).isEmpty());
+        assertEquals(List.of(other), ids(store.open(ClusterName.BLUE)), "the other target is untouched");
+        store.complete(inDelivery, DeliveryOutcome.APPLIED, null);
+        assertTrue(store.store(batch(ClusterName.BLUE, "e"), 90, 100, false).isPresent(), "the purged bytes are free again");
+        assertEquals(new SwitchyardEventStore.Purged(1, other, other), store.purge(ClusterName.BLUE));
+        assertEquals(new SwitchyardEventStore.Purged(0, null, null), store.purge(ClusterName.BLUE));
+    }
+
+    @Test
     void storesForThePeerOfTheSource() {
         store.store(batch(ClusterName.BLUE, "a"));
         assertEquals(1, store.stats(ClusterName.GREEN).pending());

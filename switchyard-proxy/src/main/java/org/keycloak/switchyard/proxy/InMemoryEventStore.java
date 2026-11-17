@@ -303,6 +303,27 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
+    public Purged purge(ClusterName target) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            long count = 0;
+            Long from = null;
+            Long to = null;
+            for (Entry entry : List.copyOf(queue.open.values())) {
+                if (entry.claimed) {
+                    continue;
+                }
+                queue.open.remove(entry.seqId);
+                queue.openBytes -= entry.size;
+                count++;
+                from = from == null ? entry.seqId : from;
+                to = entry.seqId;
+            }
+            return new Purged(count, from, to);
+        }
+    }
+
+    @Override
     public TargetStats stats(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);

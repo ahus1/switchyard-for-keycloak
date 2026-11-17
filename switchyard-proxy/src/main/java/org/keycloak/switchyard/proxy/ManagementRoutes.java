@@ -25,6 +25,7 @@ public class ManagementRoutes {
 
     private static final Logger LOG = Logger.getLogger(ManagementRoutes.class);
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
+    private static final long MAX_PURGE_BODY_BYTES = 1024;
 
     /** The transition table (R-PRX-11). */
     private static final Map<Mode, Set<Mode>> ALLOWED = Map.of(
@@ -68,6 +69,9 @@ public class ManagementRoutes {
                 .handler(this::ingest);
         router.get("/q/switchyard/status").handler(this::status);
         router.post("/q/switchyard/cutover").blockingHandler(this::cutover, false);
+        router.post("/q/switchyard/queue/purge")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
+                .blockingHandler(this::purge, false);
     }
 
     private void authenticate(RoutingContext ctx) {
@@ -183,6 +187,43 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private void purge(RoutingContext ctx) {
+        synchronized (stateChange) {
+            purgeTarget(ctx);
+        }
+    }
+
+    private void purgeTarget(RoutingContext ctx) {
+        ClusterName target;
+        try {
+            target = ClusterName.valueOf(mapper.readTree(ctx.body().buffer().getBytes()).path("target").asText());
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "missing or unknown target");
+            return;
+        }
+        Mode mode = modes.current().mode();
+        if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
+            conflict(ctx, "the queue cannot be purged while the mode is " + mode);
+            return;
+        }
+        if (Routing.defaultCluster(mode) == target) {
+            conflict(ctx, "the queue of " + target + " cannot be purged while the mode " + mode + " routes to it");
+            return;
+        }
+        SwitchyardEventStore.Purged purged = store.purge(target);
+        LOG.warnf("Purged %d queued batches for %s, seqId range %s", purged.count(), target,
+                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId());
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId())));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
+    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId) {
     }
 
     private static void conflict(RoutingContext ctx, String reason) {

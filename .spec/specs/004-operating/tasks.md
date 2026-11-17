@@ -24,7 +24,7 @@ SPI tasks run in the main loop; the proxy tasks T-56, T-57, T-59 and T-62 go to 
   The e2e proxy image sets `WORKDIR /deployments` and creates `/deployments/data` for its user.
   Done when: `FileStateStoreTest` covers the atomic write, a missing file, an unreadable file, an unknown format version and an unwritable directory; `StateFileTest` restarts a Quarkus test application with the file enabled and keeps its mode; `ConfigTest` covers the defaults.
 
-- [ ] **T-57 Queue purge.**
+- [x] **T-57 Queue purge.**
   `SwitchyardEventStore.purge(target)` and `POST /q/switchyard/queue/purge` with its `WARN` line and rejections (`R-PRX-36` … `R-PRX-38`).
   Done when: `InMemoryEventStoreTest` shows a purge that leaves batches in delivery alone; `PurgeTest` covers the response, the `401`, and the `409` while draining and for the routed-to cluster.
 
