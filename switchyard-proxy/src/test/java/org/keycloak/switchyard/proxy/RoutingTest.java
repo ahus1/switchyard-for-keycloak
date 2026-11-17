@@ -277,18 +277,43 @@ class RoutingTest {
     }
 
     @Test
-    void answers404ForSwitchyardPathsWithoutContactingAnUpstream() throws Exception {
+    void answers404ForTheExtensionsPathsInEveryFormWithoutContactingAnUpstream() throws Exception {
         for (String path : List.of("/realms/master/switchyard/apply", "/realms/master/switchyard/", "/realms/master/switchyard",
-                "/realms/a%2Db/switchyard/apply?x=1", "/realms/master/./switchyard/apply", "//realms/master/switchyard/apply")) {
+                "/admin/realms/r/switchyard/resync", "/admin/realms/r/switchyard", "/realms/r/%73witchyard/apply",
+                "/realms/a%2Db/switchyard/apply?x=1", "/realms/master/./switchyard/apply", "/realms/r/x/../switchyard/apply",
+                "/realms/r/x/%2e%2e/switchyard/apply", "/realms/r/x%2F..%2Fswitchyard/apply", "/realms/r%2Fswitchyard/apply",
+                "//realms//r//switchyard/apply", "/realms/r/switchyard;a=b/apply", "/realms;x=y/r/switchyard/apply",
+                "/admin;x=y/realms/r;y=z/switchyard/resync", "/admin/./realms/r/switchyard/resync", "/admin//realms/r//switchyard",
+                "/admin/realms/r/%73witchyard/resync", "/realms/r/switchyard%3Ba=b/apply")) {
             for (String method : List.of("POST", "GET")) {
                 assertEquals(404, send(method, path, method.equals("POST") ? "{}" : null).statusCode(), method + " " + path);
             }
         }
         switchTo(Mode.DRAINING_TO_GREEN);
         assertEquals(404, send("POST", "/realms/master/switchyard/apply", "{}").statusCode());
+        assertEquals(404, send("POST", "/admin/realms/master/switchyard/resync", "{}").statusCode());
         assertTrue(seen.isEmpty(), "no upstream was contacted");
-        assertEquals(200, send("GET", "/realms/master/switchyardx", null).statusCode());
-        assertEquals(1, seen.size());
+    }
+
+    @Test
+    void answers400ForAPathThatDoesNotDecodeWithoutContactingAnUpstream() throws Exception {
+        for (String path : List.of("/realms/r/%zz/apply", "/realms/r/switchyard/%", "/realms/r/%c3/x", "/realms/r/%2")) {
+            var request = client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setURI(path))
+                    .compose(r -> r.send()).toCompletionStage().toCompletableFuture();
+            assertEquals(400, await(request).statusCode(), path);
+        }
+        assertTrue(seen.isEmpty(), "no upstream was contacted");
+    }
+
+    @Test
+    void forwardsTheOtherPathsUnchanged() throws Exception {
+        List<String> paths = List.of("/realms/master/switchyardx", "/realms/r/protocol/openid-connect/token", "/admin/realms/r/users",
+                "/realms/switchyard/account", "/admin/realms/switchyard/users", "/admin/realms/r/users/switchyard",
+                "/realms/r/x/switchyard", "/realms/r/%2573witchyard/apply", "/realms/r/a%2Fb");
+        for (String path : paths) {
+            assertEquals(200, send("GET", path, null).statusCode(), path);
+        }
+        assertEquals(paths, seen.stream().map(Seen::uri).toList());
     }
 
     @Test

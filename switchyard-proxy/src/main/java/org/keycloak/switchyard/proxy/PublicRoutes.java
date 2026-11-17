@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
- * The public reverse proxy on the main HTTP server (R-PRX-1, R-PRX-2, R-PRX-8, R-PRX-9, R-PRX-14, R-PRX-16, R-PRX-17, R-PRX-18).
+ * The public reverse proxy on the main HTTP server (R-PRX-1, R-PRX-2, R-PRX-8, R-PRX-39, R-PRX-40, R-PRX-9, R-PRX-14, R-PRX-16, R-PRX-17, R-PRX-18).
  * Bodies stream through, except small token request forms (R-PRX-6); the origin request is created asynchronously, so no thread waits for an upstream.
  */
 @ApplicationScoped
@@ -79,8 +79,18 @@ public class PublicRoutes {
                 return context.sendResponse();
             }
         });
-        router.routeWithRegex("/realms/[^/]+/switchyard(?:/.*)?")
-                .handler(ctx -> ctx.response().setStatusCode(404).end());
+        router.route().handler(ctx -> {
+            try {
+                if (ExtensionPaths.matches(ctx.request().path())) {
+                    ctx.response().setStatusCode(404).end();
+                    return;
+                }
+            } catch (ExtensionPaths.MalformedPathException e) {
+                ctx.response().setStatusCode(400).end();
+                return;
+            }
+            ctx.next();
+        });
         router.route().handler(ctx -> proxy.handle(ctx.request()));
     }
 

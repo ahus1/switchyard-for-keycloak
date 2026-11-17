@@ -109,7 +109,8 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The public port; default `8080`. |
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
 
-The public port serves all traffic to Keycloak.
+The public port serves all traffic to Keycloak, except the extension's own paths: the proxy answers `404` for `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them, without contacting a cluster, in every form Keycloak resolves to them, such as percent-encoded characters, dot segments, repeated slashes and path parameters.
+A path that does not decode as UTF-8 percent-encoding gets `400`.
 The management port serves the ingestion endpoint for the extension and the status, cutover, capture and purge endpoints for you; each call needs the shared secret as a bearer token.
 Open the management URL in a browser to see a read-only Switchyard page with the mode, the desired capture state and, for each cluster, its URLs, its readiness, its capture state and its pending batches; it needs no secret and has no controls.
 Expose the management port and the Keycloak instances only on the internal network.
@@ -247,6 +248,9 @@ Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state
 2. Start the proxy with a [state file](#the-state-file) on a persistent volume, and route all traffic through it in mode `BLUE`.
 
 The proxy can now stay in place; `GREEN` does not exist yet, so its status shows it as not ready and unreachable.
+
+Only the proxy blocks the extension's paths on the public port.
+If Keycloak with the extension is reachable without the proxy, for example after you remove the proxy between upgrades or while you install the extension before you add the proxy, block `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them in your own load balancer or reverse proxy in front of Keycloak, matching the path after percent-decoding and normalization, and expose Keycloak only through it.
 
 ### Wake before an upgrade
 
@@ -441,8 +445,10 @@ A batch that was being delivered may have arrived; resyncing it again does no ha
 
 The [race guard](#the-race-guard) logs a line in the same form for a batch it sent without the lock; resync it as well.
 
-Send the resyncs through the proxy while the mode is the steady mode of the cluster that sent the batch, `BLUE` or `GREEN`, as an administrator with the `manage-users` role of the realm.
-The commands need `jq` and the variables `PUBLIC_URL`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the sandbox's `dev/.generated/sandbox.env` sets them.
+Send each resync to the URL of the cluster that sent the batch, on the internal network, not through the public port, which answers `404` for the endpoint.
+Send them while the mode is the steady mode of that cluster, `BLUE` or `GREEN`, as an administrator with the `manage-users` role of the realm.
+The commands need `jq` and the variables `BLUE_URL`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`; set `BLUE_URL` to the base URL of one `BLUE` node, such as `http://kc-blue:8080`.
+In the sandbox, `BLUE_URL` is `BLUE_ADMIN_URL` without the trailing `/admin/`, and `dev/.generated/sandbox.env` sets the other two.
 
 Here the mode is `BLUE`.
 Collect the lines from the Keycloak log of each `BLUE` node, here `keycloak.log` in Keycloak's plain-text format, and the proxy's lines for batches from `BLUE`, here from `proxy.log`:
@@ -458,10 +464,10 @@ Get an admin token and send each line:
 ```shell
 TOKEN=$(curl -sS --fail-with-body -d grant_type=password -d client_id=admin-cli \
   --data-urlencode "username=$ADMIN_USERNAME" --data-urlencode "password=$ADMIN_PASSWORD" \
-  "$PUBLIC_URL/realms/master/protocol/openid-connect/token" | jq -r .access_token)
+  "$BLUE_URL/realms/master/protocol/openid-connect/token" | jq -r .access_token)
 while read -r realm body; do
   curl -sS --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-    --data "$body" "$PUBLIC_URL/admin/realms/$realm/switchyard/resync"
+    --data "$body" "$BLUE_URL/admin/realms/$realm/switchyard/resync"
   echo
 done < resync.txt
 ```

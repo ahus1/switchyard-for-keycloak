@@ -44,7 +44,7 @@ Out of scope:
 | Status page (`:9000/`) | Operators with a browser | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
-| Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators | Keycloak admin token with `manage-users` of the realm |
+| Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Clone of `BLUE`'s database | Operators | Database access |
 | The proxy's state directory | The proxy, operators | File system permissions |
 | Trace collector | The extension and the proxy export to it | As the collector is configured |
@@ -57,7 +57,7 @@ Each threat names its mitigation, and the limitation or decision that leaves a r
 
 An attacker with the shared secret posts batches to the ingestion endpoint or to an apply endpoint, and creates users, sets passwords or creates sessions on either cluster, which amounts to taking over any account.
 
-- Mitigation: no default secret, and neither component runs without one (`C-11`); constant-time comparison and no secret in logs, status or errors (`R-CFG-4`); the management interface and the Keycloak instances are reachable only on the internal network (`C-14`); the public listener answers `404` for the apply path (`R-PRX-8`).
+- Mitigation: no default secret, and neither component runs without one (`C-11`); constant-time comparison and no secret in logs, status or errors (`R-CFG-4`); the management interface and the Keycloak instances are reachable only on the internal network (`C-14`); the public listener answers `404` for the extension's paths `/realms/{realm}/switchyard` and `/admin/realms/{realm}/switchyard` in every form Keycloak resolves to them (`R-PRX-8`, `R-PRX-39`, `R-PRX-40`).
 - Residual: one secret guards all paths and both directions, and changing it needs a restart of the proxy and of every node.
   The batches are not signed, so the target cannot tell a batch of the proxy from one of another holder of the secret.
   Accepted as `L-15`.
@@ -73,10 +73,11 @@ An attacker on the internal network reads the secret or the replicated credentia
 
 ### TM-3 Bypassing the proxy
 
-A client reaches a Keycloak node directly and skips the proxy's routing, its marker handling and its block of the apply path.
+A client reaches a Keycloak node directly and skips the proxy's routing, its marker handling and its block of the extension's paths, which include the apply, capture and resync endpoints.
 
-- Mitigation: the precondition that all traffic goes through the proxy and that the Keycloak instances are reachable only on the internal network (`C-14`); the apply endpoint still needs the secret (`R-APL-2`).
-- Residual: none beyond the precondition.
+- Mitigation: the precondition that all traffic goes through the proxy and that the Keycloak instances are reachable only on the internal network (`C-14`); the apply and capture endpoints still need the secret (`R-APL-2`) and the resync endpoint an admin token with `manage-users`.
+  Where the extension runs without the proxy in the traffic path, for example between upgrades, after the proxy's removal or while it is installed asleep, the operator blocks `/realms/*/switchyard` and `/admin/realms/*/switchyard` in the load balancer or reverse proxy in front of Keycloak, matching decoded and normalized paths (`R-DOC-4`).
+- Residual: none beyond the precondition and the operator's rule.
 
 ### TM-4 Spoofed client address
 

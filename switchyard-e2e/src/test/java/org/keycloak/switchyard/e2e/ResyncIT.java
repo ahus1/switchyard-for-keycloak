@@ -90,9 +90,8 @@ class ResyncIT {
                         null, null, null)), null, null));
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
 
-        // A-17: the administrator reaches the active cluster through the proxy.
-        AdminClient throughProxy = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
-        HttpResponse<String> response = throughProxy.send("POST", RESYNC, body);
+        // D-85: the administrator sends the resync to the cluster that sent the batch, not through the proxy.
+        HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, body);
         assertEquals(202, response.statusCode(), response.body());
         awaitNoBacklog();
         assertEquals("Healed", greenNode.admin().get(path).get("firstName").asText());
@@ -121,8 +120,7 @@ class ResyncIT {
 
         String body = "{\"revokedTokens\":[{\"id\":\"" + revokedId + "\",\"expiresAt\":" + expiresAt + "},{\"id\":\""
                 + Browser.claims(kept).get("jti").asText() + "\",\"expiresAt\":" + expiresAt + "}]}";
-        AdminClient throughProxy = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
-        HttpResponse<String> response = throughProxy.send("POST", RESYNC, body);
+        HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, body);
         assertEquals(202, response.statusCode(), response.body());
         awaitNoBacklog();
         assertFalse(onGreen.active(revoked, clientSecret), "the healed revocation on GREEN");
@@ -153,8 +151,7 @@ class ResyncIT {
         assertNotNull(offlineSession(greenNode, user.id(), offline), "the offline session left by the lost sign-out");
         assertEquals(List.of("account", SwitchyardEnvironment.CLIENT_ID), clients(greenNode, user.id(), sid), "the client session left by the lost revocation");
 
-        AdminClient throughProxy = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
-        HttpResponse<String> response = throughProxy.send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
+        HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
         assertEquals(202, response.statusCode(), response.body());
         awaitNoBacklog();
         assertNull(session(greenNode, user.id(), signedOut), "the resync removes the online session BLUE does not have");
