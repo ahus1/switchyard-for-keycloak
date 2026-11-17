@@ -104,7 +104,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 - **R-TRC-2** WHILE the proxy's tracing is enabled, THE PROXY SHALL record a span for the ingestion of each batch as a child of the received context, keep the context with the queued batch, record a span for each delivery attempt as a child of it, and send the delivery's context in `traceparent` to the apply endpoint.
 - **R-TRC-3** WHILE Keycloak's tracing is enabled on a node, THE SPI SHALL record a span for the apply of each batch as a child of the received context.
 - **R-TRC-4** THE SYSTEM SHALL give these spans the batch ID, the `seqId` where known, the realm, the source and target cluster, the source version, the item types with their counts, whether the batch was guarded, and the outcome, and no user ID, session ID, single-use key or credential material.
-- **R-TRC-5** WHILE the proxy's tracing is enabled, WHEN the proxy holds a public request (`R-PRX-24`), THE PROXY SHALL record the hold in the request's span with its duration and outcome.
+- **R-TRC-5** WHILE the proxy's tracing is enabled, WHEN the proxy holds a public request (`R-PRX-19`), THE PROXY SHALL record the hold in the request's span with its duration and outcome.
 - **R-TRC-6** WHILE tracing is disabled, THE SYSTEM SHALL record no spans and send no `traceparent` it did not receive.
 
 ### Status
