@@ -46,14 +46,14 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: a detail on the event that the online session was removed, or the session-removed model event of `KF-9`.
   - Status: open, not filed upstream.
 - **KF-11** Ending a user's sessions of one application in the account console (`AccountRestService.revokeApplicationSessions`, new in 26.8.2) emits a `LOGOUT` event per affected session, online or offline, although it detaches only that client and removes a session only when no client is left; the event names the session ID, which both forms share, and not the form.
-  - Workaround: the SPI sends both forms of the session in their current state (`R-SPI-27`); a detached client in a session that other clients still use stays on the other cluster until Milestone 2b (`L-10`).
+  - Workaround: the SPI sends both forms of the session in their current state (`R-SPI-27`), and the target removes the detached client sessions (`R-APL-16`).
   - Proposal: two details on each of these events, so a listener can tell what changed without reading the session store:
     - the form of the session, with the existing detail `refresh_token_type` set to `Offline` for an offline session, as the token endpoint already does;
     - whether Keycloak removed the user session or only detached the client, for example a new detail `user_session_removed` with `true` or `false`.
   - With both, the SPI would send a `SESSION_LOGOUT` of the right form for a removed session, and a targeted client removal instead of a whole-session `SESSION_SYNC` for a detached client.
   - Status: open, not filed upstream.
 - **KF-12** Refresh token reuse detection detaches the client session but reports it only with a `REFRESH_TOKEN` error event (`TokenManager.validateTokenReuseForRefresh`).
-  - Workaround: none; the other cluster keeps the client session (`L-9`).
+  - Workaround: the SPI captures the error event's session and sends its current state, and the target removes the detached client session (`R-SPI-33`, `R-APL-16`).
   - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
   - Status: open, not filed upstream.
 - **KF-13** Validating a credential can update it without an event: a HOTP code advances the counter (`OTPCredentialProvider.isValid`), a recovery code is marked as used (`RecoveryAuthnCodesCredentialProvider.isValid`), and a WebAuthn assertion stores the signature counter (`WebAuthnCredentialProvider.isValid`).
@@ -65,7 +65,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
 ## Model events
 
 - **KF-8** Keycloak publishes model events for group, role, identity provider link and organization membership changes and for user removal, but none for user creation, profile and attribute changes, required actions, credentials and consents.
-  - Workaround: admin events and user events (`R-SPI-17`, `R-SPI-18`), which miss changes made by extensions and by user federation syncs (out of scope until Milestone 2b).
+  - Workaround: admin events and user events (`R-SPI-17`, `R-SPI-18`), the user cache's invalidations for changes without events (`R-SPI-37`, `D-34`), and the wrapped user provider for credential writes (`R-SPI-46`, `D-54`), planned for every write through it and its user models in Milestone 2e (`D-98`); without the user cache, other changes wait for the user's next login or refresh (`L-21`).
   - Proposal: model events for these changes, so a listener sees every change to a user regardless of the path that made it.
   - Status: open, not filed upstream.
 - **KF-9** No model event is published when a user session is removed.
