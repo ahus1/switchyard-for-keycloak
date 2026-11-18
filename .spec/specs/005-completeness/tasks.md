@@ -43,7 +43,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
 
 ## Phase D: documentation and closing
 
-- [ ] **T-76 Documentation.**
+- [x] **T-76 Documentation.**
   `docs/operations.md` (`R-DOC-5`) and `docs/architecture.md` as the plan describes, the known limitations (`L-3` removed, `L-8` and `L-21` narrowed), the Keycloak follow-ups (`KF-13` narrowed, `KF-14` added), `TM-18` in the threat model, and a check of `docs/prfaq.md`.
   Done when: the user has reviewed it.
 

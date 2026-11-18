@@ -24,18 +24,18 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 - **L-24** A user of a user federation without import, for example LDAP with import off, has no row in Keycloak's user table, so the SPI sends no `USER_UPSERT` for that user and replicates only the user's sessions (`R-SPI-24` of the 002 spec).
   Keycloak keeps what the federation does not store in `UserFederatedStorageProvider`, and none of it reaches the other cluster, with or without an event and with or without the user cache: stored credentials such as OTP, recovery codes and WebAuthn, including a used HOTP or recovery code and a removed credential; required actions; realm and client role mappings; group memberships; identity provider links; consents; the not-before time of an administrator's sign-out of all the user's sessions; verifiable credentials; and attributes that the provider stores locally.
   So a removed credential, role, group membership or consent, or a sign-out of all sessions, holds only on the cluster where it happened, and a used one-time code works once more on the other cluster.
-  Covering these users needs a snapshot and an apply through `UserFederatedStorageProvider`, and the same dynamic proxy around it for credential writes without events; their batches stay without the row lock (`L-18`).
+  Covering these users needs a snapshot and an apply through `UserFederatedStorageProvider`, and the same dynamic proxy around it for credential writes without events; their batches take the lock rows of `D-99` (`L-18`).
   - Source: [005 spec](specs/005-completeness/spec.md); status: not accepted; planned for Milestone 2e (`D-96`).
 - **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock.
   So it can deliver an older snapshot after a newer one, including a session snapshot after the session's logout, whether the other batch comes from the same node or another.
   A batch whose lock wait timed out logs the `WARN` line of `R-SPI-31` with the resync request body that heals it.
   A batch without stored rows (`R-SPI-29`) is expected for these users, so it logs only at `DEBUG`; the operator resyncs a user that two nodes changed at the same moment.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: not accepted; planned for Milestone 2e, lock rows in `SERVER_CONFIG` for batches without a stored row (`D-99`); a batch whose lock wait timed out then remains an error that its `WARN` line and a resync heal, not a limitation.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations.
   So user changes without events other than credential writes reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
   For example, a periodic user federation sync that disables a user, or an extension that changes a user's attributes directly, reaches the other cluster only then.
   Credential writes, such as a HOTP or recovery code that Keycloak marks as used before the login completes, reach it at once through the wrapped user provider (`R-SPI-46`), except for users of a user federation without import (`L-24`).
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; not planned; credential writes removed by Milestone 2d, the wrapped `UserProvider` (`D-54`).
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: credential writes removed by Milestone 2d, the wrapped `UserProvider` (`D-54`); planned for Milestone 2e for the other writes through the user provider and its user models (`D-98`); accepted for writes that bypass the user provider, for example directly to the database.
 
 ## Users
 
@@ -71,7 +71,7 @@ Operators plan around a constraint or do extra work.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
 - **L-15** One shared secret guards the ingestion, apply, capture, status, cutover and purge paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.
   Whoever holds the secret can create users, set credentials and create sessions on either cluster ([threat model](../docs/threat-model.md) `TM-1`).
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; not planned.
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; narrowed by Milestone 2e, the end-to-end encryption, after which the proxy and a holder of the secret alone can neither read nor forge an item's body (`D-97`); the restart for a change of the secret stays.
 - **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.
   Waiting one capture refresh interval before cloning a cluster's database covers a missed notification, not a longer outage, so the operator clones only while all the cluster's nodes are healthy.
   - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
