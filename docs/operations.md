@@ -635,6 +635,13 @@ Single-use records:
   Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
   Not planned.
 
+Users of a user federation without import:
+
+- **L-24** For a user of a user federation without import, such as LDAP with import off, only the sessions reach the other cluster.
+  What Keycloak stores for such a user besides the federation, such as OTP and WebAuthn credentials, required actions, role and group mappings, consents and an administrator's sign-out of all sessions, stays on the cluster where it changed.
+  So a removed credential, role or group membership holds only there, and a used one-time code works once more on the other cluster.
+  Not planned yet.
+
 Changes that need a resync:
 
 - **L-6** A resync overwrites a newer change on the other cluster; the proxy's checks prevent that case, see above.

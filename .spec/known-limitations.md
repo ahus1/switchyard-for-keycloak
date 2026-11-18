@@ -21,6 +21,11 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 - **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`).
   Until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
+- **L-24** A user of a user federation without import, for example LDAP with import off, has no row in Keycloak's user table, so the SPI sends no `USER_UPSERT` for that user and replicates only the user's sessions (`R-SPI-24` of the 002 spec).
+  Keycloak keeps what the federation does not store in `UserFederatedStorageProvider`, and none of it reaches the other cluster, with or without an event and with or without the user cache: stored credentials such as OTP, recovery codes and WebAuthn, including a used HOTP or recovery code and a removed credential; required actions; realm and client role mappings; group memberships; identity provider links; consents; the not-before time of an administrator's sign-out of all the user's sessions; verifiable credentials; and attributes that the provider stores locally.
+  So a removed credential, role, group membership or consent, or a sign-out of all sessions, holds only on the cluster where it happened, and a used one-time code works once more on the other cluster.
+  Covering these users needs a snapshot and an apply through `UserFederatedStorageProvider`, and the same dynamic proxy around it for credential writes without events; their batches stay without the row lock (`L-18`).
+  - Source: [005 spec](specs/005-completeness/spec.md); status: not accepted; not planned; needs a decision before Milestone 2 ends.
 - **L-18** The row lock orders guarded batches, also those of one node, but an unguarded batch (`R-SPI-29`, `R-SPI-31`), mainly one for a user of a user federation without import, has no lock.
   So it can deliver an older snapshot after a newer one, including a session snapshot after the session's logout, whether the other batch comes from the same node or another.
   A batch whose lock wait timed out logs the `WARN` line of `R-SPI-31` with the resync request body that heals it.
@@ -37,7 +42,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 Users see an error, log in again, or see outdated data.
 
 - **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted for users of a user federation without import; planned for Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`, `D-68`, `D-69`); `KF-4` would remove it.
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted for users of a user federation without import (`L-24`); planned for Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`, `D-68`, `D-69`); `KF-4` would remove it.
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
   Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).

@@ -29,7 +29,7 @@ Out of scope (Milestone 3):
 
 Out of scope (not scheduled):
 
-- Credentials of users of a user federation without import, which Keycloak keeps in `UserFederatedStorageProvider` or in the federation itself (`L-8`).
+- Users of a user federation without import: Keycloak keeps their credentials, required actions, role mappings, group memberships and other local data in `UserFederatedStorageProvider`, which the SPI does not replicate (`L-8`, `L-24`).
 - User changes without events other than credential writes, while Keycloak's user cache is disabled (`L-21`).
 - Events that Keycloak does not store, for example event types that a realm does not save; those reach only the event listeners of the cluster where they happen.
 - Compatibility with the wire contract of earlier milestones: while Milestone 2 runs, the SPI and the proxy are always deployed from the same build (`A-39`).
@@ -137,7 +137,8 @@ Error events are mirrored like every other stored event (`R-SPI-53`, `D-87`).
 
 ## Known limitations
 
-None new.
+- `L-24`: users of a user federation without import are replicated only with their sessions, found while implementing `R-SPI-46`.
+
 This milestone removes `L-3`, removes `L-8` for users with a stored row, and narrows `L-21` and `KF-13` to user changes without events other than credential writes.
 
 ## Traceability
