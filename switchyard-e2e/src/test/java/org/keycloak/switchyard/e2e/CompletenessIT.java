@@ -2,6 +2,8 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
@@ -12,6 +14,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.otpCounter;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -27,6 +30,8 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 class CompletenessIT {
 
     static final String OTP_SECRET = "switchyard-hotp-secret";
+    static final String REFRESH_SERVICE_CLIENT = "switchyard-service-refresh";
+    static final String SERVICE_CLIENT = "switchyard-service";
 
     private static SwitchyardEnvironment environment;
 
@@ -48,6 +53,49 @@ class CompletenessIT {
     @Test
     void hotpCodeUsedInAnAbandonedLoginFailsOnGreen() {
         usedHotpCodeFailsOn(environment, environment.blueNode(), environment.greenNode());
+    }
+
+    /** Step 3, R-SPI-51, D-68: a service-account session with a refresh token survives the cutover to GREEN and back. */
+    @Test
+    void serviceAccountSessionWithARefreshTokenWorksAfterACutover() {
+        ProxyNode proxy = environment.proxy();
+        String secret = environment.secrets().clientSecret();
+        Browser client = new Browser(environment.publicUrl(), environment.publicUrl()).client(REFRESH_SERVICE_CLIENT);
+        JsonNode tokens = client.clientCredentials(secret);
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+        String userId = Browser.claims(tokens.get("access_token").asText()).get("sub").asText();
+        SharedEnvironment.awaitNoBacklog(environment);
+        assertNotNull(SharedEnvironment.session(environment.greenNode(), userId, sid), "the session on GREEN");
+        try {
+            proxy.cutover("DRAINING_TO_GREEN");
+            proxy.cutover("GREEN");
+            JsonNode onGreen = client.refresh(tokens.get("refresh_token").asText(), secret);
+            assertEquals(sid, Browser.claims(onGreen.get("refresh_token").asText()).get("sid").asText());
+            proxy.cutover("DRAINING_TO_BLUE");
+            proxy.cutover("BLUE");
+            JsonNode onBlue = client.refresh(onGreen.get("refresh_token").asText(), secret);
+            assertEquals(sid, Browser.claims(onBlue.get("refresh_token").asText()).get("sid").asText());
+        } finally {
+            String mode = proxy.status().get("mode").asText();
+            if (mode.equals("GREEN")) {
+                proxy.cutover("DRAINING_TO_BLUE");
+            }
+            if (!mode.equals("BLUE")) {
+                proxy.cutover("BLUE");
+            }
+        }
+    }
+
+    /** Step 4, R-SPI-52: a client without refresh tokens for the grant gets a transient session, which sends nothing. */
+    @Test
+    void transientServiceAccountSessionSendsNothing() {
+        SharedEnvironment.awaitNoBacklog(environment);
+        long before = SharedEnvironment.accepted("GREEN");
+        JsonNode tokens = new Browser(environment.publicUrl(), environment.blueNode().baseUrl()).client(SERVICE_CLIENT)
+                .clientCredentials(environment.secrets().clientSecret());
+        assertNull(tokens.get("refresh_token"), "no refresh token");
+        SharedEnvironment.awaitNoBacklog(environment);
+        assertEquals(before, SharedEnvironment.accepted("GREEN"), "batches GREEN's queue accepted");
     }
 
     static void labelChangeReaches(SwitchyardEnvironment environment, KeycloakNode source, KeycloakNode target) {

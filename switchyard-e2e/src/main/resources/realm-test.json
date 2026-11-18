@@ -106,6 +106,29 @@
       "optionalClientScopes": [
         "offline_access"
       ]
+    },
+    {
+      "clientId": "switchyard-service-refresh",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@CLIENT_SECRET@",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "client_credentials.use_refresh_token": "true"
+      },
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "switchyard-service",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@CLIENT_SECRET@",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect"
     }
   ],
   "groups": [

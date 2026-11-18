@@ -474,6 +474,50 @@ class CaptureContextTest {
         assertEquals(List.of("user-5"), read);
     }
 
+    // R-SPI-51, R-SPI-52, D-91: only a service-account session with a refresh token is stored, and its user is not read
+    @Test
+    void clientLoginWithARefreshTokenSendsItsSessionAndNothingElse() throws IOException {
+        List<String> read = new ArrayList<>();
+        Transaction transient_ = clientLogin(null, false, read);
+        assertEquals(List.of(), transient_.afterCompletion, "a transient session");
+
+        clientLogin(TokenUtil.TOKEN_TYPE_REFRESH, false, read).afterCompletion.forEach(KeycloakTransaction::commit);
+        SwitchyardBatch online = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(1, online.items().size());
+        assertFalse(Boolean.TRUE.equals(((SessionSync) online.items().get(0)).offline()));
+
+        clientLogin(TokenUtil.TOKEN_TYPE_OFFLINE, true, read).afterCompletion.forEach(KeycloakTransaction::commit);
+        SwitchyardBatch offline = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(new SessionLogout("session-6", "user-6", null), offline.items().get(0));
+        assertEquals(true, ((SessionSync) offline.items().get(1)).offline());
+        assertEquals(List.of(), read, "no USER_UPSERT for the service-account user");
+    }
+
+    private Transaction clientLogin(String tokenType, boolean offline, List<String> read) {
+        UserModel user = stub(UserModel.class, (name, args) -> name.equals("getId") ? "user-6" : null);
+        UserSessionModel userSession = stub(UserSessionModel.class, (name, args) -> switch (name) {
+            case "getId" -> "session-6";
+            case "getUser" -> user;
+            case "isOffline" -> offline;
+            case "getNotes", "getAuthenticatedClientSessions" -> Map.of();
+            default -> null;
+        });
+        UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) ->
+                name.equals(offline ? "getOfflineUserSession" : "getUserSession") ? userSession : null);
+        SessionHandler users = localUsers(read);
+        Transaction transaction = new Transaction(new ArrayList<>());
+        KeycloakSession session = session(transaction, (s, name, args) -> name.equals("sessions") ? sessions : users.handle(s, name, args));
+        Event event = new Event();
+        event.setType(EventType.CLIENT_LOGIN);
+        event.setRealmId("realm-1");
+        event.setUserId("user-6");
+        event.setSessionId("session-6");
+        event.setDetails(tokenType == null ? Map.of(Details.USERNAME, "service-account-client")
+                : Map.of(Details.USERNAME, "service-account-client", Details.REFRESH_TOKEN_TYPE, tokenType));
+        CaptureContext.record(session, dispatcher, event);
+        return transaction;
+    }
+
     private static SessionHandler localUsers(List<String> read) {
         UserProvider localUsers = stub(UserProvider.class, (name, args) -> {
             if (name.equals("getUserById")) {

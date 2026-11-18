@@ -148,10 +148,18 @@ public final class CaptureContext {
             case LOGIN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION);
             case CODE_TO_TOKEN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION)
                     .captureOffline(event);
+            case CLIENT_LOGIN -> clientLogin(session, dispatcher, event);
             case REFRESH_TOKEN -> refresh(of(session, dispatcher, event.getRealmId()), event);
             case LOGOUT -> logout(session, dispatcher, event);
             default -> {
             }
+        }
+    }
+
+    // R-SPI-51, R-SPI-52: Keycloak stores the service-account session only when it issues a refresh token for it (A-44)
+    private static void clientLogin(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        if (event.getDetails() != null && event.getDetails().get(Details.REFRESH_TOKEN_TYPE) != null) {
+            of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
         }
     }
 

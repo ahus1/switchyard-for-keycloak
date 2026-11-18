@@ -19,7 +19,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
 
 ## Phase B: service-account sessions
 
-- [ ] **T-71 Capture of `CLIENT_LOGIN`.**
+- [x] **T-71 Capture of `CLIENT_LOGIN`.**
   The capture of a `CLIENT_LOGIN` with the detail `refresh_token_type` as the session part of `CODE_TO_TOKEN`, and nothing without it (`R-SPI-51`, `R-SPI-52`, `D-91`).
   Done when: `CaptureContextTest` covers both cases and the offline form; `CompletenessIT` steps 3 and 4 pass, and the test leaves the proxy in mode `BLUE`.
 

@@ -374,6 +374,11 @@ final class Browser {
                         "response_type", "code", "scope", scope, "state", "s1"));
     }
 
+    /** Requests a token for the client's service account with the client credentials grant. */
+    JsonNode clientCredentials(String clientSecret) {
+        return token(Map.of("grant_type", "client_credentials"), clientSecret);
+    }
+
     JsonNode refresh(String refreshToken, String clientSecret) {
         return token(Map.of("grant_type", "refresh_token", "refresh_token", refreshToken), clientSecret);
     }
