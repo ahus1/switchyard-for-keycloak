@@ -46,6 +46,7 @@ final class Browser {
     private String scope = "openid";
     private String clientId = SwitchyardEnvironment.CLIENT_ID;
     private String otpSecret;
+    private String otpCode;
     private String recoveryCode;
 
     Browser(String publicUrl, String targetUrl) {
@@ -75,6 +76,12 @@ final class Browser {
         return this;
     }
 
+    /** Sets the OTP code that later logins enter, for example a HOTP code, instead of one computed from the OTP secret. */
+    Browser otpCode(String otpCode) {
+        this.otpCode = otpCode;
+        return this;
+    }
+
     /** Sets the recovery code that later logins enter when Keycloak asks for one. */
     Browser recoveryCode(String recoveryCode) {
         this.recoveryCode = recoveryCode;
@@ -90,6 +97,23 @@ final class Browser {
             throw new IllegalStateException("No code in " + location);
         }
         return redeem(code, clientSecret);
+    }
+
+    /**
+     * Logs in until Keycloak asks the user to update the password, a required action, and abandons the login there.
+     * Throws if the login ends anywhere else.
+     */
+    void loginUntilPasswordUpdate(String username, String password) {
+        openLoginForm();
+        try {
+            submitLoginForm(username, password);
+        } catch (IllegalStateException e) {
+            if (e.getMessage() != null && e.getMessage().contains("kc-passwd-update-form")) {
+                return;
+            }
+            throw e;
+        }
+        throw new IllegalStateException("Keycloak did not ask to update the password");
     }
 
     /** Starts an authorization request and keeps the login form it answers with. */
@@ -168,6 +192,7 @@ final class Browser {
      */
     private String complete(HttpResponse<String> response, boolean untilPage) {
         boolean recoveryCodeEntered = false;
+        boolean otpCodeEntered = false;
         for (int hops = 0; hops < 10; hops++) {
             String location = response.headers().firstValue("Location").orElse(null);
             if (location != null) {
@@ -181,10 +206,17 @@ final class Browser {
             Element form = null;
             Map<String, String> extra = new LinkedHashMap<>();
             if (page != null && (form = page.selectFirst("form#kc-otp-login-form")) != null) {
-                if (otpSecret == null) {
+                if (otpCode != null) {
+                    if (otpCodeEntered) {
+                        throw new IllegalStateException("Keycloak rejected the OTP code");
+                    }
+                    otpCodeEntered = true;
+                    extra.put("otp", otpCode);
+                } else if (otpSecret == null) {
                     throw new IllegalStateException("Keycloak asks for an OTP code, and the browser has no OTP secret");
+                } else {
+                    extra.put("otp", totp(otpSecret, System.currentTimeMillis()));
                 }
-                extra.put("otp", totp(otpSecret, System.currentTimeMillis()));
             } else if (page != null && (form = page.selectFirst("form:has(input[name=recoveryCodeInput])")) != null) {
                 if (recoveryCode == null || recoveryCodeEntered) {
                     throw new IllegalStateException(recoveryCode == null ? "Keycloak asks for a recovery code, and the browser has none"
@@ -223,10 +255,15 @@ final class Browser {
 
     /** The TOTP code (RFC 6238, HmacSHA1, 6 digits, 30 seconds) of a secret's UTF-8 bytes at a time, as Keycloak's default OTP policy computes it. */
     static String totp(String secret, long millis) {
+        return hotp(secret, millis / 1000 / 30);
+    }
+
+    /** The HOTP code (RFC 4226, HmacSHA1, 6 digits) of a secret's UTF-8 bytes at a counter, as Keycloak's default OTP policy computes it. */
+    static String hotp(String secret, long counter) {
         try {
             Mac mac = Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA1"));
-            byte[] hash = mac.doFinal(ByteBuffer.allocate(Long.BYTES).putLong(millis / 1000 / 30).array());
+            byte[] hash = mac.doFinal(ByteBuffer.allocate(Long.BYTES).putLong(counter).array());
             int offset = hash[hash.length - 1] & 0xf;
             int binary = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
             return String.format("%06d", binary % 1_000_000);

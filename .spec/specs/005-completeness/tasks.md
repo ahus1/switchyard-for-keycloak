@@ -1,6 +1,6 @@
 # 005 Completeness: tasks
 
-Status: draft.
+Status: accepted.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -12,7 +12,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
 
 ## Phase A: credential writes
 
-- [ ] **T-70 User provider proxy.**
+- [x] **T-70 User provider proxy.**
   `SwitchyardUserProviderFactory` with its service registration, the proxy over every interface of the delegate's class hierarchy, the unwrapped exceptions, `equals`, `hashCode`, `toString` and `close`, the capture of the four writes and of the compare-and-swap `updateCredential` by name, the unwrapped provider without `UserCredentialStore`, and `CaptureContext.credentialWritten` with its checks (`R-SPI-46` … `R-SPI-50`, `D-89`, `D-90`).
   `CompletenessIT` starts here with scenario steps 1 and 2.
   Done when: `UserProviderProxyTest` covers an interface of a superclass, a default method, an exception of the delegate, `close`, each write with its result, the compare-and-swap with a test interface, and a provider without `UserCredentialStore`; `CompletenessIT` steps 1 and 2 pass.

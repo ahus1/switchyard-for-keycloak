@@ -72,6 +72,20 @@ public final class AdminClient {
     }
 
     /**
+     * PUTs plain text to a path below {@code /admin/realms} and expects a {@code 2xx} response.
+     */
+    public void putText(String path, String text) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(URI.create(baseUrl + "/admin/realms" + path))
+                .header("Authorization", "Bearer " + token())
+                .header("Content-Type", "text/plain")
+                .timeout(Duration.ofSeconds(30))
+                .PUT(HttpRequest.BodyPublishers.ofString(text)).build());
+        if (response.statusCode() / 100 != 2) {
+            throw new IllegalStateException("PUT " + path + " returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /**
      * DELETEs a path below {@code /admin/realms} and expects a {@code 2xx} response.
      */
     public void delete(String path) {

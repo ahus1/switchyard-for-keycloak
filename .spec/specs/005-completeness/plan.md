@@ -114,6 +114,7 @@ Verified across the range for this milestone:
   5. it enables user and admin events on `BLUE`'s test realm only, logs in, fails a login and changes a user; `GREEN` holds the three events with the same IDs and times, although `GREEN`'s realm does not store events (`R-APL-19`); the test posts the same batch again to `GREEN`'s apply endpoint and finds each event once;
   6. it deletes the login event on `GREEN`, resyncs it from `BLUE`, and finds it again on `GREEN` with the same ID and time;
   the test disables the events on `BLUE` and leaves the proxy in mode `BLUE`.
+  Steps 1 and 2 pass on `BLUE` without the wrapper too, because the user cache's invalidations carry the writes (`R-SPI-37`), so `StatelessIT` repeats them from its `GREEN`, which has no user cache, and fails without the wrapper.
   Why: steps 3 and 5 need a cutover and two clusters, which the shared environment offers; a second environment would add a minute to every run.
   Alternatives: separate classes per item (three times the setup in the same environment).
 - The `extended` profile runs once at the end of this milestone, because the batch classification and the new wrappers touch the paths that `MultiNodeIT` and `StatelessIT` cover.
@@ -133,7 +134,7 @@ Verified across the range for this milestone:
 |---|---|
 | `R-WIRE-2`, `R-WIRE-13`, `R-WIRE-14` | `WireContractTest` (common, unit: round trip, unknown type as a string, `userId()` is `null`) |
 | `R-SPI-25`, `R-DLV-9`, `R-CFG-4` | `WireContractTest` for `BatchSummary`, `ShutdownReportTest` |
-| `R-SPI-46` … `R-SPI-50` | `UserProviderProxyTest` (SPI, unit: interfaces of superclasses, default methods, unwrapped exceptions, `close`, the four writes, the compare-and-swap with a test interface, a provider without `UserCredentialStore`), `CompletenessIT` steps 1 and 2 |
+| `R-SPI-46` … `R-SPI-50` | `UserProviderProxyTest` (SPI, unit: interfaces of superclasses, default methods, unwrapped exceptions, `close`, the four writes, the compare-and-swap with a test interface, a provider without `UserCredentialStore`), `CompletenessIT` steps 1 and 2, `StatelessIT` (extended: steps 1 and 2 without the user cache) |
 | `R-SPI-51`, `R-SPI-52` | `CaptureContextTest`, `CompletenessIT` steps 3 and 4 |
 | `R-SPI-43`, `R-SPI-53` … `R-SPI-55` | `CaptureContextTest` (values, rollback, unguarded classification, envelope), `CompletenessIT` step 5 |
 | `R-APL-10`, `R-APL-19` … `R-APL-21` | `ApplyIT` (an unknown type skipped with the counter, the others applied), `CompletenessIT` step 5 |

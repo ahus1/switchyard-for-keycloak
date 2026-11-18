@@ -103,6 +103,31 @@ final class SharedEnvironment {
         }
     }
 
+    /** A stored OTP credential of the given subtype, {@code totp} or {@code hotp}, with the counter at {@code 0}, for Keycloak's default OTP policy. */
+    static Map<String, Object> otp(String secret, String subType, String label) {
+        return Map.of("type", "otp", "userLabel", label, "secretData", "{\"value\":\"" + secret + "\"}",
+                "credentialData", "{\"subType\":\"" + subType + "\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}");
+    }
+
+    /** A user's first credential of a type on a node; throws if there is none. */
+    static JsonNode credential(KeycloakNode node, String userId, String type) {
+        for (JsonNode credential : node.admin().get(REALM_PATH + "/users/" + userId + "/credentials")) {
+            if (credential.get("type").asText().equals(type)) {
+                return credential;
+            }
+        }
+        throw new IllegalStateException("no " + type + " credential for " + userId + " on " + node.name());
+    }
+
+    /** The counter of a user's OTP credential on a node. */
+    static int otpCounter(KeycloakNode node, String userId) {
+        try {
+            return JSON.readTree(credential(node, userId, "otp").get("credentialData").asText()).get("counter").asInt();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** The number of recovery codes a user has left on a node, after the first use; Keycloak then writes the credential data back as {@code remainingCodes}. */
     static int remainingRecoveryCodes(KeycloakNode node, String userId) {
         for (JsonNode credential : node.admin().get(REALM_PATH + "/users/" + userId + "/credentials")) {

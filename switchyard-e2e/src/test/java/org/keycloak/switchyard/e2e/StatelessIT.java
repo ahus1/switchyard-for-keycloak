@@ -107,4 +107,11 @@ class StatelessIT {
         assertThrows(IllegalStateException.class,
                 () -> browser(blue).recoveryCode(codes.get(0)).login(user.username(), user.password(), clientSecret), "the used code on BLUE");
     }
+
+    /** CompletenessIT steps 1 and 2 without the user cache: only the wrapped user provider carries these writes (R-SPI-46, L-8, L-21). */
+    @Test
+    void credentialWritesWithoutEventsOnGreenReachBlue() {
+        CompletenessIT.labelChangeReaches(environment, environment.greenNode(), environment.blueNode());
+        CompletenessIT.usedHotpCodeFailsOn(environment, environment.greenNode(), environment.blueNode());
+    }
 }
