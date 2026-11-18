@@ -17,6 +17,8 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.StoredAdminEvent;
+import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
@@ -57,6 +59,9 @@ final class BatchApplier {
             case SingleUsePut put -> putSingleUse(put);
             case SingleUseRemove remove -> session.getProvider(SingleUseObjectProvider.class).remove(ParKeys.fromWire(remove.key(), realm.getId()));
             case TokenRevoke revoke -> revokeToken(revoke);
+            // T-74 applies stored events; until then no source captures them
+            case StoredEvent event -> throw new UnsupportedOperationException("Applying stored events is not implemented");
+            case StoredAdminEvent event -> throw new UnsupportedOperationException("Applying stored admin events is not implemented");
         }
     }
 

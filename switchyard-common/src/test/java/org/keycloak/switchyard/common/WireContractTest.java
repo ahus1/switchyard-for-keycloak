@@ -71,6 +71,57 @@ class WireContractTest {
     }
 
     @Test
+    void roundTripOfStoredEventsWithUnknownTypesAsStrings() throws Exception {
+        StoredEvent event = new StoredEvent(new StoredEvent.Event("e1", 1_700_000_000_000L, "LOGIN", "realm-id", "app", "u1", "s1", "10.0.0.1", null,
+                Map.of("username", "alice")));
+        StoredAdminEvent admin = new StoredAdminEvent(new StoredAdminEvent.Event("a1", 1_700_000_000_001L, "realm-id",
+                new StoredAdminEvent.AuthDetails("master", "admin-cli", "admin1", "10.0.0.2"), "CREATE", "USER", "users/u1", "{\"username\":\"alice\"}",
+                null, null));
+        StoredEvent unknown = new StoredEvent(new StoredEvent.Event("e2", 2L, "FUTURE_EVENT", null, null, null, null, null, "boom", null));
+        StoredAdminEvent unknownAdmin = new StoredAdminEvent(new StoredAdminEvent.Event("a2", 3L, null, null, "FUTURE_OPERATION", "FUTURE", null, null,
+                null, null));
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "r", 1L, List.of(),
+                null, null, List.of(event, admin, unknown, unknownAdmin), null, null);
+
+        String json = mapper.writeValueAsString(batch);
+
+        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
+        assertEquals("LOGIN", mapper.readTree(json).get("items").get(0).get("event").get("type").asText());
+        assertEquals("STORED_EVENT", mapper.readTree(json).get("items").get(0).get("type").asText());
+        assertEquals("STORED_ADMIN_EVENT", mapper.readTree(json).get("items").get(1).get("type").asText());
+        assertEquals("admin-cli", mapper.readTree(json).get("items").get(1).get("event").get("authDetails").get("clientId").asText());
+        assertEquals("FUTURE_OPERATION", ((StoredAdminEvent) mapper.readValue(json, SwitchyardBatch.class).items().get(3)).event().operationType());
+        batch.items().forEach(item -> assertNull(item.userId(), "the event's user is not the item's user"));
+    }
+
+    @Test
+    void summaryAndResyncOfStoredEventsHaveNoDetailsAddressesOrRepresentations() throws Exception {
+        List<SwitchyardPayload> items = List.of(
+                new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("secret", "detail-value"))),
+                new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, null)),
+                new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", new StoredAdminEvent.AuthDetails("master", "cli", "admin1", "10.4.5.6"),
+                        "UPDATE", "USER", "users/u1", "{\"secret\":\"representation\"}", null, Map.of("k", "detail-value"))));
+
+        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "r", items);
+
+        assertEquals(List.of("STORED_EVENT e1 LOGIN at 5", "STORED_EVENT e1 LOGIN at 5", "STORED_ADMIN_EVENT a1 UPDATE at 6"), summary.items());
+        assertEquals("STORED_EVENT=2,STORED_ADMIN_EVENT=1", BatchSummary.itemCounts(items));
+        String body = mapper.writeValueAsString(summary.resync());
+        assertEquals("{\"users\":[],\"sessions\":[],\"events\":[{\"id\":\"e1\",\"time\":5}],\"adminEvents\":[{\"id\":\"a1\",\"time\":6}]}", body);
+        assertEquals(summary.resync(), mapper.readValue(body, ResyncRequest.class));
+        String text = summary + mapper.writeValueAsString(summary) + body;
+        assertFalse(text.contains("10.") || text.contains("detail-value") || text.contains("representation") || text.contains("admin1"), text);
+    }
+
+    @Test
+    void resyncRequestWithoutEventsParses() throws Exception {
+        ResyncRequest request = mapper.readValue("{\"users\":[\"u1\"],\"sessions\":[]}", ResyncRequest.class);
+
+        assertNull(request.events());
+        assertNull(request.adminEvents());
+    }
+
+    @Test
     void roundTripOfTheCaptureReport() throws Exception {
         CaptureReport report = new CaptureReport(ClusterName.GREEN, new CaptureRecord(CaptureState.RECORDING, 1_700_000_000_000L), true, 5L, 60_000);
         assertEquals(report, mapper.readValue(mapper.writeValueAsString(report), CaptureReport.class));

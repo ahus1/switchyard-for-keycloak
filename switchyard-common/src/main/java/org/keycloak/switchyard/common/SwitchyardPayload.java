@@ -20,10 +20,12 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = GrantRevoke.class, name = GrantRevoke.TYPE),
         @JsonSubTypes.Type(value = SingleUsePut.class, name = SingleUsePut.TYPE),
         @JsonSubTypes.Type(value = SingleUseRemove.class, name = SingleUseRemove.TYPE),
-        @JsonSubTypes.Type(value = TokenRevoke.class, name = TokenRevoke.TYPE)
+        @JsonSubTypes.Type(value = TokenRevoke.class, name = TokenRevoke.TYPE),
+        @JsonSubTypes.Type(value = StoredEvent.class, name = StoredEvent.TYPE),
+        @JsonSubTypes.Type(value = StoredAdminEvent.class, name = StoredAdminEvent.TYPE)
 })
 public sealed interface SwitchyardPayload permits UserUpsert, SessionSync, SessionLogout, UserDelete, UserLogout, UserSessions, GrantRevoke,
-        SingleUsePut, SingleUseRemove, TokenRevoke {
+        SingleUsePut, SingleUseRemove, TokenRevoke, StoredEvent, StoredAdminEvent {
 
     /** The user the item names, or {@code null} for an item that names none, such as a single-use record. */
     String userId();

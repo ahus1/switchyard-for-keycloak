@@ -12,12 +12,20 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param users    the IDs of users to send as they are now
  * @param sessions the sessions to send as they are now, in both their online and offline form
  * @param revokedTokens the revoked tokens to send if the source still has them (R-RSY-5); absent means none
+ * @param events the stored user events to send if the source's event store still holds them (R-RSY-6); absent means none
+ * @param adminEvents the stored admin events to send if the source's event store still holds them (R-RSY-6); absent means none
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record ResyncRequest(List<String> users, List<Session> sessions, @JsonInclude(JsonInclude.Include.NON_NULL) List<RevokedToken> revokedTokens) {
+public record ResyncRequest(List<String> users, List<Session> sessions, @JsonInclude(JsonInclude.Include.NON_NULL) List<RevokedToken> revokedTokens,
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<StoredEventRef> events,
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<StoredEventRef> adminEvents) {
 
     public ResyncRequest(List<String> users, List<Session> sessions) {
-        this(users, sessions, null);
+        this(users, sessions, null, null, null);
+    }
+
+    public ResyncRequest(List<String> users, List<Session> sessions, List<RevokedToken> revokedTokens) {
+        this(users, sessions, revokedTokens, null, null);
     }
 
     /**

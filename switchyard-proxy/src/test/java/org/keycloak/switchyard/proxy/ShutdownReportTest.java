@@ -14,6 +14,8 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.StoredAdminEvent;
+import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
@@ -53,6 +55,23 @@ class ShutdownReportTest {
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
                 + "SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key") + " expires 9, SINGLE_USE_REMOVE " + SingleUseKeys.hash("secret-key")
                 + ", TOKEN_REVOKE t1 expires 7]; to resync, send {\"users\":[],\"sessions\":[],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}"),
+                new ShutdownReport(store, new ObjectMapper()).lines());
+    }
+
+    // R-DLV-9, R-CFG-4
+    @Test
+    void reportsStoredEventsWithTheirResyncEntriesButNoDetails() {
+        InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        UUID id = UUID.randomUUID();
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "realm", 0L, List.of(), List.of(), null,
+                List.of(new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("k", "secret-detail"))),
+                        new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", new StoredAdminEvent.AuthDetails("master", "cli", "admin1", "10.4.5.6"),
+                                "UPDATE", "USER", "users/u1", "secret-representation", null, null))),
+                null, null));
+
+        assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
+                + "STORED_EVENT e1 LOGIN at 5, STORED_ADMIN_EVENT a1 UPDATE at 6]; to resync, send {\"users\":[],\"sessions\":[],"
+                + "\"events\":[{\"id\":\"e1\",\"time\":5}],\"adminEvents\":[{\"id\":\"a1\",\"time\":6}]}"),
                 new ShutdownReport(store, new ObjectMapper()).lines());
     }
 }

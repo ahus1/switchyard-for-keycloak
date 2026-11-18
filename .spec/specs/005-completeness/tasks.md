@@ -25,7 +25,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
 
 ## Phase C: stored events
 
-- [ ] **T-72 Wire contract of stored events.**
+- [x] **T-72 Wire contract of stored events.**
   `StoredEvent` and `StoredAdminEvent` with their nested events and `userId()` answering `null`, their registration in `SwitchyardPayload`, `events` and `adminEvents` in `ResyncRequest`, and their identification, counts and resync entries in `BatchSummary` (`R-WIRE-2`, `R-WIRE-13`, `R-WIRE-14`, `R-SPI-25`, `R-DLV-9`, `R-CFG-4`, `D-88`); goes to a Sonnet sub-agent.
   Done when: `WireContractTest` covers the round trip, an unknown event type as a string, `userId()`, and a summary and resync body without details, IP addresses or representations; `ShutdownReportTest` shows a discarded batch with stored events and their resync entries.
 

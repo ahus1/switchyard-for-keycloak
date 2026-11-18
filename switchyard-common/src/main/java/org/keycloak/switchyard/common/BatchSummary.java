@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 
 /**
  * What a log line may say about a batch: its ID, realm and item identifiers, never credential material (R-CFG-4, R-SPI-12),
- * and the resync request that covers its users and sessions (R-SPI-25, R-DLV-9).
+ * and the resync request that covers its users, sessions, revoked tokens and stored events (R-SPI-25, R-DLV-9).
  */
 public record BatchSummary(UUID batchId, String realm, List<String> items, ResyncRequest resync) {
 
@@ -40,6 +40,8 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
             case SingleUsePut p -> SingleUsePut.TYPE;
             case SingleUseRemove r -> SingleUseRemove.TYPE;
             case TokenRevoke t -> TokenRevoke.TYPE;
+            case StoredEvent e -> StoredEvent.TYPE;
+            case StoredAdminEvent e -> StoredAdminEvent.TYPE;
         };
     }
 
@@ -57,6 +59,9 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
             case SingleUsePut p -> "SINGLE_USE_PUT " + SingleUseKeys.hash(p.key()) + expiry(p.expiresAt());
             case SingleUseRemove r -> "SINGLE_USE_REMOVE " + SingleUseKeys.hash(r.key());
             case TokenRevoke t -> "TOKEN_REVOKE " + t.tokenId() + expiry(t.expiresAt());
+            // R-CFG-4: neither details, IP addresses nor representations appear
+            case StoredEvent e -> "STORED_EVENT " + e.event().id() + " " + e.event().type() + " at " + e.event().time();
+            case StoredAdminEvent e -> "STORED_ADMIN_EVENT " + e.event().id() + " " + e.event().operationType() + " at " + e.event().time();
         };
     }
 
@@ -65,11 +70,15 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
         Set<String> users = new LinkedHashSet<>();
         Map<String, String> sessions = new LinkedHashMap<>();
         Map<String, Long> tokens = new LinkedHashMap<>();
+        Map<String, StoredEventRef> events = new LinkedHashMap<>();
+        Map<String, StoredEventRef> adminEvents = new LinkedHashMap<>();
         for (SwitchyardPayload payload : payloads) {
             switch (payload) {
                 case SessionSync s -> sessions.merge(s.sessionId(), s.userId() == null ? "" : s.userId(), BatchSummary::known);
                 case SessionLogout l -> sessions.merge(l.sessionId(), l.userId() == null ? "" : l.userId(), BatchSummary::known);
                 case TokenRevoke t -> tokens.putIfAbsent(t.tokenId(), t.expiresAt());
+                case StoredEvent e -> events.putIfAbsent(e.event().id(), new StoredEventRef(e.event().id(), e.event().time()));
+                case StoredAdminEvent e -> adminEvents.putIfAbsent(e.event().id(), new StoredEventRef(e.event().id(), e.event().time()));
                 case SingleUsePut p -> { }
                 case SingleUseRemove r -> { }
                 default -> users.add(payload.userId());
@@ -78,7 +87,8 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
         return new ResyncRequest(List.copyOf(users), sessions.entrySet().stream()
                 .map(e -> new ResyncRequest.Session(e.getKey(), e.getValue().isEmpty() ? null : e.getValue()))
                 .toList(),
-                tokens.isEmpty() ? null : tokens.entrySet().stream().map(e -> new ResyncRequest.RevokedToken(e.getKey(), e.getValue())).toList());
+                tokens.isEmpty() ? null : tokens.entrySet().stream().map(e -> new ResyncRequest.RevokedToken(e.getKey(), e.getValue())).toList(),
+                events.isEmpty() ? null : List.copyOf(events.values()), adminEvents.isEmpty() ? null : List.copyOf(adminEvents.values()));
     }
 
     private static String known(String first, String second) {
