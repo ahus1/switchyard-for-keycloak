@@ -56,7 +56,8 @@ Neither module duplicates its contracts.
 - It reads them in a new transaction that writes nothing, so it never ships uncommitted data.
   That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots, sends the batch to the proxy, and ends only after the dispatch has completed, failed or timed out.
   So for one user or session, on any node of a cluster, snapshot order and `seqId` order are the same: a capture that waits for the lock reads its snapshot only after the earlier batch's dispatch has ended.
-- A batch whose users and sessions have no stored row, or that holds only single-use records, is sent without the lock.
+- Stored events and single-use records are values captured at the write, not read after the commit; a stored event is immutable once Keycloak writes it (`CA-17`).
+- A batch whose users and sessions have no stored row, or that holds only single-use records, revoked tokens and stored events, is sent without the lock.
 - The lock does not wait.
   The SPI retries it with backoff until the dispatch timeout has passed since the commit, so it never blocks on another node's lock and cannot deadlock.
   When the time is up, the SPI proceeds fail-open (`C-5`): it reads and sends the batch without the lock, marks it unguarded, logs a `WARN` and counts it.
