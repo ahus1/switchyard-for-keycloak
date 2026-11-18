@@ -31,12 +31,13 @@ Current feature: `.spec/specs/005-completeness/` (Milestone 2d, implementation);
 ## Milestones
 
 - Milestone 1, walking skeleton: in-memory queue, cutover routing, minimal user and session sync, an end-to-end Testcontainers test, and a developer sandbox built on the same Testcontainers environment.
-- Milestone 2, hardening, in five parts:
+- Milestone 2, hardening, in six parts:
   - 2a, correct for one real upgrade: trusted `Forwarded`, `USER_DELETE` and event-based user changes, full user fidelity, offline sessions, manual resync of batches Keycloak could not send, and a spike measuring the multi-node race.
   - 2b, high risk: multi-node race guards, dirty tracking, stickiness for other flows, a per-request hold.
   - 2c, operating: a recording and sleeping mode per cluster, so an administrator can add Switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, the proxy's mode persisted in a local file, so a restarted proxy routes to the right cluster, the source Keycloak version in every batch, OpenTelemetry tracing that shows the added latency, a queue purge, and a read-only status page (`D-53`, `D-64`, `D-65`, `D-69`, `D-83`, `D-84`).
   - 2d, completeness: capture of credential writes through a wrapped `UserProvider`, service-account sessions with refresh tokens, and stored event mirroring (`D-54`, `D-58`, `D-68`, `D-69`).
-  - 2e, can wait: diff-based apply, transient sessions.
+  - 2e, federated users: users of a user federation without import, whose credentials, required actions, role and group mappings and other local data Keycloak keeps in `UserFederatedStorageProvider` (`L-24`, `D-96`).
+  - 2f, can wait: diff-based apply, transient sessions.
 - Milestone 3, persistent queue: the JDBC queue, and the idea of answering the SPI before the peer applies a batch outside draining, to refine (`D-67`).
 - Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while Switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.

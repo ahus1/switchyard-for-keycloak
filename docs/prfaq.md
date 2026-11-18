@@ -102,7 +102,8 @@ The proxy itself: it runs as a single instance, so it cannot be clustered and is
 
 **What are we deliberately not doing yet?**
 Mirroring the stored event history, so each cluster's history is complete, service-account sessions with refresh tokens, and capturing credential changes that emit no event come in Milestone 2d.
-Applying only the fields that changed and transient sessions come in Milestone 2e.
+What Keycloak stores locally for users of a user federation without import, such as their OTP credentials, required actions and role mappings, comes in Milestone 2e; until then only their sessions reach the other cluster.
+Applying only the fields that changed and transient sessions come in Milestone 2f.
 A persistent queue comes in Milestone 3.
 Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.

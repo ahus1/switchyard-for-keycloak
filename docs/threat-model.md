@@ -125,7 +125,7 @@ During the window, a change that should restrict access happens on one cluster b
 - Mitigation: the extension replicates users, credentials, sessions and logouts; the proxy delivers each user's and session's batches in `seqId` order (`C-8`).
 - Mitigation: the extension reads each batch's snapshots under a lock on the rows of its users and sessions, so concurrent changes on several nodes arrive in commit order (`C-3`, `R-SPI-28`); it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists (`R-SPI-33`, `R-APL-16`); it replicates single-use records and revoked tokens (`R-SPI-34`, `R-SPI-41`); and it sends the users whose cached copies Keycloak invalidates without an event (`R-SPI-37`).
 - Residual: `L-17` (single-use records of a lost batch are not resynced), `L-18` (batches sent without the lock), `L-21` (no tracking without Keycloak's user cache), and `L-24` (users of a user federation without import are replicated only with their sessions, so a removed credential, role or group membership, or a sign-out of all their sessions, holds only on one cluster).
-  Each needs a decision before Milestone 2 ends, as the [known limitations](../.spec/known-limitations.md) state for this group.
+  Milestone 2e removes `L-24`; each of the others needs a decision before Milestone 2 ends, as the [known limitations](../.spec/known-limitations.md) state for this group.
 
 ### TM-10 Stale or missing changes at a switch
 

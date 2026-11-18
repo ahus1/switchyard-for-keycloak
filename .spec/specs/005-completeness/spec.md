@@ -19,7 +19,11 @@ In scope, in the order of delivery (see [Delivery order](#delivery-order)):
 3. Mirroring of stored user and admin events (`D-58`), and their resync, as a resync covers every entity that Switchyard replicates.
 4. Documentation of the three.
 
-Out of scope (Milestone 2e, `D-18`, `D-53`, `D-69`):
+Out of scope (Milestone 2e, `D-96`):
+
+- Users of a user federation without import: Keycloak keeps their credentials, required actions, role mappings, group memberships and other local data in `UserFederatedStorageProvider`, which the SPI does not replicate (`L-8`, `L-24`).
+
+Out of scope (Milestone 2f, `D-18`, `D-53`, `D-69`, `D-96`):
 
 - Diff-based apply, transient sessions, including the default service-account session, which Keycloak does not store.
 
@@ -29,7 +33,6 @@ Out of scope (Milestone 3):
 
 Out of scope (not scheduled):
 
-- Users of a user federation without import: Keycloak keeps their credentials, required actions, role mappings, group memberships and other local data in `UserFederatedStorageProvider`, which the SPI does not replicate (`L-8`, `L-24`).
 - User changes without events other than credential writes, while Keycloak's user cache is disabled (`L-21`).
 - Events that Keycloak does not store, for example event types that a realm does not save; those reach only the event listeners of the cluster where they happen.
 - Compatibility with the wire contract of earlier milestones: while Milestone 2 runs, the SPI and the proxy are always deployed from the same build (`A-39`).
