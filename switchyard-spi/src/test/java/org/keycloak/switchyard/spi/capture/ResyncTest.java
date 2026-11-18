@@ -4,12 +4,26 @@ package org.keycloak.switchyard.spi.capture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.keycloak.events.Event;
+import org.keycloak.events.EventQuery;
+import org.keycloak.events.EventStoreProvider;
+import org.keycloak.events.EventType;
+import org.keycloak.events.admin.AdminEvent;
+import org.keycloak.events.admin.AdminEventQuery;
+import org.keycloak.events.admin.OperationType;
 import org.keycloak.switchyard.common.ResyncRequest;
+import org.keycloak.switchyard.common.StoredAdminEvent;
+import org.keycloak.switchyard.common.StoredEvent;
+import org.keycloak.switchyard.common.StoredEventRef;
+import org.keycloak.switchyard.common.SwitchyardPayload;
 
-/** R-RSY-4; the endpoint and its authorization are covered on the containers by {@code ResyncIT}. */
+/** R-RSY-4 … R-RSY-6; the endpoint and its authorization are covered on the containers by {@code ResyncIT}. */
 class ResyncTest {
 
     @Test
@@ -19,7 +33,7 @@ class ResyncTest {
 
     @Test
     void emptyOversizedAndBlankRequestsAreRejected() {
-        assertEquals("the request names no users, sessions or revoked tokens", Resync.validate(new ResyncRequest(null, List.of()), 2));
+        assertEquals("the request names no users, sessions, revoked tokens or stored events", Resync.validate(new ResyncRequest(null, List.of()), 2));
         assertEquals("the request names 3 entries, more than the maximum of 2",
                 Resync.validate(new ResyncRequest(List.of("u1", "u2"), List.of(new ResyncRequest.Session("s1", "u1"))), 2));
         assertEquals("the request names a user or session without an ID",
@@ -34,5 +48,86 @@ class ResyncTest {
                 List.of(new ResyncRequest.RevokedToken("t1", 1L), new ResyncRequest.RevokedToken("t2", 1L))), 2));
         assertEquals("the request names a revoked token without an ID or expiry time",
                 Resync.validate(new ResyncRequest(null, null, List.of(new ResyncRequest.RevokedToken("t1", null))), 2));
+    }
+
+    // R-RSY-6
+    @Test
+    void storedEventsAloneAreValidAndCountTowardsTheMaximum() {
+        assertNull(Resync.validate(new ResyncRequest(null, null, null, List.of(new StoredEventRef("e1", 1L)), List.of(new StoredEventRef("a1", 1L))), 2));
+        assertEquals("the request names 3 entries, more than the maximum of 2", Resync.validate(new ResyncRequest(List.of("u1"), null, null,
+                List.of(new StoredEventRef("e1", 1L)), List.of(new StoredEventRef("a1", 1L))), 2));
+        assertEquals("the request names a stored event without an ID or time",
+                Resync.validate(new ResyncRequest(null, null, null, null, List.of(new StoredEventRef(" ", 1L))), 2));
+        assertEquals("the request names a stored event without an ID or time",
+                Resync.validate(new ResyncRequest(null, null, null, List.of(new StoredEventRef("e1", 0L)), null), 2));
+    }
+
+    @Test
+    void storedEventsAreReadAsStoredAndOnesTheSourceDoesNotHoldAreSkipped() {
+        Event login = new Event();
+        login.setId("e1");
+        login.setTime(1000L);
+        login.setType(EventType.LOGIN);
+        login.setRealmId("realm-1");
+        Event other = new Event();
+        other.setId("e-other");
+        other.setTime(1000L);
+        other.setType(EventType.LOGOUT);
+        AdminEvent update = new AdminEvent();
+        update.setId("a1");
+        update.setTime(2000L);
+        update.setRealmId("realm-1");
+        update.setOperationType(OperationType.UPDATE);
+        update.setResourceTypeAsString("USER");
+        update.setRepresentation("{}");
+        List<Object> bounds = new ArrayList<>();
+        EventStoreProvider store = stub(EventStoreProvider.class, (name, args) -> switch (name) {
+            case "createQuery" -> query(EventQuery.class, bounds, Map.of(1000L, List.of(other, login)));
+            case "createAdminQuery" -> query(AdminEventQuery.class, bounds, Map.of(2000L, List.of(update)));
+            default -> null;
+        });
+
+        List<SwitchyardPayload> items = Resync.storedEvents(store, "realm-1", new ResyncRequest(null, null, null,
+                List.of(new StoredEventRef("e1", 1000L), new StoredEventRef("e-gone", 1000L)), List.of(new StoredEventRef("a1", 2000L))));
+
+        assertEquals(List.of(new StoredEvent(new StoredEvent.Event("e1", 1000L, "LOGIN", "realm-1", null, null, null, null, null, null)),
+                new StoredAdminEvent(new StoredAdminEvent.Event("a1", 2000L, "realm-1", null, "UPDATE", "USER", null, "{}", null, null))), items);
+        assertEquals(List.of("realm-1", 1000L, 1000L, "realm-1", 1000L, 1000L, "realm-1", 2000L, 2000L), bounds, "the realm and the time as both bounds");
+    }
+
+    // A query that records its realm and bounds and returns the events stored at its lower bound.
+    private static <Q> Q query(Class<Q> type, List<Object> bounds, Map<Long, List<?>> stored) {
+        long[] time = new long[1];
+        return stub(type, (name, args) -> {
+            switch (name) {
+                case "realm" -> bounds.add(args[0]);
+                case "fromDate", "fromTime" -> {
+                    time[0] = (Long) args[0];
+                    bounds.add(args[0]);
+                }
+                case "toDate", "toTime" -> bounds.add(args[0]);
+                case "getResultStream" -> {
+                    return stored.getOrDefault(time[0], List.of()).stream();
+                }
+                default -> throw new UnsupportedOperationException(name);
+            }
+            return null;
+        }, true);
+    }
+
+    private interface Handler {
+        Object handle(String name, Object[] args);
+    }
+
+    private static <T> T stub(Class<T> type, Handler handler) {
+        return stub(type, handler, false);
+    }
+
+    // a fluent stub returns itself where the handler returns nothing
+    private static <T> T stub(Class<T> type, Handler handler, boolean fluent) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+            Object result = handler.handle(method.getName(), args);
+            return result == null && fluent && method.getReturnType() == type ? proxy : result;
+        }));
     }
 }

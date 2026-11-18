@@ -447,9 +447,12 @@ public final class CaptureContext {
         if (!storing(session, dispatcher, event.getRealmId()) || event.getType() == null) {
             return;
         }
-        of(session, dispatcher, event.getRealmId()).stored.add(new StoredEvent(new StoredEvent.Event(event.getId(), event.getTime(),
-                event.getType().name(), event.getRealmId(), event.getClientId(), event.getUserId(), event.getSessionId(), event.getIpAddress(),
-                event.getError(), copy(event.getDetails()))));
+        of(session, dispatcher, event.getRealmId()).stored.add(stored(event));
+    }
+
+    static StoredEvent stored(Event event) {
+        return new StoredEvent(new StoredEvent.Event(event.getId(), event.getTime(), event.getType().name(), event.getRealmId(), event.getClientId(),
+                event.getUserId(), event.getSessionId(), event.getIpAddress(), event.getError(), copy(event.getDetails())));
     }
 
     // R-SPI-53: an admin event that the event store wrote in this transaction, with the representation only if the store kept it
@@ -457,12 +460,15 @@ public final class CaptureContext {
         if (!storing(session, dispatcher, event.getRealmId()) || event.getOperationType() == null) {
             return;
         }
+        of(session, dispatcher, event.getRealmId()).stored.add(stored(event, includeRepresentation));
+    }
+
+    static StoredAdminEvent stored(AdminEvent event, boolean includeRepresentation) {
         AuthDetails auth = event.getAuthDetails();
-        of(session, dispatcher, event.getRealmId()).stored.add(new StoredAdminEvent(new StoredAdminEvent.Event(event.getId(), event.getTime(),
-                event.getRealmId(),
+        return new StoredAdminEvent(new StoredAdminEvent.Event(event.getId(), event.getTime(), event.getRealmId(),
                 auth == null ? null : new StoredAdminEvent.AuthDetails(auth.getRealmId(), auth.getClientId(), auth.getUserId(), auth.getIpAddress()),
                 event.getOperationType().toString(), event.getResourceTypeAsString(), event.getResourcePath(),
-                includeRepresentation ? event.getRepresentation() : null, event.getError(), copy(event.getDetails()))));
+                includeRepresentation ? event.getRepresentation() : null, event.getError(), copy(event.getDetails())));
     }
 
     private static boolean storing(KeycloakSession session, Dispatcher dispatcher, String realmId) {

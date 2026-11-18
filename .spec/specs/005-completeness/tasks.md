@@ -37,7 +37,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
   The direct write to the target's event store, the check for an existing ID, the skip of an unknown type or operation type with its `WARN` line, counter and span attribute, and Micrometer's core as a `provided` dependency (`R-APL-10`, `R-APL-19` … `R-APL-21`, `D-93`, `D-94`).
   Done when: `ApplyIT` shows an unknown type skipped and counted while the batch's other items apply; `CompletenessIT` step 5 passes, including the batch delivered again.
 
-- [ ] **T-75 Resync of stored events.**
+- [x] **T-75 Resync of stored events.**
   The event entries in `Resync.validate` and `Resync.read`, their count towards the maximum, the unguarded send of a request with only revoked tokens and stored events, and the entries in the dispatch's `WARN` line (`R-RSY-4`, `R-RSY-6`, `R-SPI-25`).
   Done when: `ResyncTest` covers the validation, the maximum and an entry the source does not hold; `CompletenessIT` step 6 passes.
 

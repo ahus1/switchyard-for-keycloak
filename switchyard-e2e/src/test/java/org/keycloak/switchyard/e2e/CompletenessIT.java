@@ -13,6 +13,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.credential;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.otp;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.otpCounter;
 
+import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -147,6 +148,35 @@ class CompletenessIT {
         assertEquals(204, SharedEnvironment.apply(green, environment.secrets().switchyardSecret(), batch).statusCode());
         assertEquals(events, events(green, user.id()), "each event once on GREEN");
         assertEquals(adminEvents, adminEvents(green, user.id()), "the admin event once on GREEN");
+    }
+
+    /** Step 6, R-RSY-6: a login event GREEN lost comes back from BLUE through a resync with its ID and time, and one BLUE does not hold is skipped. */
+    @Test
+    void resyncOfAStoredEventHealsALostEvent() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(blue);
+        try {
+            blue.admin().put(REALM_PATH, Map.of("eventsEnabled", true));
+            new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), environment.secrets().clientSecret());
+        } finally {
+            blue.admin().put(REALM_PATH, Map.of("eventsEnabled", false));
+        }
+        SharedEnvironment.awaitNoBacklog(environment);
+        JsonNode login = null;
+        for (JsonNode event : events(blue, user.id())) {
+            login = "LOGIN".equals(event.get("type").asText()) ? event : login;
+        }
+        assertNotNull(login, "the login event on BLUE");
+        green.admin().delete(REALM_PATH + "/events");
+        assertEquals(0, events(green, user.id()).size(), "GREEN lost the event");
+
+        String body = "{\"events\":[{\"id\":\"" + login.get("id").asText() + "\",\"time\":" + login.get("time").asLong() + "},{\"id\":\""
+                + UUID.randomUUID() + "\",\"time\":" + login.get("time").asLong() + "}]}";
+        HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", body);
+        assertEquals(202, response.statusCode(), response.body());
+        SharedEnvironment.awaitNoBacklog(environment);
+        assertEquals(JSON.createArrayNode().add(login), events(green, user.id()), "the event back on GREEN, and nothing for the one BLUE does not hold");
     }
 
     /** Step 5, D-92, KF-14: Keycloak's expiry of admin events, which needs its own JPA store class, runs with the wrapped store. */
