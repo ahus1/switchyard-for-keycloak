@@ -410,7 +410,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             } else {
                 builder.copy("theme/", "/opt/keycloak/themes/" + SANDBOX_THEME + "/");
             }
-            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --tracing-enabled=true" + (features == null ? "" : " " + features));
+            builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true --tracing-enabled=true" + (features == null ? "" : " " + features));
         });
     }
 

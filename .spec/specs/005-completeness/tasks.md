@@ -33,7 +33,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
   `SwitchyardEventStoreProviderFactory` with its service registration, `SwitchyardJpaEventStoreProvider` for the JPA store and the delegating store for others, the capture of a copy after the write with the representation only if stored, the values in `CaptureContext`, dropped on a rollback, and the unguarded classification (`R-SPI-43`, `R-SPI-53` … `R-SPI-55`, `CA-17`, `D-92`).
   Done when: `CaptureContextTest` covers the values, the rollback, the classification of a batch with only stored events and of one that also names a user, and an envelope without the event's user and session; a container test shows a success event, an error event and an admin event captured on `BLUE`, and Keycloak's expiry of admin events running without an error.
 
-- [ ] **T-74 Apply of stored events.**
+- [x] **T-74 Apply of stored events.**
   The direct write to the target's event store, the check for an existing ID, the skip of an unknown type or operation type with its `WARN` line, counter and span attribute, and Micrometer's core as a `provided` dependency (`R-APL-10`, `R-APL-19` … `R-APL-21`, `D-93`, `D-94`).
   Done when: `ApplyIT` shows an unknown type skipped and counted while the batch's other items apply; `CompletenessIT` step 5 passes, including the batch delivered again.
 

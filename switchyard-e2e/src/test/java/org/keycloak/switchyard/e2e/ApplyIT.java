@@ -53,6 +53,8 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.StoredAdminEvent;
+import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
@@ -460,9 +462,56 @@ class ApplyIT {
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing applied");
     }
 
+    /** R-APL-19 … R-APL-21, D-94: an event of a type the target does not know is skipped and counted, and the batch's other items apply. */
+    @Test
+    void storedEventOfAnUnknownTypeIsSkippedAndCounted() {
+        String realmId = target.admin().get("/" + SwitchyardEnvironment.REALM).get("id").asText();
+        String userId = UUID.randomUUID().toString();
+        long time = System.currentTimeMillis();
+        StoredEvent known = new StoredEvent(new StoredEvent.Event(UUID.randomUUID().toString(), time, "LOGIN", realmId, SwitchyardEnvironment.CLIENT_ID,
+                userId, null, "10.0.0.1", null, Map.of("username", "erin")));
+        StoredEvent unknownType = new StoredEvent(new StoredEvent.Event(UUID.randomUUID().toString(), time, "FUTURE_LOGIN", realmId, null, userId,
+                null, null, null, null));
+        StoredAdminEvent unknownOperation = new StoredAdminEvent(new StoredAdminEvent.Event(UUID.randomUUID().toString(), time, realmId, null,
+                "FUTURE_OPERATION", "USER", "users/" + userId, null, null, null));
+        double userBefore = skippedEvents("user");
+        double adminBefore = skippedEvents("admin");
+
+        assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(unknownType, known, unknownOperation)).statusCode());
+        assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(known)).statusCode(), "applying twice");
+
+        JsonNode events = events(target, userId);
+        assertEquals(1, events.size(), events.toString());
+        assertEquals(known.event().id(), events.get(0).get("id").asText());
+        assertEquals(time, events.get(0).get("time").asLong());
+        assertEquals(userBefore + 1, skippedEvents("user"));
+        assertEquals(adminBefore + 1, skippedEvents("admin"));
+        String logs = target.logs();
+        assertTrue(logs.contains("Skipped the stored user event " + unknownType.event().id() + " of the unknown type FUTURE_LOGIN from Keycloak 26.6.4"),
+                "the WARN line");
+        assertTrue(logs.contains("Skipped the stored admin event " + unknownOperation.event().id() + " of the unknown type FUTURE_OPERATION"));
+    }
+
+    // Keycloak's metrics endpoint in the Prometheus format, which adds _total to a counter's name
+    private static double skippedEvents(String kind) {
+        String prefix = "switchyard_apply_skipped_events_total{kind=\"" + kind + "\"";
+        try {
+            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(target.managementUrl() + "/metrics")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            return response.body().lines().filter(line -> line.startsWith(prefix))
+                    .mapToDouble(line -> Double.parseDouble(line.substring(line.indexOf("} ") + 2).split(" ")[0])).sum();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static SwitchyardBatch batch(SwitchyardPayload... items) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).distinct().toList(), sessionIds(items), null, List.of(items),
+                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList(), sessionIds(items), null, List.of(items),
                 null, null);
     }
 

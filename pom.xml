@@ -36,6 +36,8 @@
         <keycloak.baseline.version>26.6.4</keycloak.baseline.version>
         <keycloak.latest.version>26.8.2</keycloak.latest.version>
 
+        <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
+        <micrometer.version>1.16.3</micrometer.version>
         <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
         <vertx.version>4.5.35</vertx.version>
         <jackson.version>2.21.8</jackson.version>

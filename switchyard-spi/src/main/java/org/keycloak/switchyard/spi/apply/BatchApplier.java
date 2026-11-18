@@ -4,7 +4,6 @@ package org.keycloak.switchyard.spi.apply;
 import java.util.List;
 import java.util.Map;
 
-import org.jboss.logging.Logger;
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
@@ -30,11 +29,9 @@ import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 
 /**
- * Applies the items of a batch with the model APIs, never with an {@code EventBuilder}, so the target records no events (R-APL-10).
+ * Applies the items of a batch with the model APIs, never with an {@code EventBuilder}, so the target records no events of its own (R-APL-10).
  */
 final class BatchApplier {
-
-    private static final Logger LOG = Logger.getLogger(BatchApplier.class);
 
     private final KeycloakSession session;
     private final RealmModel realm;
@@ -42,12 +39,14 @@ final class BatchApplier {
     private final String sourceVersion;
     private final SessionWriter sessions = new SessionWriter();
     private final UserWriter users;
+    private final StoredEventWriter events;
 
     BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion) {
         this.session = session;
         this.realm = realm;
         this.sourceVersion = sourceVersion;
         this.users = new UserWriter(session, realm);
+        this.events = new StoredEventWriter(session, sourceVersion);
     }
 
     void apply(SwitchyardPayload item) {
@@ -62,9 +61,8 @@ final class BatchApplier {
             case SingleUsePut put -> putSingleUse(put);
             case SingleUseRemove remove -> session.getProvider(SingleUseObjectProvider.class).remove(ParKeys.fromWire(remove.key(), realm.getId()));
             case TokenRevoke revoke -> revokeToken(revoke);
-            // T-74 applies stored events; until then the target skips them, so they cannot stall delivery
-            case StoredEvent event -> LOG.warnf("Skipped the stored event %s; applying stored events is not implemented", event.event().id());
-            case StoredAdminEvent event -> LOG.warnf("Skipped the stored admin event %s; applying stored events is not implemented", event.event().id());
+            case StoredEvent event -> events.write(event);
+            case StoredAdminEvent event -> events.write(event);
         }
     }
 
