@@ -32,17 +32,18 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   A batch without stored rows (`R-SPI-29`) is expected for these users, so it logs only at `DEBUG`; the operator resyncs a user that two nodes changed at the same moment.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations.
-  So user changes without events reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
-  For example, Keycloak marks a HOTP or recovery code as used when it validates it, but emits `LOGIN` only when the whole login completes, after any later step, required action or consent screen.
-  A login that completes sends the used code with its `LOGIN` event; if the user abandons the login at one of these later steps, or a later step fails, the code works once more on the other cluster.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; planned for Milestone 2d for credential writes, the wrapped `UserProvider` (`D-54`, `D-68`, `D-69`); `KF-13` would remove it for credential writes.
+  So user changes without events other than credential writes reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
+  For example, a periodic user federation sync that disables a user, or an extension that changes a user's attributes directly, reaches the other cluster only then.
+  Credential writes, such as a HOTP or recovery code that Keycloak marks as used before the login completes, reach it at once through the wrapped user provider (`R-SPI-46`), except for users of a user federation without import (`L-24`).
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for changes other than credential writes; not planned; credential writes removed by Milestone 2d, the wrapped `UserProvider` (`D-54`).
 
 ## Users
 
 Users see an error, log in again, or see outdated data.
 
-- **L-8** Changing a credential's user label or position emits no event (`UserResource` in 26.6.4 and 26.8.2), so the target gets the change with the user's next captured change or a resync.
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: planned for Milestone 2e for users of a user federation without import (`L-24`); planned for Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`, `D-68`, `D-69`); `KF-4` would remove it.
+- **L-8** For a user of a user federation without import, changing a credential's user label or position, or disabling a credential type, emits no event (`UserResource` in 26.6.4 and 26.8.2), and Keycloak keeps the credential in `UserFederatedStorageProvider`, so the change stays on the cluster where it happened (`L-24`).
+  For users with a stored row, the wrapped user provider sends these changes when Keycloak writes them (`R-SPI-46`).
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: planned for Milestone 2e with `L-24`; removed by Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`); `KF-4` would emit events for them.
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
   Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).
@@ -58,9 +59,6 @@ Operators plan around a constraint or do extra work.
 - **L-1** Synchronous delivery (`R-DLV-8`) applies one user's batches one at a time, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
   Batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies.
   - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: accepted, inherent in synchronous per-user delivery; not planned.
-- **L-3** With event persistence enabled, each cluster's stored event history shows only the events that happened on it.
-  After a cutover or rollback, the history of the migration window is split between both clusters.
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: not accepted; planned for Milestone 2d, mirroring of stored events (`D-58`, `D-69`).
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the `seqId` counter, the queue and in-flight deliveries in memory, and its mode and the desired capture state in its state file (`R-PRX-28`).
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches; it keeps the mode from the state file, and starts in the configured initial mode (`R-PRX-15`) only without one.
@@ -89,6 +87,7 @@ Operators plan around a constraint or do extra work.
 - **L-13** User changes without events not replicated: removed by Milestone 2b, the user cache invalidations (`R-SPI-37`, `D-34`), except for `L-21`; an invalidation of all users of a realm follows only a cache clear or a frozen change (`D-57`).
 - **L-14** No tracking of user changes without events with an external Infinispan: removed by Milestone 2b, which uses Keycloak's `ClusterProvider` (`R-SPI-38`, `D-34`).
 - **L-5** A sign-out of all of a user's online sessions that also removes a session the user started at the same moment on the other cluster while draining: not a limitation, because nobody can tell it from a sign-out a moment later (`D-56`).
+- **L-3** Each cluster's stored event history showing only the events that happened on it: removed by Milestone 2d, the mirroring of stored events (`R-SPI-53`, `D-58`); events that Keycloak does not store, for example event types that a realm does not save, reach only the event listeners of the cluster where they happen, which is out of scope.
 - **L-22** The echo of a sign-out of all of a user's sessions or a revoked grant while draining that also removes a session the user started at the same moment on the cluster it came from: not a limitation, for the same reason (`D-56`).
 
-The [003 spec](specs/003-multi-node/spec.md) has the requirements; the [002 spec](specs/002-single-upgrade/spec.md) and the [001 spec](specs/001-walking-skeleton/spec.md) have the original wording.
+The [005 spec](specs/005-completeness/spec.md) and the [003 spec](specs/003-multi-node/spec.md) have the requirements; the [002 spec](specs/002-single-upgrade/spec.md) and the [001 spec](specs/001-walking-skeleton/spec.md) have the original wording.

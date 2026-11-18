@@ -101,7 +101,6 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue until Milestone 3.
 
 **What are we deliberately not doing yet?**
-Mirroring the stored event history, so each cluster's history is complete, service-account sessions with refresh tokens, and capturing credential changes that emit no event come in Milestone 2d.
 What Keycloak stores locally for users of a user federation without import, such as their OTP credentials, required actions and role mappings, comes in Milestone 2e; until then only their sessions reach the other cluster.
 Applying only the fields that changed and transient sessions come in Milestone 2f.
 A persistent queue comes in Milestone 3.
@@ -123,3 +122,8 @@ The operations guide describes running a migration with several nodes per cluste
 **How do we know we are done with Milestone 2c?**
 A new installation sleeps until an operator wakes it, a cluster started on a clone of a recording cluster's database records from its first request, a restarted proxy keeps its mode, and a sleeping Switchyard sends nothing, on real Keycloak containers with two different minor versions.
 A login while recording yields one trace from the Keycloak request to the apply on the other cluster, the operations guide describes installing Switchyard asleep, waking it and putting it back to sleep, and every Milestone 2c requirement has an automated test.
+
+**How do we know we are done with Milestone 2d?**
+A changed credential label and a HOTP code used in an abandoned login reach the other cluster without a login or an event, also on a cluster without Keycloak's user cache.
+A service-account session with a refresh token works after a switch and a rollback, and each cluster's stored user and admin events cover the whole migration window, each stored once, on real Keycloak containers with two different minor versions.
+A lost stored event is healed by a resync, the operations guide describes which changes reach the other cluster and which do not, and every Milestone 2d requirement has an automated test.

@@ -3,7 +3,7 @@
 Improvements to Keycloak that would let the SPI capture user changes from events alone, without reading state that Keycloak is about to remove or relying on a later snapshot.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and a resolved entry stays with its status.
-`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, and `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md).
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), and `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md).
 Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
@@ -58,7 +58,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Status: open, not filed upstream.
 - **KF-13** Validating a credential can update it without an event: a HOTP code advances the counter (`OTPCredentialProvider.isValid`), a recovery code is marked as used (`RecoveryAuthnCodesCredentialProvider.isValid`), and a WebAuthn assertion stores the signature counter (`WebAuthnCredentialProvider.isValid`).
   A login that completes emits `LOGIN`, which carries the change, but Keycloak emits it only after any later step, required action or consent screen, so a login that the user abandons or that fails at one of these emits none.
-  - Workaround: the invalidation of Keycloak's user cache (`R-SPI-37`); without the user cache, the user's next login, refresh or event, or a resync (`L-21`); Milestone 2d wraps the `UserProvider` to capture the write (`D-54`).
+  - Workaround: the wrapped user provider captures the write for users with a stored row, with or without the user cache (`R-SPI-46`, `D-54`); for users of a user federation without import, none until Milestone 2e (`L-24`).
   - Proposal: emit the existing user event `UPDATE_CREDENTIAL`, with the `credential_type` detail, when a validation changes the stored credential, as for changing a credential's user label (`KF-4`).
   - Status: open, not filed upstream.
 
@@ -71,4 +71,11 @@ The limitations they would remove are in the [known limitations](known-limitatio
 - **KF-9** No model event is published when a user session is removed.
   - Workaround: admin events and the logout user event, plus `KF-1`.
   - Proposal: a session-removed model event with the session ID, the user ID and the offline flag.
+  - Status: open, not filed upstream.
+
+## Providers
+
+- **KF-14** `JpaEventStoreProviderFactory.invalidate` casts `session.getProvider(EventStoreProvider.class)` to `JpaEventStoreProvider` to clear expired admin events (`ClearExpiredAdminEvents`, in 26.6.4 and 26.8.2), so a store that wraps the JPA store makes that scheduled task fail with a `ClassCastException`.
+  - Workaround: the wrapped event store is a subclass of `JpaEventStoreProvider` when the delegate is the JPA store (`D-92`).
+  - Proposal: let the factory clear expired admin events through its own provider, for example `session.getProvider(EventStoreProvider.class, "jpa")`, or through a method of `EventStoreProvider`.
   - Status: open, not filed upstream.

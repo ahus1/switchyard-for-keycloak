@@ -63,7 +63,7 @@ Both clusters run the Switchyard extension, the provider JAR `switchyard-spi`, i
 | `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `http://<proxy>:9000/q/switchyard/events`. |
 | `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](#the-race-guard), and then for the proxy; default `300ms`. |
-| `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions and revoked tokens in one resync request; default `100`. |
+| `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions, revoked tokens and stored events in one resync request; default `100`. |
 | `--spi-events-listener--switchyard--default-capture-state` | `SLEEPING` (default) or `RECORDING`, the [capture state](#sleeping-and-recording) of a new installation until you set one through the proxy. |
 | `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node checks the capture state again, in case it missed a change; default `60s`. |
 
@@ -74,15 +74,16 @@ The event listener `switchyard` is global: it captures the changes of every real
 Don't add it to a realm's event listeners; Keycloak rejects a realm's events configuration that names a global listener.
 Keycloak's `--proxy-headers forwarded` option makes Keycloak read the client address from the `Forwarded` header that the proxy sends.
 
-The extension also wraps three Keycloak providers to see changes that emit no events: the single-use store, the store of revoked tokens (from Keycloak 26.7) and the cluster provider.
+The extension also wraps five Keycloak providers to see changes that emit no events, and the events that Keycloak stores: the single-use store, the store of revoked tokens (from Keycloak 26.7), the cluster provider, the user provider and the event store.
 Keycloak selects the wrappers by default, also with the `stateless` feature.
-Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider` or `--spi-cluster--provider`: Keycloak then bypasses the wrapper, and the extension logs at startup:
+Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider`, `--spi-cluster--provider`, `--spi-user--provider` or `--spi-events-store--provider`: Keycloak then bypasses the wrapper, and the extension logs at startup:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so the SPI does not see its writes; do not select a provider for this SPI
 ```
 
-Options of the wrapped providers themselves, such as `--spi-single-use-object--infinispan--…`, keep working, because the wrapper only delegates.
+Options of the wrapped providers themselves, such as `--spi-single-use-object--infinispan--…` or `--spi-events-store--jpa--…`, keep working, because the wrapper only delegates.
+A custom user provider or event store is wrapped as well, as long as its factory has the highest order of its SPI after the wrapper's, as the wrapper delegates to that one.
 
 ### The proxy
 
@@ -162,7 +163,8 @@ The batches between the clusters carry credential material:
 - tokens stored for identity provider links;
 - session data;
 - single-use records, whose keys can be bearer secrets, such as device codes, user codes, the `request_uri` of a pushed authorization request and SAML artifacts, and whose notes can hold pending device, CIBA and pushed authorization requests;
-- the IDs and expiry times of revoked tokens.
+- the IDs and expiry times of revoked tokens;
+- with event storage enabled, the stored user and admin events, with IP addresses, event details and, where the realm includes them, the representations of admin changes.
 
 Configure TLS for every call between the components:
 
@@ -427,10 +429,11 @@ The extension logs this line also when the proxy rejects the batch because the q
 The proxy then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
 A full queue usually means the other cluster has not been ready for a long time; resync once its queue drains.
 
-The body names users, sessions and revoked tokens by ID only, without credentials or other personal data, for example `{"users":["1b2c…"],"sessions":[],"revokedTokens":[{"id":"9a7d…","expiresAt":1794778570466}]}`.
+The body names users, sessions, revoked tokens and stored events by ID only, without credentials or other personal data, for example `{"users":["1b2c…"],"sessions":[],"revokedTokens":[{"id":"9a7d…","expiresAt":1794778570466}],"events":[{"id":"4e5f…","time":1794778510466}]}`; admin events are listed as `adminEvents` in the same form.
 A resync makes the extension read the current state of these users and sessions and send it to the other cluster.
 It sends a user that no longer exists as a removal, and a session that no longer exists as a sign-out.
-It sends a revoked token only while the source still has it.
+It sends a revoked token only while the source still has it, and a stored event as stored, only while the source's event store still holds it.
+The other cluster stores an event that it already has only once.
 
 The line names single-use records only by the hash of their key and their expiry time, as `SINGLE_USE_PUT <hash> expires <time>` or `SINGLE_USE_REMOVE <hash>`, because a key can be a bearer secret.
 A resync cannot send them (`L-17`); they are short-lived, and a user whose device authorization or pushed request was lost starts it again.
@@ -521,7 +524,7 @@ This happens for users of a user federation without import, such as LDAP with im
 These batches log only at `DEBUG`, with `No stored rows to lock for batch …`, because they are expected.
 If two nodes change such a user at the same moment, resync the user.
 
-A batch that holds only single-use records or revoked tokens needs no lock and is sent right after the commit.
+A batch that holds only single-use records, revoked tokens or stored events needs no lock and is sent right after the commit.
 
 Switchyard's tests run on PostgreSQL only; on MySQL, MariaDB, Oracle and SQL Server, the guard relies on Hibernate's support for row locks on that database.
 
@@ -540,22 +543,54 @@ Switchyard replicates them, so a step that one cluster started can finish on the
 Authorization codes stay on the cluster that issued them, because the proxy routes their redemption there.
 The records carry credential material, see [Protect the replicated data](#protect-the-replicated-data); the logs show only the hash of their keys.
 
+## Service accounts
+
+A client's service account gets its tokens with the client credentials grant.
+By default, Keycloak stores no session for it, so there is nothing to replicate, and the client gets its next token from whichever cluster serves it.
+
+If the client enables **Use refresh tokens for client credentials grant** in its advanced settings, Keycloak stores the session and issues a refresh token, and the extension replicates the session like a user's.
+The refresh token then works on the other cluster after a switch, also before its first refresh.
+RFC 6749 advises against refresh tokens for this grant, and Keycloak 26.8 deprecates the setting and logs a warning for each such token request.
+
+## Stored events
+
+With **Save events** enabled in a realm's user events settings or admin events settings, Keycloak stores its user or admin events, for example for an audit.
+The extension sends each stored event to the other cluster, which stores it with the same ID and time, also when its own event settings would not save it.
+So each cluster's event history covers the whole migration window, including the events of the cluster that was not active, and an audit after a switch or a rollback finds every event in one place.
+The other cluster's listeners don't see these events, and each cluster expires its events with the realm's expiry settings.
+
+Only stored events are replicated.
+Events that Keycloak does not store, for example event types that the realm does not save, reach only the event listeners of the cluster where they happen.
+
+A newer Keycloak version can add event types that the other cluster's version does not know.
+The other cluster then skips such an event, applies the rest of the batch, and logs:
+
+```text
+WARN  [org.keycloak.switchyard.spi.apply.StoredEventWriter] (executor-thread-1) Skipped the stored user event 4e5f… of the unknown type … from Keycloak 26.8.2
+```
+
+With Keycloak's metrics enabled (`--metrics-enabled=true`), the counter `switchyard_apply_skipped_events_total` on the management port's `/metrics` counts the skipped events, with the tag `kind` set to `user` or `admin`.
+A skipped event is in the history of the cluster where it happened only.
+
 ## User changes without events
 
-Some changes to a user emit no Keycloak event: a login with a recovery code, a counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
-The extension detects them through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
+Some changes to a user emit no Keycloak event: a login with a recovery code, a counter of an HOTP or a WebAuthn credential, a password rehash, a changed credential label or position, a periodic user federation sync, or an extension that changes users.
+The extension sends credential changes when Keycloak writes them, for every user with a stored row, including users of a user federation with import.
+It detects the other changes through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
+For users of a user federation without import, such as LDAP with import off, none of these changes reach the other cluster (`L-24`).
 
 An administrator's **Clear user cache** changes no user, so the extension sends nothing for it.
 **Remove imported users** and **Unlink users** of a user federation change users without telling which, so they are frozen, see [Preconditions](#preconditions).
 
-When Keycloak's user cache is disabled, for example by the `stateless` feature, the extension cannot detect these changes, and logs at startup:
+When Keycloak's user cache is disabled, for example by the `stateless` feature, the extension cannot detect changes other than credential writes, and logs at startup:
 
 ```text
 INFO  [org.keycloak.switchyard.spi.capture.Dispatcher] (main) Keycloak's user cache is disabled, so user changes without events reach the other cluster only with the user's next login or refresh
 ```
 
 Each refresh then also sends the user, which makes refresh batches larger, see [Size the queue](#size-the-queue).
-A change to a user without an active session reaches the other cluster only with the user's next login, a later event, or a resync (`L-21`).
+Such a change to a user without an active session, for example a federation sync that disables the user, reaches the other cluster only with the user's next login, a later event, or a resync (`L-21`).
+Credential writes still reach it at once.
 
 ## Tracing
 
@@ -624,11 +659,6 @@ Logins and email links:
   Otherwise, the link starts a fresh flow on the other cluster, and the user logs in again; an identity provider account link confirmed by email fails, and the user starts the login with the identity provider again.
   Not planned.
 
-Events and history:
-
-- **L-3** With stored events enabled, each cluster's event history shows only what happened on it; after a switch, the history of the window is split between both.
-  Milestone 2d mirrors the stored events.
-
 Single-use records:
 
 - **L-17** Single-use records of a batch that could not be delivered are not resynced, because the logs show only the hash of their keys.
@@ -645,12 +675,11 @@ Users of a user federation without import:
 Changes that need a resync:
 
 - **L-6** A resync overwrites a newer change on the other cluster; the proxy's checks prevent that case, see above.
-- **L-8** Changing a credential's label or order, or disabling a credential type of a federated user, emits no event, so the other cluster gets the change with the user's next change or a resync.
-  Keycloak follow-up `KF-4` would emit events for them; Milestone 2d captures them for users with a stored row.
+- **L-8** For a user of a user federation without import, changing a credential's label or order, or disabling a credential type, emits no event and stays on the cluster where it happened, as `L-24` describes.
+  Milestone 2e replicates them; Keycloak follow-up `KF-4` would emit events for them.
 - **L-18** A batch sent without the lock of the [race guard](#the-race-guard), mostly one for a user of a user federation without import, can deliver an older state after a newer one, including a session after its sign-out.
   Resync the users and sessions of the `Guard timed out` lines, and the users without a stored row that two nodes changed at the same moment.
   Not planned.
-- **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
-  A HOTP or recovery code works once more on the other cluster if the user enters it and then abandons the login at a later step, such as a required action or the consent screen.
+- **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events other than credential writes, such as a federation sync that disables a user, reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
   Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
-  Milestone 2d captures credential writes.
+  Not planned.

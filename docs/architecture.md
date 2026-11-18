@@ -114,8 +114,10 @@ The extension captures through Keycloak's own extension points, so Keycloak runs
 | Wrapped single-use store | device and CIBA requests, pushed authorization requests, SAML artifacts, used action tokens, OTP codes, client assertions and DPoP proofs |
 | Wrapped revoked token store | revoked tokens with Keycloak 26.7 and later, also with the `stateless` feature |
 | Wrapped cluster provider | the user cache's invalidations, which reveal user changes without an event |
+| Wrapped user provider | credential writes, such as a used HOTP or recovery code, a WebAuthn counter, a password rehash and a changed credential label, also without the user cache |
+| Wrapped event store | the user and admin events that Keycloak stores, as written |
 
-The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working.
+The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working; the delegate is the provider of the SPI with the highest order after the wrapper, which can be a custom user provider or event store.
 Selecting a provider by option bypasses the wrapper, and the extension warns at startup.
 
 ### User changes without events
@@ -127,7 +129,31 @@ Invalidations sent while applying a batch are ignored, so applying never echoes 
 
 A message that names no user follows a cache clear, which changes no user, or a frozen change, so the extension ignores it.
 Without the user cache, for example with the `stateless` feature, there are no messages, and the extension sends the user with every refresh instead.
-Milestone 2d wraps the user provider to capture credential writes directly (`D-54`).
+Credential writes are the exception: the wrapped user provider captures them in any case, see [Credential writes](#credential-writes).
+
+### Credential writes
+
+Keycloak writes a user's stored credentials through the credential store of its user provider, JPA by default, for example when a login validates a HOTP or recovery code before the login completes, or when an administrator changes a credential's label.
+The wrapped user provider sends the user after each successful write, in the transaction that wrote it, so the change reaches the other cluster with or without the user cache and without an event.
+
+The wrapper is a dynamic proxy, not a class:
+
+- `UserProvider` is a set of interfaces that changes between Keycloak versions, and the delegate implements more of them, which Keycloak casts to; the proxy implements every interface of the delegate and forwards each call, including methods that a later version adds.
+- It recognizes a credential write by the method's name and parameters, so it also captures the compare-and-swap `updateCredential` that a later Keycloak release adds, without a reference to it at compile time.
+- A user provider without a credential store is used as is.
+
+Users of a user federation without import have no stored row; Keycloak keeps their credentials in a separate store that the wrapper does not see (`L-24`).
+
+### Stored events
+
+The wrapped event store writes each user and admin event first, then captures a copy as Keycloak stored it, with the admin event's representation only if the realm includes it.
+The copies travel as values in the batch of the transaction that stored them, like single-use records; an error event, which Keycloak stores in a transaction of its own, gets a batch of its own.
+A stored event never changes once written, so a batch that holds only stored events, single-use records and revoked tokens is sent without the race guard's lock.
+
+On the other cluster, the apply writes each event directly to the event store, not through Keycloak's event builder, so the realm's event settings do not filter it and no event listener runs.
+It skips an event whose ID is already stored at that time, so a repeated batch or a resync adds no duplicate, and an event whose type it does not know, which it counts.
+
+For Keycloak's JPA event store, the wrapper is a subclass of the JPA store, because Keycloak's expiry of admin events casts the store to that class (`KF-14`); any other event store gets a plain delegating wrapper.
 
 ### Single-use records
 
