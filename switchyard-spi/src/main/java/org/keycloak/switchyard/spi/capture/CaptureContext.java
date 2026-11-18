@@ -23,6 +23,7 @@ import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
+import org.keycloak.events.admin.AuthDetails;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
 import org.keycloak.models.AbstractKeycloakTransaction;
@@ -46,6 +47,8 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.StoredAdminEvent;
+import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
@@ -99,6 +102,7 @@ public final class CaptureContext {
     private final Map<String, SwitchyardPayload> singleUse = new LinkedHashMap<>();
     // D-52: the writes that Keycloak applies at once, which a rollback leaves in place
     private final Map<String, SwitchyardPayload> immediate = new LinkedHashMap<>();
+    private final List<SwitchyardPayload> stored = new ArrayList<>();
 
     private static final String REUSE_EXCEEDED = "Maximum allowed refresh token reuse exceeded";
 
@@ -438,6 +442,33 @@ public final class CaptureContext {
         return key.substring(0, key.length() - SingleUseKeys.REVOKED_SUFFIX.length());
     }
 
+    // R-SPI-53: an event that the event store wrote in this transaction
+    public static void eventStored(KeycloakSession session, Dispatcher dispatcher, Event event) {
+        if (!storing(session, dispatcher, event.getRealmId()) || event.getType() == null) {
+            return;
+        }
+        of(session, dispatcher, event.getRealmId()).stored.add(new StoredEvent(new StoredEvent.Event(event.getId(), event.getTime(),
+                event.getType().name(), event.getRealmId(), event.getClientId(), event.getUserId(), event.getSessionId(), event.getIpAddress(),
+                event.getError(), copy(event.getDetails()))));
+    }
+
+    // R-SPI-53: an admin event that the event store wrote in this transaction, with the representation only if the store kept it
+    public static void adminEventStored(KeycloakSession session, Dispatcher dispatcher, AdminEvent event, boolean includeRepresentation) {
+        if (!storing(session, dispatcher, event.getRealmId()) || event.getOperationType() == null) {
+            return;
+        }
+        AuthDetails auth = event.getAuthDetails();
+        of(session, dispatcher, event.getRealmId()).stored.add(new StoredAdminEvent(new StoredAdminEvent.Event(event.getId(), event.getTime(),
+                event.getRealmId(),
+                auth == null ? null : new StoredAdminEvent.AuthDetails(auth.getRealmId(), auth.getClientId(), auth.getUserId(), auth.getIpAddress()),
+                event.getOperationType().toString(), event.getResourceTypeAsString(), event.getResourcePath(),
+                includeRepresentation ? event.getRepresentation() : null, event.getError(), copy(event.getDetails()))));
+    }
+
+    private static boolean storing(KeycloakSession session, Dispatcher dispatcher, String realmId) {
+        return dispatcher.recording() && realmId != null && !mirrored(session) && session.getTransactionManager().isActive();
+    }
+
     // A-30, D-32: authorization codes and refresh locks matter only on the cluster that wrote them
     private static boolean skipped(String key) {
         return key.startsWith("code:") || key.startsWith("refreshLock:");
@@ -552,7 +583,7 @@ public final class CaptureContext {
         Guard guard = dispatcher.guard();
         try {
             if (users.isEmpty() && sessions.isEmpty()) {
-                // R-SPI-43: only single-use records, which name no user or session
+                // R-SPI-43: only single-use records and stored events, which name no user or session
                 guard.unguarded(session, realmId, (guarded, realm, rows) -> send(guarded, realm, null, Mode.GUARDED));
             } else if (!guard.run(session, realmId, users, sessions, deadline,
                     (guarded, realm, rows) -> send(guarded, realm, rows, rows.isEmpty() ? Mode.WITHOUT_ROWS : Mode.GUARDED))) {
@@ -670,6 +701,7 @@ public final class CaptureContext {
             }
         }
         items.addAll(singleUse.values());
+        items.addAll(stored);
         return items;
     }
 
@@ -710,6 +742,7 @@ public final class CaptureContext {
         @Override
         protected void rollbackImpl() {
             targets.clear();
+            stored.clear();
             singleUse.clear();
             singleUse.putAll(immediate);
             if (!singleUse.isEmpty()) {

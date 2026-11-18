@@ -29,7 +29,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
   `StoredEvent` and `StoredAdminEvent` with their nested events and `userId()` answering `null`, their registration in `SwitchyardPayload`, `events` and `adminEvents` in `ResyncRequest`, and their identification, counts and resync entries in `BatchSummary` (`R-WIRE-2`, `R-WIRE-13`, `R-WIRE-14`, `R-SPI-25`, `R-DLV-9`, `R-CFG-4`, `D-88`); goes to a Sonnet sub-agent.
   Done when: `WireContractTest` covers the round trip, an unknown event type as a string, `userId()`, and a summary and resync body without details, IP addresses or representations; `ShutdownReportTest` shows a discarded batch with stored events and their resync entries.
 
-- [ ] **T-73 Capture of stored events.**
+- [x] **T-73 Capture of stored events.**
   `SwitchyardEventStoreProviderFactory` with its service registration, `SwitchyardJpaEventStoreProvider` for the JPA store and the delegating store for others, the capture of a copy after the write with the representation only if stored, the values in `CaptureContext`, dropped on a rollback, and the unguarded classification (`R-SPI-43`, `R-SPI-53` … `R-SPI-55`, `CA-17`, `D-92`).
   Done when: `CaptureContextTest` covers the values, the rollback, the classification of a batch with only stored events and of one that also names a user, and an envelope without the event's user and session; a container test shows a success event, an error event and an admin event captured on `BLUE`, and Keycloak's expiry of admin events running without an error.
 

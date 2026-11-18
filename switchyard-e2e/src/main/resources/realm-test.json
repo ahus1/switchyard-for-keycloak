@@ -2,7 +2,7 @@
   "realm": "switchyard",
   "enabled": true,
   "revokeRefreshToken": false,
-  "eventsEnabled": true,
+  "eventsEnabled": false,
   "eventsListeners": [
     "jboss-logging"
   ],

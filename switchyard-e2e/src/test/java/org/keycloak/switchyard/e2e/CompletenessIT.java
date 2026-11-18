@@ -2,15 +2,18 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.credential;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.otp;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.otpCounter;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -96,6 +99,45 @@ class CompletenessIT {
         assertNull(tokens.get("refresh_token"), "no refresh token");
         SharedEnvironment.awaitNoBacklog(environment);
         assertEquals(before, SharedEnvironment.accepted("GREEN"), "batches GREEN's queue accepted");
+    }
+
+    /** Step 5, R-SPI-53, R-SPI-54: with events stored on BLUE, a login, a failed login and a user change reach GREEN as stored events. */
+    @Test
+    void storedEventsReachGreen() {
+        KeycloakNode blue = environment.blueNode();
+        TestUser user = createUser(blue);
+        try {
+            blue.admin().put(REALM_PATH, Map.of("eventsEnabled", true, "adminEventsEnabled", true, "adminEventsDetailsEnabled", true));
+            new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), environment.secrets().clientSecret());
+            Browser failing = new Browser(environment.publicUrl(), blue.baseUrl());
+            failing.openLoginForm();
+            assertThrows(IllegalStateException.class, () -> failing.submitLoginForm(user.username(), "wrong-" + user.password()));
+            blue.admin().put(REALM_PATH + "/users/" + user.id(), Map.of("firstName", "Eve"));
+        } finally {
+            blue.admin().put(REALM_PATH, Map.of("eventsEnabled", false, "adminEventsEnabled", false, "adminEventsDetailsEnabled", false));
+        }
+        SharedEnvironment.awaitNoBacklog(environment);
+
+        Map<String, String> events = new LinkedHashMap<>();
+        blue.admin().get(REALM_PATH + "/events?user=" + user.id()).forEach(event -> events.put(event.get("type").asText(), event.get("id").asText()));
+        assertTrue(events.keySet().containsAll(List.of("LOGIN", "LOGIN_ERROR")), events.toString());
+        JsonNode adminEvents = blue.admin().get(REALM_PATH + "/admin-events?resourcePath=users/" + user.id());
+        assertEquals(1, adminEvents.size(), adminEvents.toString());
+        // T-74 applies them; until then GREEN skips each one with a WARN line
+        String greenLogs = environment.greenNode().logs();
+        events.values().forEach(id -> assertTrue(greenLogs.contains("Skipped the stored event " + id), "the event " + id + " on GREEN"));
+        String adminId = adminEvents.get(0).get("id").asText();
+        assertTrue(greenLogs.contains("Skipped the stored admin event " + adminId), "the admin event on GREEN");
+    }
+
+    /** Step 5, D-92, KF-14: Keycloak's expiry of admin events, which needs its own JPA store class, runs with the wrapped store. */
+    @Test
+    void expiryOfAdminEventsRunsWithTheWrappedStore() {
+        for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
+            Await.until(SharedEnvironment.TIMEOUT, "the expiry of admin events on " + node.name(),
+                    () -> node.logs().contains("Executed scheduled task ClearExpiredAdminEvents"));
+            assertFalse(node.logs().contains("Failed to run scheduled task"), "a failed scheduled task on " + node.name());
+        }
     }
 
     static void labelChangeReaches(SwitchyardEnvironment environment, KeycloakNode source, KeycloakNode target) {

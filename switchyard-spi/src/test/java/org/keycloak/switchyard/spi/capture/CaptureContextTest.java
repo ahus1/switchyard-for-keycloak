@@ -34,6 +34,7 @@ import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
+import org.keycloak.events.admin.AuthDetails;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
 import org.keycloak.models.KeycloakContext;
@@ -55,6 +56,8 @@ import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SingleUsePut;
 import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.StoredAdminEvent;
+import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -472,6 +475,101 @@ class CaptureContextTest {
         Transaction committed = record(EventType.REFRESH_TOKEN, "user-5", "session-5", localUsers(read));
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
         assertEquals(List.of("user-5"), read);
+    }
+
+    // R-SPI-43, R-SPI-53, R-SPI-55: stored events travel as written, without a lock, and name no user or session in the envelope
+    @Test
+    void storedEventsAreSentAsWrittenWithoutALock() throws IOException {
+        Transaction committed = stored(session -> {
+            CaptureContext.eventStored(session, dispatcher, loginError());
+            CaptureContext.adminEventStored(session, dispatcher, adminEvent("admin-1"), false);
+            CaptureContext.adminEventStored(session, dispatcher, adminEvent("admin-2"), true);
+        });
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        assertEquals(0, attempts.get(), "stored events name no user or session to guard");
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertNull(batch.unguarded());
+        assertEquals(List.of(), batch.userIds());
+        assertEquals(List.of(), batch.sessionIds());
+        Map<String, String> details = new HashMap<>();
+        details.put(Details.USERNAME, "alice");
+        details.put(Details.REDIRECT_URI, null);
+        assertEquals(List.of(
+                new StoredEvent(new StoredEvent.Event("event-1", 1000L, "LOGIN_ERROR", "realm-1", "app", "user-9", "session-9", "10.0.0.1",
+                        "invalid_user_credentials", details)),
+                new StoredAdminEvent(new StoredAdminEvent.Event("admin-1", 2000L, "realm-1",
+                        new StoredAdminEvent.AuthDetails("master-id", "admin-cli", "admin-user", "10.0.0.2"), "UPDATE", "USER", "users/user-9",
+                        null, null, null)),
+                new StoredAdminEvent(new StoredAdminEvent.Event("admin-2", 2000L, "realm-1",
+                        new StoredAdminEvent.AuthDetails("master-id", "admin-cli", "admin-user", "10.0.0.2"), "UPDATE", "USER", "users/user-9",
+                        "{\"enabled\":true}", null, null))),
+                batch.items());
+    }
+
+    @Test
+    void rollbackDropsTheStoredEvents() {
+        Transaction rolledBack = stored(session -> CaptureContext.eventStored(session, dispatcher, loginError()));
+        rolledBack.afterCompletion.forEach(KeycloakTransaction::rollback);
+        assertEquals(0, received.get());
+    }
+
+    @Test
+    void storedEventsWithAUserTakeItsLockButNotTheirOwn() throws IOException {
+        Transaction committed = record(EventType.LOGOUT, "user-1", "session-1", (session, name, args) -> {
+            throw new UnsupportedOperationException(name);
+        }, session -> CaptureContext.eventStored(session, dispatcher, loginError()));
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        assertEquals(1, attempts.get());
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of("user-1"), batch.userIds());
+        assertEquals(List.of("session-1"), batch.sessionIds());
+        assertInstanceOf(StoredEvent.class, batch.items().get(batch.items().size() - 1));
+    }
+
+    private Transaction stored(Consumer<KeycloakSession> writes) {
+        Transaction transaction = new Transaction(new ArrayList<>());
+        writes.accept(session(transaction, (session, name, args) -> {
+            throw new UnsupportedOperationException(name);
+        }));
+        return transaction;
+    }
+
+    private static Event loginError() {
+        Event event = new Event();
+        event.setId("event-1");
+        event.setTime(1000L);
+        event.setType(EventType.LOGIN_ERROR);
+        event.setRealmId("realm-1");
+        event.setClientId("app");
+        event.setUserId("user-9");
+        event.setSessionId("session-9");
+        event.setIpAddress("10.0.0.1");
+        event.setError("invalid_user_credentials");
+        Map<String, String> details = new HashMap<>();
+        details.put(Details.USERNAME, "alice");
+        details.put(Details.REDIRECT_URI, null);
+        event.setDetails(details);
+        return event;
+    }
+
+    private static AdminEvent adminEvent(String id) {
+        AdminEvent event = new AdminEvent();
+        event.setId(id);
+        event.setTime(2000L);
+        event.setRealmId("realm-1");
+        AuthDetails auth = new AuthDetails();
+        auth.setRealmId("master-id");
+        auth.setClientId("admin-cli");
+        auth.setUserId("admin-user");
+        auth.setIpAddress("10.0.0.2");
+        event.setAuthDetails(auth);
+        event.setOperationType(OperationType.UPDATE);
+        event.setResourceType(ResourceType.USER);
+        event.setResourcePath("users/user-9");
+        event.setRepresentation("{\"enabled\":true}");
+        return event;
     }
 
     // R-SPI-51, R-SPI-52, D-91: only a service-account session with a refresh token is stored, and its user is not read

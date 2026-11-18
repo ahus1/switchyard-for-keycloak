@@ -4,6 +4,7 @@ package org.keycloak.switchyard.spi.apply;
 import java.util.List;
 import java.util.Map;
 
+import org.jboss.logging.Logger;
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
@@ -33,6 +34,8 @@ import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
  */
 final class BatchApplier {
 
+    private static final Logger LOG = Logger.getLogger(BatchApplier.class);
+
     private final KeycloakSession session;
     private final RealmModel realm;
     // R-APL-18: every conversion between Keycloak versions reads the version that captured the items; none exists yet
@@ -59,9 +62,9 @@ final class BatchApplier {
             case SingleUsePut put -> putSingleUse(put);
             case SingleUseRemove remove -> session.getProvider(SingleUseObjectProvider.class).remove(ParKeys.fromWire(remove.key(), realm.getId()));
             case TokenRevoke revoke -> revokeToken(revoke);
-            // T-74 applies stored events; until then no source captures them
-            case StoredEvent event -> throw new UnsupportedOperationException("Applying stored events is not implemented");
-            case StoredAdminEvent event -> throw new UnsupportedOperationException("Applying stored admin events is not implemented");
+            // T-74 applies stored events; until then the target skips them, so they cannot stall delivery
+            case StoredEvent event -> LOG.warnf("Skipped the stored event %s; applying stored events is not implemented", event.event().id());
+            case StoredAdminEvent event -> LOG.warnf("Skipped the stored admin event %s; applying stored events is not implemented", event.event().id());
         }
     }
 

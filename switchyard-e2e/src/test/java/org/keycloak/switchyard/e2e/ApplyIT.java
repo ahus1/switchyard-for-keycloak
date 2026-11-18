@@ -35,6 +35,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,19 @@ class ApplyIT {
     static void start() {
         environment = SharedEnvironment.get();
         target = environment.greenNode();
+        // the test realm stores no events (D-95); this class checks that applying a batch stores none of the target's own
+        storeEvents(true);
+    }
+
+    @AfterAll
+    static void stop() {
+        storeEvents(false);
+    }
+
+    private static void storeEvents(boolean enabled) {
+        for (ClusterName cluster : ClusterName.values()) {
+            node(cluster).admin().put("/" + SwitchyardEnvironment.REALM, Map.of("eventsEnabled", enabled));
+        }
     }
 
     @AfterEach
@@ -119,7 +133,7 @@ class ApplyIT {
         assertEquals(source.get("start").asLong(), copied.get("start").asLong(), "user session start time");
         assertEquals(source.get("clients"), copied.get("clients"), "client sessions");
         assertEquals(fromGreenBefore, accepted("BLUE"), "an applied batch produces no batch");
-        assertTrue(events(target, userId).isEmpty(), "no events on the target");
+        assertEquals(List.of(), ownEvents(target, userId), "no events of the target's own");
 
         JsonNode refreshed = new Browser(environment.publicUrl(), target.baseUrl()).refresh(tokens.get("refresh_token").asText(), secrets.clientSecret());
         assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
@@ -140,7 +154,7 @@ class ApplyIT {
         assertEquals(username + "@example.org", user.get("email").asText());
         assertEquals(1_700_000_000_000L, user.get("createdTimestamp").asLong());
         assertEquals(List.of("switchyard-user"), roleNames(userId));
-        assertTrue(events(target, userId).isEmpty(), "no events on the target");
+        assertEquals(List.of(), ownEvents(target, userId), "no events of the target's own");
 
         UserUpsert withoutRoles = basic(userId, null, null, null, null, null, null, null, List.of());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
@@ -165,7 +179,7 @@ class ApplyIT {
         assertEquals(204, apply(node, secret, batch(created)).statusCode());
         assertEquals(204, apply(node, secret, batch(created)).statusCode(), "applying twice");
         assertUser(node, created);
-        assertTrue(events(node, userId).isEmpty(), "no events on the target");
+        assertEquals(List.of(), ownEvents(node, userId), "no events of the target's own");
 
         CredentialSnapshot relabelled = new CredentialSnapshot(tablet.id(), "otp", "tablet (old)", tablet.createdDate(), tablet.secretData(),
                 tablet.credentialData());
@@ -602,6 +616,13 @@ class ApplyIT {
             }
         }
         return false;
+    }
+
+    // the events on the node that its peer did not store first, as mirrored events keep their IDs (R-APL-19)
+    private static List<String> ownEvents(KeycloakNode node, String userId) {
+        KeycloakNode peer = node == environment.blueNode() ? environment.greenNode() : environment.blueNode();
+        Set<String> peerIds = Set.copyOf(texts(events(peer, userId), "id"));
+        return texts(events(node, userId), "id").stream().filter(id -> !peerIds.contains(id)).toList();
     }
 
     private static JsonNode events(KeycloakNode node, String userId) {
