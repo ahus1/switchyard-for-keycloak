@@ -30,7 +30,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   So it can deliver an older snapshot after a newer one, including a session snapshot after the session's logout, whether the other batch comes from the same node or another.
   A batch whose lock wait timed out logs the `WARN` line of `R-SPI-31` with the resync request body that heals it.
   A batch without stored rows (`R-SPI-29`) is expected for these users, so it logs only at `DEBUG`; the operator resyncs a user that two nodes changed at the same moment.
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: not accepted; planned for Milestone 2e, the user's session rows or the provider's component row as the lock for users without a stored row (`D-99`); a batch whose lock wait timed out then remains an error that its `WARN` line and a resync heal, not a limitation.
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: not accepted; planned for Milestone 2e, the user's `FEDERATED_USER` row as the lock for users without a stored row (`D-99`); a batch whose lock wait timed out then remains an error that its `WARN` line and a resync heal, not a limitation.
 - **L-21** Without Keycloak's user cache, which the `stateless` feature always disables (`A-32`), Keycloak sends no invalidations.
   So user changes without events other than credential writes reach the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later event for the user, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
   For example, a periodic user federation sync that disables a user, or an extension that changes a user's attributes directly, reaches the other cluster only then.
