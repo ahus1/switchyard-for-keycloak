@@ -109,8 +109,8 @@ A withdrawn requirement no longer applies.
 
 - **R-SPI-66** WHEN the SPI sends a batch, THE SPI SHALL encrypt each item's body with AES-256-GCM under the configured key, with a fresh random 96-bit nonce per item and the authenticated data of `R-WIRE-16`, and set the batch's `keyId` to the ID of that key.
 - **R-SPI-67** THE SPI SHALL derive a key's ID from the key with a one-way function, so the ID names the key without revealing it, and never send the key to the proxy.
-- **R-APL-22** WHEN applying a batch, THE SPI SHALL decrypt each item's body with the configured key or the configured previous key that the batch's `keyId` names, before it applies any item.
-- **R-APL-23** IF a batch's `keyId` names neither configured key, or any item fails decryption or authentication, THEN THE SPI SHALL apply none of its items, respond with a not-applicable rejection that names the batch's `keyId` and the item, and log one `WARN` line with the batch ID and the `keyId`.
+- **R-APL-22** WHEN applying a batch, THE SPI SHALL decrypt each item's body with the configured key, before it applies any item.
+- **R-APL-23** IF a batch's `keyId` does not name the configured key, or any item fails decryption or authentication, THEN THE SPI SHALL apply none of its items, respond with a not-applicable rejection that names the batch's `keyId` and the item, and log one `WARN` line with the batch ID and the `keyId`.
 - **R-PRX-41** THE PROXY SHALL order, hold, drop, report and log items using only the batch's header and the items' types and clear fields, and pass each `nonce` and `body` on unchanged.
 
 ### Apply (SPI on the target cluster)
@@ -127,8 +127,8 @@ A withdrawn requirement no longer applies.
 
 ### Configuration
 
-- **R-CFG-3** (restated) THE SPI SHALL take as Keycloak SPI options its cluster name (`BLUE` or `GREEN`), the proxy ingestion URL, the shared secret, the dispatch timeout, the maximum number of entries in a resync request, the encryption key and optionally the previous encryption key, each a base64-encoded 256-bit key.
-- **R-CFG-8** IF the SPI has no encryption key configured, or a configured key is not a base64-encoded 256-bit key, THEN THE SPI SHALL capture nothing, reject every inbound batch, and log an `ERROR` line at startup that names the option, as for a missing secret (`C-11`, `CA-18`).
+- **R-CFG-3** (restated) THE SPI SHALL take as Keycloak SPI options its cluster name (`BLUE` or `GREEN`), the proxy ingestion URL, the shared secret, the dispatch timeout, the maximum number of entries in a resync request, and the encryption key, a base64-encoded 256-bit key; it takes no previous key, because the operator rotates the key while Switchyard sleeps with empty queues, when no batch needs the old key (`D-97`).
+- **R-CFG-8** IF the SPI has no encryption key configured, or the configured key is not a base64-encoded 256-bit key, THEN THE SPI SHALL capture nothing, reject every inbound batch, and log an `ERROR` line at startup that names the option, as for a missing secret (`C-11`, `CA-18`).
 - **R-CFG-4** (restated) THE SYSTEM SHALL compare shared secrets in constant time, and never write them, the encryption keys, `secretData`, `credentialData`, single-use keys, notes, or the details, IP addresses or representations of stored events to logs, status output or error responses (`C-11`).
 - **R-SBX-11** THE sandbox and the end-to-end tests SHALL generate the encryption key at runtime, the sandbox in `dev/.generated/` like the shared secret, and give the same key to both clusters (`C-15`).
 
