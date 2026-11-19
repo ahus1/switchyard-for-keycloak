@@ -25,9 +25,11 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.StoredEventRef;
@@ -36,6 +38,7 @@ import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
+import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
 
 /**
  * Builds a batch from the current state of the users, sessions, revoked tokens and stored events an administrator names, and sends it
@@ -178,8 +181,7 @@ public final class Resync {
         Set<String> emittedUsers = new HashSet<>();
         Set<String> emittedSessions = new HashSet<>();
         for (String userId : users) {
-            addUser(session, realm, userId, emittedUsers, items);
-            UserModel user = session.users().getUserById(realm, userId);
+            UserModel user = addUser(session, realm, userId, emittedUsers, items);
             if (user != null) {
                 addAllSessions(session, realm, user, emittedSessions, items);
             }
@@ -253,17 +255,33 @@ public final class Resync {
         return (offline ? "offline:" : "online:") + sessionId;
     }
 
-    // R-SPI-24: a user without a local copy has nothing the target could store, but it still exists
-    private static void addUser(KeycloakSession session, RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
+    // Adds the user's item once; returns the model whose sessions follow it, or null if the item is a USER_DELETE or was added before
+    private static UserModel addUser(KeycloakSession session, RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
         if (!emittedUsers.add(userId)) {
-            return;
+            return null;
         }
         UserModel local = UserStoragePrivateUtil.userLocalStorage(session).getUserById(realm, userId);
+        SwitchyardPayload item = userItem(session, realm, userId, local);
+        items.add(item);
         if (local != null) {
-            items.add(SnapshotReader.user(session, realm, local));
-        } else if (session.users().getUserById(realm, userId) == null) {
-            items.add(new UserDelete(userId));
+            return local;
         }
+        return item instanceof FederatedUserUpsert federated ? DetachedFederatedUser.of(userId, federated.federationLink()) : null;
+    }
+
+    /**
+     * The item of a user: a {@code USER_UPSERT} for a user with a local row, a {@code FEDERATED_USER_UPSERT} from federated storage for a user ID
+     * of a federation, with empty sets if federated storage holds nothing for it, and a {@code USER_DELETE} otherwise (R-RSY-1).
+     * It never calls the user federation provider.
+     */
+    static SwitchyardPayload userItem(KeycloakSession session, RealmModel realm, String userId, UserModel local) {
+        if (local != null) {
+            return SnapshotReader.user(session, realm, local);
+        }
+        if (!StorageId.isLocalStorage(userId)) {
+            return SnapshotReader.federatedUser(session, realm, userId);
+        }
+        return new UserDelete(userId);
     }
 
     private static Outcome error(int status, String error, String reason) {

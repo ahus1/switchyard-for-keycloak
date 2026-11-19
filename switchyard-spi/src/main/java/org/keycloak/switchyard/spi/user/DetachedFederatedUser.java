@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package org.keycloak.switchyard.spi.apply;
+package org.keycloak.switchyard.spi.user;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -13,12 +13,13 @@ import java.util.stream.Stream;
 import org.keycloak.models.UserModel;
 
 /**
- * A user without import as the apply sees it: its ID and its federation link, without calling the user federation provider (D-114).
+ * A user without import as the apply and the resync see it: its ID and its federation link, without calling the user federation provider
+ * (D-114, R-RSY-1).
  * <p>
  * Every other read answers {@code null}, {@code false}, zero or empty, and every write throws, so a change can only go through
  * federated storage. A dynamic proxy, because Keycloak adds methods to {@link UserModel} between versions.
  */
-final class DetachedFederatedUser implements InvocationHandler {
+public final class DetachedFederatedUser implements InvocationHandler {
 
     private static final Set<String> WRITE_PREFIXES = Set.of("set", "add", "remove", "grant", "delete", "join", "leave");
 
@@ -32,7 +33,7 @@ final class DetachedFederatedUser implements InvocationHandler {
         this.username = username;
     }
 
-    static UserModel of(String id, String federationLink) {
+    public static UserModel of(String id, String federationLink) {
         return of(id, federationLink, null);
     }
 
@@ -40,7 +41,7 @@ final class DetachedFederatedUser implements InvocationHandler {
      * A detached user that answers a username, for the user cache's eviction: Keycloak 26.6.4 requires one for its invalidation event, and the
      * eviction of the ID's entry is what counts, as the apply never changes the username.
      */
-    static UserModel of(String id, String federationLink, String username) {
+    public static UserModel of(String id, String federationLink, String username) {
         return (UserModel) Proxy.newProxyInstance(UserModel.class.getClassLoader(), new Class<?>[] {UserModel.class},
                 new DetachedFederatedUser(id, federationLink, username));
     }

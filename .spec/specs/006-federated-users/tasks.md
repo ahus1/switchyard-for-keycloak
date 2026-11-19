@@ -39,7 +39,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   `FederatedUserWriter` with `DetachedFederatedUser`, the credential order through `moveCredentialTo`, the exact sets, the eviction before and after, a missing component as a missing reference, and the removal of `D-115` (`R-APL-24`, `R-APL-25`, `R-APL-11`, `D-114`, `D-115`).
   Done when: `FederatedUsersIT` steps 1 to 4 and 8 pass; `ApplyIT` covers a missing component; no apply calls the test federation provider.
 
-- [ ] **T-84 Resync of users without import.**
+- [x] **T-84 Resync of users without import.**
   `Resync` builds a `FEDERATED_USER_UPSERT` from federated storage for a user ID of a federation, with empty sets without a federated user row, without calling the federation (`R-RSY-1`).
   Done when: `ResyncTest` covers a federated user with and without a row; `FederatedUsersIT` step 9 passes.
 

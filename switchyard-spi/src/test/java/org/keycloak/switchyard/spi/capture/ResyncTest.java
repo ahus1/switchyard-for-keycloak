@@ -8,8 +8,11 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.keycloak.common.util.MultivaluedHashMap;
+import org.keycloak.credential.CredentialModel;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventQuery;
 import org.keycloak.events.EventStoreProvider;
@@ -17,14 +20,22 @@ import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.AdminEventQuery;
 import org.keycloak.events.admin.OperationType;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
+import org.keycloak.storage.federated.UserFederatedStorageProvider;
+import org.keycloak.switchyard.common.CredentialSnapshot;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.StoredEventRef;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserDelete;
 
 /** R-RSY-4 … R-RSY-6; the endpoint and its authorization are covered on the containers by {@code ResyncIT}. */
 class ResyncTest {
+
+    private static final RealmModel REALM = stub(RealmModel.class, (name, args) -> null);
 
     @Test
     void requestWithinTheMaximumIsValid() {
@@ -93,6 +104,62 @@ class ResyncTest {
         assertEquals(List.of(new StoredEvent(new StoredEvent.Event("e1", 1000L, "LOGIN", "realm-1", null, null, null, null, null, null)),
                 new StoredAdminEvent(new StoredAdminEvent.Event("a1", 2000L, "realm-1", null, "UPDATE", "USER", null, "{}", null, null))), items);
         assertEquals(List.of("realm-1", 1000L, 1000L, "realm-1", 1000L, 1000L, "realm-1", 2000L, 2000L), bounds, "the realm and the time as both bounds");
+    }
+
+    @Test
+    void userWithoutImportGetsItsFederatedStorageWithoutCallingTheFederation() {
+        String userId = "f:component-1:fred";
+        CredentialModel otp = new CredentialModel();
+        otp.setId("cred-1");
+        otp.setType("otp");
+        otp.setUserLabel("Phone");
+        otp.setCreatedDate(5L);
+        otp.setSecretData("{}");
+        otp.setCredentialData("{}");
+        UserFederatedStorageProvider storage = stub(UserFederatedStorageProvider.class, (name, args) -> switch (name) {
+            case "getAttributes" -> new MultivaluedHashMap<>(Map.of("firstName", List.of("Fred")));
+            case "getRequiredActionsStream" -> Stream.of("VERIFY_EMAIL", "CONFIGURE_TOTP");
+            case "getStoredCredentialsStream" -> Stream.of(otp);
+            case "getNotBeforeOfUser" -> 7;
+            default -> empty(name);
+        });
+
+        assertEquals(new FederatedUserUpsert(userId, "component-1", 7, Map.of("firstName", List.of("Fred")), List.of("CONFIGURE_TOTP", "VERIFY_EMAIL"),
+                List.of(new CredentialSnapshot("cred-1", "otp", "Phone", 5L, "{}", "{}")), List.of(), List.of(), Map.of(), List.of(), List.of(),
+                List.of(), List.of()), Resync.userItem(session(storage), REALM, userId, null));
+    }
+
+    @Test
+    void userWithoutImportAndWithoutFederatedDataGetsEmptySets() {
+        UserFederatedStorageProvider storage = stub(UserFederatedStorageProvider.class, (name, args) -> name.equals("getNotBeforeOfUser") ? 0 : empty(name));
+
+        assertEquals(new FederatedUserUpsert("f:component-1:fiona", "component-1", 0, Map.of(), List.of(), List.of(), List.of(), List.of(), Map.of(),
+                List.of(), List.of(), List.of(), List.of()), Resync.userItem(session(storage), REALM, "f:component-1:fiona", null));
+    }
+
+    @Test
+    void localUserIdWithoutARowIsADelete() {
+        assertEquals(new UserDelete("u-1"), Resync.userItem(session(null), REALM, "u-1", null));
+    }
+
+    // a session that offers only federated storage, so a call of the user provider, which reaches the federation, fails the test
+    private static KeycloakSession session(UserFederatedStorageProvider storage) {
+        return stub(KeycloakSession.class, (name, args) -> {
+            if (name.equals("getProvider") && args.length == 1 && args[0] == UserFederatedStorageProvider.class) {
+                return storage;
+            }
+            throw new UnsupportedOperationException(name);
+        });
+    }
+
+    private static Object empty(String name) {
+        if (name.equals("getAttributes")) {
+            return new MultivaluedHashMap<String, String>();
+        }
+        if (name.endsWith("Stream")) {
+            return Stream.empty();
+        }
+        throw new UnsupportedOperationException(name);
     }
 
     // A query that records its realm and bounds and returns the events stored at its lower bound.

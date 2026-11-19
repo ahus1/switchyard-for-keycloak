@@ -32,6 +32,7 @@ import org.keycloak.switchyard.common.CredentialSnapshot;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
+import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
 import org.keycloak.switchyard.spi.user.FederatedStorageProxy;
 
 /**

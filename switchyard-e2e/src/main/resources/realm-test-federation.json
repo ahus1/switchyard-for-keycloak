@@ -9,7 +9,7 @@
         "enabled": ["true"],
         "priority": ["10"],
         "cachePolicy": ["DEFAULT"],
-        "users": ["fred:@USER_PASSWORD@", "fiona:@USER_PASSWORD@", "felix:@USER_PASSWORD@", "flora:@USER_PASSWORD@", "frida:@USER_PASSWORD@", "frank:@USER_PASSWORD@"]
+        "users": ["fred:@USER_PASSWORD@", "fiona:@USER_PASSWORD@", "felix:@USER_PASSWORD@", "flora:@USER_PASSWORD@", "frida:@USER_PASSWORD@", "frank:@USER_PASSWORD@", "fritz:@USER_PASSWORD@"]
       }
     }
   ]

@@ -4,9 +4,11 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.credential;
@@ -28,6 +30,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.common.ClientSessionSnapshot;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
@@ -198,6 +206,43 @@ class FederatedUsersIT {
         assertEquals("Federated", green.admin().get(path).path("firstName").asText(), "the attribute is gone on GREEN");
         assertTrue(green.admin().get(path + "/credentials").isEmpty(), "the credentials are gone on GREEN");
         assertTrue(green.admin().get(path + "/sessions").isEmpty(), "the sessions are gone on GREEN");
+    }
+
+    /**
+     * Step 9, R-RSY-1: a resync of a user without import heals GREEN, which holds stale federated data and a session that BLUE does not have,
+     * from BLUE's federated storage and sessions.
+     */
+    @Test
+    void resyncOfAUserWithoutImportHealsGreen() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String userId = federatedUser(6);
+        String path = REALM_PATH + "/users/" + userId;
+        String sid = Browser.claims(login(blue, 6).get("refresh_token").asText()).get("sid").asText();
+        setFirstName(blue, userId, "Fritz");
+        awaitNoBacklog();
+        assertEquals("Fritz", green.admin().get(path).path("firstName").asText());
+
+        int now = (int) (System.currentTimeMillis() / 1000);
+        String leftover = UUID.randomUUID().toString();
+        SwitchyardPayload stale = new FederatedUserUpsert(userId, SwitchyardEnvironment.TEST_FEDERATION_ID, 0, Map.of("firstName", List.of("Stale")),
+                List.of("VERIFY_EMAIL"), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of());
+        SwitchyardPayload session = new SessionSync(leftover, userId, SwitchyardEnvironment.TEST_FEDERATION_USERS.get(6), "127.0.0.1",
+                "openid-connect", false, now, now, Map.of(),
+                List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now, Map.of())), null);
+        assertEquals(204, apply(green, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
+                ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(userId), List.of(leftover), null,
+                List.of(stale, session), null, null)).statusCode());
+        assertEquals("Stale", green.admin().get(path).path("firstName").asText(), "the stale attribute on GREEN");
+        assertNotNull(session(green, userId, leftover), "the session that BLUE does not have");
+
+        HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", "{\"users\":[\"" + userId + "\"]}");
+        assertEquals(202, response.statusCode(), response.body());
+        awaitNoBacklog();
+        assertEquals("Fritz", green.admin().get(path).path("firstName").asText(), "the attribute from BLUE");
+        assertTrue(green.admin().get(path).get("requiredActions").isEmpty(), "the required actions from BLUE");
+        assertNull(session(green, userId, leftover), "the resync removes the session BLUE does not have");
+        assertNotNull(session(green, userId, sid), "the resync keeps BLUE's session");
     }
 
     /** D-111: each method of the user provider and the federated storage of both Keycloak versions is in a list. */

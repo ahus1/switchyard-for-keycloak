@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package org.keycloak.switchyard.spi.apply;
+package org.keycloak.switchyard.spi.user;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
