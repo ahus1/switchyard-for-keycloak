@@ -56,14 +56,16 @@ final class UserWriter {
     }
 
     void upsert(UserUpsert item) {
+        // Only local rows can conflict; a lookup through session.users() would ask the federation, which may import the user under another ID
+        UserProvider local = UserStoragePrivateUtil.userLocalStorage(session);
         if (item.username() != null) {
-            checkOwner("username", item.username(), session.users().getUserByUsername(realm, item.username()), item.userId());
+            checkOwner("username", item.username(), local.getUserByUsername(realm, item.username()), item.userId());
         }
         if (item.email() != null && !realm.isDuplicateEmailsAllowed()) {
-            checkOwner("email", item.email(), session.users().getUserByEmail(realm, item.email()), item.userId());
+            checkOwner("email", item.email(), local.getUserByEmail(realm, item.email()), item.userId());
         }
         UserCache cache = session.getProvider(UserCache.class);
-        UserModel user = UserStoragePrivateUtil.userLocalStorage(session).getUserById(realm, item.userId());
+        UserModel user = local.getUserById(realm, item.userId());
         if (user == null) {
             if (item.username() == null) {
                 throw new NotApplicableException("user " + item.userId() + " does not exist and the item has no username");
