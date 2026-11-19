@@ -14,8 +14,8 @@ import org.keycloak.credential.UserCredentialStore;
 import org.keycloak.models.RealmModel;
 
 /**
- * Delegates every call to the wrapped user provider and reports the user of each listed write that took effect
- * (R-SPI-46, R-SPI-56, D-89, D-109).
+ * Delegates every call to the wrapped user provider, reports the user of each listed write that took effect, and wraps each
+ * user model it returns in a {@link UserModelProxy} (R-SPI-46, R-SPI-56, R-SPI-58, D-89, D-109, D-110).
  * A dynamic proxy implements every interface of the provider's class hierarchy, so Keycloak's casts to them behave as without the wrapper.
  */
 final class UserProviderProxy implements InvocationHandler {
@@ -75,19 +75,21 @@ final class UserProviderProxy implements InvocationHandler {
         } catch (InvocationTargetException e) {
             throw e.getCause();
         }
+        RealmModel realm = args != null && args.length > 0 && args[0] instanceof RealmModel named ? named : null;
         WriteList.Write write = WRITES.write(method);
         if (write != null && write.tookEffect(result)) {
-            report(write, args, result);
+            report(write, args, result, realm);
         }
-        return result;
+        // D-110: writes through a returned model, such as an edit in the admin console, reach the model, not the provider
+        return UserModelProxy.wrapResult(result, realm, written);
     }
 
     // The write took effect, so a failure to record it must not fail Keycloak's request (C-5).
-    private void report(WriteList.Write write, Object[] args, Object result) {
+    private void report(WriteList.Write write, Object[] args, Object result, RealmModel realm) {
         try {
             String userId = write.userId(args, result);
             if (userId != null) {
-                written.user(args != null && args.length > 0 && args[0] instanceof RealmModel realm ? realm : null, userId, write.delete());
+                written.user(realm, userId, write.delete());
             }
         } catch (RuntimeException e) {
             LOG.warn("Could not record a user write", e);

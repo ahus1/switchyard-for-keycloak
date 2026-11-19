@@ -16,7 +16,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   The lists of `D-109` for `UserProvider` in `UserProviderProxy`, the capture of each listed write with the user it names (`addUser` the returned user, `removeUser` as a `USER_DELETE`), the startup `WARN` for each method of the delegate in none of the lists, and no capture while applying (`R-SPI-56`, `R-SPI-57`, `R-SPI-59`).
   Done when: `UserProviderProxyTest` covers each listed write, a throwing write that leaves no target, a structural write without capture and an unlisted method with its `WARN`; `ApplyIT` shows that an apply of each user item captures nothing; a full verify shows no `WARN` for 26.6.4 or 26.8.2.
 
-- [ ] **T-79 User model proxy.**
+- [x] **T-79 User model proxy.**
   `UserModelProxy` with the read list of `D-109`, the wrapping of returned models alone and in streams and collections, delegated `equals`, `hashCode` and `toString`, no double wrapping, and arguments passed unchanged (`R-SPI-58`, `D-110`).
   Done when: `UserProviderProxyTest` covers the wrapping in each container type, no double wrapping and `equals` both ways; `UserModelProxyTest` covers a capture for every non-read and none for the reads.
 

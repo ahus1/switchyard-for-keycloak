@@ -5,12 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -147,6 +150,99 @@ class UserProviderProxyTest {
 
     interface Archiving extends UserCredentialStore {
         void archiveUser(RealmModel realm, UserModel user);
+    }
+
+    // D-110
+    @Test
+    void wrapsTheReturnedModelsAloneAndInEachContainer() {
+        List<String> users = new ArrayList<>();
+        UserModel model = UserModelProxyTest.model("user-3");
+        Finder finder = UserProviderProxy.<Finder>wrap(new FinderStore(model), (realm, userId, removed) -> users.add((realm == REALM ? "realm " : "") + userId));
+        List<UserModel> returned = new ArrayList<>();
+        returned.add(finder.one(REALM));
+        returned.add(finder.stream(REALM).findFirst().orElseThrow());
+        returned.add(finder.list(REALM).getFirst());
+        returned.add(finder.set(REALM).iterator().next());
+        returned.add(finder.collection(REALM).iterator().next());
+        for (UserModel each : returned) {
+            assertTrue(Proxy.isProxyClass(each.getClass()) && Proxy.getInvocationHandler(each) instanceof UserModelProxy, "wrapped");
+            each.setEnabled(false);
+        }
+        assertEquals(List.of("realm user-3", "realm user-3", "realm user-3", "realm user-3", "realm user-3"), users);
+        assertEquals(List.of("other", "other"), finder.mixed(REALM), "other values pass unchanged");
+    }
+
+    @Test
+    void wrapsAModelOnlyOnce() {
+        UserModel model = UserModelProxyTest.model("user-3");
+        UserModel once = UserModelProxy.wrap(model, REALM, (realm, userId, removed) -> { });
+        Finder finder = UserProviderProxy.<Finder>wrap(new FinderStore(once), (realm, userId, removed) -> { });
+        assertSame(once, finder.one(REALM));
+    }
+
+    @Test
+    void comparesAWrappedModelEqualToItsModelBothWays() {
+        UserModel model = UserModelProxyTest.model("user-3");
+        UserModel wrapped = UserProviderProxy.<Finder>wrap(new FinderStore(model), (realm, userId, removed) -> { }).one(REALM);
+        assertNotSame(model, wrapped);
+        assertEquals(model, wrapped);
+        assertEquals(wrapped, model);
+        assertEquals(model.hashCode(), wrapped.hashCode());
+        assertEquals(model.toString(), wrapped.toString());
+        assertNotEquals(UserModelProxyTest.model("user-4"), wrapped);
+    }
+
+    interface Finder extends UserCredentialStore {
+        UserModel one(RealmModel realm);
+
+        Stream<UserModel> stream(RealmModel realm);
+
+        List<UserModel> list(RealmModel realm);
+
+        Set<UserModel> set(RealmModel realm);
+
+        Collection<UserModel> collection(RealmModel realm);
+
+        List<String> mixed(RealmModel realm);
+    }
+
+    static final class FinderStore extends BaseStore implements Finder {
+
+        private final UserModel model;
+
+        FinderStore(UserModel model) {
+            this.model = model;
+        }
+
+        @Override
+        public UserModel one(RealmModel realm) {
+            return model;
+        }
+
+        @Override
+        public Stream<UserModel> stream(RealmModel realm) {
+            return Stream.of(model);
+        }
+
+        @Override
+        public List<UserModel> list(RealmModel realm) {
+            return List.of(model);
+        }
+
+        @Override
+        public Set<UserModel> set(RealmModel realm) {
+            return Set.of(model);
+        }
+
+        @Override
+        public Collection<UserModel> collection(RealmModel realm) {
+            return new ArrayDeque<>(List.of(model));
+        }
+
+        @Override
+        public List<String> mixed(RealmModel realm) {
+            return List.of("other", "other");
+        }
     }
 
     // A user provider whose boolean writes answer the given result and whose setNotBeforeForUser throws for a negative time
