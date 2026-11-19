@@ -1,6 +1,6 @@
 # 006 Federated users and closing gaps (Milestone 2e)
 
-Status: draft; awaiting review.
+Status: approved.
 
 ## Goal
 
