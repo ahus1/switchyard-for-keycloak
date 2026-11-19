@@ -3,13 +3,28 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.credential;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.remainingRecoveryCodes;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
+import java.net.http.HttpResponse;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -22,6 +37,8 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
  * proxy in mode {@code BLUE}.
  */
 class FederatedUsersIT {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private static SwitchyardEnvironment environment;
 
@@ -45,27 +62,142 @@ class FederatedUsersIT {
     }
 
     /**
-     * R-SPI-24, D-112: a login sends no user item for a user without local data; a write to federated storage sends a
-     * {@code FEDERATED_USER_UPSERT}, which GREEN rejects until it applies them (T-83).
+     * R-SPI-24, D-112, R-APL-24: a write to federated storage of a user without import sends a {@code FEDERATED_USER_UPSERT}, which GREEN applies.
+     * That a login alone sends no user item is covered by {@code CaptureContextTest} and step 6.
      */
     @Test
-    void userWithoutImportGetsAnItemOnlyOnceFederatedStorageHoldsData() {
+    void writeToFederatedStorageReachesGreen() {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
-        String username = SwitchyardEnvironment.TEST_FEDERATION_USERS.get(1);
-        String userId = "f:" + SwitchyardEnvironment.TEST_FEDERATION_ID + ":" + username;
-        String rejected = "FEDERATED_USER_UPSERT of " + userId + " is not applied yet";
-        JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl())
-                .login(username, environment.secrets().userPassword(), environment.secrets().clientSecret());
-        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        Await.until(SharedEnvironment.TIMEOUT, "the session on GREEN",
-                () -> green.admin().get(REALM_PATH + "/users/" + userId + "/sessions").findValuesAsText("id").contains(sid));
-        assertFalse(green.logs().contains(rejected), "no user item for the login");
+        String userId = federatedUser(1);
+        String sid = Browser.claims(login(blue, 1).get("refresh_token").asText()).get("sid").asText();
+        Await.until(SharedEnvironment.TIMEOUT, "the session on GREEN", () -> session(green, userId, sid) != null);
+        assertEquals("Federated", green.admin().get(REALM_PATH + "/users/" + userId).path("firstName").asText(), "the federation's default");
 
-        int status = blue.admin().send("PUT", REALM_PATH + "/switchyard-test/users/" + userId + "/attributes/firstName", "Fiona").statusCode();
-        assertEquals(204, status, "the test extension's write");
+        String value = "Set-" + UUID.randomUUID();
+        setFirstName(blue, userId, value);
+        Await.until(SharedEnvironment.TIMEOUT, "the attribute on GREEN",
+                () -> value.equals(green.admin().get(REALM_PATH + "/users/" + userId).path("firstName").asText()));
+    }
 
-        Await.until(SharedEnvironment.TIMEOUT, "the FEDERATED_USER_UPSERT on GREEN", () -> green.logs().contains(rejected));
+    /** Step 1: a user without import sets up OTP on BLUE, then logs in with an OTP code on GREEN, and on BLUE again after the rollback. */
+    @Test
+    void otpSetUpOnBlueWorksOnGreenAndAfterTheRollback() {
+        ProxyNode proxy = environment.proxy();
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String userId = federatedUser(2);
+        String username = SwitchyardEnvironment.TEST_FEDERATION_USERS.get(2);
+        String password = environment.secrets().userPassword();
+        String clientSecret = environment.secrets().clientSecret();
+        ObjectNode representation = (ObjectNode) blue.admin().get(REALM_PATH + "/users/" + userId);
+        representation.putArray("requiredActions").add("CONFIGURE_TOTP");
+        blue.admin().put(REALM_PATH + "/users/" + userId, representation);
+
+        Browser setUp = new Browser(proxy.publicUrl(), proxy.publicUrl());
+        // Switchyard replicates the used codes (SINGLE_USE_PUT), so each login enters a code of a period that no earlier one used
+        Set<Long> usedPeriods = new HashSet<>(List.of(period(System.currentTimeMillis())));
+        setUp.login(username, password, clientSecret);
+        usedPeriods.add(period(System.currentTimeMillis()));
+        String secret = setUp.otpSecret();
+        awaitNoBacklog();
+        assertEquals(credential(blue, userId, "otp").get("id").asText(), credential(green, userId, "otp").get("id").asText(), "the OTP credential");
+        assertEquals(0, green.admin().get(REALM_PATH + "/users/" + userId).get("requiredActions").size(), "the required action is done on GREEN");
+        try {
+            proxy.cutover("DRAINING_TO_GREEN");
+            proxy.cutover("GREEN");
+            JsonNode onGreen = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(unusedCode(secret, usedPeriods))
+                    .login(username, password, clientSecret);
+            assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
+
+            proxy.cutover("DRAINING_TO_BLUE");
+            proxy.cutover("BLUE");
+            JsonNode onBlue = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(unusedCode(secret, usedPeriods))
+                    .login(username, password, clientSecret);
+            assertEquals(userId, Browser.claims(onBlue.get("access_token").asText()).get("sub").asText());
+        } finally {
+            restoreBlue();
+        }
+    }
+
+    /** Step 2: an administrator's required action and removed role mapping of a user without import reach GREEN without a login (L-24). */
+    @Test
+    void requiredActionAndRoleMappingReachGreenWithoutALogin() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String userId = federatedUser(3);
+        String path = REALM_PATH + "/users/" + userId;
+        blue.admin().post(path + "/role-mappings/realm", List.of(blue.admin().get(REALM_PATH + "/roles/switchyard-user")));
+        Await.until(SharedEnvironment.TIMEOUT, "the role mapping on GREEN", () -> realmRoles(green, userId).contains("switchyard-user"));
+
+        ObjectNode representation = (ObjectNode) blue.admin().get(path);
+        representation.putArray("requiredActions").add("VERIFY_EMAIL");
+        blue.admin().put(path, representation);
+        assertEquals(204, blue.admin().send("DELETE", path + "/role-mappings/realm",
+                "[" + blue.admin().get(REALM_PATH + "/roles/switchyard-user") + "]").statusCode(), "the removed role mapping");
+        awaitNoBacklog();
+        assertEquals(List.of("VERIFY_EMAIL"), texts(green.admin().get(path).get("requiredActions")), "the required actions on GREEN");
+        assertFalse(realmRoles(green, userId).contains("switchyard-user"), "the role mapping is gone on GREEN");
+        assertEquals(realmRoles(blue, userId), realmRoles(green, userId), "the role mappings");
+    }
+
+    /**
+     * Steps 3 and 4: a recovery code of a user without import used on BLUE fails on GREEN, and the label of the user's OTP credential, changed
+     * without an event, shows on GREEN (L-8).
+     */
+    @Test
+    void recoveryCodeUsedOnBlueFailsOnGreenAndAnOtpLabelChangeReachesGreen() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String userId = federatedUser(4);
+        String username = SwitchyardEnvironment.TEST_FEDERATION_USERS.get(4);
+        String password = environment.secrets().userPassword();
+        String clientSecret = environment.secrets().clientSecret();
+        List<String> codes = List.of("FEDERATED1AAAA", "FEDERATED2BBBB", "FEDERATED3CCCC");
+        createCredential(blue, userId, SharedEnvironment.recoveryCodes(codes));
+        awaitNoBacklog();
+        offerRecoveryCodes(true);
+        try {
+            new Browser(environment.publicUrl(), blue.baseUrl()).recoveryCode(codes.get(0)).login(username, password, clientSecret);
+            awaitNoBacklog();
+            assertEquals(2, remainingRecoveryCodes(green, userId), "the remaining codes on GREEN");
+            assertThrows(IllegalStateException.class,
+                    () -> new Browser(environment.publicUrl(), green.baseUrl()).recoveryCode(codes.get(0)).login(username, password, clientSecret),
+                    "the used code on GREEN");
+        } finally {
+            offerRecoveryCodes(false);
+        }
+
+        String otpId = createCredential(blue, userId, SharedEnvironment.otp("federated-otp-secret", "totp", "First"));
+        awaitNoBacklog();
+        blue.admin().putText(REALM_PATH + "/users/" + userId + "/credentials/" + otpId + "/userLabel", "Second");
+        Await.until(SharedEnvironment.TIMEOUT, "the label on GREEN", () -> "Second".equals(credential(green, userId, "otp").path("userLabel").asText()));
+        assertEquals(credentialIds(blue, userId), credentialIds(green, userId), "the credentials in order");
+    }
+
+    /** Step 8: an administrator's removal of a user without import on BLUE leaves GREEN none of its local data or sessions (R-APL-11, D-115). */
+    @Test
+    void removalOfAUserWithoutImportReachesGreen() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String userId = federatedUser(5);
+        String path = REALM_PATH + "/users/" + userId;
+        String sid = Browser.claims(login(blue, 5).get("refresh_token").asText()).get("sid").asText();
+        setFirstName(blue, userId, "Frank");
+        createCredential(blue, userId, SharedEnvironment.otp("removed-otp-secret", "totp", "Removed"));
+        awaitNoBacklog();
+        assertEquals("Frank", green.admin().get(path).path("firstName").asText());
+        assertNotNull(session(green, userId, sid), "the session on GREEN");
+
+        blue.admin().delete(path);
+        awaitNoBacklog();
+        String removal = "The test federation removes the user " + userId;
+        assertTrue(blue.logs().contains(removal), "BLUE's administrator removes the user from the federation");
+        assertFalse(green.logs().contains(removal), "GREEN's apply never calls the federation's removal");
+        // the federation still has the user, so GREEN finds it with the federation's defaults and no local data
+        assertEquals("Federated", green.admin().get(path).path("firstName").asText(), "the attribute is gone on GREEN");
+        assertTrue(green.admin().get(path + "/credentials").isEmpty(), "the credentials are gone on GREEN");
+        assertTrue(green.admin().get(path + "/sessions").isEmpty(), "the sessions are gone on GREEN");
     }
 
     /** D-111: each method of the user provider and the federated storage of both Keycloak versions is in a list. */
@@ -93,5 +225,83 @@ class FederatedUsersIT {
 
         Await.until(SharedEnvironment.TIMEOUT, "the attribute on GREEN",
                 () -> value.equals(green.admin().get(REALM_PATH + "/users/" + user.id()).path("firstName").asText()));
+    }
+
+    private static String federatedUser(int index) {
+        return "f:" + SwitchyardEnvironment.TEST_FEDERATION_ID + ":" + SwitchyardEnvironment.TEST_FEDERATION_USERS.get(index);
+    }
+
+    private static JsonNode login(KeycloakNode node, int index) {
+        return new Browser(environment.publicUrl(), node.baseUrl())
+                .login(SwitchyardEnvironment.TEST_FEDERATION_USERS.get(index), environment.secrets().userPassword(), environment.secrets().clientSecret());
+    }
+
+    private static long period(long millis) {
+        return millis / 30_000;
+    }
+
+    /** A TOTP code of the current, previous or next period, which Keycloak's default look-around window accepts, that no earlier login used. */
+    private static String unusedCode(String secret, Set<Long> usedPeriods) {
+        while (true) {
+            long now = System.currentTimeMillis();
+            for (long candidate = period(now) - 1; candidate <= period(now) + 1; candidate++) {
+                if (usedPeriods.add(candidate)) {
+                    return Browser.totp(secret, candidate * 30_000);
+                }
+            }
+            try {
+                Thread.sleep(30_000 - now % 30_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private static void setFirstName(KeycloakNode node, String userId, String value) {
+        int status = node.admin().send("PUT", REALM_PATH + "/switchyard-test/users/" + userId + "/attributes/firstName", value).statusCode();
+        assertEquals(204, status, "the test extension's write");
+    }
+
+    /** Stores a credential through the test extension, as the admin API cannot create one other than a password; returns its ID. */
+    private static String createCredential(KeycloakNode node, String userId, Map<String, Object> credential) {
+        try {
+            HttpResponse<String> response = node.admin().send("POST", REALM_PATH + "/switchyard-test/users/" + userId + "/credentials",
+                    JSON.writeValueAsString(credential));
+            assertEquals(200, response.statusCode(), response.body());
+            return JSON.readTree(response.body()).get("id").asText();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static List<String> credentialIds(KeycloakNode node, String userId) {
+        return node.admin().get(REALM_PATH + "/users/" + userId + "/credentials").findValuesAsText("id");
+    }
+
+    private static List<String> realmRoles(KeycloakNode node, String userId) {
+        return node.admin().get(REALM_PATH + "/users/" + userId + "/role-mappings/realm").findValuesAsText("name").stream().sorted().toList();
+    }
+
+    private static List<String> texts(JsonNode array) {
+        List<String> texts = new ArrayList<>();
+        array.forEach(element -> texts.add(element.asText()));
+        return texts;
+    }
+
+    private static void offerRecoveryCodes(boolean enabled) {
+        SharedEnvironment.offerRecoveryCodes(List.of(environment.blueNode(), environment.greenNode()), enabled);
+    }
+
+    private static void restoreBlue() {
+        ProxyNode proxy = environment.proxy();
+        awaitNoBacklog();
+        String mode = proxy.status().get("mode").asText();
+        if (mode.equals("GREEN")) {
+            proxy.cutover("DRAINING_TO_BLUE");
+        }
+        if (!mode.equals("BLUE")) {
+            proxy.cutover("BLUE");
+        }
     }
 }

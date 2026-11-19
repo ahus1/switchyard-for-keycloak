@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.jboss.logging.Logger;
 import org.keycloak.component.ComponentModel;
 import org.keycloak.credential.CredentialInput;
 import org.keycloak.credential.CredentialInputValidator;
@@ -27,6 +28,8 @@ import org.keycloak.storage.user.UserRegistrationProvider;
  * New users stay local, and a removal only drops the user's local data, because the configured users are fixed.
  */
 public final class TestFederationProvider implements UserStorageProvider, UserLookupProvider, CredentialInputValidator, UserRegistrationProvider {
+
+    private static final Logger LOG = Logger.getLogger(TestFederationProvider.class);
 
     private final KeycloakSession session;
     private final ComponentModel model;
@@ -121,6 +124,8 @@ public final class TestFederationProvider implements UserStorageProvider, UserLo
 
     @Override
     public boolean removeUser(RealmModel realm, UserModel user) {
+        // the tests check that an apply never removes a user from the federation (R-APL-11)
+        LOG.infof("The test federation removes the user %s", user.getId());
         return passwords.containsKey(user.getUsername());
     }
 

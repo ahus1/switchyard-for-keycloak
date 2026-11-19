@@ -76,6 +76,11 @@ final class Browser {
         return this;
     }
 
+    /** The secret of the OTP credential that the browser set up in Keycloak's required action, or the one set. */
+    String otpSecret() {
+        return otpSecret;
+    }
+
     /** Sets the OTP code that later logins enter, for example a HOTP code, instead of one computed from the OTP secret. */
     Browser otpCode(String otpCode) {
         this.otpCode = otpCode;
@@ -186,7 +191,7 @@ final class Browser {
 
     /**
      * Follows Keycloak's pages until it redirects to the client and returns that {@code Location}.
-     * It enters the OTP code or the recovery code, submits a required action's form with its values unchanged, and grants a consent.
+     * It enters the OTP code or the recovery code, sets up OTP with a code from the page's secret, submits a required action's form with its values unchanged, and grants a consent.
      * A recovery code that Keycloak asks for again was rejected, which throws.
      * With {@code untilPage}, a page without any of these forms ends it too, as the device flow ends on a page, and it returns {@code null}.
      */
@@ -218,6 +223,10 @@ final class Browser {
                 } else {
                     extra.put("otp", totp(otpSecret, System.currentTimeMillis()));
                 }
+            } else if (page != null && (form = page.selectFirst("form#kc-totp-settings-form")) != null) {
+                otpSecret = form.selectFirst("input[name=totpSecret]").attr("value");
+                extra.put("totp", totp(otpSecret, System.currentTimeMillis()));
+                extra.put("userLabel", "Switchyard");
             } else if (page != null && (form = page.selectFirst("form:has(input[name=recoveryCodeInput])")) != null) {
                 if (recoveryCode == null || recoveryCodeEntered) {
                     throw new IllegalStateException(recoveryCode == null ? "Keycloak asks for a recovery code, and the browser has none"

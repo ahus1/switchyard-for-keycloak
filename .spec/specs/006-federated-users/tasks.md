@@ -35,7 +35,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   `SwitchyardFederatedStorageProviderFactory` with its service registration and startup check, `FederatedStorageProxy` with the list of `D-109` and its startup `WARN`, the single capture kind `USER` and the choice of the item in the guard's transaction, and `SnapshotReader.federatedUser` from the unwrapped federated storage (`R-SPI-24`, `R-SPI-60` … `R-SPI-64`, `D-111`, `D-112`).
   Done when: `FederatedStorageProxyTest` covers each listed write, the `UserCredentialStore` methods, a compare-and-swap, `preRemove(realm, user)` as a delete and the other `preRemove` without capture; `CaptureContextTest` covers the item chosen by the rows; a login of a test federation user on `BLUE` queues no user item until a write to federated storage.
 
-- [ ] **T-83 Apply and removal of users without import.**
+- [x] **T-83 Apply and removal of users without import.**
   `FederatedUserWriter` with `DetachedFederatedUser`, the credential order through `moveCredentialTo`, the exact sets, the eviction before and after, a missing component as a missing reference, and the removal of `D-115` (`R-APL-24`, `R-APL-25`, `R-APL-11`, `D-114`, `D-115`).
   Done when: `FederatedUsersIT` steps 1 to 4 and 8 pass; `ApplyIT` covers a missing component; no apply calls the test federation provider.
 

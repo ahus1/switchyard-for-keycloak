@@ -40,6 +40,7 @@ final class BatchApplier {
     private final String sourceVersion;
     private final SessionWriter sessions = new SessionWriter();
     private final UserWriter users;
+    private final FederatedUserWriter federatedUsers;
     private final StoredEventWriter events;
 
     BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion) {
@@ -47,16 +48,17 @@ final class BatchApplier {
         this.realm = realm;
         this.sourceVersion = sourceVersion;
         this.users = new UserWriter(session, realm);
+        this.federatedUsers = new FederatedUserWriter(session, realm, users);
         this.events = new StoredEventWriter(session, sourceVersion);
     }
 
     void apply(SwitchyardPayload item) {
         switch (item) {
             case UserUpsert upsert -> users.upsert(upsert);
-            // T-83 applies it through federated storage
-            case FederatedUserUpsert upsert -> throw new NotApplicableException("FEDERATED_USER_UPSERT of " + upsert.userId() + " is not applied yet");
+            case FederatedUserUpsert upsert -> federatedUsers.upsert(upsert);
             case SessionSync sync -> syncSession(sync);
             case SessionLogout logout -> logout(logout);
+            case UserDelete delete when FederatedUserWriter.isFederated(delete.userId()) -> federatedUsers.delete(delete.userId());
             case UserDelete delete -> users.delete(delete);
             case UserLogout logout -> logoutUser(logout);
             case UserSessions all -> keepOnly(all);

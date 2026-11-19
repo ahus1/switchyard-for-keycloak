@@ -45,7 +45,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public static final String REDIRECT_URI = "https://app.example/callback";
     /** The component of the test federation in the test images, whose users have no import and the user password (D-118). */
     public static final String TEST_FEDERATION_ID = "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13";
-    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona");
+    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona", "felix", "flora", "frida", "frank");
 
     private static final int LOG_TAIL_LINES = 60;
     private static final ObjectMapper MAPPER = new ObjectMapper();

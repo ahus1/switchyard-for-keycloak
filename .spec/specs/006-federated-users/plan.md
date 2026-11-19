@@ -133,10 +133,17 @@ The lists for 26.6.4 and 26.8.2:
   Why: `session.users().getUserById` would call the federation, for example LDAP, which the apply must not (`R-APL-24`), and the writes need only the ID.
   Alternatives: the federation's own `UserModel` through `session.users()`, which calls the federation; writing the `FED_USER_*` entities, which duplicates federated storage.
   Revisit with `KF-15`.
+  Amended in T-83: `DetachedFederatedUser` is a dynamic proxy of `UserModel`, because Keycloak adds methods to it between versions; the identity provider links and consents go through `session.users()`, which routes a user ID of a federation to federated storage without calling the federation and invalidates the user cache's consent and link entries, which the unwrapped storage would leave stale; a change of the organization memberships invalidates the organization cache's entries of the member with the key formats of `InfinispanOrganizationProvider`, identical in 26.6.4 and 26.8.2, because its invalidation method is package-private and `OrganizationProvider.addMember` calls the federation; no group membership events are fired, as Keycloak's federated adapter fires none.
+  Why: the cache entries would otherwise show the old links, consents and organizations until they expire.
+  Alternatives: evicting the whole realm's caches, which costs every other user; the unwrapped storage for links and consents, which leaves their cache entries.
+  Revisit if a supported version changes the organization cache's key formats, which `FederatedUsersIT` would show, or with `KF-15`.
 - `D-115` A `USER_DELETE` for a user ID of a federation removes the user's data with `preRemove(realm, detached)` of the unwrapped federated storage, publishes `UserPreRemovedEvent` and `UserRemovedEvent` with the detached model so the session providers and the organization cache clean up as for any user, and evicts the user from the cache (`R-APL-11`); it never calls the federation's `removeUser`, which would delete the user in LDAP.
   Why: it is what `UserStorageManager.removeUser` does around the federation's own removal.
   Alternatives: removing only the sessions directly, which misses the other listeners of the removal event.
   Revisit if a listener of the removal event reads more of the user than the ID.
+  Amended in T-83: the removal first removes the identity provider links and consents through `session.users()` (`D-114`), then publishes `UserPreRemovedEvent` before `preRemove`, as the organization cache's listener finds the user's organizations through the memberships that `preRemove` deletes, then publishes `UserRemovedEvent` after it.
+  Why: the listener queries the memberships by user ID, so after `preRemove` it finds none and leaves the organization cache's entries of the member; `UserStorageManager.removeUser` publishes the event after `preRemove` and so misses them for a user without import.
+  Alternatives: Keycloak's order, which leaves those entries until they expire.
 - `BatchApplier` decrypts every item before it applies any (`R-APL-22`); a batch whose `keyId` does not name the configured key, or an item that fails decryption, authentication or the comparison of `D-107`, makes the whole batch not applicable with the `keyId` and the item's index in the rejection and one `WARN` line (`R-APL-23`).
 
 ### Encryption and configuration

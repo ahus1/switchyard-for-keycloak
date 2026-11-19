@@ -225,6 +225,10 @@ final class UserWriter {
     }
 
     private void realmRoles(UserModel user, List<String> names) {
+        roles(user, realmRolesOf(names), false);
+    }
+
+    Set<RoleModel> realmRolesOf(List<String> names) {
         Set<RoleModel> wanted = new HashSet<>();
         for (String name : names) {
             RoleModel role = realm.getRole(name);
@@ -233,10 +237,14 @@ final class UserWriter {
             }
             wanted.add(role);
         }
-        roles(user, wanted, false);
+        return wanted;
     }
 
     private void clientRoles(UserModel user, Map<String, List<String>> names) {
+        roles(user, clientRolesOf(names), true);
+    }
+
+    Set<RoleModel> clientRolesOf(Map<String, List<String>> names) {
         Set<RoleModel> wanted = new HashSet<>();
         names.forEach((clientId, roleNames) -> {
             ClientModel client = client(clientId);
@@ -248,7 +256,7 @@ final class UserWriter {
                 wanted.add(role);
             }
         });
-        roles(user, wanted, true);
+        return wanted;
     }
 
     private static void roles(UserModel user, Set<RoleModel> wanted, boolean clientRoles) {
@@ -270,10 +278,7 @@ final class UserWriter {
     private void groups(UserModel user, List<String> paths) {
         Map<String, GroupModel> wanted = new LinkedHashMap<>();
         for (String path : paths) {
-            GroupModel group = KeycloakModelUtils.findGroupByPath(session, realm, path);
-            if (group == null || group.getType() == GroupModel.Type.ORGANIZATION) {
-                throw new NotApplicableException("group " + path + " does not exist");
-            }
+            GroupModel group = groupOf(path);
             wanted.put(group.getId(), group);
         }
         List<GroupModel> present = user.getGroupsStream().filter(group -> group.getType() != GroupModel.Type.ORGANIZATION).toList();
@@ -282,7 +287,15 @@ final class UserWriter {
         wanted.values().stream().filter(group -> !presentIds.contains(group.getId())).forEach(user::joinGroup);
     }
 
-    private void identityProviderLinks(UserModel user, List<IdentityProviderLink> links) {
+    GroupModel groupOf(String path) {
+        GroupModel group = KeycloakModelUtils.findGroupByPath(session, realm, path);
+        if (group == null || group.getType() == GroupModel.Type.ORGANIZATION) {
+            throw new NotApplicableException("group " + path + " does not exist");
+        }
+        return group;
+    }
+
+    void identityProviderLinks(UserModel user, List<IdentityProviderLink> links) {
         Map<String, IdentityProviderLink> wanted = new LinkedHashMap<>();
         for (IdentityProviderLink link : links) {
             if (session.identityProviders().getByAlias(link.alias()) == null) {
@@ -372,11 +385,7 @@ final class UserWriter {
     private void organizationGroups(OrganizationProvider provider, UserModel user, List<OrganizationGroupMembership> memberships) {
         Map<String, GroupModel> wanted = new LinkedHashMap<>();
         for (OrganizationGroupMembership membership : memberships) {
-            OrganizationModel organization = organization(provider, membership.organizationAlias());
-            GroupModel group = KeycloakModelUtils.findGroupByPath(session, realm, organization, membership.groupPath());
-            if (group == null) {
-                throw new NotApplicableException("group " + membership.groupPath() + " of organization " + membership.organizationAlias() + " does not exist");
-            }
+            GroupModel group = organizationGroupOf(provider, membership);
             wanted.put(group.getId(), group);
         }
         if (provider == null) {
@@ -389,7 +398,16 @@ final class UserWriter {
         wanted.values().stream().filter(group -> !presentIds.contains(group.getId())).forEach(user::joinGroup);
     }
 
-    private static OrganizationModel organization(OrganizationProvider provider, String alias) {
+    GroupModel organizationGroupOf(OrganizationProvider provider, OrganizationGroupMembership membership) {
+        OrganizationModel organization = organization(provider, membership.organizationAlias());
+        GroupModel group = KeycloakModelUtils.findGroupByPath(session, realm, organization, membership.groupPath());
+        if (group == null) {
+            throw new NotApplicableException("group " + membership.groupPath() + " of organization " + membership.organizationAlias() + " does not exist");
+        }
+        return group;
+    }
+
+    static OrganizationModel organization(OrganizationProvider provider, String alias) {
         OrganizationModel organization = provider == null ? null : provider.getByAlias(alias);
         if (organization == null) {
             throw new NotApplicableException("organization " + alias + " does not exist");
@@ -398,7 +416,7 @@ final class UserWriter {
     }
 
     // D-22: the target sets the consents' times
-    private void consents(UserModel user, List<ConsentSnapshot> consents) {
+    void consents(UserModel user, List<ConsentSnapshot> consents) {
         Map<String, UserConsentModel> wanted = new LinkedHashMap<>();
         for (ConsentSnapshot snapshot : consents) {
             ClientModel client = client(snapshot.clientId());

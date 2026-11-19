@@ -46,6 +46,7 @@ import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ConsentSnapshot;
 import org.keycloak.switchyard.common.CredentialSnapshot;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.IdentityProviderLink;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
@@ -243,6 +244,14 @@ class ApplyIT {
             assertTrue(node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(),
                     reference + ": nothing left behind");
         });
+
+        // R-APL-25: a user without import of a federation that the target lacks
+        String federationLink = UUID.randomUUID().toString();
+        FederatedUserUpsert federated = new FederatedUserUpsert("f:" + federationLink + ":" + username, federationLink, null,
+                Map.of("firstName", List.of("Erin")), List.of(), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of());
+        HttpResponse<String> response = apply(node, secret, batch(federated));
+        assertEquals(422, response.statusCode(), response.body());
+        assertTrue(read(response.body()).get("reason").asText().contains(federationLink), response.body());
     }
 
     @Test
