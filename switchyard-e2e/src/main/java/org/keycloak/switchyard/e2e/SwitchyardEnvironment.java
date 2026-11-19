@@ -34,7 +34,7 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * The container environment shared by the end-to-end tests and the developer sandbox (D-3, D-12, R-SBX-1).
  * <p>
- * It starts the proxy, a PostgreSQL database and {@code BLUE} on a private network, clones the {@code BLUE} database on
+ * It starts the proxy, a PostgreSQL database, the shared LDAP directory of the tests and {@code BLUE} on a private network, clones the {@code BLUE} database on
  * request, and starts {@code GREEN} on the clone.
  */
 public final class SwitchyardEnvironment implements AutoCloseable {
@@ -46,6 +46,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     /** The component of the test federation in the test images, whose users have no import and the user password (D-118). */
     public static final String TEST_FEDERATION_ID = "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13";
     public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona", "felix", "flora", "frida", "frank", "fritz");
+    /** The realm of the LDAP federation, with one component without import and one with import, both on the shared directory (D-120). */
+    public static final String LDAP_REALM = "switchyard-ldap";
+    public static final String LDAP_WITHOUT_IMPORT_ID = "3c9d6f2e-1a4b-4e8c-b7d5-6a0f2c8e9b41";
+    public static final String LDAP_WITH_IMPORT_ID = "8e2a7b5c-4d1f-4a93-8c6e-0b3d9f1a2c57";
+    /** The directory's users below the component without import and below the one with import; all have the user password. */
+    public static final List<String> LDAP_WITHOUT_IMPORT_USERS = List.of("lara");
+    public static final List<String> LDAP_WITH_IMPORT_USERS = List.of("ivan", "iris");
 
     private static final int LOG_TAIL_LINES = 60;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -57,6 +64,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
     private static final String SANDBOX_THEME = "switchyard";
+    private static final String LDAP_ALIAS = "ldap";
+    private static final String LDAP_BASE = "dc=switchyard,dc=test";
+    private static final String LDAP_ADMIN = "cn=admin," + LDAP_BASE;
+    private static final String LDAP_SEED = "/seed/seed.ldif";
 
     private final E2eSettings settings;
     private final Secrets secrets;
@@ -73,6 +84,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
     private GenericContainer<?> jaeger;
+    private GenericContainer<?> ldap;
     private ProxyNode proxy;
     private JsonNode capturedBeforeWaking;
     private KeycloakNode blueNode;
@@ -121,6 +133,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.blueImage = blueImage;
             environment.greenImage = environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion());
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
+            CompletableFuture<GenericContainer<?>> ldap = environment.sandbox == null
+                    ? CompletableFuture.supplyAsync(environment::startLdap, executor) : CompletableFuture.completedFuture(null);
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
             CompletableFuture<PostgreSQLContainer> blueDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-blue"), executor);
             CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
@@ -128,8 +142,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 get(blueImage);
                 get(environment.greenImage);
             }, executor);
-            CompletableFuture.allOf(jaeger, proxy, blueDatabase, greenDatabase, images).join();
+            CompletableFuture.allOf(jaeger, ldap, proxy, blueDatabase, greenDatabase, images).join();
             environment.jaeger = jaeger.join();
+            environment.ldap = ldap.join();
             environment.proxy = proxy.join();
             environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
             environment.blueDatabase = blueDatabase.join();
@@ -251,6 +266,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             greenNode.container().stop();
             greenNode = null;
         }
+    }
+
+    /** Whether the shared directory has an entry with the user ID {@code uid}, as its administrator searches it. */
+    public boolean inDirectory(String uid) {
+        return exec(ldap, "ldapsearch", "-x", "-LLL", "-H", "ldap://localhost", "-D", LDAP_ADMIN, "-w", secrets.ldapAdminPassword(), "-b", LDAP_BASE,
+                "(uid=" + uid + ")", "dn").contains("dn: ");
     }
 
     /** Runs a query on the {@code BLUE} database and returns its rows, one per line, with {@code |} between columns. */
@@ -377,6 +398,67 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return container;
     }
 
+    /**
+     * The shared LDAP directory (D-120): OpenLDAP from Alpine's packages, configured at start with the generated administrator
+     * password and loaded with a seed LDIF generated with the user password (C-15).
+     */
+    private GenericContainer<?> startLdap() {
+        ImageFromDockerfile image = new ImageFromDockerfile("switchyard-ldap-e2e", true)
+                .withFileFromString("start.sh", readResource("/ldap/start.sh"))
+                .withDockerfileFromBuilder(builder -> builder
+                        .from(settings.alpineImage())
+                        .run("apk add --no-cache openldap openldap-back-mdb openldap-clients")
+                        .copy("start.sh", "/start.sh")
+                        .run("chmod 755 /start.sh")
+                        .entryPoint("/start.sh")
+                        .build());
+        GenericContainer<?> container = new GenericContainer<>(image)
+                .withNetwork(network)
+                .withNetworkAliases(LDAP_ALIAS)
+                .withEnv("LDAP_BASE", LDAP_BASE)
+                .withEnv("LDAP_ADMIN", LDAP_ADMIN)
+                .withEnv("LDAP_ADMIN_PASSWORD", secrets.ldapAdminPassword())
+                .withCopyToContainer(Transferable.of(ldapSeed()), LDAP_SEED)
+                .waitingFor(Wait.forLogMessage(".*slapd starting.*", 1).withStartupTimeout(Duration.ofMinutes(2)));
+        forwardLogs(container, "ldap");
+        start(container);
+        return container;
+    }
+
+    private String ldapSeed() {
+        StringBuilder ldif = new StringBuilder("""
+                dn: %1$s
+                objectClass: dcObject
+                objectClass: organization
+                dc: switchyard
+                o: Switchyard
+
+                dn: ou=without-import,%1$s
+                objectClass: organizationalUnit
+                ou: without-import
+
+                dn: ou=with-import,%1$s
+                objectClass: organizationalUnit
+                ou: with-import
+                """.formatted(LDAP_BASE));
+        LDAP_WITHOUT_IMPORT_USERS.forEach(uid -> ldif.append(ldapUser(uid, "without-import")));
+        LDAP_WITH_IMPORT_USERS.forEach(uid -> ldif.append(ldapUser(uid, "with-import")));
+        return ldif.toString();
+    }
+
+    private String ldapUser(String uid, String ou) {
+        return """
+
+                dn: uid=%1$s,ou=%2$s,%3$s
+                objectClass: inetOrgPerson
+                uid: %1$s
+                cn: %4$s
+                sn: Directory
+                mail: %1$s@ldap.example
+                userPassword: %5$s
+                """.formatted(uid, ou, LDAP_BASE, Character.toUpperCase(uid.charAt(0)) + uid.substring(1), secrets.userPassword());
+    }
+
     private PostgreSQLContainer startDatabase(String alias) {
         PostgreSQLContainer database = new PostgreSQLContainer(DockerImageName.parse(settings.postgresImage()).asCompatibleSubstituteFor("postgres"))
                 .withDatabaseName(DATABASE)
@@ -478,6 +560,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .replace("@CLIENT_SECRET@", secrets.clientSecret());
             container.withCopyToContainer(Transferable.of(realm), "/opt/keycloak/data/import/realm-test.json")
                     .withCommand("start", "--optimized", "--import-realm");
+            if (sandbox == null) {
+                container.withCopyToContainer(Transferable.of(readResource("/realm-ldap.json")
+                        .replace("@LDAP_URL@", "ldap://" + LDAP_ALIAS + ":389")
+                        .replace("@LDAP_BIND_PASSWORD@", secrets.ldapAdminPassword())
+                        .replace("@CLIENT_SECRET@", secrets.clientSecret())), "/opt/keycloak/data/import/realm-ldap.json");
+            }
         } else {
             container.withCommand("start", "--optimized");
         }

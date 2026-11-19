@@ -7,12 +7,13 @@ import java.util.Base64;
 /**
  * Secrets generated for one environment; nothing is stored in the repository.
  */
-public record Secrets(String adminPassword, String userPassword, String clientSecret, String switchyardSecret, String databasePassword) {
+public record Secrets(String adminPassword, String userPassword, String clientSecret, String switchyardSecret, String databasePassword,
+        String ldapAdminPassword) {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public static Secrets generate() {
-        return new Secrets(random(), random(), random(), random(), random());
+        return new Secrets(random(), random(), random(), random(), random(), random());
     }
 
     private static String random() {

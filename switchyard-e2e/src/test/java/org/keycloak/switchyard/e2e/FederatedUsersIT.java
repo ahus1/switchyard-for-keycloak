@@ -104,9 +104,9 @@ class FederatedUsersIT {
 
         Browser setUp = new Browser(proxy.publicUrl(), proxy.publicUrl());
         // Switchyard replicates the used codes (SINGLE_USE_PUT), so each login enters a code of a period that no earlier one used
-        Set<Long> usedPeriods = new HashSet<>(List.of(period(System.currentTimeMillis())));
+        Set<Long> usedPeriods = new HashSet<>(List.of(Browser.period(System.currentTimeMillis())));
         setUp.login(username, password, clientSecret);
-        usedPeriods.add(period(System.currentTimeMillis()));
+        usedPeriods.add(Browser.period(System.currentTimeMillis()));
         String secret = setUp.otpSecret();
         awaitNoBacklog();
         assertEquals(credential(blue, userId, "otp").get("id").asText(), credential(green, userId, "otp").get("id").asText(), "the OTP credential");
@@ -114,13 +114,13 @@ class FederatedUsersIT {
         try {
             proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
-            JsonNode onGreen = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(unusedCode(secret, usedPeriods))
+            JsonNode onGreen = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
                     .login(username, password, clientSecret);
             assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
 
             proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
-            JsonNode onBlue = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(unusedCode(secret, usedPeriods))
+            JsonNode onBlue = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
                     .login(username, password, clientSecret);
             assertEquals(userId, Browser.claims(onBlue.get("access_token").asText()).get("sub").asText());
         } finally {
@@ -279,28 +279,6 @@ class FederatedUsersIT {
     private static JsonNode login(KeycloakNode node, int index) {
         return new Browser(environment.publicUrl(), node.baseUrl())
                 .login(SwitchyardEnvironment.TEST_FEDERATION_USERS.get(index), environment.secrets().userPassword(), environment.secrets().clientSecret());
-    }
-
-    private static long period(long millis) {
-        return millis / 30_000;
-    }
-
-    /** A TOTP code of the current, previous or next period, which Keycloak's default look-around window accepts, that no earlier login used. */
-    private static String unusedCode(String secret, Set<Long> usedPeriods) {
-        while (true) {
-            long now = System.currentTimeMillis();
-            for (long candidate = period(now) - 1; candidate <= period(now) + 1; candidate++) {
-                if (usedPeriods.add(candidate)) {
-                    return Browser.totp(secret, candidate * 30_000);
-                }
-            }
-            try {
-                Thread.sleep(30_000 - now % 30_000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(e);
-            }
-        }
     }
 
     private static void setFirstName(KeycloakNode node, String userId, String value) {

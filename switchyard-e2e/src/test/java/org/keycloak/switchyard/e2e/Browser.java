@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import javax.crypto.Mac;
@@ -45,6 +46,9 @@ final class Browser {
     private Element loginForm;
     private String scope = "openid";
     private String clientId = SwitchyardEnvironment.CLIENT_ID;
+    private String realm = SwitchyardEnvironment.REALM;
+    private String newPassword;
+    private String kcAction;
     private String otpSecret;
     private String otpCode;
     private String recoveryCode;
@@ -67,6 +71,24 @@ final class Browser {
     /** Sets the client of later authorization and token requests; the default is {@link SwitchyardEnvironment#CLIENT_ID}. */
     Browser client(String clientId) {
         this.clientId = clientId;
+        return this;
+    }
+
+    /** Sets the realm of later requests; the default is {@link SwitchyardEnvironment#REALM}. */
+    Browser realm(String realm) {
+        this.realm = realm;
+        return this;
+    }
+
+    /** Sets the password that later logins enter when Keycloak asks the user to update the password; without one, that page throws. */
+    Browser newPassword(String newPassword) {
+        this.newPassword = newPassword;
+        return this;
+    }
+
+    /** Sets the application-initiated action that later authorization requests ask for with {@code kc_action}, for example {@code CONFIGURE_TOTP}. */
+    Browser kcAction(String kcAction) {
+        this.kcAction = kcAction;
         return this;
     }
 
@@ -191,7 +213,7 @@ final class Browser {
 
     /**
      * Follows Keycloak's pages until it redirects to the client and returns that {@code Location}.
-     * It enters the OTP code or the recovery code, sets up OTP with a code from the page's secret, submits a required action's form with its values unchanged, and grants a consent.
+     * It enters the OTP code or the recovery code, sets up OTP with a code from the page's secret, enters the new password if one is set, submits a required action's form with its values unchanged, and grants a consent.
      * A recovery code that Keycloak asks for again was rejected, which throws.
      * With {@code untilPage}, a page without any of these forms ends it too, as the device flow ends on a page, and it returns {@code null}.
      */
@@ -227,6 +249,9 @@ final class Browser {
                 otpSecret = form.selectFirst("input[name=totpSecret]").attr("value");
                 extra.put("totp", totp(otpSecret, System.currentTimeMillis()));
                 extra.put("userLabel", "Switchyard");
+            } else if (page != null && newPassword != null && (form = page.selectFirst("form#kc-passwd-update-form")) != null) {
+                extra.put("password-new", newPassword);
+                extra.put("password-confirm", newPassword);
             } else if (page != null && (form = page.selectFirst("form:has(input[name=recoveryCodeInput])")) != null) {
                 if (recoveryCode == null || recoveryCodeEntered) {
                     throw new IllegalStateException(recoveryCode == null ? "Keycloak asks for a recovery code, and the browser has none"
@@ -262,6 +287,32 @@ final class Browser {
             fields.put(input.attr("name"), input.attr("value"));
         }
         return fields;
+    }
+
+    /** The period of the TOTP codes at a time. */
+    static long period(long millis) {
+        return millis / 30_000;
+    }
+
+    /**
+     * A TOTP code of the current, previous or next period, which Keycloak's default look-around window accepts, that no earlier login used.
+     * Switchyard replicates the used codes ({@code SINGLE_USE_PUT}), so each login on either cluster needs a code of a period of its own.
+     */
+    static String unusedTotp(String secret, Set<Long> usedPeriods) {
+        while (true) {
+            long now = System.currentTimeMillis();
+            for (long candidate = period(now) - 1; candidate <= period(now) + 1; candidate++) {
+                if (usedPeriods.add(candidate)) {
+                    return totp(secret, candidate * 30_000);
+                }
+            }
+            try {
+                Thread.sleep(30_000 - now % 30_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
     }
 
     /** The TOTP code (RFC 6238, HmacSHA1, 6 digits, 30 seconds) of a secret's UTF-8 bytes at a time, as Keycloak's default OTP policy computes it. */
@@ -371,7 +422,7 @@ final class Browser {
     }
 
     private String accountUrl() {
-        return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/account";
+        return publicUrl + "/realms/" + realm + "/account";
     }
 
     /** The authorization code in a redirect {@code Location}, or {@code null}. */
@@ -380,9 +431,10 @@ final class Browser {
     }
 
     private String authorizeUrl() {
-        return publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/auth?"
+        return publicUrl + "/realms/" + realm + "/protocol/openid-connect/auth?"
                 + form(Map.of("client_id", clientId, "redirect_uri", SwitchyardEnvironment.REDIRECT_URI,
-                        "response_type", "code", "scope", scope, "state", "s1"));
+                        "response_type", "code", "scope", scope, "state", "s1"))
+                + (kcAction == null ? "" : "&kc_action=" + kcAction);
     }
 
     /** Requests a token for the client's service account with the client credentials grant. */
@@ -455,7 +507,7 @@ final class Browser {
 
     private HttpRequest.Builder clientRequest(String endpoint, String clientSecret) {
         String basic = Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
-        return HttpRequest.newBuilder(uri(publicUrl + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/" + endpoint))
+        return HttpRequest.newBuilder(uri(publicUrl + "/realms/" + realm + "/protocol/openid-connect/" + endpoint))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .header("Authorization", "Basic " + basic);
     }

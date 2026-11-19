@@ -43,7 +43,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   `Resync` builds a `FEDERATED_USER_UPSERT` from federated storage for a user ID of a federation, with empty sets without a federated user row, without calling the federation (`R-RSY-1`).
   Done when: `ResyncTest` covers a federated user with and without a row; `FederatedUsersIT` step 9 passes.
 
-- [ ] **T-85 Shared LDAP directory and `LdapIT`.**
+- [x] **T-85 Shared LDAP directory and `LdapIT`.**
   The OpenLDAP image built from `alpine.image`, its start in parallel with the other containers, the administrator password in `Secrets`, the seed LDIF generated at runtime, `realm-ldap.json` with the realm `switchyard-ldap` and its two components imported by `BLUE`, and `LdapIT` with both components (`D-120`, `A-48`, `A-51`).
   Done when: `LdapIT` passes both parts of `D-120`, including the first-login order on 26.6.4 and 26.8.2; the full verify's runtime is reported with the directory.
 
