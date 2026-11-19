@@ -38,6 +38,7 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.provider.ProviderEvent;
+import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
@@ -732,12 +733,14 @@ public final class CaptureContext {
         return attached ? null : Boolean.TRUE;
     }
 
-    private static void addUser(KeycloakSession session, RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
+    // D-112: the rows in the guard's transaction choose the item; R-SPI-24: a user without local data gets none
+    private void addUser(KeycloakSession session, RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
         if (emittedUsers.add(userId)) {
-            // R-SPI-24: a user without a local copy has nothing the target could store
             UserModel user = UserStoragePrivateUtil.userLocalStorage(session).getUserById(realm, userId);
             if (user != null) {
                 items.add(SnapshotReader.user(session, realm, user));
+            } else if (!StorageId.isLocalStorage(userId) && dispatcher.guard().federatedUser(session, realm.getId(), userId)) {
+                items.add(SnapshotReader.federatedUser(session, realm, userId));
             }
         }
     }

@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.common.Version;
+import org.keycloak.common.util.MultivaluedHashMap;
 import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
@@ -43,6 +45,7 @@ import org.keycloak.models.KeycloakTransaction;
 import org.keycloak.models.KeycloakTransactionManager;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.RealmProvider;
+import org.keycloak.models.SubjectCredentialManager;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.models.UserSessionModel;
@@ -50,8 +53,10 @@ import org.keycloak.models.UserSessionProvider;
 import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.storage.DatastoreProvider;
 import org.keycloak.storage.datastore.DefaultDatastoreProvider;
+import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -62,6 +67,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.util.TokenUtil;
 
@@ -81,6 +87,7 @@ class CaptureContextTest {
     private final AtomicInteger attempts = new AtomicInteger();
     private volatile boolean sessionRowsGone;
     private final List<String> realmLookups = new ArrayList<>();
+    private final Set<String> federatedRows = new HashSet<>();
     private HttpServer ingestion;
     private Dispatcher dispatcher;
 
@@ -97,6 +104,11 @@ class CaptureContextTest {
             Map<String, String> realms = new HashMap<>();
             userIds.stream().filter(id -> id.startsWith("user-") && !id.equals("user-gone")).forEach(id -> realms.put(id, "realm-1"));
             return realms;
+        }
+
+        @Override
+        boolean federatedUser(KeycloakSession session, String realmId, String userId) {
+            return federatedRows.contains(userId);
         }
 
         @Override
@@ -222,6 +234,51 @@ class CaptureContextTest {
         assertEquals(1, batch.items().size());
         assertInstanceOf(SessionSync.class, batch.items().get(0));
         assertEquals(List.of("user-2"), batch.userIds());
+    }
+
+    // D-112, R-SPI-24: a local row gives a USER_UPSERT, a federated user row a FEDERATED_USER_UPSERT, neither no user item
+    @Test
+    void rowsOfTheUserChooseItsItem() throws IOException {
+        federatedRows.add("f:component-1:fred");
+        UserModel local = stub(UserModel.class, (name, args) -> switch (name) {
+            case "getId" -> "user-1";
+            case "getUsername" -> "alice";
+            case "getAttributes" -> Map.of();
+            case "credentialManager" -> stub(SubjectCredentialManager.class, (n, a) -> Stream.empty());
+            default -> name.endsWith("Stream") ? Stream.empty() : null;
+        });
+        UserProvider localUsers = stub(UserProvider.class, (name, args) -> switch (name) {
+            case "getUserById" -> "user-1".equals(args[1]) ? local : null;
+            default -> name.endsWith("Stream") ? Stream.empty() : null;
+        });
+        MultivaluedHashMap<String, String> attributes = new MultivaluedHashMap<>();
+        attributes.add("firstName", "Fred");
+        UserFederatedStorageProvider federated = stub(UserFederatedStorageProvider.class, (name, args) -> {
+            if (!"f:component-1:fred".equals(args[0] instanceof String id ? id : args[1])) {
+                throw new AssertionError("read of another user: " + name);
+            }
+            return name.equals("getAttributes") ? attributes : name.endsWith("Stream") ? Stream.empty() : null;
+        });
+        Transaction transaction = new Transaction(new ArrayList<>());
+        KeycloakSession session = session(transaction, (self, name, args) -> switch (name) {
+            case "getProvider" -> args[0] == DatastoreProvider.class ? new DefaultDatastoreProvider(null, self)
+                    : args[0] == UserProvider.class ? localUsers
+                    : args[0] == UserFederatedStorageProvider.class ? federated : null;
+            case "users" -> localUsers;
+            default -> throw new UnsupportedOperationException(name);
+        });
+        RealmModel realm = stub(RealmModel.class, (name, args) -> name.equals("getId") ? "realm-1" : null);
+        for (String userId : List.of("f:component-1:fiona", "f:component-1:fred", "user-1", "user-gone")) {
+            CaptureContext.userWritten(session, dispatcher, realm, userId, false);
+        }
+        transaction.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of("f:component-1:fred", "user-1"), batch.userIds());
+        FederatedUserUpsert fred = assertInstanceOf(FederatedUserUpsert.class, batch.items().get(0));
+        assertEquals("component-1", fred.federationLink());
+        assertEquals(Map.of("firstName", List.of("Fred")), fred.attributes());
+        assertEquals("alice", assertInstanceOf(UserUpsert.class, batch.items().get(1)).username());
     }
 
     @Test

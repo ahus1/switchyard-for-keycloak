@@ -22,14 +22,19 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.organization.OrganizationProvider;
+import org.keycloak.storage.StorageId;
+import org.keycloak.storage.UserStorageUtil;
+import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ConsentSnapshot;
 import org.keycloak.switchyard.common.CredentialSnapshot;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.IdentityProviderLink;
 import org.keycloak.switchyard.common.OrganizationGroupMembership;
 import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.user.FederatedStorageProxy;
 
 /**
  * Reads the wire snapshots from the model inside the triggering transaction (R-SPI-6, R-SPI-7, R-SPI-8).
@@ -95,6 +100,61 @@ final class SnapshotReader {
                 user.isEnabled(), user.getCreatedTimestamp(), realmRoles.stream().sorted().toList(), session.users().getNotBeforeOfUser(realm, user),
                 user.getFederationLink(), attributes, user.getRequiredActionsStream().sorted().toList(), credentials, links, clientRoles, groups,
                 organizations, organizationGroups, consents);
+    }
+
+    /**
+     * Reads the snapshot of a user without import from the source's federated storage, never through the user federation provider,
+     * so building it never calls the federation (R-WIRE-15, R-SPI-64).
+     * Keycloak's JPA organization provider counts a member without a {@code USER_ENTITY} row as unmanaged.
+     */
+    static FederatedUserUpsert federatedUser(KeycloakSession session, RealmModel realm, String userId) {
+        UserFederatedStorageProvider storage = FederatedStorageProxy.unwrap(UserStorageUtil.userFederatedStorage(session));
+        Map<String, List<String>> attributes = new TreeMap<>();
+        storage.getAttributes(realm, userId).forEach((name, values) -> attributes.put(name, List.copyOf(values)));
+        List<CredentialSnapshot> credentials = storage.getStoredCredentialsStream(realm, userId).map(SnapshotReader::credential).toList();
+        List<IdentityProviderLink> links = storage.getFederatedIdentitiesStream(userId, realm)
+                .map(link -> new IdentityProviderLink(link.getIdentityProvider(), link.getUserId(), link.getUserName(), link.getToken()))
+                .sorted(Comparator.comparing(IdentityProviderLink::alias))
+                .toList();
+        List<String> realmRoles = new ArrayList<>();
+        Map<String, List<String>> clientRoles = new TreeMap<>();
+        storage.getRoleMappingsStream(realm, userId).forEach(role -> {
+            if (role.isClientRole()) {
+                clientRoles.computeIfAbsent(((ClientModel) role.getContainer()).getClientId(), id -> new ArrayList<>()).add(role.getName());
+            } else {
+                realmRoles.add(role.getName());
+            }
+        });
+        clientRoles.values().forEach(Collections::sort);
+        List<String> groups = new ArrayList<>();
+        List<OrganizationMembership> organizations = new ArrayList<>();
+        List<OrganizationGroupMembership> organizationGroups = new ArrayList<>();
+        storage.getGroupsStream(realm, userId).forEach(group -> {
+            if (group.getType() != GroupModel.Type.ORGANIZATION) {
+                groups.add(KeycloakModelUtils.buildGroupPath(group));
+                return;
+            }
+            OrganizationModel organization = group.getOrganization();
+            if (organization == null) {
+                return;
+            }
+            // the organization's internal group, at the root, holds its members
+            if (group.getParentId() == null) {
+                organizations.add(new OrganizationMembership(organization.getAlias(), OrganizationMembership.UNMANAGED));
+            } else {
+                organizationGroups.add(new OrganizationGroupMembership(organization.getAlias(), KeycloakModelUtils.buildGroupPath(group)));
+            }
+        });
+        groups.sort(null);
+        organizations.sort(Comparator.comparing(OrganizationMembership::alias));
+        organizationGroups.sort(Comparator.comparing(OrganizationGroupMembership::organizationAlias).thenComparing(OrganizationGroupMembership::groupPath));
+        List<ConsentSnapshot> consents = storage.getConsentsStream(realm, userId)
+                .map(SnapshotReader::consent)
+                .sorted(Comparator.comparing(ConsentSnapshot::clientId))
+                .toList();
+        return new FederatedUserUpsert(userId, new StorageId(userId).getProviderId(), storage.getNotBeforeOfUser(realm, userId), attributes,
+                storage.getRequiredActionsStream(realm, userId).sorted().toList(), credentials, links, realmRoles.stream().sorted().toList(),
+                clientRoles, List.copyOf(groups), organizations, organizationGroups, consents);
     }
 
     private static CredentialSnapshot credential(CredentialModel credential) {

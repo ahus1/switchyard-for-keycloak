@@ -24,7 +24,7 @@ final class WriteList {
     private static final List<String> READ_PREFIXES = List.of("get", "search", "is", "has");
 
     /** Where the user ID of a write comes from. */
-    enum Source { USER_ARGUMENT, ID_ARGUMENT, USER_RESULT, USER_ID_OF_ARGUMENT }
+    enum Source { USER_ARGUMENT, ID_ARGUMENT, USER_OR_ID_ARGUMENT, USER_RESULT, USER_ID_OF_ARGUMENT }
 
     /**
      * One write: the user it names, whether it counts only when it answers {@code true}, and whether it removes the user.
@@ -35,6 +35,7 @@ final class WriteList {
             return switch (source) {
                 case USER_ARGUMENT -> args[index] instanceof UserModel user ? user.getId() : null;
                 case ID_ARGUMENT -> args[index] instanceof String id ? id : null;
+                case USER_OR_ID_ARGUMENT -> args[index] instanceof UserModel user ? user.getId() : args[index] instanceof String id ? id : null;
                 case USER_RESULT -> result instanceof UserModel user ? user.getId() : null;
                 case USER_ID_OF_ARGUMENT -> userIdOf(args[index]);
             };
@@ -74,6 +75,14 @@ final class WriteList {
 
     WriteList idIfTrue(String name, int arity, int index) {
         return add(name, arity, new Write(Source.ID_ARGUMENT, index, true, false));
+    }
+
+    WriteList userOrId(String name, int arity, int index) {
+        return add(name, arity, new Write(Source.USER_OR_ID_ARGUMENT, index, false, false));
+    }
+
+    WriteList userOrIdIfTrue(String name, int arity, int index) {
+        return add(name, arity, new Write(Source.USER_OR_ID_ARGUMENT, index, true, false));
     }
 
     WriteList add(String name, int arity, Write write) {
@@ -158,5 +167,43 @@ final class WriteList {
                 // the removal by issued credential ID alone names no user (D-113)
                 .structural("grantToAllUsers", "removeImportedUsers", "unlinkUsers", "preRemove", "removeExpiredIssuedVerifiableCredentials",
                         "removeIssuedVerifiableCredential", "close");
+    }
+
+    /**
+     * The writes of {@code UserFederatedStorageProvider} and {@code UserCredentialStore} in 26.6.4 and 26.8.2 (D-109, R-SPI-61 … R-SPI-63).
+     * The credential writes take the user model or its ID at the same position; of the {@code preRemove} methods with two arguments,
+     * only the one with a user names one, and it removes the user.
+     */
+    static WriteList federatedStorage() {
+        return new WriteList()
+                .id("setSingleAttribute", 4, 1)
+                .id("setAttribute", 4, 1)
+                .id("removeAttribute", 3, 1)
+                .id("addFederatedIdentity", 3, 1)
+                .id("updateFederatedIdentity", 3, 1)
+                .idIfTrue("removeFederatedIdentity", 3, 1)
+                .id("addConsent", 3, 1)
+                .id("updateConsent", 3, 1)
+                .idIfTrue("revokeConsentForClient", 3, 1)
+                .id("setNotBeforeForUser", 3, 1)
+                .id("joinGroup", 3, 1)
+                .id("leaveGroup", 3, 1)
+                .id("addRequiredAction", 3, 1)
+                .id("removeRequiredAction", 3, 1)
+                .id("grantRole", 3, 1)
+                .id("deleteRoleMapping", 3, 1)
+                .userOrId("createCredential", 3, 1)
+                .userOrId("updateCredential", 3, 1)
+                .userIfTrue("updateCredential", 4, 1)
+                .userOrIdIfTrue("removeStoredCredential", 3, 1)
+                .userIfTrue("moveCredentialTo", 4, 1)
+                .add("preRemove", 2, new Write(Source.USER_ARGUMENT, 1, false, true))
+                .id("addVerifiableCredential", 2, 0)
+                .id("updateVerifiableCredential", 2, 0)
+                .idIfTrue("removeVerifiableCredential", 2, 0)
+                .add("addIssuedVerifiableCredential", 1, new Write(Source.USER_ID_OF_ARGUMENT, 0, false, false))
+                .idIfTrue("removeIssuedVerifiableCredential", 2, 0)
+                // R-SPI-63: the other preRemove methods follow frozen structural edits; the removal by issued credential ID names no user (D-113)
+                .structural("preRemove", "removeExpiredIssuedVerifiableCredentials", "removeIssuedVerifiableCredential", "close");
     }
 }

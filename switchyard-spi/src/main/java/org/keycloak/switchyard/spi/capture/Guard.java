@@ -24,6 +24,7 @@ import org.keycloak.models.jpa.entities.UserEntity;
 import org.keycloak.models.jpa.session.PersistentUserSessionEntity;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
+import org.keycloak.storage.jpa.entity.FederatedUser;
 
 /**
  * Locks the stored rows of users and sessions in a transaction of its own and runs a read and send under the lock, so the
@@ -148,6 +149,12 @@ class Guard {
                         .getResultList()
                         .forEach(row -> realms.put((String) row[0], (String) row[1])));
         return realms;
+    }
+
+    /** Whether federated storage holds a row for the user in the realm, which a user without import has once it stores local data (D-112). */
+    boolean federatedUser(KeycloakSession session, String realmId, String userId) {
+        FederatedUser row = session.getProvider(JpaConnectionProvider.class).getEntityManager().find(FederatedUser.class, userId);
+        return row != null && realmId.equals(row.getRealmId());
     }
 
     /** Locks the rows that exist without waiting, users first, each kind in ID order. */

@@ -54,7 +54,7 @@ final class BatchApplier {
         switch (item) {
             case UserUpsert upsert -> users.upsert(upsert);
             // T-83 applies it through federated storage
-            case FederatedUserUpsert upsert -> throw new NotApplicableException("FEDERATED_USER_UPSERT is not applied yet");
+            case FederatedUserUpsert upsert -> throw new NotApplicableException("FEDERATED_USER_UPSERT of " + upsert.userId() + " is not applied yet");
             case SessionSync sync -> syncSession(sync);
             case SessionLogout logout -> logout(logout);
             case UserDelete delete -> users.delete(delete);

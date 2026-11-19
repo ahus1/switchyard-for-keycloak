@@ -31,7 +31,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   `FEDERATED_USER_UPSERT` with the fields of `R-WIRE-15`, its handling in the proxy like a `USER_UPSERT`, and `BatchSummary` (`R-WIRE-2`, `R-WIRE-15`).
   Done when: `WireContractTest` covers the round trip of `FederatedUserUpsert`; the proxy queues and drains it like a `USER_UPSERT`, which `FederatedUsersIT` shows from T-83.
 
-- [ ] **T-82 Federated storage wrapper and snapshot.**
+- [x] **T-82 Federated storage wrapper and snapshot.**
   `SwitchyardFederatedStorageProviderFactory` with its service registration and startup check, `FederatedStorageProxy` with the list of `D-109` and its startup `WARN`, the single capture kind `USER` and the choice of the item in the guard's transaction, and `SnapshotReader.federatedUser` from the unwrapped federated storage (`R-SPI-24`, `R-SPI-60` … `R-SPI-64`, `D-111`, `D-112`).
   Done when: `FederatedStorageProxyTest` covers each listed write, the `UserCredentialStore` methods, a compare-and-swap, `preRemove(realm, user)` as a delete and the other `preRemove` without capture; `CaptureContextTest` covers the item chosen by the rows; a login of a test federation user on `BLUE` queues no user item until a write to federated storage.
 
