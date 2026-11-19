@@ -16,6 +16,7 @@ For review with this plan; they go into [spec.md](spec.md) once the plan is appr
 - `R-WIRE-16`: the `body` is all of the item's fields, the clear fields included, and the SPI rejects an item whose decrypted fields do not match its clear fields (`D-107`).
 - `R-SPI-28`: the guard locks the `USER_ENTITY` rows in ID order, then the federated user rows in ID order, then the session rows; the locks do not wait (`D-38`), so the two groups cannot deadlock (`D-116`).
 - Scope item 2: the end-to-end environment also runs one LDAP directory that both clusters share, for a test with LDAP's own user federation (`D-120`); the test-only provider stays for the other steps.
+- New `R-SBX-12`: THE sandbox SHALL run the same LDAP directory, with a user federation without import in its realm and one directory user whose generated password it writes to `dev/.generated/sandbox.env` (`D-121`).
 
 ## Versions
 
@@ -174,6 +175,11 @@ The lists for 26.6.4 and 26.8.2:
   Why: the test-only provider of `D-118` covers federated storage, but only a real directory shows that Keycloak's LDAP provider, its user models and its import behave with the wrappers as the plan assumes; Alpine's packages need no third-party image.
   Alternatives: `osixia/openldap`, last released in 2021; Bitnami's OpenLDAP image, which moved out of the free catalog in 2025; 389 Directory Server (`quay.io/389ds/dirsrv`), which needs a backend created with `dsconf` after start and starts slower; Keycloak's embedded ApacheDS, which runs in the test JVM and is not reachable as one directory from both clusters' containers; replacing the test-only provider with LDAP in all steps, which ties the federated storage steps to LDAP's mappers and edit modes.
   Revisit if the directory's startup shows in the runtime of the full verify, or if a later milestone needs Active Directory specifics.
+- `D-121` The sandbox starts the directory of `D-120` too, and creates on `BLUE` an LDAP component with import off and edit mode `WRITABLE`, seeded with one directory user; the clone of the database carries the component to `GREEN`.
+  `sandbox.env` gains `LDAP_URL` (the directory on a fixed port on localhost, for `ldapsearch`), `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD`, `LDAP_USERNAME` and `LDAP_PASSWORD`, and `docs/sandbox.md` gains a walkthrough step: log in as the directory user, set up OTP, switch, and log in on `GREEN`.
+  Why: users without import are what 2e adds, and a developer can try them only with a federation that keeps the users outside Keycloak; the directory is already built for `LdapIT`.
+  Alternatives: the test-only provider of `D-118`, whose users have fixed passwords in the component config and no password change; leaving LDAP out of the sandbox, so trying 2e needs a directory of one's own.
+  Revisit if the sandbox's startup time grows noticeably.
 - `D-119` A new class, `FederatedUsersIT`, runs scenario steps 1 to 6 and 8 to 11 in the shared environment, and the second half of step 7 there: `GREEN` on 26.8.2 stores the credentials without the feature, and `BLUE` on 26.6.4 applies the items with a `WARN` line.
   The first half of step 7 runs in `VerifiableCredentialsIT` in the `extended` profile, with an environment of its own in which both clusters run the latest version with `--features=oid4vc-vci`, so an administrator's removal through the feature's admin endpoint reaches the peer.
   Why: the shared environment keeps `BLUE` on the baseline for every other test; an environment of its own costs about 40 seconds, which the extended profile can carry and the default build should not.
@@ -186,6 +192,7 @@ The lists for 26.6.4 and 26.8.2:
 
 ## Documentation
 
+- `docs/sandbox.md`: the directory, its entries in `sandbox.env`, and the walkthrough step for the directory user (`D-121`).
 - `docs/operations.md`: users without import, the same federation backend on both clusters (`A-48`), changes that reach the other cluster when Keycloak writes them and heal only through a resync (`D-100`), generating, configuring and rotating the encryption key while Switchyard sleeps with empty queues, a key mismatch as rejected batches with the key ID, and verifiable credentials on an older cluster (`L-25`) (`R-DOC-6`).
 - `docs/architecture.md`: the user model proxy, the federated storage wrapper, the detached user model, the encrypted items with their clear fields, and the removed capture paths.
 - `docs/threat-model.md`: `TM-1` and `TM-2` narrowed by the encryption, the clear fields that the proxy still reads, the key as a new secret of the extension, the replicated data of users without import, and the test JAR's realm resource as test-only.
@@ -208,7 +215,7 @@ The lists for 26.6.4 and 26.8.2:
 | `A-48`, `A-51` | `LdapIT` |
 | `R-RSY-1` | `ResyncTest`, `FederatedUsersIT` step 9 |
 | `R-CFG-3`, `R-CFG-4`, `R-CFG-8` | `SwitchyardConfigTest` (missing, malformed and short keys), `ItemCipherTest` (no key in messages) |
-| `R-SBX-11` | `SandboxIT` |
+| `R-SBX-11`, `R-SBX-12` | `SandboxIT` (the LDAP entries in `sandbox.env`, a login of the directory user on `BLUE`) |
 | `R-DOC-6` | review of `docs/operations.md`, `docs/architecture.md` and `docs/threat-model.md` |
 
 ## Risks
