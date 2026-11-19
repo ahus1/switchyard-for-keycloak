@@ -37,11 +37,12 @@ Current feature: `.spec/specs/005-completeness/` (Milestone 2d, implemented; awa
   - 2c, operating: a recording and sleeping mode per cluster, so an administrator can add Switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, the proxy's mode persisted in a local file, so a restarted proxy routes to the right cluster, the source Keycloak version in every batch, OpenTelemetry tracing that shows the added latency, a queue purge, and a read-only status page (`D-53`, `D-64`, `D-65`, `D-69`, `D-83`, `D-84`).
   - 2d, completeness: capture of credential writes through a wrapped `UserProvider`, service-account sessions with refresh tokens, and stored event mirroring (`D-54`, `D-58`, `D-68`, `D-69`).
   - 2e, federated users and closing gaps: users of a user federation without import, whose credentials, required actions, role and group mappings and other local data Keycloak keeps in `UserFederatedStorageProvider` (`L-24`, `D-96`); capture of all writes through the wrapped user provider and its user models (`L-21`, `D-98`); user capture only through these proxies, without the login, refresh, event and cache invalidation paths (`D-100`); the race guard's lock for users without a stored row, through their row in `FEDERATED_USER` (`L-18`, `D-99`); end-to-end encryption of each item's body with a key that only the Keycloak nodes hold (`TM-2`, `D-97`).
-  - 2f, can wait: diff-based apply, transient sessions.
+  - 2f, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
 - Milestone 3, persistent queue: the JDBC queue, and the idea of answering the SPI before the peer applies a batch outside draining, to refine (`D-67`).
 - Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while Switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
+- Future enhancement, not scheduled: user capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
 - Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
 
 Don't implement anything from a later milestone while working on an earlier one.
