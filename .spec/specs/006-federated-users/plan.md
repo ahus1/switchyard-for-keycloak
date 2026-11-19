@@ -104,6 +104,8 @@ The lists for 26.6.4 and 26.8.2:
   - Why: Keycloak's add methods generate IDs and its update computes a new revision, so the exact sets of `R-APL-26` need the entities; the SPI compiles against 26.6.4, which has neither the methods nor the entities.
   - Alternatives: a second module compiled against 26.8.2 and loaded only there, which doubles the provider JAR's build for one class; Hibernate's HQL `insert`, which still needs the entity names and gives no managed entity to update; reaching the user cache's `UserCacheManager`, which is an internal class of the Infinispan module.
   - Revisit when Keycloak offers adds that keep a given ID, a cache eviction by user ID (`KF-15`), or when the SPI's baseline reaches 26.7.
+    Revisit also when a second Keycloak API needs a path per version: then a module per Keycloak minor version, each compiled against its version, holds the classes that differ, and a common SPI module holds the rest; the build packages them into one provider JAR that selects its classes at startup by the running Keycloak version, so operators still deploy one JAR on both clusters, and a class of a newer version is never loaded on an older one.
+    Separate provider JARs per version were considered and rejected for that case, because an operator who deploys the wrong JAR on a cluster breaks capture on it.
 - A follow-up for Keycloak, `KF-15`: an eviction by user ID in `UserCache` that also covers consents and verifiable credentials, which would remove the invalidation call above and the detached user model of `D-114`.
 
 ### Race guard
