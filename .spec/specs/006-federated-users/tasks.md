@@ -27,7 +27,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
 
 ## Phase B: users without import
 
-- [ ] **T-81 Wire contract for users without import.**
+- [x] **T-81 Wire contract for users without import.**
   `FEDERATED_USER_UPSERT` with the fields of `R-WIRE-15`, its handling in the proxy like a `USER_UPSERT`, and `BatchSummary` (`R-WIRE-2`, `R-WIRE-15`).
   Done when: `WireContractTest` covers the round trip of `FederatedUserUpsert`; the proxy queues and drains it like a `USER_UPSERT`, which `FederatedUsersIT` shows from T-83.
 

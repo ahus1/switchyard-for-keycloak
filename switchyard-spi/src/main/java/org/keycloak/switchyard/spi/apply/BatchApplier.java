@@ -12,6 +12,7 @@ import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.services.managers.UserSessionManager;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -52,6 +53,8 @@ final class BatchApplier {
     void apply(SwitchyardPayload item) {
         switch (item) {
             case UserUpsert upsert -> users.upsert(upsert);
+            // T-83 applies it through federated storage
+            case FederatedUserUpsert upsert -> throw new NotApplicableException("FEDERATED_USER_UPSERT is not applied yet");
             case SessionSync sync -> syncSession(sync);
             case SessionLogout logout -> logout(logout);
             case UserDelete delete -> users.delete(delete);

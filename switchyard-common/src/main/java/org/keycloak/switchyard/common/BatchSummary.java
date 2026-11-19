@@ -31,6 +31,7 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
     private static String type(SwitchyardPayload payload) {
         return switch (payload) {
             case UserUpsert u -> UserUpsert.TYPE;
+            case FederatedUserUpsert u -> FederatedUserUpsert.TYPE;
             case SessionSync s -> SessionSync.TYPE;
             case SessionLogout l -> SessionLogout.TYPE;
             case UserDelete d -> UserDelete.TYPE;
@@ -48,6 +49,7 @@ public record BatchSummary(UUID batchId, String realm, List<String> items, Resyn
     private static String identify(SwitchyardPayload payload) {
         return switch (payload) {
             case UserUpsert u -> "USER_UPSERT " + u.userId();
+            case FederatedUserUpsert u -> "FEDERATED_USER_UPSERT " + u.userId();
             case SessionSync s -> "SESSION_SYNC " + s.sessionId() + offline(s.offline());
             // R-SPI-21: the user, if the source found it
             case SessionLogout l -> "SESSION_LOGOUT " + l.sessionId() + offline(l.offline()) + (l.userId() == null ? "" : " of " + l.userId());

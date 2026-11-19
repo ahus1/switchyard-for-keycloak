@@ -52,6 +52,32 @@ class WireContractTest {
     }
 
     @Test
+    void roundTripOfAFederatedUserUpsertWithoutProviderFields() throws Exception {
+        String user = "f:5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13:fred";
+        FederatedUserUpsert upsert = new FederatedUserUpsert(user, "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13", 1_700_000_100,
+                Map.of("firstName", List.of("Fred")), List.of("CONFIGURE_TOTP"),
+                List.of(new CredentialSnapshot("c1", "otp", null, 1_600_000_000_001L, "{\"value\":\"k\"}", "{\"digits\":6}")),
+                List.of(new IdentityProviderLink("idp", "idp-user", "fred@idp", null)), List.of("switchyard-user"),
+                Map.of("switchyard-app", List.of("viewer")), List.of("/staff"),
+                List.of(new OrganizationMembership("acme", OrganizationMembership.UNMANAGED)),
+                List.of(new OrganizationGroupMembership("acme", "/engineering")),
+                List.of(new ConsentSnapshot("consent-app", List.of("profile"))));
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "switchyard",
+                1_700_000_000_000L, List.of(user), List.of(), null, List.of(upsert), null, null);
+
+        String json = mapper.writeValueAsString(batch);
+
+        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
+        var item = mapper.readTree(json).get("items").get(0);
+        assertEquals("FEDERATED_USER_UPSERT", item.get("type").asText());
+        assertFalse(item.has("username") || item.has("email") || item.has("enabled") || item.has("createdTimestamp"), item.toString());
+        BatchSummary summary = BatchSummary.of(batch.batchId(), "switchyard", batch.items());
+        assertEquals(List.of("FEDERATED_USER_UPSERT " + user), summary.items());
+        assertEquals("FEDERATED_USER_UPSERT=1", BatchSummary.itemCounts(batch.items()));
+        assertEquals(List.of(user), summary.resync().users());
+    }
+
+    @Test
     void roundTripOfSingleUseItemsAndEnvelopeFields() throws Exception {
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "switchyard",
                 1_700_000_000_000L, List.of(), List.of(), List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), List.of(
