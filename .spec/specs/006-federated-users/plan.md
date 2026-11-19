@@ -1,6 +1,6 @@
 # 006 Federated users and closing gaps: technical plan
 
-Status: draft; awaiting review.
+Status: approved.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [005 plan](../005-completeness/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-106` and are collected in [decisions.md](../../decisions.md) once accepted.
@@ -167,7 +167,7 @@ The lists for 26.6.4 and 26.8.2:
   - a realm resource `switchyard-test`, for an administrator with `manage-users`, that sets a user attribute through the user model without an event (scenario step 5), and adds a verifiable credential and an issued credential through `session.users()` by reflection (step 7).
   `realm-test.json` gains the component with two users and a client scope with a fixed ID for the verifiable credentials.
   Why: federated storage does not depend on the provider, so these steps need no directory (`D-49`) and stay independent of LDAP's mappers and edit modes, which `LdapIT` covers (`D-120`); the same JAR provides the writes without events that only an extension can make.
-  Alternatives: an LDAP container, which adds startup time and tests the LDAP provider rather than federated storage; OID4VCI issuance in the test, which needs a credential configuration, a wallet client and the issuance protocol for what one storage call does.
+  Alternatives: the LDAP directory of `D-120` for these steps too, which ties them to LDAP's mappers and edit modes and tests the LDAP provider rather than federated storage; OID4VCI issuance in the test, which needs a credential configuration, a wallet client and the issuance protocol for what one storage call does.
   Revisit if the scenario needs a federation feature that the test provider lacks, for example group or role mappers.
 - `D-120` A new class, `LdapIT`, in the default build, shows that Switchyard works with Keycloak's LDAP federation against one OpenLDAP directory that both clusters share (`A-48`).
   The environment builds the directory's image from Alpine with OpenLDAP (`alpine.image` in the parent POM, pinned like `postgres.image`) and starts it in parallel with the other containers; its administrator password comes from `Secrets`, and the seed LDIF is generated at runtime with the users' generated passwords (`C-15`).

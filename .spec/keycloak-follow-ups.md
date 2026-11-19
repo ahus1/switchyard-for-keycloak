@@ -79,3 +79,8 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: the wrapped event store is a subclass of `JpaEventStoreProvider` when the delegate is the JPA store (`D-92`).
   - Proposal: let the factory clear expired admin events through its own provider, for example `session.getProvider(EventStoreProvider.class, "jpa")`, or through a method of `EventStoreProvider`.
   - Status: open, not filed upstream.
+
+- **KF-15** `UserCache.evict(realm, user)` clears the user's entry by ID, username and email, but not the separate cache entries of the user's consents and verifiable credentials (`<userId>.verifiableCredentials`), and there is no eviction by user ID alone (26.8.2).
+  - Workaround: the apply evicts with a detached user model (`D-114`) and invalidates the verifiable credentials with a removal that finds nothing (`D-113`).
+  - Proposal: an eviction by realm and user ID in `UserCache` that also clears the user's consents and verifiable credentials.
+  - Status: open, not filed upstream.

@@ -18,7 +18,7 @@ In scope, in the order of delivery (`D-102`, see [Delivery order](#delivery-orde
 
 1. Capture of every write through the wrapped user provider, and of every write through the user models it returns (`D-98`).
 2. Users of a user federation without import: capture through a wrapped `UserFederatedStorageProvider`, their snapshot, apply, removal and resync (`D-96`).
-   The end-to-end environment gains a small test-only user storage provider without import on both clusters, because the end-to-end tests run no LDAP server (`D-49`) and federated storage does not depend on the provider.
+   The end-to-end environment gains a small test-only user storage provider without import on both clusters, because federated storage does not depend on the provider (`D-49`), and one LDAP directory that both clusters share, for a test with Keycloak's LDAP federation in a realm of its own (`D-120`).
    With them, the verifiable credentials of users with and without a stored row, in the Keycloak versions that store them (`D-103`).
 3. The race guard's lock on the `FEDERATED_USER` row for these users (`D-99`).
 4. Removal of the other user capture paths, once a check in the tests shows that the wrappers miss nothing (`D-100`).
@@ -64,7 +64,8 @@ A withdrawn requirement no longer applies.
 - **R-WIRE-1** (restated) THE SYSTEM SHALL represent a batch as an envelope with `schemaVersion`, `batchId` (UUID), `sourceCluster` (`BLUE` or `GREEN`), `sourceVersion`, `keyId` (the ID of the key that encrypted its items' bodies, `R-SPI-66`), `realm` (realm name), `createdAt` (epoch milliseconds), `userIds`, `sessionIds`, `singleUseKeys`, where an absent list means none, and an ordered list `items` (`C-6`, `C-8`, `CA-9`, `D-65`, `D-70`, `D-97`).
 - **R-WIRE-2** (restated) THE SYSTEM SHALL represent each item with a `type` discriminator of `USER_UPSERT`, `FEDERATED_USER_UPSERT`, `USER_DELETE`, `USER_LOGOUT`, `USER_SESSIONS`, `SESSION_SYNC`, `SESSION_LOGOUT`, `GRANT_REVOKE`, `SINGLE_USE_PUT`, `SINGLE_USE_REMOVE`, `TOKEN_REVOKE`, `STORED_EVENT` or `STORED_ADMIN_EVENT`, its clear fields and an encrypted body (`R-WIRE-16`).
 - **R-WIRE-15** THE SYSTEM SHALL carry in a `FEDERATED_USER_UPSERT` the user ID, its federation link, the not-before time, the attributes that federated storage holds, the required actions, the stored credentials in the user's order, the identity provider links, the directly assigned realm and client roles, the group memberships, the consents and the verifiable credentials (`R-SPI-68`), each in the form of `R-SPI-6`, and no username, email or other field that the federation provider supplies.
-- **R-WIRE-16** THE SYSTEM SHALL carry each item as its `type`, its clear fields, a `nonce` and a `body`, where `body` is the item's type-specific fields encrypted with AES-256-GCM, and the authenticated data is the batch's `batchId`, `sourceCluster`, `sourceVersion`, `keyId`, `realm` and `createdAt` with the item's position, `type` and clear fields.
+- **R-WIRE-16** THE SYSTEM SHALL carry each item as its `type`, its clear fields, a `nonce` and a `body`, where `body` is all of the item's fields, its clear fields included, encrypted with AES-256-GCM, and the authenticated data is the batch's `schemaVersion`, `keyId`, `realm` and `sourceVersion` with the item's `type` and clear fields (`D-106`, `D-107`).
+  The authenticated data leaves out the batch's `batchId`, `sourceCluster` and `createdAt` and the item's position, because the proxy rebuilds batches by design (`R-PRX-24`, `R-PRX-25`, `R-PRX-27`) and is trusted to order, drop and replay them (`C-8`).
   The clear fields are those the proxy needs to order, hold and drop items and to log each batch it rejects or discards with the resync request that heals it (`R-DLV-9`): the user ID; for a `SESSION_SYNC` and a `SESSION_LOGOUT`, the session ID, the offline flag and, for a `SESSION_SYNC`, the client IDs of its client sessions; for a `GRANT_REVOKE`, the client ID; for single-use records, the key's hash and the expiry; for a `TOKEN_REVOKE`, the token ID and the expiry; for stored events, the event's ID, its type or operation type, and its time.
 
 ### Capture through the user provider and its user models (SPI on the source cluster)
@@ -94,7 +95,7 @@ A withdrawn requirement no longer applies.
 
 ### Race guard (SPI on the source cluster)
 
-- **R-SPI-28** (restated) WHEN the transaction that captured a batch has committed, THE SPI SHALL start a new transaction, lock the stored rows of the batch's users in ID order, the row in `USER_ENTITY` or, for a user without import, the federated user row, and then those of its online and offline sessions in ID order, read the users' and sessions' snapshots in that transaction, send the batch, and end the transaction only after the dispatch has completed, failed or timed out (`CA-8`, `D-29`, `D-99`).
+- **R-SPI-28** (restated) WHEN the transaction that captured a batch has committed, THE SPI SHALL start a new transaction, lock the stored rows of the batch's users, first the rows in `USER_ENTITY` in ID order, then, for users without import, the federated user rows in ID order, and then those of its online and offline sessions in ID order, without waiting (`D-38`), read the users' and sessions' snapshots in that transaction, send the batch, and end the transaction only after the dispatch has completed, failed or timed out (`CA-8`, `D-29`, `D-99`, `D-116`).
 
 ### Fewer user capture paths (SPI on the source cluster)
 
@@ -109,8 +110,8 @@ A withdrawn requirement no longer applies.
 
 - **R-SPI-66** WHEN the SPI sends a batch, THE SPI SHALL encrypt each item's body with AES-256-GCM under the configured key, with a fresh random 96-bit nonce per item and the authenticated data of `R-WIRE-16`, and set the batch's `keyId` to the ID of that key.
 - **R-SPI-67** THE SPI SHALL derive a key's ID from the key with a one-way function, so the ID names the key without revealing it, and never send the key to the proxy.
-- **R-APL-22** WHEN applying a batch, THE SPI SHALL decrypt each item's body with the configured key, before it applies any item.
-- **R-APL-23** IF a batch's `keyId` does not name the configured key, or any item fails decryption or authentication, THEN THE SPI SHALL apply none of its items, respond with a not-applicable rejection that names the batch's `keyId` and the item, and log one `WARN` line with the batch ID and the `keyId`.
+- **R-APL-22** WHEN applying a batch, THE SPI SHALL decrypt each item's body with the configured key and check that the decrypted fields match the item's clear fields, before it applies any item.
+- **R-APL-23** IF a batch's `keyId` does not name the configured key, or any item fails decryption or authentication, or its decrypted fields do not match its clear fields, THEN THE SPI SHALL apply none of its items, respond with a not-applicable rejection that names the batch's `keyId` and the item, and log one `WARN` line with the batch ID and the `keyId`.
 - **R-PRX-41** THE PROXY SHALL order, hold, drop, report and log items using only the batch's header and the items' types and clear fields, and pass each `nonce` and `body` on unchanged.
 
 ### Apply (SPI on the target cluster)
@@ -131,6 +132,7 @@ A withdrawn requirement no longer applies.
 - **R-CFG-8** IF the SPI has no encryption key configured, or the configured key is not a base64-encoded 256-bit key, THEN THE SPI SHALL capture nothing, reject every inbound batch, and log an `ERROR` line at startup that names the option, as for a missing secret (`C-11`, `CA-18`).
 - **R-CFG-4** (restated) THE SYSTEM SHALL compare shared secrets in constant time, and never write them, the encryption keys, `secretData`, `credentialData`, single-use keys, notes, or the details, IP addresses or representations of stored events to logs, status output or error responses (`C-11`).
 - **R-SBX-11** THE sandbox and the end-to-end tests SHALL generate the encryption key at runtime, the sandbox in `dev/.generated/` like the shared secret, and give the same key to both clusters (`C-15`).
+- **R-SBX-12** THE sandbox SHALL run the LDAP directory of the end-to-end tests, with the realm `switchyard-ldap` and its user federation without import, and one directory user whose generated password it writes to `dev/.generated/sandbox.env` (`C-15`, `D-121`).
 
 ### Documentation
 
@@ -139,7 +141,7 @@ A withdrawn requirement no longer applies.
 ## Delivery order
 
 1. The user provider writes and the user model proxies (`R-SPI-56` … `R-SPI-59`): they remove most of `L-21`, and the later steps rely on them.
-2. Users without import (`R-WIRE-2`, `R-WIRE-15`, `R-SPI-24`, `R-SPI-60` … `R-SPI-64`, `R-APL-24`, `R-APL-25`, `R-APL-11`, `R-RSY-1`) and the test user storage provider, then the verifiable credentials (`R-SPI-68` … `R-SPI-70`, `R-APL-26`, `R-APL-27`).
+2. Users without import (`R-WIRE-2`, `R-WIRE-15`, `R-SPI-24`, `R-SPI-60` … `R-SPI-64`, `R-APL-24`, `R-APL-25`, `R-APL-11`, `R-RSY-1`), the test user storage provider and the shared LDAP directory in the tests and the sandbox (`R-SBX-12`), then the verifiable credentials (`R-SPI-68` … `R-SPI-70`, `R-APL-26`, `R-APL-27`).
 3. The lock on the federated user row (`R-SPI-28`).
 4. The check of `R-SPI-65`, then the removal of the other user capture paths (`R-SPI-1`, `R-SPI-19`, `R-SPI-20`, `R-SPI-22`, and the withdrawn requirements).
 5. The encryption (`R-WIRE-1`, `R-WIRE-16`, `R-SPI-66`, `R-SPI-67`, `R-APL-22`, `R-APL-23`, `R-PRX-41`, `R-CFG-3`, `R-CFG-4`, `R-CFG-8`, `R-SBX-11`).
@@ -199,4 +201,4 @@ This milestone removes `L-24`, `L-8` and `L-18` for users without import, narrow
 | `C-8` | `R-PRX-41` |
 | `C-11` | `R-SPI-66`, `R-SPI-67`, `R-APL-22`, `R-APL-23`, `R-CFG-3`, `R-CFG-4`, `R-CFG-8` |
 | `C-14` | `R-SPI-63`, `A-48`, `A-50`, `A-52` |
-| `C-15` | `R-SPI-65`, `R-SBX-11` |
+| `C-15` | `R-SPI-65`, `R-SBX-11`, `R-SBX-12` |
