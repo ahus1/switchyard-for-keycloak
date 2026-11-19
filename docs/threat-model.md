@@ -72,7 +72,8 @@ An attacker on the internal network reads the secret or the replicated credentia
 - Residual: TLS between the components is not tested yet; a test is deferred as low risk, user decision.
   The proxy reads the credential material of every batch and keeps it in memory, and Milestone 3's JDBC queue would keep it at rest; whoever controls the proxy or its storage can read it.
   Planned for Milestone 2e (`D-97`): the extension encrypts each item's body end to end with AES-256-GCM and a key that is a configured secret of the extension on both clusters, never in the database and never given to the proxy.
-  The batch header and each item's type and ordering keys stay in the clear as associated data, so the proxy routes, orders, holds and reports without being able to read, alter or move a body.
+  The batch header and each item's envelope stay in the clear as associated data, so the proxy routes, orders, holds and reports without being able to read, alter or move a body.
+  The envelope holds only identifiers that the log lines already show, such as user, session and client IDs, key hashes and expiry times, so the proxy can still log each batch it discards with the resync request that heals it.
 
 ### TM-3 Bypassing the proxy
 
