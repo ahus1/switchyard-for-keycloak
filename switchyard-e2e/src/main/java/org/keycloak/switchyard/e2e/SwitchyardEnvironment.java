@@ -18,6 +18,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
@@ -41,8 +43,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public static final String USERNAME = "alice";
     public static final String CLIENT_ID = "switchyard-app";
     public static final String REDIRECT_URI = "https://app.example/callback";
+    /** The component of the test federation in the test images, whose users have no import and the user password (D-118). */
+    public static final String TEST_FEDERATION_ID = "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13";
+    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona");
 
     private static final int LOG_TAIL_LINES = 60;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PROXY_ALIAS = "switchyard-proxy";
     private static final String JAEGER_ALIAS = "jaeger";
     private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
@@ -398,6 +404,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar());
         if (sandbox == null) {
             image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
+            image.withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar());
         } else {
             image.withFileFromString("theme/account/theme.properties", "parent=keycloak.v3\nlogo=switchyard-cluster.svg\n")
                     .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster));
@@ -407,6 +414,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
             if (sandbox == null) {
                 builder.copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/");
+                builder.copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/");
             } else {
                 builder.copy("theme/", "/opt/keycloak/themes/" + SANDBOX_THEME + "/");
             }
@@ -465,7 +473,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DISPATCH_TIMEOUT", dispatchTimeout);
         }
         if (importRealm) {
-            String realm = readResource("/realm-test.json")
+            String realm = (sandbox == null ? withTestFederation(readResource("/realm-test.json")) : readResource("/realm-test.json"))
                     .replace("@USER_PASSWORD@", secrets.userPassword())
                     .replace("@CLIENT_SECRET@", secrets.clientSecret());
             container.withCopyToContainer(Transferable.of(realm), "/opt/keycloak/data/import/realm-test.json")
@@ -522,6 +530,17 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
+        }
+    }
+
+    // D-118: only the test images have the provider, and Keycloak refuses to import a component without one
+    private static String withTestFederation(String realm) {
+        try {
+            ObjectNode representation = (ObjectNode) MAPPER.readTree(realm);
+            representation.withObject("/components").setAll((ObjectNode) MAPPER.readTree(readResource("/realm-test-federation.json")));
+            return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(representation);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

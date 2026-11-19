@@ -24,6 +24,7 @@
         <module>switchyard-common</module>
         <module>switchyard-spi</module>
         <module>switchyard-proxy</module>
+        <module>switchyard-e2e-providers</module>
         <module>switchyard-e2e</module>
     </modules>
 

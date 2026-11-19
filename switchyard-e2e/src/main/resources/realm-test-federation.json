@@ -1,0 +1,16 @@
+{
+  "org.keycloak.storage.UserStorageProvider": [
+    {
+      "id": "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13",
+      "name": "switchyard-test-federation",
+      "providerId": "switchyard-test-federation",
+      "subComponents": {},
+      "config": {
+        "enabled": ["true"],
+        "priority": ["10"],
+        "cachePolicy": ["DEFAULT"],
+        "users": ["fred:@USER_PASSWORD@", "fiona:@USER_PASSWORD@"]
+      }
+    }
+  ]
+}

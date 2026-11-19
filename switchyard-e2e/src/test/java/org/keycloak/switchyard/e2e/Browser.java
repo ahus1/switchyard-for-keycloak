@@ -193,6 +193,7 @@ final class Browser {
     private String complete(HttpResponse<String> response, boolean untilPage) {
         boolean recoveryCodeEntered = false;
         boolean otpCodeEntered = false;
+        String lastPage = null;
         for (int hops = 0; hops < 10; hops++) {
             String location = response.headers().firstValue("Location").orElse(null);
             if (location != null) {
@@ -237,11 +238,12 @@ final class Browser {
             }
             Map<String, String> fields = fields(form);
             fields.putAll(extra);
+            lastPage = page.title() + " " + form.id() + " " + page.select(".kc-feedback-text, [id^=input-error]").text();
             response = send(HttpRequest.newBuilder(uri(response.uri().resolve(form.attr("action")).toString()))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(form(fields))));
         }
-        throw new IllegalStateException("Login did not redirect to the client after 10 pages");
+        throw new IllegalStateException("Login did not redirect to the client after 10 pages, the last one: " + lastPage);
     }
 
     // The values of a form's named fields, without its buttons.

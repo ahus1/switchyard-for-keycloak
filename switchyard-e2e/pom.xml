@@ -40,6 +40,18 @@
         </dependency>
         <dependency>
             <groupId>org.keycloak.switchyard</groupId>
+            <artifactId>switchyard-e2e-providers</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.keycloak.switchyard</groupId>
             <artifactId>switchyard-proxy</artifactId>
             <version>${project.version}</version>
             <scope>provided</scope>

@@ -20,7 +20,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   `UserModelProxy` with the read list of `D-109`, the wrapping of returned models alone and in streams and collections, delegated `equals`, `hashCode` and `toString`, no double wrapping, and arguments passed unchanged (`R-SPI-58`, `D-110`).
   Done when: `UserProviderProxyTest` covers the wrapping in each container type, no double wrapping and `equals` both ways; `UserModelProxyTest` covers a capture for every non-read and none for the reads.
 
-- [ ] **T-80 Test providers module.**
+- [x] **T-80 Test providers module.**
   The module `switchyard-e2e-providers` compiled against the baseline, `TestFederationProviderFactory` (`switchyard-test-federation`), the realm resource `switchyard-test` with the attribute write without an event, the JAR in both clusters' images, and the component with two users in `realm-test.json` (`D-118`).
   `FederatedUsersIT` starts here with scenario step 5.
   Done when: a user of the test federation logs in on `BLUE`; `FederatedUsersIT` step 5 passes.
