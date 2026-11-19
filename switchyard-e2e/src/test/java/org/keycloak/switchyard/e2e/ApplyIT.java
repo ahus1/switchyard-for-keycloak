@@ -58,6 +58,7 @@ import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
+import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
@@ -161,6 +162,12 @@ class ApplyIT {
         UserUpsert withoutRoles = basic(userId, null, null, null, null, null, null, null, List.of());
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
         assertEquals(List.of(), roleNames(userId), "role mappings are exactly the listed ones");
+
+        awaitNoBacklog();
+        long fromGreenBefore = accepted("BLUE");
+        assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new UserDelete(userId))).statusCode());
+        assertEquals(404, target.admin().send("GET", "/" + SwitchyardEnvironment.REALM + "/users/" + userId, "").statusCode());
+        assertEquals(fromGreenBefore, accepted("BLUE"), "an applied delete produces no batch");
     }
 
     @ParameterizedTest
@@ -168,6 +175,10 @@ class ApplyIT {
     void fullUserUpsertMakesEveryFieldEqualToTheItem(ClusterName cluster) {
         KeycloakNode node = node(cluster);
         String secret = environment.secrets().switchyardSecret();
+        // R-SPI-59: the apply writes through the wrapped user provider and its user models, which capture nothing while applying
+        String peer = cluster == ClusterName.BLUE ? "GREEN" : "BLUE";
+        awaitNoBacklog();
+        long fromNodeBefore = accepted(peer);
         String userId = UUID.randomUUID().toString();
         String username = "dora-" + userId;
         CredentialSnapshot password = new CredentialSnapshot(UUID.randomUUID().toString(), "password", null, 1_700_000_000_000L, PASSWORD_SECRET,
@@ -197,6 +208,7 @@ class ApplyIT {
         UserUpsert left = with(created, null, null, List.of(), List.of(), null, null, null, null);
         assertApplied(apply(node, secret, batch(left)));
         assertUser(node, left);
+        assertEquals(fromNodeBefore, accepted(peer), "an applied batch produces no batch");
     }
 
     @ParameterizedTest

@@ -359,24 +359,29 @@ public final class CaptureContext {
     }
 
     /**
-     * Records the user of a stored credential write that took effect, which the wrapped user provider reports (R-SPI-46, D-89).
+     * Records the user of a write through the wrapped user provider that took effect, or its removal (R-SPI-46, R-SPI-56, D-89);
+     * a write that names no realm takes the realm of the session's context.
      */
-    public static void credentialWritten(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, UserModel user) {
+    public static void userWritten(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, boolean removed) {
         if (dispatcher.recording()) {
-            user(session, dispatcher, realm, user, Kind.USER);
+            user(session, dispatcher, realm != null ? realm : session.getContext().getRealm(), userId, removed ? Kind.DELETE : Kind.USER);
         }
     }
 
     private static void user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, UserModel user, Kind kind) {
+        user(session, dispatcher, realm, user == null ? null : user.getId(), kind);
+    }
+
+    private static void user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, Kind kind) {
         // Model events also fire outside of requests, for example on a realm import at startup.
-        if (session == null || realm == null || user == null || mirrored(session) || !session.getTransactionManager().isActive()) {
+        if (session == null || realm == null || userId == null || mirrored(session) || !session.getTransactionManager().isActive()) {
             return;
         }
         CaptureContext context = of(session, dispatcher, realm.getId());
         if (kind == Kind.DELETE) {
-            context.captureDelete(user.getId());
+            context.captureDelete(userId);
         } else {
-            context.captureUser(user.getId());
+            context.captureUser(userId);
         }
     }
 

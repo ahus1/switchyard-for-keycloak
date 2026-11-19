@@ -8,36 +8,41 @@ import java.lang.reflect.Proxy;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.BiConsumer;
 
 import org.jboss.logging.Logger;
 import org.keycloak.credential.UserCredentialStore;
 import org.keycloak.models.RealmModel;
-import org.keycloak.models.UserModel;
 
 /**
- * Delegates every call to the wrapped user provider and reports its stored credential writes that took effect (R-SPI-46, R-SPI-48, D-89).
+ * Delegates every call to the wrapped user provider and reports the user of each listed write that took effect
+ * (R-SPI-46, R-SPI-56, D-89, D-109).
  * A dynamic proxy implements every interface of the provider's class hierarchy, so Keycloak's casts to them behave as without the wrapper.
  */
 final class UserProviderProxy implements InvocationHandler {
 
     private static final Logger LOG = Logger.getLogger(UserProviderProxy.class);
 
-    private final Object delegate;
-    private final BiConsumer<RealmModel, UserModel> written;
+    static final WriteList WRITES = WriteList.userProvider();
 
-    private UserProviderProxy(Object delegate, BiConsumer<RealmModel, UserModel> written) {
+    /** Receives the user of a write that took effect; the realm is {@code null} for a write that names none. */
+    @FunctionalInterface
+    interface Written {
+        void user(RealmModel realm, String userId, boolean removed);
+    }
+
+    private final Object delegate;
+    private final Written written;
+
+    private UserProviderProxy(Object delegate, Written written) {
         this.delegate = delegate;
         this.written = written;
     }
 
     /**
      * The proxy over the delegate, or the delegate itself if it stores no credentials (R-SPI-50).
-     *
-     * @param written receives the realm and user of each write that took effect
      */
     @SuppressWarnings("unchecked")
-    static <T> T wrap(T delegate, BiConsumer<RealmModel, UserModel> written) {
+    static <T> T wrap(T delegate, Written written) {
         if (!(delegate instanceof UserCredentialStore)) {
             return delegate;
         }
@@ -70,29 +75,22 @@ final class UserProviderProxy implements InvocationHandler {
         } catch (InvocationTargetException e) {
             throw e.getCause();
         }
-        if (written(name, count, result) && args[0] instanceof RealmModel realm && args[1] instanceof UserModel user) {
-            report(realm, user);
+        WriteList.Write write = WRITES.write(method);
+        if (write != null && write.tookEffect(result)) {
+            report(write, args, result);
         }
         return result;
     }
 
-    // D-89, D-90: the compare-and-swap updateCredential has four parameters and answers whether it wrote
-    private static boolean written(String name, int count, Object result) {
-        return switch (name) {
-            case "createCredential" -> count == 3;
-            case "updateCredential" -> count == 3 || count == 4 && Boolean.TRUE.equals(result);
-            case "removeStoredCredential" -> count == 3 && Boolean.TRUE.equals(result);
-            case "moveCredentialTo" -> count == 4 && Boolean.TRUE.equals(result);
-            default -> false;
-        };
-    }
-
     // The write took effect, so a failure to record it must not fail Keycloak's request (C-5).
-    private void report(RealmModel realm, UserModel user) {
+    private void report(WriteList.Write write, Object[] args, Object result) {
         try {
-            written.accept(realm, user);
+            String userId = write.userId(args, result);
+            if (userId != null) {
+                written.user(args != null && args.length > 0 && args[0] instanceof RealmModel realm ? realm : null, userId, write.delete());
+            }
         } catch (RuntimeException e) {
-            LOG.warn("Could not record a credential write", e);
+            LOG.warn("Could not record a user write", e);
         }
     }
 }

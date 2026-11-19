@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.user;
 
+import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
@@ -14,11 +15,14 @@ import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.singleuse.SwitchyardSingleUseObjectProviderFactory;
 
 /**
- * Wraps the user provider that Keycloak would otherwise select in a dynamic proxy that records its stored credential writes (R-SPI-47, D-89).
+ * Wraps the user provider that Keycloak would otherwise select in a dynamic proxy that records its user writes (R-SPI-47, R-SPI-56, D-89, D-109).
  */
 public final class SwitchyardUserProviderFactory implements UserProviderFactory<UserProvider> {
 
+    private static final Logger LOG = Logger.getLogger(SwitchyardUserProviderFactory.class);
+
     private volatile String delegateId;
+    private volatile boolean checked;
 
     @Override
     public UserProvider create(KeycloakSession session) {
@@ -28,7 +32,18 @@ public final class SwitchyardUserProviderFactory implements UserProviderFactory<
         if (dispatcher == null) {
             return delegate;
         }
-        return UserProviderProxy.wrap(delegate, (realm, user) -> CaptureContext.credentialWritten(session, dispatcher, realm, user));
+        checkMethods(delegate);
+        return UserProviderProxy.wrap(delegate, (realm, userId, removed) -> CaptureContext.userWritten(session, dispatcher, realm, userId, removed));
+    }
+
+    // D-109: a new Keycloak version shows its new methods before a test misses them
+    private void checkMethods(UserProvider delegate) {
+        if (!checked) {
+            checked = true;
+            for (String method : UserProviderProxy.WRITES.unlisted(delegate.getClass())) {
+                LOG.warnf("The user provider method %s is in none of Switchyard's lists, so the SPI does not capture its writes", method);
+            }
+        }
     }
 
     // another factory's postInit may create a provider before this factory's postInit has run

@@ -75,7 +75,7 @@ The lists for 26.6.4 and 26.8.2:
 
 - `D-110` `UserProviderProxy` wraps each `UserModel` it returns, alone, in a `Stream` (mapped lazily), a `List`, a `Set` or another `Collection`, in a `UserModelProxy` over every interface of the model's class and superclasses; `equals`, `hashCode` and `toString` delegate to the model, and a model that is already a proxy is not wrapped again.
   Arguments pass to the delegate as they are, proxies included, because no code casts a user model to a class (`A-46`).
-  The proxy records a write before it delegates and drops the target again if the call throws, so a failed write leaves no item, like the credential writes of `D-89`.
+  The proxy records a write only after the delegate returns, and only if the write took effect, so a write that throws or answers `false` leaves no item, like the credential writes of `D-89`.
   Why: the cache, the federation providers and `UserManager` all receive models from these methods; delegating `equals` keeps the equality of the JPA `UserAdapter`, which compares IDs, symmetric for a proxy and its model.
   Alternatives: unwrapping arguments before delegating, which needs no further work today but hides from the delegate nothing it uses; wrapping only `getUserById`, which misses the search streams that the admin console uses before an edit.
   Revisit if `A-46` breaks.

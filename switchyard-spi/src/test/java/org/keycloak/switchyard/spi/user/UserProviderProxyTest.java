@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -19,19 +20,20 @@ import org.keycloak.credential.CredentialModel;
 import org.keycloak.credential.UserCredentialStore;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.UserProvider;
 import org.keycloak.provider.Provider;
 
 class UserProviderProxyTest {
 
     private static final RealmModel REALM = stub(RealmModel.class);
-    private static final UserModel USER = stub(UserModel.class);
+    private static final UserModel USER = stub(UserModel.class, "user-1");
     private static final CredentialModel CREDENTIAL = new CredentialModel();
 
     private final List<String> reported = new ArrayList<>();
     private final Store delegate = new Store();
-    private final Object proxy = UserProviderProxy.wrap(delegate, (realm, user) -> {
+    private final Object proxy = UserProviderProxy.wrap(delegate, (realm, userId, removed) -> {
         assertSame(REALM, realm);
-        assertSame(USER, user);
+        assertEquals("user-1", userId);
         reported.add(delegate.calls.getLast());
     });
 
@@ -90,7 +92,79 @@ class UserProviderProxyTest {
     void leavesAProviderWithoutCredentialsUnwrapped() {
         Provider provider = () -> {
         };
-        assertSame(provider, UserProviderProxy.wrap(provider, (realm, user) -> reported.add("unexpected")));
+        assertSame(provider, UserProviderProxy.wrap(provider, (realm, userId, removed) -> reported.add("unexpected")));
+    }
+
+    // D-109
+    @Test
+    void reportsTheUserOfEachListedWrite() {
+        List<String> users = new ArrayList<>();
+        UserProvider provider = UserProviderProxy.wrap(provider(true),
+                (realm, userId, removed) -> users.add((realm == null ? "" : "realm ") + userId + (removed ? " removed" : "")));
+        provider.addUser(REALM, "name");
+        provider.addUser(REALM, "id", "name", true, true);
+        provider.setNotBeforeForUser(REALM, USER, 1);
+        provider.addFederatedIdentity(REALM, USER, null);
+        provider.updateFederatedIdentity(REALM, USER, null);
+        provider.removeFederatedIdentity(REALM, USER, "idp");
+        provider.addConsent(REALM, "user-2", null);
+        provider.updateConsent(REALM, "user-2", null);
+        provider.revokeConsentForClient(REALM, "user-2", "client");
+        provider.removeUser(REALM, USER);
+        assertEquals(List.of("realm created", "realm created", "realm user-1", "realm user-1", "realm user-1", "realm user-1",
+                "realm user-2", "realm user-2", "realm user-2", "realm user-1 removed"), users);
+    }
+
+    @Test
+    void reportsNoWriteThatAnswersFalseOrThrows() {
+        List<String> users = new ArrayList<>();
+        UserProvider provider = UserProviderProxy.wrap(provider(false), (realm, userId, removed) -> users.add(userId));
+        provider.removeFederatedIdentity(REALM, USER, "idp");
+        provider.revokeConsentForClient(REALM, "user-2", "client");
+        provider.removeUser(REALM, USER);
+        assertThrows(IllegalStateException.class, () -> provider.setNotBeforeForUser(REALM, USER, -1));
+        assertEquals(List.of(), users);
+    }
+
+    @Test
+    void reportsNoReadOrStructuralWrite() {
+        List<String> users = new ArrayList<>();
+        UserProvider provider = UserProviderProxy.wrap(provider(true), (realm, userId, removed) -> users.add(userId));
+        provider.getUserById(REALM, "user-1");
+        provider.getConsentsStream(REALM, "user-1");
+        provider.grantToAllUsers(REALM, null);
+        provider.preRemove(REALM);
+        provider.unlinkUsers(REALM, "component");
+        assertEquals(List.of(), users);
+    }
+
+    // D-109: the factory logs each of them at startup
+    @Test
+    void namesTheMethodsInNoList() {
+        assertEquals(Set.of(), UserProviderProxy.WRITES.unlisted(provider(true).getClass()), "every method of UserProvider is listed");
+        assertEquals(Set.of("archiveUser/2"), UserProviderProxy.WRITES.unlisted(Archiving.class));
+    }
+
+    interface Archiving extends UserCredentialStore {
+        void archiveUser(RealmModel realm, UserModel user);
+    }
+
+    // A user provider whose boolean writes answer the given result and whose setNotBeforeForUser throws for a negative time
+    private static UserProvider provider(boolean result) {
+        UserModel created = stub(UserModel.class, "created");
+        return (UserProvider) Proxy.newProxyInstance(UserProvider.class.getClassLoader(), new Class<?>[] {UserProvider.class, UserCredentialStore.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("setNotBeforeForUser") && (int) args[2] < 0) {
+                        throw new IllegalStateException("negative");
+                    }
+                    if (method.getName().equals("addUser")) {
+                        return created;
+                    }
+                    if (method.getReturnType() == boolean.class) {
+                        return result;
+                    }
+                    return method.getReturnType() == Stream.class ? Stream.empty() : null;
+                });
     }
 
     interface Greeting {
@@ -179,6 +253,11 @@ class UserProviderProxyTest {
     }
 
     private static <T> T stub(Class<T> type) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> null));
+        return stub(type, null);
+    }
+
+    private static <T> T stub(Class<T> type, String id) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+                (proxy, method, args) -> method.getName().equals("getId") ? id : null));
     }
 }
