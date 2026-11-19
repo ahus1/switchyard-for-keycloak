@@ -1,6 +1,6 @@
 # 006 Federated users and closing gaps: tasks
 
-Status: draft; awaiting review.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order, which follows the delivery order of the spec (`D-102`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
