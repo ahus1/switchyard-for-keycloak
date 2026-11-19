@@ -40,6 +40,7 @@ Current feature: `.spec/specs/006-federated-users/` (Milestone 2e, spec draft; a
   - 2f, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
 - Milestone 3, persistent queue: the JDBC queue, and the idea of answering the SPI before the peer applies a batch outside draining, to refine (`D-67`).
 - Future milestone, not scheduled: user-managed access (UMA) permissions, the resources that users own, the permissions they share and the requests they receive, which Keycloak keeps in the authorization store (`L-26`, `D-104`).
+- Future milestone, not scheduled: capture of structural edits, starting with clients, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
 - Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while Switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
