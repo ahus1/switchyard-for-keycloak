@@ -1,6 +1,6 @@
 # 005 Completeness: technical plan
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [004 plan](../004-operating/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-88` and are collected in [decisions.md](../../decisions.md) once accepted.

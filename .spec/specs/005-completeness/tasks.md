@@ -1,6 +1,6 @@
 # 005 Completeness: tasks
 
-Status: implemented; awaiting milestone review.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -47,6 +47,6 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; T-72 touch
   `docs/operations.md` (`R-DOC-5`) and `docs/architecture.md` as the plan describes, the known limitations (`L-3` removed, `L-8` and `L-21` narrowed), the Keycloak follow-ups (`KF-13` narrowed, `KF-14` added), `TM-18` in the threat model, and a check of `docs/prfaq.md`.
   Done when: the user has reviewed it.
 
-- [ ] **T-77 Close the milestone.**
+- [x] **T-77 Close the milestone.**
   As T-65: check the requirement → test mapping, remove redundant tests, run `./mvnw -B verify -Pextended`, report the duration of both builds, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.

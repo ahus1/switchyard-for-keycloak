@@ -1,6 +1,6 @@
 # 005 Completeness (Milestone 2d)
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 ## Goal
 
