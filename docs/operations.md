@@ -259,6 +259,8 @@ If Keycloak with the extension is reachable without the proxy, for example after
 1. Set the capture state `RECORDING` while only the current cluster, here `BLUE`, runs.
 2. Wait until the status shows `BLUE`'s capture `state` as `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
    By then, every healthy node of `BLUE` records, also one that missed the change.
+   The wait also lets requests and background tasks that started while `BLUE` slept finish, because a node captures only the changes it makes while it records.
+   Don't run long tasks, such as a large partial import or a user federation sync, while you wake Switchyard, or wait until they finish before you clone.
 3. Clone `BLUE`'s database and start `GREEN` on it, as step 2 of the [cutover procedure](#cutover) describes.
    `GREEN` starts in `BLUE`'s capture state and records from its first request.
    The batches that the proxy queued for `GREEN` since you woke Switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
