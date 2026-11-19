@@ -35,6 +35,7 @@ Out of scope (Milestone 3):
 
 Out of scope (not scheduled):
 
+- User-managed access (UMA) permissions, which Keycloak keeps in the authorization store (`L-26`, `D-104`).
 - Writes that bypass Keycloak's user provider and federated storage, for example directly to the database (`L-21`).
 - Capture at a finer grain than the user, per changed field or relation (`D-101`).
 - Compatibility with the wire contract of earlier milestones (`A-39`, `D-70`).
@@ -183,6 +184,7 @@ None.
 ## Known limitations
 
 - `L-25`: a cluster on a Keycloak version that does not store verifiable credentials, for example 26.6 after a rollback, does not receive them, and a user cannot use them there; the cluster on the newer version keeps them, so they are back after the next switch to it (`R-APL-27`).
+- `L-26`: user-managed access (UMA) permissions are not replicated, found while reviewing this spec.
 
 This milestone removes `L-24`, `L-8` and `L-18` for users without import, narrows `L-21` to writes that bypass Keycloak's user provider and federated storage, and narrows `L-15`, `TM-1` and `TM-2` (`D-97`).
 

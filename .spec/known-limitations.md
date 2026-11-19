@@ -46,6 +46,8 @@ Users see an error, log in again, or see outdated data.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: planned for Milestone 2e with `L-24`; removed by Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`); `KF-4` would emit events for them.
 - **L-25** A cluster on a Keycloak version that does not store verifiable credentials of the OID4VC feature, for example 26.6 after a rollback, does not receive them, so a user cannot use them there; the cluster on the newer version keeps them, and they are back after the next switch to it (`R-APL-27`, `D-103`).
   - Source: [006 spec](specs/006-federated-users/spec.md); status: accepted.
+- **L-26** User-managed access (UMA) permissions are not replicated: a resource that a user owns, a permission the user shares with others in the account console, and a permission request the user receives stay on the cluster where they were made, because Keycloak keeps them in the authorization store, not with the user.
+  - Source: [006 spec](specs/006-federated-users/spec.md); status: not accepted; planned for a future milestone, not scheduled (`D-104`).
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
   Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).
