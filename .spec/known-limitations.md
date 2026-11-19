@@ -44,6 +44,8 @@ Users see an error, log in again, or see outdated data.
 - **L-8** For a user of a user federation without import, changing a credential's user label or position, or disabling a credential type, emits no event (`UserResource` in 26.6.4 and 26.8.2), and Keycloak keeps the credential in `UserFederatedStorageProvider`, so the change stays on the cluster where it happened (`L-24`).
   For users with a stored row, the wrapped user provider sends these changes when Keycloak writes them (`R-SPI-46`).
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: planned for Milestone 2e with `L-24`; removed by Milestone 2d for users with a stored row, the wrapped `UserProvider` (`D-54`); `KF-4` would emit events for them.
+- **L-25** Verifiable credentials of the experimental OID4VC feature, which Keycloak stores since 26.7 for users with and without a stored row, are not replicated, so a user who switches cluster does not find them on the other cluster.
+  - Source: [006 spec](specs/006-federated-users/spec.md); status: accepted for now, not planned.
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
   Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).

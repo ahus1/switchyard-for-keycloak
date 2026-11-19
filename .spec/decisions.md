@@ -131,6 +131,7 @@ Each entry names its source; details stay in the source document.
 | `CA-15` | `C-12` drops the shared implementations of the seams and the ordering rules across proxy instances; the seams stay for the JDBC queue. Why: the proxy runs only as a single instance (`D-60`). | User decision after the T-53 review |
 | `CA-16` | The purpose and `C-2` drop the limit to Keycloak 26.x: the purpose names minor and major upgrades of Keycloak, `C-2` speaks of supported versions, and a Java version above 21 or a separate SPI build per major version needs an amendment. Why: `D-66`. | User decision before the 2c spec |
 | `CA-17` | `C-3` lets a batch carry the stored events that its transaction wrote, as values captured at the write like single-use records, and sends a batch that holds only single-use records, revoked tokens and stored events without the lock. Why: a stored event is immutable once Keycloak writes it, so no newer state needs ordering against it. | [005 spec](specs/005-completeness/spec.md#constitution-amendments) |
+| `CA-18` | `C-6` and `C-11` encrypt each item's body end to end: the SPI without a configured encryption key captures nothing and rejects every inbound batch, as without a secret; the proxy never holds the key and reads only the batch header and the items' clear fields. Why: a compromised proxy or its logs must not expose credential material or let anyone alter a user's data (`D-97`, `TM-2`). | [006 spec](specs/006-federated-users/spec.md#constitution-amendments) |
 
 ## Superseded
 
