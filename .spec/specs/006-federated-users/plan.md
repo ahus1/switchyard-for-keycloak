@@ -159,6 +159,9 @@ The lists for 26.6.4 and 26.8.2:
 - `ItemCipher` encrypts each payload with AES-256-GCM, a 96-bit nonce from one `SecureRandom` per node and a 128-bit tag, and decrypts it with the same authenticated data (`R-SPI-66`); only the JDK's `javax.crypto` is used.
 - `SwitchyardConfig` gains the option `encryption-key` (`--spi-events-listener--switchyard--encryption-key`), a base64-encoded 32-byte key; a missing or malformed key logs one `ERROR` line at startup that names the option and leaves the SPI unconfigured, so it captures nothing and rejects every apply, as without a secret (`R-CFG-3`, `R-CFG-8`).
   The key never reaches a log line, the status output or an error response (`R-CFG-4`).
+  Note from `T-91`: `Secrets` generates the key and the environment passes it to both clusters already in `T-91`, not in `T-92`, since without it every node would stay unconfigured; the sandbox's key file stays in `T-92`.
+  Note from `T-91`: `ClearFields` and `AssociatedData.of` with the header's values as parameters come with `T-91`, which `ItemCipherTest` needs; `ClearFields.of` and the overload for a batch header come with `T-92`.
+  Note from `T-91`: a missing key logs its `ERROR` line even when other options are missing too, whose `WARN` line stays as before (`R-SPI-16`).
 
 ### Resync
 

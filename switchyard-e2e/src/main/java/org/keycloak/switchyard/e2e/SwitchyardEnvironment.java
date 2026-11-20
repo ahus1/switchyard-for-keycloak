@@ -562,6 +562,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY", secrets.encryptionKey())
                 // a DEBUG line per dispatched batch, with its item identifiers, and one per scheduled task that ran
                 .withEnv("KC_LOG_LEVEL", "info,org.keycloak.switchyard:debug,org.keycloak.services.scheduled:debug")
                 // Keycloak's expiry tasks run every 15 seconds instead of every 15 minutes, so a test sees them run with the wrapped event store

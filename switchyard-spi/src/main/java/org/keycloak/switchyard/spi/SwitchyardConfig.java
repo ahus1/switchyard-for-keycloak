@@ -9,6 +9,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 
+import javax.crypto.SecretKey;
+
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.switchyard.common.CaptureState;
@@ -18,7 +20,7 @@ import org.keycloak.switchyard.common.ClusterName;
  * The SPI options {@code --spi-events-listener--switchyard--*} (R-CFG-3).
  */
 public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
-        CaptureState defaultCaptureState, Duration captureRefreshInterval) {
+        CaptureState defaultCaptureState, Duration captureRefreshInterval, SecretKey encryptionKey) {
 
     public static final Duration DEFAULT_DISPATCH_TIMEOUT = Duration.ofMillis(300);
     public static final int DEFAULT_RESYNC_MAX_ENTRIES = 100;
@@ -33,7 +35,8 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
     }
 
     /**
-     * Returns the configuration, or empty after logging one {@code WARN} if a required option is missing (R-SPI-16).
+     * Returns the configuration, or empty after logging one {@code WARN} if a required option is missing (R-SPI-16),
+     * or one {@code ERROR} if the encryption key is missing or is not a base64-encoded 256-bit key (R-CFG-8).
      */
     static Optional<SwitchyardConfig> read(UnaryOperator<String> options) {
         String cluster = blankToNull(options.apply("cluster"));
@@ -49,9 +52,13 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
         if (secret == null) {
             missing.add(OPTION_PREFIX + "secret");
         }
+        SecretKey encryptionKey = encryptionKey(options.apply("encryption-key"));
         if (!missing.isEmpty()) {
             LOG.warnf("Switchyard is not configured, so it captures nothing and rejects every apply request. Missing options: %s",
                     String.join(", ", missing));
+            return Optional.empty();
+        }
+        if (encryptionKey == null) {
             return Optional.empty();
         }
         String timeout = blankToNull(options.apply("dispatch-timeout"));
@@ -62,7 +69,23 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
                 timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
                 maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive("resync-max-entries", maxEntries),
                 captureState == null ? DEFAULT_CAPTURE_STATE : CaptureState.valueOf(captureState.toUpperCase(Locale.ROOT)),
-                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive("capture-refresh-interval", parseDuration(refresh))));
+                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive("capture-refresh-interval", parseDuration(refresh)), encryptionKey));
+    }
+
+    /** The key, or {@code null} after an {@code ERROR} line that names the option and never the value. */
+    private static SecretKey encryptionKey(String value) {
+        String option = OPTION_PREFIX + "encryption-key";
+        if (blankToNull(value) == null) {
+            LOG.errorf("Switchyard is not configured, so it captures nothing and rejects every apply request. Missing option: %s", option);
+            return null;
+        }
+        try {
+            return ItemCipher.parseKey(value);
+        } catch (IllegalArgumentException e) {
+            LOG.errorf("Switchyard is not configured, so it captures nothing and rejects every apply request. The option %s is %s; it takes a base64-encoded 256-bit key",
+                    option, e.getMessage());
+            return null;
+        }
     }
 
     private static int positive(String option, String value) {
@@ -99,6 +122,7 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
     @Override
     public String toString() {
         return "SwitchyardConfig[cluster=" + cluster + ", ingestionUrl=" + ingestionUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries
-                + ", defaultCaptureState=" + defaultCaptureState + ", captureRefreshInterval=" + captureRefreshInterval + "]";
+                + ", defaultCaptureState=" + defaultCaptureState + ", captureRefreshInterval=" + captureRefreshInterval
+                + ", keyId=" + (encryptionKey == null ? null : ItemCipher.keyId(encryptionKey)) + "]";
     }
 }

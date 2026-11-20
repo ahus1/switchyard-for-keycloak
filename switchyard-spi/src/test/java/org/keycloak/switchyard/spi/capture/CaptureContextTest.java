@@ -25,8 +25,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import javax.crypto.spec.SecretKeySpec;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -138,7 +141,7 @@ class CaptureContextTest {
         dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofMillis(500),
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL), new FakeGuard());
+                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")), new FakeGuard());
     }
 
     @AfterEach

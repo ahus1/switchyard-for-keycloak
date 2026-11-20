@@ -6,14 +6,17 @@ import java.util.Base64;
 
 /**
  * Secrets generated for one environment; nothing is stored in the repository.
+ * The encryption key is the base64-encoded 256-bit key that both clusters share (R-CFG-3).
  */
 public record Secrets(String adminPassword, String userPassword, String clientSecret, String switchyardSecret, String databasePassword,
-        String ldapAdminPassword) {
+        String ldapAdminPassword, String encryptionKey) {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public static Secrets generate() {
-        return new Secrets(random(), random(), random(), random(), random(), random());
+        byte[] key = new byte[32];
+        RANDOM.nextBytes(key);
+        return new Secrets(random(), random(), random(), random(), random(), random(), Base64.getEncoder().encodeToString(key));
     }
 
     private static String random() {

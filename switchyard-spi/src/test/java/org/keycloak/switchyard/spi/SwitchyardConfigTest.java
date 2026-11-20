@@ -2,35 +2,98 @@
 package org.keycloak.switchyard.spi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
+import org.jboss.logmanager.ExtLogRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.switchyard.common.ClusterName;
 
 class SwitchyardConfigTest {
 
+    private static final String KEY = Base64.getEncoder().encodeToString(new byte[] {
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32 });
+
+    private final List<String> lines = new ArrayList<>();
+    private final Logger logger = Logger.getLogger(SwitchyardConfig.class.getName());
+    private final Handler handler = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            lines.add(record.getLevel().getName() + " " + (record instanceof ExtLogRecord ext ? ext.getFormattedMessage() : record.getMessage()));
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    @BeforeEach
+    void capture() {
+        logger.addHandler(handler);
+    }
+
+    @AfterEach
+    void release() {
+        logger.removeHandler(handler);
+    }
+
+    private static Map<String, String> options(String... extra) {
+        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest", "secret", "s", "encryption-key", KEY));
+        for (int i = 0; i < extra.length; i += 2) {
+            options.put(extra[i], extra[i + 1]);
+        }
+        return options;
+    }
+
     @Test
     void missingOptionDisablesSwitchyard() {
-        assertTrue(SwitchyardConfig.read(Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest", "secret", " ")::get).isEmpty());
+        assertTrue(SwitchyardConfig.read(options("secret", " ")::get).isEmpty());
     }
 
     @Test
     void completeOptionsWithDefaultTimeout() {
-        SwitchyardConfig config = SwitchyardConfig.read(Map.of("cluster", "green", "ingestion-url", "http://proxy/ingest", "secret", "s")::get).orElseThrow();
+        SwitchyardConfig config = SwitchyardConfig.read(options("cluster", "green")::get).orElseThrow();
         assertEquals(ClusterName.GREEN, config.cluster());
         assertEquals(Duration.ofMillis(300), config.dispatchTimeout());
         assertEquals(100, config.resyncMaxEntries());
+        assertEquals(ItemCipher.keyId(config.encryptionKey()), new ItemCipher(config.encryptionKey()).keyId());
+        assertFalse(config.toString().contains(KEY), "the key is not in the configuration's text");
+        assertTrue(lines.isEmpty(), "no log line: " + lines);
     }
 
     @Test
     void resyncMaxEntriesIsConfigurableAndPositive() {
-        assertEquals(5, SwitchyardConfig.read(Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest", "secret", "s",
-                "resync-max-entries", "5")::get).orElseThrow().resyncMaxEntries());
-        assertThrows(IllegalArgumentException.class, () -> SwitchyardConfig.read(Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest",
-                "secret", "s", "resync-max-entries", "0")::get));
+        assertEquals(5, SwitchyardConfig.read(options("resync-max-entries", "5")::get).orElseThrow().resyncMaxEntries());
+        assertThrows(IllegalArgumentException.class, () -> SwitchyardConfig.read(options("resync-max-entries", "0")::get));
+    }
+
+    /** R-CFG-8: a missing, malformed or short key leaves Switchyard unconfigured with one ERROR line that names the option and not the value. */
+    @ParameterizedTest
+    @ValueSource(strings = { "", "not base64!", "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw==" })
+    void missingMalformedOrShortKeyDisablesSwitchyard(String key) {
+        assertTrue(SwitchyardConfig.read(options("encryption-key", key)::get).isEmpty());
+        assertEquals(1, lines.size(), "one line: " + lines);
+        String line = lines.getFirst();
+        assertTrue(line.startsWith("ERROR ") && line.contains("--spi-events-listener--switchyard--encryption-key"), line);
+        assertTrue(key.isEmpty() || !line.contains(key), "the line does not contain the value: " + line);
     }
 }
