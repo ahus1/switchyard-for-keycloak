@@ -47,6 +47,7 @@ To be turned into EARS requirements once the open questions are settled.
   The status shows the drain and the time left, the timeline records it, and the state file keeps the deadline, so a restarted proxy finishes the drain.
   A login still open on the drained-from cluster when the drain ends starts again on the requested one.
   Why a fixed time: it is simple to explain and to show in a demo; ending the drain once no request was routed back by a login marker for a while was considered and left for later.
+- WHILE both clusters sleep, THE proxy SHALL add no markers to the `AUTH_SESSION_ID` cookie or to authorization codes, and keep stripping the markers of requests, so that once the logins started while it recorded have ended, the operator can remove the proxy from the traffic path without breaking a login; the status SHALL show when the last marker was issued.
 - WHEN an operator forces a rollback while the target's queue is not empty, THE proxy SHALL switch traffic, keep the queue, and report what was not yet applied, so the operator can resync it.
 
 ## Open questions

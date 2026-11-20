@@ -99,7 +99,7 @@ During a draining mode, a client puts the drained-from cluster's marker on its `
 The client can choose the old version, for example to use a vulnerability that the new version fixes.
 
 - Mitigation: the markers route only flow continuations and token requests, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode (`R-PRX-2`, `R-PRX-4`, `R-PRX-6`); the operator ends the draining mode once the started logins have finished.
-- Residual: the window is as long as the operator stays in a draining mode; accepted, user decision.
+- Residual: the window is as long as the operator stays in a draining mode; accepted, user decision; signed markers, a future enhancement, would limit it to clients that started a login on the drained-from cluster before the drain (`D-132`).
 
 ### TM-6 Memory exhaustion of the proxy
 

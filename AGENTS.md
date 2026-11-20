@@ -48,6 +48,7 @@ Current feature: `.spec/specs/007-release/` (release, spec draft), `.spec/specs/
 - Not planned: rolling updates of the proxy and several proxy instances while Switchyard records; the proxy runs as a single instance then, and is replaced, or runs as several instances, only while Switchyard sleeps (`D-60`, `D-130`).
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
+- Future enhancement, not scheduled: markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
 - Future enhancement, not scheduled: user capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
 - Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
 
