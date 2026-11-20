@@ -23,10 +23,13 @@ Out of scope:
 To be turned into EARS requirements once the open questions are settled.
 
 - WHEN an operator asks for a preflight check, and before every wake and cutover, THE proxy SHALL check both clusters and report each failed check with the next step: the extension is loaded in the same version on every node, the shared secret and the encryption key ID match, the health endpoint answers, forwarded headers are trusted, `BLUE` and `GREEN` don't share a cache cluster, both Keycloak versions are supported, and the clocks agree; a wake or cutover refuses while a check fails.
-- THE proxy's status page SHALL show, for the current state, what the operator can do next and what is blocking it, with the command for each step: for example "GREEN is ready and 0 batches are pending: you can switch", "BLUE is not ready: check its health endpoint", "3 batches were rejected: resync these users", or a failed preflight check with its fix.
+- THE proxy's status page SHALL show, for the current state, what the operator can do next and what is blocking it, with the command for each step: for example "GREEN is ready and 0 batches are pending: you can switch", "BLUE is not ready: check its health endpoint", "3 batches were rejected: read the authenticated status to resync them", or a failed preflight check with its fix.
   The page stays read-only: it shows the commands to copy and has no buttons that act.
-  It refreshes itself every 10 seconds and shows when it last read the state, in UTC, so an operator can tell a current page from a stale one.
+  It refreshes itself and shows when it last read the state, in UTC, so an operator can tell a current page from a stale one: every 2 seconds while draining, every 60 seconds while both clusters sleep, and every 10 seconds otherwise; a link turns the refresh off, so an operator can copy a command.
   The page needs no JavaScript: the proxy renders it, and an HTML `meta` refresh reloads it.
+  The page runs no preflight check itself; it shows the result of the last one.
+- THE status page SHALL show the counters of each cluster next to its pending batches: delivered, in flight, failed, rejected, dropped items, held requests and hold timeouts, and the age of the oldest pending batch.
+  Like today (`D-84`), the page needs no credentials, so it shows no batch or user IDs, realms, reasons, errors or versions; the advice points to the authenticated status JSON for them, which carries the same advice with the details.
 - WHEN the proxy refuses a request with `409` or `503`, THE answer SHALL name the reason and the next step.
 - WHEN a delivery to a cluster fails with a status other than `204` or `422`, or times out, THE proxy SHALL log a `WARN` with the cluster, the status and the sequence ID, at most once per cluster and status for a given time, instead of only at `DEBUG`.
 - WHEN a request to the proxy's management interface or to the extension's endpoint fails authentication, THE receiver SHALL log a `WARN` with the caller's address, rate-limited.
@@ -40,8 +43,7 @@ To be turned into EARS requirements once the open questions are settled.
 
 - Which preflight checks can the proxy run itself, and which need a new read-only endpoint in the extension, such as one that reports its version, the key ID, the cache cluster's name and the node's clock?
 - Can an operator override a failed preflight check, and how?
-- Is 10 seconds the right refresh interval?
-- Does the status JSON carry the same advice, so scripts and the dashboard say the same?
+- Does the age of the oldest pending batch need a timestamp per queued batch, which the queue does not keep today?
 
 - A forced rollback breaks the guarantee that the target holds all changes before it gets traffic: is it worth it, or is bypassing the proxy at the load balancer, as documented in 008, the emergency path?
 - How does an operator find the users to resync after a rejected batch, when the proxy cannot read the encrypted items (`D-97`) and the source logged nothing: does the source extension log the user IDs of each batch, and at which level, given that they are personal data?
