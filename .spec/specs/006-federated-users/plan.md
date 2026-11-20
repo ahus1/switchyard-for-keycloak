@@ -128,7 +128,7 @@ The lists for 26.6.4 and 26.8.2:
   Revisit if the check finds a gap that the wrappers cannot close, which would keep that path.
 - The removal deletes the user parts of `CaptureContext.record(Event)`, `record(AdminEvent)`, `record(ProviderEvent)` and `invalidated()`, the refresh capture, and the `cluster` package with its provider factory (`R-SPI-37`, `R-SPI-38`); a `LOGIN` and `CODE_TO_TOKEN` add only the session (`R-SPI-1`); `USER_LOGOUT` and `GRANT_REVOKE` stay on their events (`R-SPI-20`, `R-SPI-22`).
   Note from `T-90`: the removal also drops the `INFO` line of a node without the user cache (`R-SPI-40`), whose message that such a node captures user changes on a refresh became false with `R-SPI-42`, and `StatelessIT`'s tests of that line and of a direct database change healed by a refresh, which `D-100` gives up; `T-94` marks `R-SPI-40` as withdrawn.
-  Note from `T-90`: step 6 reads the items of BLUE's dispatch spans in Jaeger, through the helper `Jaeger` extracted from `TracingIT`; a timed-out guard's resync request now names the session of a login instead of its user (`GuardIT`).
+  Note from `T-90`: step 6 reads the items of BLUE's dispatch spans in Jaeger, through the helper `Jaeger` extracted from `TracingIT`; since `T-93`, it sets the user's first name in `GREEN`'s database only, and checks that the login leaves it and a change on `BLUE` overwrites it (`D-122`); a timed-out guard's resync request now names the session of a login instead of its user (`GuardIT`).
 
 ### Apply
 

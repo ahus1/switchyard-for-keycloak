@@ -45,6 +45,7 @@ Current feature: `.spec/specs/006-federated-users/` (Milestone 2e, tasks approve
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 - Future enhancement, not scheduled: user capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
+- Future enhancement, not scheduled: a counter of the items each node sends, per type, on Keycloak's metrics endpoint, so operators see their mix of logins, refreshes and user changes for the queue sizing and spot a jump in user items per login (`D-122`).
 - Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
 
 Don't implement anything from a later milestone while working on an earlier one.

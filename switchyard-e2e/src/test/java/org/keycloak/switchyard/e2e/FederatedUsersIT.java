@@ -275,27 +275,32 @@ class FederatedUsersIT {
                 () -> value.equals(green.admin().get(REALM_PATH + "/users/" + user.id()).path("firstName").asText()));
     }
 
-    /** Step 6, R-SPI-1, D-100: a login on BLUE of a user whose data did not change sends its sessions and no user item. */
+    /**
+     * Step 6, R-SPI-1, D-100: a login on BLUE of a user whose data did not change sends its sessions and no user item, so a value that differs
+     * only in GREEN's database survives it; a change on BLUE then overwrites it, which shows that the check would see a user item.
+     */
     @Test
     void loginOfAnUnchangedUserSendsNoUserItem() {
         KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
         awaitNoBacklog();
-        long startMicros = System.currentTimeMillis() * 1000;
-        new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), environment.secrets().clientSecret());
+        String firstName = "SQL";
+        environment.queryGreenDatabase("UPDATE user_entity SET first_name = '" + firstName + "' WHERE id = '" + user.id() + "'");
 
-        Jaeger jaeger = new Jaeger(environment);
-        List<String> items = new ArrayList<>();
-        // the login and the code exchange each send a batch
-        Await.until(SharedEnvironment.TIMEOUT, "the login's batches in Jaeger", () -> {
-            items.clear();
-            for (Jaeger.Trace found : jaeger.traces("keycloak-blue", "switchyard dispatch", startMicros)) {
-                jaeger.trace(found.id()).all("switchyard dispatch").stream().map(span -> Jaeger.tag(span, "switchyard.items"))
-                        .filter(value -> value != null).forEach(items::add);
-            }
-            return items.size() >= 2;
-        });
-        assertTrue(items.stream().allMatch(value -> value.contains("SESSION_SYNC") && !value.contains("USER_UPSERT")), items.toString());
+        JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), environment.secrets().clientSecret());
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+        awaitNoBacklog();
+        assertNotNull(session(green, user.id(), sid), "the login's session on GREEN");
+        assertEquals(firstName, greenFirstName(user), "a user item from the login overwrote GREEN's first name");
+
+        ObjectNode change = JSON.createObjectNode().put("lastName", "Changed");
+        assertEquals(204, blue.admin().send("PUT", REALM_PATH + "/users/" + user.id(), change.toString()).statusCode());
+        Await.until(SharedEnvironment.TIMEOUT, "BLUE's first name on GREEN", () -> !firstName.equals(greenFirstName(user)));
+    }
+
+    private static String greenFirstName(TestUser user) {
+        return environment.queryGreenDatabase("SELECT first_name FROM user_entity WHERE id = '" + user.id() + "'").trim();
     }
 
     /**
