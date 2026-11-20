@@ -86,7 +86,7 @@ Ingestion, status, cutover, capture and purge live on an internal management por
 
 **What is the single most important outcome?**
 A user who logged in on the old cluster keeps working on the new one after the switch, and again on the old one after a rollback, with no visible interruption.
-The Milestone 1 end-to-end test proves exactly that.
+The end-to-end tests prove exactly that on real Keycloak containers with two different minor versions.
 
 **Why not run both versions on one database?**
 Keycloak migrates the schema on startup and does not support mixed versions on one database or one Infinispan cluster.
@@ -94,6 +94,16 @@ Keycloak migrates the schema on startup and does not support mixed versions on o
 **Why does everything go through one proxy?**
 One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
 The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while Switchyard sleeps.
+
+**Why wrap Keycloak's user provider instead of listening to events?**
+Keycloak emits no event for many user changes, for example a used recovery code or a changed credential label, and its events for others name the user only by username.
+The wrapped user provider, its user models and the wrapped federated storage sit under every write through Keycloak's user API, so one path captures every change, with or without an event.
+Events still capture sessions, single-use records, revoked tokens and stored events.
+
+**Why encrypt each queued item?**
+The items carry credential material, such as password hashes and OTP secrets.
+Only the Keycloak nodes hold the key, so the proxy, its logs and anyone who can read its queue see only what the proxy needs to order and route the items.
+The key stays out of the database, so a database dump or backup does not reveal it either.
 
 **How do I see how much latency Switchyard adds?**
 With OpenTelemetry tracing enabled in Keycloak and the proxy, one trace follows each change from the login or refresh that made it, through the proxy, to the other cluster, and shows how long each hop takes.
@@ -115,28 +125,16 @@ A persistent queue comes in Milestone 3.
 Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
-**How do we know we are done with Milestone 1?**
-The end-to-end test passes on real Keycloak containers with two different minor versions, through login, buffered catch-up, switch, refresh, SSO, sync back, rollback and logout, and every Milestone 1 requirement has an automated test.
+**When can I download a release?**
+Today you build Switchyard from source.
+Release artifacts that you can download and verify are the next step ([007 spec, draft](../.spec/specs/007-release/spec.md)).
 
-**How do we know we are done with Milestone 2a?**
-A user with a password, an OTP credential, attributes, a required action, realm and client roles, a group, an identity provider link, organization memberships, a consent and an offline session is the same on both clusters after each step of a switch and a rollback, on real Keycloak containers with two different minor versions.
-A change that could not be sent is healed by a resync from the log line it left, the operations guide and the threat model describe how to run and protect a migration, and every Milestone 2a requirement has an automated test.
+**What has been delivered so far?**
+Each milestone's spec lists its acceptance criteria, and every requirement has an automated test on real Keycloak containers with two different minor versions:
 
-**How do we know we are done with Milestone 2b?**
-Two nodes of one cluster that share a database change the same users and sessions concurrently in at least 20 runs per scenario, and the other cluster ends up with the same users and sessions.
-A reused refresh token, a device authorization that spans the switch, a revoked access token, a used recovery code, a refresh held until its session's change arrived, and a logout that races a refresh on the other cluster all end up the same on both clusters, on real Keycloak containers with two different minor versions, also with Keycloak's `stateless` feature on the new version.
-The operations guide describes running a migration with several nodes per cluster, and every Milestone 2b requirement has an automated test.
-
-**How do we know we are done with Milestone 2c?**
-A new installation sleeps until an operator wakes it, a cluster started on a clone of a recording cluster's database records from its first request, a restarted proxy keeps its mode, and a sleeping Switchyard sends nothing, on real Keycloak containers with two different minor versions.
-A login while recording yields one trace from the Keycloak request to the apply on the other cluster, the operations guide describes installing Switchyard asleep, waking it and putting it back to sleep, and every Milestone 2c requirement has an automated test.
-
-**How do we know we are done with Milestone 2d?**
-A changed credential label and a HOTP code used in an abandoned login reach the other cluster without a login or an event, also on a cluster without Keycloak's user cache.
-A service-account session with a refresh token works after a switch and a rollback, and each cluster's stored user and admin events cover the whole migration window, each stored once, on real Keycloak containers with two different minor versions.
-A lost stored event is healed by a resync, the operations guide describes which changes reach the other cluster and which do not, and every Milestone 2d requirement has an automated test.
-
-**How do we know we are done with Milestone 2e?**
-A user of a user federation without import keeps its OTP credential, required actions, role mappings and other local data after a switch and a rollback, with the test federation and with an LDAP directory that both clusters share, and a password change on the new cluster reaches the directory and works on the old one.
-A user change without an event, written through Keycloak's user API, reaches the other cluster without a login, a login of an unchanged user sends no user, and verifiable credentials reach a cluster that stores them, on real Keycloak containers with two different minor versions.
-A queued batch shows no credential material in the proxy, a batch sealed with another key or with a moved item applies nothing, the operations guide describes configuring and rotating the encryption key, and every Milestone 2e requirement has an automated test.
+- Milestone 1, the walking skeleton: a session survives the switch and the rollback ([001](../.spec/specs/001-walking-skeleton/spec.md)).
+- Milestone 2a: every replicated feature of a user, offline sessions, and resync of what could not be sent ([002](../.spec/specs/002-single-upgrade/spec.md)).
+- Milestone 2b: several nodes per cluster, the race guard, and flows that span the switch, also with Keycloak's `stateless` feature ([003](../.spec/specs/003-multi-node/spec.md)).
+- Milestone 2c: sleeping and waking, a restarted proxy that keeps its mode, and tracing ([004](../.spec/specs/004-operating/spec.md)).
+- Milestone 2d: credential writes without events, service-account sessions, and stored events ([005](../.spec/specs/005-completeness/spec.md)).
+- Milestone 2e: users of a user federation without import, capture through the wrapped user provider, verifiable credentials, and end-to-end encryption of queued items ([006](../.spec/specs/006-federated-users/spec.md)).
