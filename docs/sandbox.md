@@ -8,9 +8,9 @@ It uses the same container environment as the end-to-end tests (`SwitchyardEnvir
 - JDK 21 or later, with `JAVA_HOME` set.
 - A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
 - `curl` for the helper scripts.
-- Free ports 8080 to 8084 on `localhost`.
+- Free ports 8080 to 8085 on `localhost`.
 
-The Maven wrapper provides Maven; the first start downloads the Keycloak, PostgreSQL and Java images.
+The Maven wrapper provides Maven; the first start downloads the Keycloak, PostgreSQL, Java and Alpine images.
 
 ## Start and stop
 
@@ -29,6 +29,7 @@ The file is git-ignored, readable only by you, and removed when the sandbox stop
 | Admin console of `GREEN`, directly, once started | `http://localhost:8082/admin/` |
 | Jaeger UI with the traces of both clusters and the proxy | `http://localhost:8083/` |
 | Proxy management interface, with the status page | `http://localhost:8084/` |
+| LDAP directory that both clusters share, for `ldapsearch` | `ldap://localhost:8085` |
 
 ```mermaid
 flowchart LR
@@ -46,10 +47,13 @@ flowchart LR
 
     proxy <--> blueKc
     proxy <--> greenKc
+    blueKc --> ldap[("LDAP directory")]
+    greenKc --> ldap
     blueDb -. "green: clone" .-> greenDb
 ```
 
 All containers run on a private network; only the ports in the table are mapped to `localhost`, including the admin consoles of `BLUE` and `GREEN`, which the diagram leaves out.
+Both clusters reach the same LDAP directory, as an operator keeps it for the migration window.
 The proxy routes the browser's traffic and carries the batches between the clusters; every component sends its traces to Jaeger.
 
 Commands in the sandbox console:
@@ -57,7 +61,7 @@ Commands in the sandbox console:
 - `green` clones the `BLUE` database and starts `GREEN` on the clone; run it again, in mode `BLUE`, to replace `GREEN` with a fresh clone.
 - Enter or `stop` stops the sandbox and removes its containers and network; Ctrl+C does the same.
 
-To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, and the proxy's management interface the fourth.
+To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the proxy's management interface the fourth, and the LDAP directory the fifth.
 
 Helper scripts, run from another terminal:
 
@@ -88,6 +92,17 @@ Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
 8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
 9. Run `dev/status.sh`: no pending and no failed batches.
 10. Open the Jaeger UI and search for the service `keycloak-blue` or `keycloak-green` and the operation `switchyard dispatch`: each trace follows a batch from the request that changed it through the proxy's queue to the apply on the other cluster, and shows the latency each hop adds.
+
+### A user from LDAP without import
+
+The realm `switchyard-ldap` has a user federation for the LDAP directory with import off, so Keycloak keeps no user row for its users, only their credentials, consents and sessions.
+Start from mode `BLUE` with `GREEN` running.
+
+1. Open `LDAP_ACCOUNT_URL` (`http://localhost:8080/realms/switchyard-ldap/account/`) in a private browser window, log in as `LDAP_USERNAME` with `LDAP_PASSWORD`, and set up an authenticator app under **Account security** › **Signing in**.
+2. Run `dev/cutover.sh DRAINING_TO_GREEN`, then `dev/cutover.sh GREEN`.
+3. Sign out and log in again: `GREEN` asks for the code of the authenticator app, which it received from `BLUE`, and checks the password against the directory.
+4. Search the directory for the user, which neither database holds a row for: `ldapsearch -x -H "$LDAP_URL" -D "$LDAP_BIND_DN" -w "$LDAP_BIND_PASSWORD" -b dc=switchyard,dc=test "(uid=$LDAP_USERNAME)"`.
+5. Roll back with `dev/cutover.sh DRAINING_TO_BLUE` and `dev/cutover.sh BLUE`.
 
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
 The account console's logo comes from a sandbox-only theme that each cluster's image provides in its own variant; the realm configuration is the same on both clusters.

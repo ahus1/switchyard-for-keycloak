@@ -24,17 +24,23 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Hashtable;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.naming.Context;
+import javax.naming.NamingException;
+import javax.naming.directory.InitialDirContext;
+
+import com.fasterxml.jackson.databind.JsonNode;
 import com.github.dockerjava.api.DockerClient;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.DockerClientFactory;
 
 /**
- * Runs the developer sandbox without interaction: start, check the sandbox file, the scripts and the URLs, stop, and
- * check that its containers and network are gone (R-SBX-9).
+ * Runs the developer sandbox without interaction: start, check the sandbox file, the scripts, the URLs and the directory user's login, stop,
+ * and check that its containers and network are gone (R-SBX-9, R-SBX-12).
  */
 class SandboxIT {
 
@@ -71,8 +77,9 @@ class SandboxIT {
             Properties values = read(envFile);
             assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
             assertEquals(address.managementUrl(), values.getProperty("MANAGEMENT_URL"));
+            assertEquals(address.ldapUrl(), values.getProperty("LDAP_URL"));
             for (String key : List.of("BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
-                    "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
+                    "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_USERNAME", "LDAP_PASSWORD")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
 
@@ -93,13 +100,19 @@ class SandboxIT {
             HttpResponse<String> account = get(address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/account/");
             String resourceUrl = account.body().replaceAll("(?s).*\"resourceUrl\": \"([^\"]*)\".*", "$1");
             assertTrue(get(address.publicUrl() + resourceUrl + "/switchyard-cluster.svg").body().contains(">BLUE</text>"), account.body());
+            // the directory user logs in on BLUE through the component without import, and the directory answers on its host port
+            JsonNode tokens = new Browser(address.publicUrl(), address.publicUrl()).realm(values.getProperty("LDAP_REALM"))
+                    .login(values.getProperty("LDAP_USERNAME"), values.getProperty("LDAP_PASSWORD"), values.getProperty("CLIENT_SECRET"));
+            assertTrue(Browser.claims(tokens.get("access_token").asText()).get("sub").asText().startsWith("f:" + SwitchyardEnvironment.LDAP_WITHOUT_IMPORT_ID + ":"));
+            assertEquals(200, get(values.getProperty("LDAP_ACCOUNT_URL")).statusCode(), "the account console of the LDAP realm");
+            bindToDirectory(values);
             // GREEN does not run, so its host name does not resolve while the proxy probes its readiness (R-PRX-16)
             String proxyLogs = environment.get().proxy().logs();
             assertFalse(proxyLogs.contains("Thread blocked"), proxyLogs);
 
             String printed = output.toString(StandardCharsets.UTF_8);
             assertTrue(printed.contains(envFile.toString()), printed);
-            for (String key : List.of("ADMIN_PASSWORD", "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET")) {
+            for (String key : List.of("ADMIN_PASSWORD", "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_PASSWORD")) {
                 assertFalse(printed.contains(values.getProperty(key)), key + " printed to the console");
             }
         } finally {
@@ -152,18 +165,29 @@ class SandboxIT {
         return values;
     }
 
-    /** A free port whose next four ports are free as well, for the admin consoles, the Jaeger UI and the management interface. */
+    // Binds as the directory's administrator through the sandbox's LDAP URL, as ldapsearch would.
+    private static void bindToDirectory(Properties values) throws NamingException {
+        Hashtable<String, String> environment = new Hashtable<>();
+        environment.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.ldap.LdapCtxFactory");
+        environment.put(Context.PROVIDER_URL, values.getProperty("LDAP_URL"));
+        environment.put(Context.SECURITY_AUTHENTICATION, "simple");
+        environment.put(Context.SECURITY_PRINCIPAL, values.getProperty("LDAP_BIND_DN"));
+        environment.put(Context.SECURITY_CREDENTIALS, values.getProperty("LDAP_BIND_PASSWORD"));
+        new InitialDirContext(environment).close();
+    }
+
+    /** A free port whose next five ports are free as well, for the admin consoles, the Jaeger UI, the management interface and the directory. */
     private static int freePorts() throws IOException {
         for (int attempt = 0; attempt < 20; attempt++) {
             int port;
             try (ServerSocket socket = new ServerSocket(0)) {
                 port = socket.getLocalPort();
             }
-            if (port < 65531 && free(port + 1) && free(port + 2) && free(port + 3) && free(port + 4)) {
+            if (port < 65530 && free(port + 1) && free(port + 2) && free(port + 3) && free(port + 4) && free(port + 5)) {
                 return port;
             }
         }
-        throw new IllegalStateException("No five consecutive free ports");
+        throw new IllegalStateException("No six consecutive free ports");
     }
 
     private static boolean free(int port) {

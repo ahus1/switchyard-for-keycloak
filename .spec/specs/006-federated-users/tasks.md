@@ -47,7 +47,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   The OpenLDAP image built from `alpine.image`, its start in parallel with the other containers, the administrator password in `Secrets`, the seed LDIF generated at runtime, `realm-ldap.json` with the realm `switchyard-ldap` and its two components imported by `BLUE`, and `LdapIT` with both components (`D-120`, `A-48`, `A-51`).
   Done when: `LdapIT` passes both parts of `D-120`, including the first-login order on 26.6.4 and 26.8.2; the full verify's runtime is reported with the directory.
 
-- [ ] **T-86 LDAP in the sandbox.**
+- [x] **T-86 LDAP in the sandbox.**
   The sandbox starts the directory and the realm `switchyard-ldap` with one directory user, and writes the LDAP entries to `sandbox.env` (`R-SBX-12`, `D-121`).
   Done when: `SandboxIT` checks the LDAP entries in `sandbox.env` and a login of the directory user on `BLUE`.
 

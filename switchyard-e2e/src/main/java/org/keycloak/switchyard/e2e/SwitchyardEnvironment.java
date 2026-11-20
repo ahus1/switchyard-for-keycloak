@@ -53,6 +53,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     /** The directory's users below the component without import and below the one with import; all have the user password. */
     public static final List<String> LDAP_WITHOUT_IMPORT_USERS = List.of("lara");
     public static final List<String> LDAP_WITH_IMPORT_USERS = List.of("ivan", "iris");
+    /** The sandbox's only directory user, below the component without import (D-121). */
+    public static final String LDAP_SANDBOX_USER = "lara";
+    public static final String LDAP_BASE = "dc=switchyard,dc=test";
+    /** The directory's administrator, whom both components bind as. */
+    public static final String LDAP_BIND_DN = "cn=admin," + LDAP_BASE;
 
     private static final int LOG_TAIL_LINES = 60;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -65,8 +70,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String DUMP = "/tmp/keycloak.dump";
     private static final String SANDBOX_THEME = "switchyard";
     private static final String LDAP_ALIAS = "ldap";
-    private static final String LDAP_BASE = "dc=switchyard,dc=test";
-    private static final String LDAP_ADMIN = "cn=admin," + LDAP_BASE;
     private static final String LDAP_SEED = "/seed/seed.ldif";
 
     private final E2eSettings settings;
@@ -133,8 +136,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.blueImage = blueImage;
             environment.greenImage = environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion());
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
-            CompletableFuture<GenericContainer<?>> ldap = environment.sandbox == null
-                    ? CompletableFuture.supplyAsync(environment::startLdap, executor) : CompletableFuture.completedFuture(null);
+            CompletableFuture<GenericContainer<?>> ldap = CompletableFuture.supplyAsync(environment::startLdap, executor);
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
             CompletableFuture<PostgreSQLContainer> blueDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-blue"), executor);
             CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
@@ -270,7 +272,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     /** Whether the shared directory has an entry with the user ID {@code uid}, as its administrator searches it. */
     public boolean inDirectory(String uid) {
-        return exec(ldap, "ldapsearch", "-x", "-LLL", "-H", "ldap://localhost", "-D", LDAP_ADMIN, "-w", secrets.ldapAdminPassword(), "-b", LDAP_BASE,
+        return exec(ldap, "ldapsearch", "-x", "-LLL", "-H", "ldap://localhost", "-D", LDAP_BIND_DN, "-w", secrets.ldapAdminPassword(), "-b", LDAP_BASE,
                 "(uid=" + uid + ")", "dn").contains("dn: ");
     }
 
@@ -416,10 +418,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withNetwork(network)
                 .withNetworkAliases(LDAP_ALIAS)
                 .withEnv("LDAP_BASE", LDAP_BASE)
-                .withEnv("LDAP_ADMIN", LDAP_ADMIN)
+                .withEnv("LDAP_ADMIN", LDAP_BIND_DN)
                 .withEnv("LDAP_ADMIN_PASSWORD", secrets.ldapAdminPassword())
                 .withCopyToContainer(Transferable.of(ldapSeed()), LDAP_SEED)
                 .waitingFor(Wait.forLogMessage(".*slapd starting.*", 1).withStartupTimeout(Duration.ofMinutes(2)));
+        if (sandbox != null) {
+            container.setPortBindings(List.of(sandbox.binding(sandbox.ldapPort(), 389)));
+        }
         forwardLogs(container, "ldap");
         start(container);
         return container;
@@ -441,6 +446,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 objectClass: organizationalUnit
                 ou: with-import
                 """.formatted(LDAP_BASE));
+        if (sandbox != null) {
+            return ldif.append(ldapUser(LDAP_SANDBOX_USER, "without-import")).toString();
+        }
         LDAP_WITHOUT_IMPORT_USERS.forEach(uid -> ldif.append(ldapUser(uid, "without-import")));
         LDAP_WITH_IMPORT_USERS.forEach(uid -> ldif.append(ldapUser(uid, "with-import")));
         return ldif.toString();
@@ -560,12 +568,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .replace("@CLIENT_SECRET@", secrets.clientSecret());
             container.withCopyToContainer(Transferable.of(realm), "/opt/keycloak/data/import/realm-test.json")
                     .withCommand("start", "--optimized", "--import-realm");
-            if (sandbox == null) {
-                container.withCopyToContainer(Transferable.of(readResource("/realm-ldap.json")
-                        .replace("@LDAP_URL@", "ldap://" + LDAP_ALIAS + ":389")
-                        .replace("@LDAP_BIND_PASSWORD@", secrets.ldapAdminPassword())
-                        .replace("@CLIENT_SECRET@", secrets.clientSecret())), "/opt/keycloak/data/import/realm-ldap.json");
-            }
+            container.withCopyToContainer(Transferable.of(readResource("/realm-ldap.json")
+                    .replace("@LDAP_URL@", "ldap://" + LDAP_ALIAS + ":389")
+                    .replace("@LDAP_BIND_PASSWORD@", secrets.ldapAdminPassword())
+                    .replace("@CLIENT_SECRET@", secrets.clientSecret())), "/opt/keycloak/data/import/realm-ldap.json");
         } else {
             container.withCommand("start", "--optimized");
         }
@@ -577,6 +583,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             if (importRealm) {
                 // the clone carries the setting to GREEN, whose image has its own variant of the theme
                 node.admin().put("/" + REALM, Map.of("accountTheme", SANDBOX_THEME));
+                node.admin().put("/" + LDAP_REALM, Map.of("accountTheme", SANDBOX_THEME));
             }
         }
         return node;
