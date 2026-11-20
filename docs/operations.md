@@ -60,7 +60,9 @@ flowchart LR
 - The proxy polls each cluster's `/health/ready` on its management port, and delivers to a cluster and switches to it only while it is ready.
 - Calls between the components carry the shared secret as a bearer token; use TLS for all of them, see [Protect the replicated data](#protect-the-replicated-data).
 - `BLUE` and `GREEN` are separate Keycloak clusters, each with its own database and Infinispan; block the cluster traffic between them.
-- The proxy runs as one instance; it keeps its queue in memory (`L-4`), and its mode and the capture state in a [state file](#the-state-file).
+- The proxy runs as one instance while Switchyard records; it keeps its queue in memory (`L-4`), and its mode and the capture state in a [state file](#the-state-file).
+  While Switchyard sleeps, you can run several instances, see [Replace the proxy](#replace-the-proxy).
+- For a multi-site deployment, each of `BLUE` and `GREEN` spans the sites, and the proxy sits outside both sites, in front of them.
 - Switchyard sleeps until you wake it: a cluster captures and sends changes only while it records, see [Sleeping and recording](#sleeping-and-recording).
 
 ## Components and options
@@ -357,6 +359,10 @@ The directory holds only this file and its temporary file, so mount it from a pe
 
 Replace or restart the proxy only while Switchyard sleeps and the status shows no pending batches, because the queue is in memory (`L-4`).
 Start the new proxy with the same state volume: it takes the mode and the capture state from the file.
+
+While Switchyard sleeps, you can run several proxy instances, for example one per site or behind a load balancer, because a sleeping proxy holds no queue and only routes to the active cluster.
+Give all instances the same mode and capture state, for example from a copy of the same state file.
+Before you wake Switchyard, scale down to one instance, and keep one until both clusters sleep again with no pending batches: each instance tells the clusters its own capture state, so a second, sleeping instance would put a woken cluster back to sleep.
 
 ## Cutover
 
@@ -710,7 +716,7 @@ Delivery and switching:
   Inherent in the per-user order.
 - **L-4** The proxy runs as a single instance and keeps the queue in memory; a restart keeps the mode in the [state file](#the-state-file) but loses the queue, and only a graceful stop logs what it lost.
   After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
-  A persistent queue is planned; several proxy instances are not planned, and you [replace the proxy](#replace-the-proxy) only while Switchyard sleeps.
+  A persistent queue is planned; several proxy instances run only while Switchyard sleeps, and you [replace the proxy](#replace-the-proxy) only then.
 - **L-23** A node that misses a capture change, for example because its database is unreachable, keeps its previous capture state until it can check again.
   Waiting one capture refresh interval before cloning covers a missed change, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
   Accepted; not planned.

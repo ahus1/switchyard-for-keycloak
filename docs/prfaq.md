@@ -94,7 +94,8 @@ Keycloak migrates the schema on startup and does not support mixed versions on o
 
 **Why does everything go through one proxy?**
 One component switches public traffic between the clusters and puts all replicated changes in order, so the Keycloak nodes don't have to coordinate with each other.
-The price is a single point of failure during the migration window; the proxy runs as a single instance, and you replace it only while Switchyard sleeps.
+The price is a single point of failure during the migration window; the proxy runs as a single instance while Switchyard records, and you replace it, or run several instances, only while Switchyard sleeps.
+It works with multi-site deployments when it sits outside the sites, in front of them.
 
 **Why wrap Keycloak's user provider instead of listening to events?**
 Keycloak emits no event for many user changes, for example a used recovery code or a changed credential label, and its events for others name the user only by username.
@@ -123,7 +124,7 @@ The proxy itself: it runs as a single instance, so it cannot be clustered and is
 **What are we deliberately not doing yet?**
 User-managed access (UMA) permissions, such as the resources that users share with others, and a proxy that enforces the freeze on structural edits come in Milestone 2f, metrics that show how much Switchyard will queue, even while asleep, in Milestone 2g, and transient sessions in Milestone 2h.
 A persistent queue comes in Milestone 3.
-Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while Switchyard sleeps.
+Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **When can I download a release?**
