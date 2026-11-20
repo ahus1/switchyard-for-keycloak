@@ -83,7 +83,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
 
 ## Phase F: documentation and closing
 
-- [ ] **T-93 Documentation.**
+- [x] **T-93 Documentation.**
   `docs/operations.md` (`R-DOC-6`), `docs/architecture.md`, `docs/sandbox.md` and `docs/threat-model.md` as the plan describes, the known limitations (`L-24`, `L-8` and `L-18` resolved for users without import, `L-21` and `L-15` narrowed), and `KF-15` checked against the code.
   Done when: the user has reviewed it.
 
