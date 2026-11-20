@@ -25,7 +25,11 @@ In scope, in the order of delivery (`D-102`, see [Delivery order](#delivery-orde
 5. End-to-end encryption of each item's body (`D-97`).
 6. Documentation of all five.
 
-Out of scope (Milestone 2f):
+Out of scope (Milestone 2f, `D-124`):
+
+- User-managed access (UMA) permissions, which Keycloak keeps in the authorization store (`L-26`).
+
+Out of scope (Milestone 2g):
 
 - Transient sessions, including the default service-account session, which Keycloak does not store.
 
@@ -35,7 +39,6 @@ Out of scope (Milestone 3):
 
 Out of scope (not scheduled):
 
-- User-managed access (UMA) permissions, which Keycloak keeps in the authorization store (`L-26`, `D-104`).
 - Writes that bypass Keycloak's user provider and federated storage, for example directly to the database (`L-21`).
 - Capture at a finer grain than the user, per changed field or relation (`D-101`).
 - Compatibility with the wire contract of earlier milestones (`A-39`, `D-70`).

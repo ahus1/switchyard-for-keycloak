@@ -616,6 +616,8 @@ A login or a refresh sends only the session, not the user, because the user did 
 So a user change that the other cluster missed, for example in a batch that a full queue rejected, does not heal with the user's next login; resync the user, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 
 Changes that bypass Keycloak's user API, for example directly in the database, reach the other cluster only with a resync (`L-21`).
+User-managed access (UMA) permissions, the resources that users own and the permissions they share and request, are not sent, because Keycloak keeps them in the authorization store, not with the user (`L-26`).
+Applications change them as they run, so a share that its owner revokes during the migration window still grants access on the other cluster after a switch; realms that rely on UMA keep the window short.
 An administrator's **Clear user cache** changes no user, so the extension sends nothing for it.
 **Remove imported users** and **Unlink users** of a user federation change users in bulk, so they are frozen, see [Preconditions](#preconditions).
 
@@ -721,8 +723,9 @@ Users:
 
 - **L-25** A cluster on a Keycloak version that does not store verifiable credentials, for example 26.6 after a rollback, does not store those it receives, so users cannot use them there until the next switch to the newer version, see [Verifiable credentials](#verifiable-credentials).
   Accepted.
-- **L-26** User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares in the account console, stay on the cluster where they were made.
-  A future milestone replicates them; not scheduled.
+- **L-26** User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares, stay on the cluster where they were made, see [User changes](#user-changes).
+  A share that the owner revokes on one cluster still grants access on the other after a switch.
+  Milestone 2f replicates them.
 
 Changes that need a resync:
 

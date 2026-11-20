@@ -12,7 +12,7 @@ Each entry's status says:
 - whether a milestone is planned to remove it, and which one.
 
 Goal: no limitation that weakens Keycloak's security guarantees is open without a decision.
-The entries in that group are accepted by decision; a new one needs a decision or a milestone that removes it.
+Each entry in that group is accepted by decision or planned for removal by a scheduled milestone.
 
 ## Security guarantees
 
@@ -24,6 +24,10 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 - **L-21** A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user entities without the user provider, its user models or the federated storage, passes none of the wrappers, so it reaches the other cluster only with the user's next change through the API, which sends the whole user, or a resync (`R-RSY-1`); logins and refreshes send no user, so until then the other cluster keeps the user's previous state.
   Every write through the user provider, the user models it returns and `UserFederatedStorageProvider` reaches the other cluster at once, with or without an event and with or without the user cache, also for users of a user federation without import (`R-SPI-56`, `R-SPI-58`, `R-SPI-61`).
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted (`D-98`, `D-100`); not planned.
+- **L-26** User-managed access (UMA) permissions are not replicated: the resources that users own, the permission tickets with which they share them, the permission requests they receive and the user-managed policies stay on the cluster where they were made, because Keycloak keeps them in the authorization store, not with the user.
+  A share that its owner revokes on one cluster still holds on the other, so after a switch the requesting party gets access again; a resource, share or request made on one cluster is missing on the other.
+  Resource servers change them through the protection API as part of normal use, so a freeze during the migration window cannot prevent this.
+  - Source: [006 spec](specs/006-federated-users/spec.md); status: not accepted; planned for Milestone 2f (`D-124`).
 
 ## Users
 
@@ -31,8 +35,6 @@ Users see an error, log in again, or see outdated data.
 
 - **L-25** A cluster on a Keycloak version that does not store verifiable credentials of the OID4VC feature, for example 26.6 after a rollback, receives them in the user's items but does not store them, so a user cannot use them there; the cluster on the newer version keeps them, and they are back after the next switch to it (`R-APL-27`, `D-103`).
   - Source: [006 spec](specs/006-federated-users/spec.md); status: accepted.
-- **L-26** User-managed access (UMA) permissions are not replicated: a resource that a user owns, a permission the user shares with others in the account console, and a permission request the user receives stay on the cluster where they were made, because Keycloak keeps them in the authorization store, not with the user.
-  - Source: [006 spec](specs/006-federated-users/spec.md); status: not accepted; planned for a future milestone, not scheduled (`D-104`).
 - **L-16** An action token that is bound to an authentication session (`asid`) reaches the cluster that holds that session only if the browser carries that cluster's `AUTH_SESSION_ID` marker while draining.
   Otherwise, for example in another browser, after a newer flow in the same browser, or after the draining ended, it reaches a cluster without that session.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).

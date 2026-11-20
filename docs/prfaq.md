@@ -103,7 +103,7 @@ The proxy itself: it runs as a single instance, so it cannot be clustered and is
 **What are we deliberately not doing yet?**
 What Keycloak stores locally for users of a user federation without import, such as their OTP credentials, required actions and role mappings, comes in Milestone 2e; until then only their sessions reach the other cluster.
 Milestone 2e also replicates user changes without events that go through Keycloak's user provider, such as a periodic federation sync that disables a user, guards the order of every batch, and encrypts the replicated data end to end, so the proxy can neither read nor alter it.
-Applying only the fields that changed and transient sessions come in Milestone 2f.
+User-managed access (UMA) permissions, such as the resources that users share with others, come in Milestone 2f, and transient sessions in Milestone 2g.
 A persistent queue comes in Milestone 3.
 Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
