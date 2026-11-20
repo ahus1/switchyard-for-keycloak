@@ -1,8 +1,8 @@
 # Keycloak follow-ups
 
-Improvements to Keycloak that would let the SPI capture user changes from events alone, without reading state that Keycloak is about to remove or relying on a later snapshot.
+Improvements to Keycloak that would let the SPI capture changes without reading state that Keycloak is about to remove, relying on a later snapshot, or wrapping Keycloak's classes.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
-This is the current list across all milestones; entries keep their IDs, and a resolved entry stays with its status.
+This is the current list across all milestones; entries keep their IDs, and an entry that Switchyard no longer needs moves to its own section with one line; the git history keeps its details.
 `KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), and `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md).
 Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
@@ -13,18 +13,6 @@ The limitations they would remove are in the [known limitations](known-limitatio
 - **KF-1** Removing a single user session (`RealmAdminResource.deleteSession`) emits a `USER_SESSION` `DELETE` admin event whose path and representation name only the session ID and the offline flag.
   - Workaround: read the user ID from the session's stored row before the commit (`R-SPI-21`, `A-20`); with online sessions kept only in memory, the removal names no user and is ordered by the session ID alone (`CA-4`).
   - Proposal: add the user ID to the event, for example as a detail or in the representation.
-  - Status: open, not filed upstream.
-- **KF-2** Adding a member to an organization (`POST organizations/{id}/members`) emits an `ORGANIZATION_MEMBERSHIP` admin event that names the user only by username and email; the user ID is in the request body.
-  - Workaround: the model event `OrganizationMemberJoinEvent` (`R-SPI-17`).
-  - Proposal: include the user ID in the resource path or as a detail, as for removals.
-  - Status: open, not filed upstream.
-- **KF-3** Removing a managed member from its organization deletes the user without a user `DELETE` admin event.
-  - Workaround: the model event `UserPreRemovedEvent` (`R-SPI-19`); `UserRemovedEvent` does not fire here, because the removal bypasses `UserManager`.
-  - Proposal: emit a user `DELETE` admin event, or a detail on the membership event that the user was removed, and remove the user through `UserManager`.
-  - Status: open, not filed upstream.
-- **KF-4** Changing a credential's user label (`setCredentialUserLabel`), moving a credential (`moveCredentialPositionUp`, `moveCredentialToFirst`) and disabling a credential type (`disableCredentialType`) emit no admin event.
-  - Workaround: none; the next captured change or a resync heals it (`L-8`).
-  - Proposal: emit a user `UPDATE` or `ACTION` admin event for each.
   - Status: open, not filed upstream.
 - **KF-5** Signing a user out (`UserResource.logout`) removes the online sessions with `backchannelLogout` and emits one `ACTION` admin event, with no event per removed session.
   - Workaround: one `USER_LOGOUT` item for the user (`R-SPI-20`, `A-13`); a session started at the same moment is signed out as well, which nobody can tell from a sign-out a moment later (`D-56`).
@@ -56,16 +44,11 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: the SPI captures the error event's session and sends its current state, and the target removes the detached client session (`R-SPI-33`, `R-APL-16`).
   - Proposal: a success event or a model event for the detached client session, so a listener can tell a state change from a rejected request.
   - Status: open, not filed upstream.
-- **KF-13** Validating a credential can update it without an event: a HOTP code advances the counter (`OTPCredentialProvider.isValid`), a recovery code is marked as used (`RecoveryAuthnCodesCredentialProvider.isValid`), and a WebAuthn assertion stores the signature counter (`WebAuthnCredentialProvider.isValid`).
-  A login that completes emits `LOGIN`, which carries the change, but Keycloak emits it only after any later step, required action or consent screen, so a login that the user abandons or that fails at one of these emits none.
-  - Workaround: the wrapped user provider captures the write for users with a stored row, with or without the user cache (`R-SPI-46`, `D-54`); for users of a user federation without import, none until Milestone 2e (`L-24`).
-  - Proposal: emit the existing user event `UPDATE_CREDENTIAL`, with the `credential_type` detail, when a validation changes the stored credential, as for changing a credential's user label (`KF-4`).
-  - Status: open, not filed upstream.
 
 ## Model events
 
 - **KF-8** Keycloak publishes model events for group, role, identity provider link and organization membership changes and for user removal, but none for user creation, profile and attribute changes, required actions, credentials and consents.
-  - Workaround: admin events and user events (`R-SPI-17`, `R-SPI-18`), the user cache's invalidations for changes without events (`R-SPI-37`, `D-34`), and the wrapped user provider for credential writes (`R-SPI-46`, `D-54`), planned for every write through it and its user models in Milestone 2e (`D-98`); without the user cache, other changes wait for the user's next login or refresh (`L-21`).
+  - Workaround: the wrapped user provider, its user models and the wrapped federated storage capture every write through them (`D-98`, `D-100`); writes that bypass them are `L-21`.
   - Proposal: model events for these changes, so a listener sees every change to a user regardless of the path that made it.
   - Status: open, not filed upstream.
 - **KF-9** No model event is published when a user session is removed.
@@ -90,3 +73,12 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: an `unwrap(Class<T>)` method, as in JPA's `EntityManager.unwrap`, on providers, factories and models, with a default that returns the object itself when it is an instance of the type; a wrapper overrides it to ask its delegate, and Keycloak calls it instead of casting.
     It also lets wrappers stack, so several extensions can wrap the same provider, and lets an extension reach a delegate's own methods, such as the JPA entity behind a model, without knowing how many wrappers sit in between.
   - Status: open, not filed upstream.
+
+## No longer needed
+
+Since Milestone 2e, the wrapped user provider, its user models and the wrapped federated storage capture these changes (`D-100`).
+
+- **KF-2** Adding an organization member emits an admin event without the user ID.
+- **KF-3** Removing a managed member from its organization deletes the user without a user `DELETE` admin event.
+- **KF-4** Changing a credential's label or position, and disabling a credential type, emit no admin event.
+- **KF-13** Validating a HOTP code, a recovery code or a WebAuthn assertion updates the credential without an event.
