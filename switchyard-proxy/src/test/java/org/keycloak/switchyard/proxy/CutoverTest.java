@@ -34,6 +34,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 /** Cutover requests against stub clusters whose readiness the test controls (R-PRX-10 … R-PRX-13, R-PRX-15). */
 @QuarkusTest
@@ -179,8 +180,8 @@ class CutoverTest {
     }
 
     private static SwitchyardBatch batchFrom(ClusterName source) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "cutover-realm", 1L,
-                List.of("cutover-user"), List.of("cutover-session"), null, List.of(new SessionLogout("cutover-session", "cutover-user")), null, null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "cutover-realm", 1L,
+                List.of("cutover-user"), List.of("cutover-session"), null, List.of(SwitchyardItem.of(new SessionLogout("cutover-session", "cutover-user"), "nonce", "body")), null, null);
     }
 
     @Test

@@ -14,6 +14,7 @@ import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.tracing.TracingProvider;
@@ -67,7 +68,7 @@ public final class Tracing {
 
     /** Sets the attributes that describe a batch; the target of a dispatch is the source's peer. */
     public static void describe(Span span, UUID batchId, String realm, ClusterName source, ClusterName target, String sourceVersion,
-            List<SwitchyardPayload> items, boolean guarded) {
+            List<SwitchyardItem> items, boolean guarded) {
         if (!span.isRecording()) {
             return;
         }

@@ -15,6 +15,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.WireHeaders;
+import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
 /**
@@ -31,6 +32,7 @@ public final class Dispatcher {
     private final Guard guard;
     private final CaptureSwitch capture;
     private final HttpClient http;
+    private final ItemCipher cipher;
     private final AtomicLong dispatchFailures = new AtomicLong();
     private final AtomicLong captureFailures = new AtomicLong();
     private final AtomicLong guardTimeouts = new AtomicLong();
@@ -44,11 +46,16 @@ public final class Dispatcher {
         this.config = config;
         this.guard = guard;
         this.capture = new CaptureSwitch(config, System::currentTimeMillis);
+        this.cipher = new ItemCipher(config.encryptionKey());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
     }
 
     SwitchyardConfig config() {
         return config;
+    }
+
+    public ItemCipher cipher() {
+        return cipher;
     }
 
     Guard guard() {

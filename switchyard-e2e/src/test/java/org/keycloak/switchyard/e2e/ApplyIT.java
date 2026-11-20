@@ -531,8 +531,7 @@ class ApplyIT {
     }
 
     private static SwitchyardBatch batch(SwitchyardPayload... items) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM,
-                System.currentTimeMillis(), List.of(items).stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList(), sessionIds(items), null, List.of(items),
+        return Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(items).stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList(), sessionIds(items), null, List.of(items),
                 null, null);
     }
 

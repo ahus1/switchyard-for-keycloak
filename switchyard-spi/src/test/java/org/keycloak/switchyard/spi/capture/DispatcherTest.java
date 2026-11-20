@@ -39,6 +39,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
@@ -55,6 +56,7 @@ class DispatcherTest {
     private static final String BODY = "{\"secretData\":\"the-password-hash\"}";
     private static final List<SwitchyardPayload> PAYLOADS = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true),
             new SessionLogout("s1", "u1"), new SessionLogout("s2", null), new TokenRevoke("t1", 7L));
+    private static final List<SwitchyardItem> ITEMS = PAYLOADS.stream().map(payload -> SwitchyardItem.of(payload, null, null)).toList();
 
     private final List<String> messages = new ArrayList<>();
     private final Logger logger = Logger.getLogger(Dispatcher.class.getName());
@@ -105,7 +107,7 @@ class DispatcherTest {
     @Test
     void rejectedBatchIsCountedAndLoggedWithoutItsContents() {
         Dispatcher dispatcher = dispatcher();
-        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "realm", PAYLOADS);
+        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "realm", ITEMS);
 
         assertEquals("rejected", dispatcher.send(summary, BODY.getBytes(StandardCharsets.UTF_8)));
 
@@ -126,7 +128,7 @@ class DispatcherTest {
     void dispatchCarriesTheContextOfTheCurrentSpan() {
         SpanContext context = SpanContext.create("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", TraceFlags.getSampled(), TraceState.getDefault());
         try (Scope ignored = Span.wrap(context).makeCurrent()) {
-            dispatcher().send(BatchSummary.of(UUID.randomUUID(), "realm", PAYLOADS), BODY.getBytes(StandardCharsets.UTF_8));
+            dispatcher().send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8));
         }
 
         assertEquals(List.of("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), traceparents);
@@ -135,7 +137,7 @@ class DispatcherTest {
     // R-TRC-6: without tracing, the current span context is invalid
     @Test
     void dispatchWithoutSpanSendsNoTraceparent() {
-        dispatcher().send(BatchSummary.of(UUID.randomUUID(), "realm", PAYLOADS), BODY.getBytes(StandardCharsets.UTF_8));
+        dispatcher().send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8));
 
         assertEquals(List.of("null"), traceparents);
     }
@@ -146,7 +148,7 @@ class DispatcherTest {
         Span span = SdkTracerProvider.builder().build().get("test").spanBuilder(Tracing.DISPATCH_SPAN).startSpan();
         UUID batchId = UUID.randomUUID();
 
-        Tracing.describe(span, batchId, "realm", ClusterName.BLUE, ClusterName.GREEN, "26.8.2", PAYLOADS, true);
+        Tracing.describe(span, batchId, "realm", ClusterName.BLUE, ClusterName.GREEN, "26.8.2", ITEMS, true);
         Tracing.outcome(span, "sent");
 
         Map<String, String> attributes = new HashMap<>();

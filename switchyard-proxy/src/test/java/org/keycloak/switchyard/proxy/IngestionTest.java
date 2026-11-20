@@ -21,6 +21,7 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 @QuarkusTest
 class IngestionTest {
@@ -60,7 +61,7 @@ class IngestionTest {
 
     private String envelope(ClusterName source, Boolean resync) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "master", 1L, List.of("u1"), List.of("s1"), null, List.of(new SessionLogout("s1", "u1")), resync, null));
+                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), "nonce", "body")), resync, null));
     }
 
     private long pending(ClusterName target) {
@@ -128,7 +129,7 @@ class IngestionTest {
                 "{}",
                 valid.replace("\"BLUE\"", "\"OTHER\""),
                 valid.replace("\"BLUE\"", "null"),
-                valid.replace("\"schemaVersion\":2", "\"schemaVersion\":1"),
+                valid.replace("\"schemaVersion\":3", "\"schemaVersion\":1"),
                 valid.replaceAll("\"sourceVersion\":\"[^\"]*\",", ""),
                 valid.replaceAll("\"sourceVersion\":\"[^\"]*\"", "\"sourceVersion\":\"\""),
                 valid.replaceAll("\"batchId\":\"[^\"]*\"", "\"batchId\":\"nope\""),
@@ -137,15 +138,15 @@ class IngestionTest {
                 valid.replace("\"userIds\":[\"u1\"],", ""),
                 valid.replace("\"sessionIds\":[\"s1\"]", "\"sessionIds\":[\"s1\",null]"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":null"),
-                valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[{\"type\":\"UNKNOWN\"}]"),
+                valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[{\"nonce\":\"n\",\"body\":\"b\"}]"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[null]"),
         };
         for (String body : bodies) {
             assertEquals(400, post(SECRET, body).statusCode(), body);
         }
         String withKeys = mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
-                ClusterName.BLUE, "26.6.4", "master", 1L, List.of("u1"), List.of("s1"), List.of("h1"),
-                List.of(new SessionLogout("s1", "u1")), null, null));
+                ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), List.of("h1"),
+                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), "nonce", "body")), null, null));
         assertEquals(400, post(SECRET, withKeys.replace("[\"h1\"]", "[\"h1\",null]")).statusCode());
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));

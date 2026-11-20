@@ -153,6 +153,8 @@ public final class SandboxMain {
         values.put("CLIENT_ID", SwitchyardEnvironment.CLIENT_ID);
         values.put("CLIENT_SECRET", secrets.clientSecret());
         values.put("SWITCHYARD_SECRET", secrets.switchyardSecret());
+        // R-SBX-11: the key that both clusters encrypt and decrypt items with
+        values.put("ENCRYPTION_KEY", secrets.encryptionKey());
         values.put("LDAP_URL", address.ldapUrl());
         values.put("LDAP_BIND_DN", SwitchyardEnvironment.LDAP_BIND_DN);
         values.put("LDAP_BIND_PASSWORD", secrets.ldapAdminPassword());

@@ -30,12 +30,16 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
@@ -230,8 +234,7 @@ class FederatedUsersIT {
         SwitchyardPayload session = new SessionSync(leftover, userId, SwitchyardEnvironment.TEST_FEDERATION_USERS.get(6), "127.0.0.1",
                 "openid-connect", false, now, now, Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now, Map.of())), null);
-        assertEquals(204, apply(green, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
-                ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(userId), List.of(leftover), null,
+        assertEquals(204, apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(leftover), null,
                 List.of(stale, session), null, null)).statusCode());
         assertEquals("Stale", green.admin().get(path).path("firstName").asText(), "the stale attribute on GREEN");
         assertNotNull(session(green, userId, leftover), "the session that BLUE does not have");
@@ -344,6 +347,90 @@ class FederatedUsersIT {
     private static JsonNode login(KeycloakNode node, int index) {
         return new Browser(environment.publicUrl(), node.baseUrl())
                 .login(SwitchyardEnvironment.TEST_FEDERATION_USERS.get(index), environment.secrets().userPassword(), environment.secrets().clientSecret());
+    }
+
+    /**
+     * Step 10, R-PRX-41, R-SPI-66: a batch with a new password hash, held in the proxy while GREEN is frozen, leaves no credential material in the
+     * proxy's heap or log; a graceful shutdown still logs its resync request, which heals GREEN.
+     */
+    @Test
+    void queuedBatchShowsNoCredentialMaterialAndItsShutdownLineStillHeals() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(blue);
+        awaitNoBacklog();
+        String password = "pw-" + UUID.randomUUID();
+        green.pause();
+        try {
+            blue.admin().put(REALM_PATH + "/users/" + user.id() + "/reset-password", Map.of("type", "password", "value", password, "temporary", false));
+            Await.until(SharedEnvironment.TIMEOUT, "the password change queued for GREEN",
+                    () -> environment.proxy().status().get("targets").get("GREEN").get("pending").asLong()
+                            + environment.proxy().status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
+            String hash = JSON.readTree(environment.queryBlueDatabase("SELECT secret_data FROM credential WHERE user_id = '" + user.id()
+                    + "' AND type = 'password'").trim()).get("value").asText();
+
+            assertTrue(environment.proxy().heapContains(user.id()), "the clear user ID, which shows that the search finds the batch");
+            assertFalse(environment.proxy().heapContains(hash), "the password hash in the proxy's heap");
+            assertFalse(environment.proxy().logs().contains(hash), "the password hash in the proxy's log");
+
+            environment.restartProxy();
+            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Shutdown discarded") && l.contains(user.id())).findFirst()
+                    .orElseThrow(() -> new AssertionError("no shutdown line for " + user.id() + "\n" + environment.stoppedProxyLogs()));
+            assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
+            green.unpause();
+            awaitNoBacklog();
+            assertThrows(IllegalStateException.class, () -> new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password,
+                    environment.secrets().clientSecret()), "GREEN missed the discarded batch");
+
+            HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", line.substring(line.indexOf("to resync, send ") + 16));
+            assertEquals(202, response.statusCode(), response.body());
+            awaitNoBacklog();
+            new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password, environment.secrets().clientSecret());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            green.unpause();
+        }
+    }
+
+    /**
+     * Step 11, R-APL-22, R-APL-23: a batch sealed with another key, or with an item whose clear fields do not match its body, is rejected with
+     * the batch's key ID and one WARN line, and none of its items is applied.
+     */
+    @Test
+    void batchOfAnotherKeyOrWithAMovedItemAppliesNothing() {
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(environment.blueNode());
+        awaitNoBacklog();
+        String path = REALM_PATH + "/users/" + user.id();
+        List<SwitchyardPayload> items = List.of(
+                new UserUpsert(user.id(), null, null, null, "Changed", null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null),
+                new UserLogout(user.id()));
+        byte[] other = new byte[32];
+        new java.security.SecureRandom().nextBytes(other);
+        String otherKey = java.util.Base64.getEncoder().encodeToString(other);
+        SwitchyardBatch foreign = Sealing.batch(otherKey, ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
+
+        HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), foreign);
+        assertEquals(422, response.statusCode(), response.body());
+        assertTrue(response.body().contains("keyId " + foreign.keyId()) && response.body().contains("\"item\":0"), response.body());
+        Await.until(SharedEnvironment.TIMEOUT, "the WARN line with the batch and its key ID", () -> green.logs().lines()
+                .anyMatch(l -> l.contains("WARN") && l.contains(foreign.batchId().toString()) && l.contains(foreign.keyId())));
+
+        SwitchyardBatch sealed = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
+        SwitchyardItem moved = sealed.items().get(1);
+        List<SwitchyardItem> tampered = List.of(sealed.items().get(0),
+                new SwitchyardItem(moved.type(), ClearFields.of(new UserLogout(UUID.randomUUID().toString())), moved.nonce(), moved.body()));
+        SwitchyardBatch movedBatch = new SwitchyardBatch(sealed.schemaVersion(), sealed.batchId(), sealed.sourceCluster(), sealed.sourceVersion(),
+                sealed.keyId(), sealed.realm(), sealed.createdAt(), sealed.userIds(), sealed.sessionIds(), sealed.singleUseKeys(), tampered, null, null);
+        response = apply(green, environment.secrets().switchyardSecret(), movedBatch);
+        assertEquals(422, response.statusCode(), response.body());
+        assertTrue(response.body().contains("\"item\":1"), response.body());
+        assertEquals("Test", green.admin().get(path).get("firstName").asText(), "the first item, which authenticates, is not applied either");
+
+        assertEquals(204, apply(green, environment.secrets().switchyardSecret(), sealed).statusCode());
+        assertEquals("Changed", green.admin().get(path).get("firstName").asText());
     }
 
     private static void setFirstName(KeycloakNode node, String userId, String value) {

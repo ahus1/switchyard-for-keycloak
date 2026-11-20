@@ -77,7 +77,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   The option `encryption-key` in `SwitchyardConfig` with its `ERROR` line and the unconfigured SPI, the key ID of `D-108`, and `ItemCipher` with `AssociatedData` (`R-SPI-67`, `R-CFG-3`, `R-CFG-4`, `R-CFG-8`, `D-108`).
   Done when: `SwitchyardConfigTest` covers a missing, malformed and short key; `ItemCipherTest` covers the round trip, a tampered body, nonce, clear field or authenticated data, another key, the key ID, and no key in messages.
 
-- [ ] **T-92 Encrypted items end to end.**
+- [x] **T-92 Encrypted items end to end.**
   `SwitchyardItem` with `ClearFields` and the `keyId` in the header with a new `SCHEMA_VERSION`; the SPI encrypts on send and decrypts every item before the apply, with the comparison of `D-107` and the rejection of `R-APL-23`; the proxy reads only types and clear fields; `Secrets` and the environment give both clusters the same key, and the sandbox writes it to `dev/.generated/` (`R-WIRE-1`, `R-WIRE-16`, `R-SPI-66`, `R-APL-22`, `R-APL-23`, `R-PRX-41`, `R-SBX-11`, `D-106`, `D-107`).
   Done when: `WireContractTest` covers `ClearFields.of` per type and `AssociatedData` independent of JSON field order and of the batch ID, source, time and position; `InMemoryEventStoreTest` covers supersede, drop and echo with opaque bodies; `FederatedUsersIT` steps 10 and 11 pass; `SandboxIT` checks the key file.
 

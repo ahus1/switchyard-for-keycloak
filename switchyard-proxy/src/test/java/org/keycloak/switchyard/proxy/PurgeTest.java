@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 /** Purge requests (R-PRX-37, R-PRX-38); GREEN is a stub that is not ready unless a test says so, so the delivery worker leaves the batches alone. */
 @QuarkusTest
@@ -101,7 +102,7 @@ class PurgeTest {
 
     private long store(ClusterName source, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "purge-realm", 1L, List.of(user), List.of(), null, List.of(), null, null));
+                "0123456789abcdef", "purge-realm", 1L, List.of(user), List.of(), null, List.of(), null, null));
     }
 
     private void setMode(Mode mode) {

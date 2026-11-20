@@ -41,6 +41,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 /** The per-request hold while a queued batch names the request's user or session (R-PRX-19 … R-PRX-22). */
 @QuarkusTest
@@ -143,8 +144,8 @@ class HoldTest {
     }
 
     private long queue(String batchUser, String batchSession) {
-        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "hold-realm", 1L,
-                List.of(batchUser), List.of(batchSession), null, List.of(new SessionLogout(batchSession, batchUser)), null, null));
+        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "hold-realm", 1L,
+                List.of(batchUser), List.of(batchSession), null, List.of(SwitchyardItem.of(new SessionLogout(batchSession, batchUser), "nonce", "body")), null, null));
     }
 
     private void deliver(long seqId) {

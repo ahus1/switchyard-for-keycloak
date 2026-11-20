@@ -46,6 +46,7 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 /** Delivery against in-process Vert.x stubs of each cluster's apply endpoint and {@code /health/ready} (R-DLV-1 … R-DLV-8). */
 class DeliveryTest {
@@ -81,7 +82,7 @@ class DeliveryTest {
                     String label;
                     try {
                         label = MAPPER.readValue(body.getBytes(), SwitchyardBatch.class).items().stream()
-                                .map(item -> ((SessionLogout) item).sessionId()).findFirst().orElseThrow();
+                                .map(item -> item.clear().sessionId()).findFirst().orElseThrow();
                     } catch (Exception e) {
                         request.response().setStatusCode(400).end();
                         return;
@@ -171,18 +172,18 @@ class DeliveryTest {
     }
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "my realm", 1L, List.of(user),
-                List.of(label), null, List.of(new SessionLogout(label, user)), null, null);
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "my realm", 1L, List.of(user),
+                List.of(label), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), "nonce", "body")), null, null);
     }
 
     private Future<IngestResponse> toGreen(String user, String label, String session) {
-        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "my realm",
-                1L, List.of(user), List.of(session), null, List.of(new SessionLogout(label, user)), null, null), 100);
+        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm",
+                1L, List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), "nonce", "body")), null, null), 100);
     }
 
     private Future<IngestResponse> toGreenWithKey(String user, String label, String hash) {
-        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "my realm",
-                1L, List.of(user), List.of(), List.of(hash), List.of(new SessionLogout(label, user)), null, null), 100);
+        return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm",
+                1L, List.of(user), List.of(), List.of(hash), List.of(SwitchyardItem.of(new SessionLogout(label, user), "nonce", "body")), null, null), 100);
     }
 
     private Future<IngestResponse> toGreen(String user, String label) {
@@ -223,9 +224,9 @@ class DeliveryTest {
     void tracesTheIngestAndTheDeliveryUnderTheReceivedContext() throws Exception {
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "my realm", 1L,
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm", 1L,
                 List.of("secret-user"), List.of("secret-session"), null,
-                List.of(new SessionLogout("secret-session", "secret-user"), new SessionLogout("s2", "secret-user")), null, Boolean.TRUE);
+                List.of(SwitchyardItem.of(new SessionLogout("secret-session", "secret-user"), "nonce", "body"), SwitchyardItem.of(new SessionLogout("s2", "secret-user"), "nonce", "body")), null, Boolean.TRUE);
 
         IngestResponse response = get(ingestion.ingest(batch, 100, caller()));
 

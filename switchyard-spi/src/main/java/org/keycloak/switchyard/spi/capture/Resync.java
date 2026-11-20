@@ -28,6 +28,7 @@ import org.keycloak.models.UserSessionModel;
 import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.ResyncRequest;
@@ -153,10 +154,11 @@ public final class Resync {
                 items.addAll(storedEvents(session.getProvider(EventStoreProvider.class), realm.getId(), request));
             }
             UUID batchId = UUID.randomUUID();
-            byte[] body = MAPPER.writeValueAsBytes(CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows));
-            BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
+            SwitchyardBatch batch = CaptureContext.batch(batchId, dispatcher, realm, items, Boolean.TRUE, withoutRows);
+            byte[] body = MAPPER.writeValueAsBytes(batch);
+            BatchSummary summary = BatchSummary.of(batchId, realm.getName(), batch.items());
             ClusterName source = dispatcher.config().cluster();
-            Tracing.describe(Span.current(), batchId, realm.getName(), source, source.peer(), Version.VERSION, items, !withoutRows);
+            Tracing.describe(Span.current(), batchId, realm.getName(), source, source.peer(), Version.VERSION, batch.items(), !withoutRows);
             if (withoutRows) {
                 dispatcher.sentWithoutRows(summary);
             }

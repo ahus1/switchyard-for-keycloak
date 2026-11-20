@@ -96,6 +96,31 @@ public final class ProxyNode {
         return container.getLogs();
     }
 
+    /** Whether a dump of the proxy's whole heap, unreachable objects included, contains the text in Latin-1 or UTF-8. */
+    public boolean heapContains(String text) {
+        String dump = "/deployments/data/heap.hprof";
+        try {
+            var dumped = container.execInContainer("jcmd", "1", "GC.heap_dump", "-all", "-overwrite", dump);
+            if (dumped.getExitCode() != 0 || !dumped.getStdout().contains("Heap dump file created")) {
+                throw new IllegalStateException("The heap dump failed: " + dumped.getStdout() + dumped.getStderr());
+            }
+            try {
+                var found = container.execInContainer("grep", "-q", "-a", "-F", text, dump);
+                if (found.getExitCode() > 1) {
+                    throw new IllegalStateException("Searching the heap dump failed: " + found.getStderr());
+                }
+                return found.getExitCode() == 0;
+            } finally {
+                container.execInContainer("rm", "-f", dump);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     private HttpRequest.Builder authorized(String path) {
         return HttpRequest.newBuilder(URI.create(managementUrl() + path))
                 .header("Authorization", "Bearer " + secret)

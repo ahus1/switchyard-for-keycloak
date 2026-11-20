@@ -17,6 +17,7 @@ import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 
@@ -28,10 +29,10 @@ class ShutdownReportTest {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, first, ClusterName.BLUE, "26.6.4", "realm", 0L,
-                List.of("u1"), List.of(), null, List.of(new UserLogout("u1")), null, null));
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, second, ClusterName.BLUE, "26.6.4", "realm", 0L,
-                List.of("u2"), List.of("s1"), null, List.of(new SessionLogout("s1", "u2")), null, null));
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, first, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
+                List.of("u1"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("u1"), "nonce", "body")), null, null));
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, second, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
+                List.of("u2"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u2"), "nonce", "body")), null, null));
         store.claim(ClusterName.GREEN, 1);
 
         assertEquals(List.of(
@@ -47,9 +48,9 @@ class ShutdownReportTest {
     void reportsHashesAndTokenIdsNeverKeysOrNotes() {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID id = UUID.randomUUID();
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "realm", 0L, List.of(), List.of(),
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L, List.of(), List.of(),
                 List.of(SingleUseKeys.hash("secret-key"), SingleUseKeys.revokedTokenHash("t1")),
-                List.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), new SingleUseRemove("secret-key"), new TokenRevoke("t1", 7L)),
+                List.of(SwitchyardItem.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), "nonce", "body"), SwitchyardItem.of(new SingleUseRemove("secret-key"), "nonce", "body"), SwitchyardItem.of(new TokenRevoke("t1", 7L), "nonce", "body")),
                 null, null));
 
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
@@ -63,10 +64,10 @@ class ShutdownReportTest {
     void reportsStoredEventsWithTheirResyncEntriesButNoDetails() {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID id = UUID.randomUUID();
-        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "realm", 0L, List.of(), List.of(), null,
-                List.of(new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("k", "secret-detail"))),
-                        new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", new StoredAdminEvent.AuthDetails("master", "cli", "admin1", "10.4.5.6"),
-                                "UPDATE", "USER", "users/u1", "secret-representation", null, null))),
+        store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L, List.of(), List.of(), null,
+                List.of(SwitchyardItem.of(new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("k", "secret-detail"))), "nonce", "body"),
+                        SwitchyardItem.of(new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", new StoredAdminEvent.AuthDetails("master", "cli", "admin1", "10.4.5.6"),
+                                "UPDATE", "USER", "users/u1", "secret-representation", null, null)), "nonce", "body")),
                 null, null));
 
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["

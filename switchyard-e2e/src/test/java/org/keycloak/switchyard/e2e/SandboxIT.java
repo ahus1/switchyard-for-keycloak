@@ -82,6 +82,7 @@ class SandboxIT {
                     "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_USERNAME", "LDAP_PASSWORD")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
+            assertEquals(environment.get().secrets().encryptionKey(), values.getProperty("ENCRYPTION_KEY"), "the key that both clusters have");
 
             String statusOutput = runScript("status.sh", envFile);
             assertTrue(statusOutput.contains("\"mode\":\"BLUE\""), statusOutput);
@@ -112,7 +113,7 @@ class SandboxIT {
 
             String printed = output.toString(StandardCharsets.UTF_8);
             assertTrue(printed.contains(envFile.toString()), printed);
-            for (String key : List.of("ADMIN_PASSWORD", "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_PASSWORD")) {
+            for (String key : List.of("ADMIN_PASSWORD", "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_PASSWORD", "ENCRYPTION_KEY")) {
                 assertFalse(printed.contains(values.getProperty(key)), key + " printed to the console");
             }
         } finally {

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Objects;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -13,6 +15,16 @@ import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
+
+import org.keycloak.switchyard.common.AssociatedData;
+import org.keycloak.switchyard.common.ClearFields;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.SwitchyardPayload;
 
 /**
  * Encrypts and decrypts the body of an item with AES-256-GCM, a 96-bit random nonce and a 128-bit tag (R-SPI-66).
@@ -25,6 +37,8 @@ public final class ItemCipher {
     static final int TAG_BITS = 128;
     private static final String KEY_ID_LABEL = "switchyard-key-id";
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectWriter PAYLOAD_WRITER = MAPPER.writerFor(SwitchyardPayload.class);
 
     private final SecretKey key;
     private final String keyId;
@@ -46,6 +60,63 @@ public final class ItemCipher {
         AuthenticationException(String message, Throwable cause) {
             super(message, cause);
         }
+    }
+
+    /** An item whose body decrypts to a type that this node does not know, as from a newer version. */
+    public static final class UnknownTypeException extends Exception {
+        UnknownTypeException(String type) {
+            super("unknown item type " + type);
+        }
+    }
+
+    /**
+     * Seals a payload into an item of a batch with this key's ID and the given header fields: the type and clear fields stay readable,
+     * and the whole payload goes into the body, bound to them and to the header by the authenticated data (R-SPI-66, D-107).
+     */
+    public SwitchyardItem seal(int schemaVersion, String realm, String sourceVersion, SwitchyardPayload payload) {
+        SwitchyardItem clear = SwitchyardItem.of(payload, null, null);
+        byte[] plaintext;
+        try {
+            plaintext = PAYLOAD_WRITER.writeValueAsBytes(payload);
+        } catch (IOException e) {
+            throw new IllegalStateException("the payload cannot be serialized", e);
+        }
+        Sealed sealed = encrypt(plaintext, AssociatedData.of(schemaVersion, keyId, realm, sourceVersion, clear.type(), clear.clear()));
+        Base64.Encoder base64 = Base64.getEncoder();
+        return new SwitchyardItem(clear.type(), clear.clear(), base64.encodeToString(sealed.nonce()), base64.encodeToString(sealed.body()));
+    }
+
+    /**
+     * Opens an item of a batch: decrypts and authenticates its body, and checks that the payload has the item's type and clear fields (D-107).
+     *
+     * @throws AuthenticationException when the batch names another key, or the item does not authenticate or does not match its body
+     * @throws UnknownTypeException    when the body authenticates but holds a type that this node does not know
+     */
+    public SwitchyardPayload open(SwitchyardBatch batch, SwitchyardItem item) throws AuthenticationException, UnknownTypeException {
+        if (!keyId.equals(batch.keyId())) {
+            throw new AuthenticationException("the batch is encrypted with key " + batch.keyId() + ", not with key " + keyId, null);
+        }
+        ClearFields clear = item.clear() == null ? ClearFields.NONE : item.clear();
+        byte[] plaintext;
+        try {
+            Base64.Decoder base64 = Base64.getDecoder();
+            plaintext = decrypt(new Sealed(item.nonce() == null ? null : base64.decode(item.nonce()), item.body() == null ? null : base64.decode(item.body())),
+                    AssociatedData.of(batch, item.type(), clear));
+        } catch (IllegalArgumentException e) {
+            throw new AuthenticationException("the item's nonce or body is not base64", null);
+        }
+        SwitchyardPayload payload;
+        try {
+            payload = MAPPER.readValue(plaintext, SwitchyardPayload.class);
+        } catch (InvalidTypeIdException e) {
+            throw new UnknownTypeException(e.getTypeId());
+        } catch (IOException e) {
+            throw new AuthenticationException("the item's body is not a payload of the wire contract", null);
+        }
+        if (!Objects.equals(item.type(), SwitchyardItem.typeOf(payload)) || !clear.equals(ClearFields.of(payload))) {
+            throw new AuthenticationException("the item's type or clear fields do not match its body", null);
+        }
+        return payload;
     }
 
     /**

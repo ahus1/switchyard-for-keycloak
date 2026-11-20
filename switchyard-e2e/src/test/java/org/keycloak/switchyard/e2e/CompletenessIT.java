@@ -142,8 +142,7 @@ class CompletenessIT {
         List<SwitchyardPayload> again = new ArrayList<>();
         events.forEach(event -> again.add(new StoredEvent(JSON.convertValue(event, StoredEvent.Event.class))));
         again.add(new StoredAdminEvent(JSON.convertValue(adminEvents.get(0), StoredAdminEvent.Event.class)));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(), List.of(), null, again, null, null);
+        SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(), List.of(), null, again, null, null);
         assertEquals(204, SharedEnvironment.apply(green, environment.secrets().switchyardSecret(), batch).statusCode());
         assertEquals(events, events(green, user.id()), "each event once on GREEN");
         assertEquals(adminEvents, adminEvents(green, user.id()), "the admin event once on GREEN");

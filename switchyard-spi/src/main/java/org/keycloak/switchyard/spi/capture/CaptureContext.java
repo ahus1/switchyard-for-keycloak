@@ -35,6 +35,8 @@ import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -509,10 +511,11 @@ public final class CaptureContext {
                 return;
             }
             UUID batchId = UUID.randomUUID();
-            byte[] body = MAPPER.writeValueAsBytes(batch(batchId, dispatcher, realm, items, null, mode != Mode.GUARDED));
-            BatchSummary summary = BatchSummary.of(batchId, realm.getName(), items);
+            SwitchyardBatch batch = batch(batchId, dispatcher, realm, items, null, mode != Mode.GUARDED);
+            byte[] body = MAPPER.writeValueAsBytes(batch);
+            BatchSummary summary = BatchSummary.of(batchId, realm.getName(), batch.items());
             ClusterName source = dispatcher.config().cluster();
-            Tracing.describe(span, batchId, realm.getName(), source, source.peer(), Version.VERSION, items, mode == Mode.GUARDED);
+            Tracing.describe(span, batchId, realm.getName(), source, source.peer(), Version.VERSION, batch.items(), mode == Mode.GUARDED);
             switch (mode) {
                 case WITHOUT_ROWS -> {
                     span.addEvent("switchyard.guard.without_rows");
@@ -535,8 +538,12 @@ public final class CaptureContext {
 
     static SwitchyardBatch batch(UUID batchId, Dispatcher dispatcher, RealmModel realm, List<SwitchyardPayload> items, Boolean resync,
             boolean unguarded) {
-        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), Version.VERSION, realm.getName(),
-                System.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), items, resync, unguarded ? Boolean.TRUE : null);
+        ItemCipher cipher = dispatcher.cipher();
+        List<SwitchyardItem> sealed = items.stream()
+                .map(item -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realm.getName(), Version.VERSION, item))
+                .toList();
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), Version.VERSION, cipher.keyId(), realm.getName(),
+                System.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), sealed, resync, unguarded ? Boolean.TRUE : null);
     }
 
     // CA-9: the proxy orders by the key's hash, which does not reveal the key

@@ -149,8 +149,7 @@ class VerifiableCredentialsIT {
         String missing = UUID.randomUUID().toString();
         UserUpsert upsert = new UserUpsert(userId, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, List.of(new VerifiableCredentialSnapshot(UUID.randomUUID().toString(), missing, "r1", 1L, 1L, Map.of())), List.of());
-        HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION,
-                UUID.randomUUID(), ClusterName.BLUE, "26.8.2", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(userId), List.of(), null,
+        HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.8.2", List.of(userId), List.of(), null,
                 List.of(upsert), null, null));
         assertEquals(422, response.statusCode(), response.body());
         assertEquals(true, response.body().contains("client scope " + missing + " does not exist"), response.body());

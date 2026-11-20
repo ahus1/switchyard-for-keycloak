@@ -4,6 +4,7 @@ package org.keycloak.switchyard.spi.apply;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,8 @@ import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.ItemCipher;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.spi.capture.Tracing;
 
 /**
@@ -144,9 +147,23 @@ final class ApplyResource implements RealmResourceProvider {
         if (!realm.getName().equals(batch.realm())) {
             return notApplicable(null, "the batch is for realm " + batch.realm());
         }
-        List<SwitchyardPayload> items = batch.items() == null ? List.of() : batch.items();
+        List<SwitchyardItem> sealed = batch.items() == null ? List.of() : batch.items();
         Tracing.describe(Span.current(), batch.batchId(), realm.getName(), batch.sourceCluster(), config.map(SwitchyardConfig::cluster).orElse(null),
-                batch.sourceVersion(), items, !Boolean.TRUE.equals(batch.unguarded()));
+                batch.sourceVersion(), sealed, !Boolean.TRUE.equals(batch.unguarded()));
+        // R-APL-22, R-APL-23: every item opens before any applies, so a batch from another key changes nothing
+        ItemCipher cipher = dispatcher.map(Dispatcher::cipher).orElseGet(() -> new ItemCipher(config.get().encryptionKey()));
+        List<SwitchyardPayload> items = new ArrayList<>(sealed.size());
+        for (int i = 0; i < sealed.size(); i++) {
+            try {
+                items.add(cipher.open(batch, sealed.get(i)));
+            } catch (ItemCipher.UnknownTypeException e) {
+                return notApplicable(i, e.getMessage());
+            } catch (ItemCipher.AuthenticationException e) {
+                LOG.warnf("Rejected batch %s from %s for realm %s with keyId %s at item %d: %s", batch.batchId(), batch.sourceCluster(),
+                        realm.getName(), batch.keyId(), i, e.getMessage());
+                return notApplicable(i, "keyId " + batch.keyId() + ": " + e.getMessage());
+            }
+        }
         BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion());
         for (int i = 0; i < items.size(); i++) {
             try {

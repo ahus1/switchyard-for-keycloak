@@ -17,13 +17,14 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.stream.Collectors;
+import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
-import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.UserLogout;
 
 /**
@@ -92,7 +93,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 return OptionalLong.empty();
             }
             Queue origin = queues.get(batch.sourceCluster());
-            List<SwitchyardPayload> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
+            List<SwitchyardItem> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
             if (!logouts.isEmpty()) {
                 supersede(origin, logouts);
             }
@@ -120,41 +121,51 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return Set.copyOf(keys);
     }
 
-    private static boolean isLogout(SwitchyardPayload item) {
-        return item instanceof SessionLogout || item instanceof UserLogout || item instanceof GrantRevoke;
+    private static boolean isLogout(SwitchyardItem item) {
+        return SessionLogout.TYPE.equals(item.type()) || UserLogout.TYPE.equals(item.type()) || GrantRevoke.TYPE.equals(item.type());
     }
 
     private static boolean offline(Boolean offline) {
         return Boolean.TRUE.equals(offline);
     }
 
+    private static ClearFields clear(SwitchyardItem item) {
+        return item.clear() == null ? ClearFields.NONE : item.clear();
+    }
+
+    private static boolean isSync(SwitchyardItem item) {
+        return SessionSync.TYPE.equals(item.type());
+    }
+
     // R-PRX-24: whether the logout removes the snapshot's session
-    private static boolean removes(SwitchyardPayload logout, SessionSync sync) {
-        return switch (logout) {
-            case SessionLogout l -> Objects.equals(l.sessionId(), sync.sessionId()) && offline(l.offline()) == offline(sync.offline());
-            case UserLogout l -> !offline(sync.offline()) && Objects.equals(l.userId(), sync.userId());
-            case GrantRevoke g -> offline(sync.offline()) && Objects.equals(g.userId(), sync.userId())
-                    && sync.clientSessions() != null && sync.clientSessions().stream().anyMatch(c -> Objects.equals(c.clientId(), g.clientId()));
+    private static boolean removes(SwitchyardItem logout, SwitchyardItem sync) {
+        ClearFields l = clear(logout);
+        ClearFields s = clear(sync);
+        return switch (logout.type()) {
+            case SessionLogout.TYPE -> Objects.equals(l.sessionId(), s.sessionId()) && offline(l.offline()) == offline(s.offline());
+            case UserLogout.TYPE -> !offline(s.offline()) && Objects.equals(l.userId(), s.userId());
+            case GrantRevoke.TYPE -> offline(s.offline()) && Objects.equals(l.userId(), s.userId())
+                    && s.clientIds() != null && s.clientIds().stream().anyMatch(c -> Objects.equals(c, l.clientId()));
             default -> false;
         };
     }
 
-    private static List<SwitchyardPayload> without(List<SwitchyardPayload> items, List<SwitchyardPayload> logouts) {
-        return items.stream().filter(i -> !(i instanceof SessionSync sync) || logouts.stream().noneMatch(l -> removes(l, sync))).toList();
+    private static List<SwitchyardItem> without(List<SwitchyardItem> items, List<SwitchyardItem> logouts) {
+        return items.stream().filter(i -> !isSync(i) || logouts.stream().noneMatch(l -> removes(l, i))).toList();
     }
 
-    private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardPayload> items) {
-        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.realm(), batch.createdAt(),
+    private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardItem> items) {
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(), batch.createdAt(),
                 batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
     }
 
     /** R-PRX-24: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts remove. */
-    private void supersede(Queue queue, List<SwitchyardPayload> logouts) {
+    private void supersede(Queue queue, List<SwitchyardItem> logouts) {
         for (Entry entry : queue.open.values()) {
             if (entry.claimed) {
                 continue;
             }
-            List<SwitchyardPayload> kept = without(entry.batch.items(), logouts);
+            List<SwitchyardItem> kept = without(entry.batch.items(), logouts);
             if (kept.size() != entry.batch.items().size()) {
                 queue.droppedItems += entry.batch.items().size() - kept.size();
                 entry.batch = withItems(entry.batch, kept);
@@ -164,12 +175,12 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** R-PRX-25: drops the batch's snapshots that an open logout in the source cluster's queue removes, claimed ones included. */
     private SwitchyardBatch dropSuperseded(Queue origin, Queue target, SwitchyardBatch batch) {
-        if (batch.items().stream().noneMatch(SessionSync.class::isInstance)) {
+        if (batch.items().stream().noneMatch(InMemoryEventStore::isSync)) {
             return batch;
         }
-        List<SwitchyardPayload> logouts = origin.open.values().stream().flatMap(e -> e.batch.items().stream())
+        List<SwitchyardItem> logouts = origin.open.values().stream().flatMap(e -> e.batch.items().stream())
                 .filter(InMemoryEventStore::isLogout).toList();
-        List<SwitchyardPayload> kept = without(batch.items(), logouts);
+        List<SwitchyardItem> kept = without(batch.items(), logouts);
         if (kept.size() == batch.items().size()) {
             return batch;
         }
@@ -179,15 +190,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** R-PRX-27, D-55: queues all logouts (session, user, grant) for the cluster they came from, after every batch already queued there. */
     private void echo(Queue origin, SwitchyardBatch batch) {
-        List<SwitchyardPayload> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
+        List<SwitchyardItem> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
         if (logouts.isEmpty()) {
             return;
         }
-        List<String> userIds = logouts.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).distinct().toList();
-        List<String> sessionIds = logouts.stream().filter(SessionLogout.class::isInstance)
-                .map(l -> ((SessionLogout) l).sessionId()).distinct().toList();
-        SwitchyardBatch echo = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
-                batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
+        List<String> userIds = logouts.stream().map(SwitchyardItem::userId).filter(Objects::nonNull).distinct().toList();
+        List<String> sessionIds = logouts.stream().filter(l -> SessionLogout.TYPE.equals(l.type()))
+                .map(l -> clear(l).sessionId()).distinct().toList();
+        SwitchyardBatch echo = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
+                batch.keyId(), batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
         long seqId = sequencer.next();
         origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root()));
         origin.echoedLogouts += logouts.size();

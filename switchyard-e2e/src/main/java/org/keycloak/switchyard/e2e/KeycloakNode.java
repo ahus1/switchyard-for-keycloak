@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
+import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 
 /**
@@ -67,6 +68,18 @@ public final class KeycloakNode {
 
     public String logs() {
         return container.getLogs();
+    }
+
+    /** Freezes the node with {@code docker pause}, so the proxy's readiness checks and deliveries to it time out. */
+    public void pause() {
+        DockerClientFactory.instance().client().pauseContainerCmd(container.getContainerId()).exec();
+    }
+
+    /** Unfreezes the node if it is paused, so a test's cleanup can call it again. */
+    public void unpause() {
+        if (Boolean.TRUE.equals(DockerClientFactory.instance().client().inspectContainerCmd(container.getContainerId()).exec().getState().getPaused())) {
+            DockerClientFactory.instance().client().unpauseContainerCmd(container.getContainerId()).exec();
+        }
     }
 
     GenericContainer<?> container() {

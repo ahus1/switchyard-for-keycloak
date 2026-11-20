@@ -27,6 +27,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 /** The targets in this test never become ready, so the delivery worker leaves the stored batches alone. */
 @QuarkusTest
@@ -77,7 +78,7 @@ class StatusTest {
 
     private long store(String realm, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(new SessionLogout("secret-session-id", user)), null, null));
+                "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), "nonce", "body")), null, null));
     }
 
     @Test

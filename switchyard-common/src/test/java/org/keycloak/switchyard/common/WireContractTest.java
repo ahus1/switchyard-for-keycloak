@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.common;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -19,6 +20,30 @@ class WireContractTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
+    private static final String NONCE = "AAECAwQFBgcICQoL";
+    private static final String BODY = "b3BhcXVl";
+
+    /** A batch whose items carry the payloads' types and clear fields with a placeholder body, as the proxy sees them. */
+    private static SwitchyardBatch batch(UUID batchId, ClusterName source, String realm, List<String> userIds, List<String> sessionIds,
+            List<String> singleUseKeys, List<SwitchyardPayload> payloads, Boolean resync, Boolean unguarded) {
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, source, "26.6.4", "0123456789abcdef", realm, 1_700_000_000_000L, userIds,
+                sessionIds, singleUseKeys, items(payloads), resync, unguarded);
+    }
+
+    private static List<SwitchyardItem> items(List<SwitchyardPayload> payloads) {
+        return payloads.stream().map(payload -> SwitchyardItem.of(payload, NONCE, BODY)).toList();
+    }
+
+    /** Each payload survives its body's JSON, and the batch survives its own with the items' types, clear fields, nonces and bodies. */
+    private void assertRoundTrip(SwitchyardBatch batch, List<SwitchyardPayload> payloads) throws Exception {
+        for (SwitchyardPayload payload : payloads) {
+            String body = mapper.writerFor(SwitchyardPayload.class).writeValueAsString(payload);
+            assertEquals(payload, mapper.readValue(body, SwitchyardPayload.class));
+            assertEquals(SwitchyardItem.typeOf(payload), mapper.readTree(body).get("type").asText());
+        }
+        assertEquals(batch, mapper.readValue(mapper.writeValueAsString(batch), SwitchyardBatch.class));
+    }
+
     @Test
     void roundTripOfEveryItemTypeAndField() throws Exception {
         UserUpsert upsert = new UserUpsert("u1", "alice", "alice@example.org", true, "Alice", "Example", true, 1_600_000_000_000L,
@@ -32,8 +57,7 @@ class WireContractTest {
                 List.of(new ConsentSnapshot("consent-app", List.of("profile", "email"))),
                 List.of(new VerifiableCredentialSnapshot("vc1", "scope-1", "r1", 1_600_000_000_000L, 1_600_000_000_002L, Map.of("email", List.of("a@b")))),
                 List.of(new IssuedVerifiableCredentialSnapshot("ivc1", "vc1", "client-uuid", "r1", 1_600_000_000_003L, null)));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "switchyard",
-                1_700_000_000_000L, List.of("u1"), List.of("s1"), null, List.of(
+        List<SwitchyardPayload> payloads = List.of(
                         upsert,
                         new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1_700_000_000, 1_700_000_010,
                                 Map.of("n", "v"), List.of(new ClientSessionSnapshot("switchyard-app", "https://app.example/callback", null,
@@ -43,14 +67,14 @@ class WireContractTest {
                         new UserLogout("u1"),
                         new UserSessions("u1", List.of("s1"), List.of()),
                         new GrantRevoke("u1", "switchyard-app", true),
-                        new UserDelete("u1")),
-                true, null);
+                        new UserDelete("u1"));
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "switchyard", List.of("u1"), List.of("s1"), null, payloads, true, null);
 
+        assertRoundTrip(batch, payloads);
         String json = mapper.writeValueAsString(batch);
-
-        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
         assertEquals(List.of("USER_UPSERT", "SESSION_SYNC", "SESSION_LOGOUT", "SESSION_LOGOUT", "USER_LOGOUT", "USER_SESSIONS", "GRANT_REVOKE", "USER_DELETE"),
                 mapper.readTree(json).get("items").valueStream().map(item -> item.get("type").asText()).toList());
+        assertEquals("0123456789abcdef", mapper.readTree(json).get("keyId").asText());
     }
 
     @Test
@@ -66,13 +90,10 @@ class WireContractTest {
                 List.of(new ConsentSnapshot("consent-app", List.of("profile"))),
                 List.of(new VerifiableCredentialSnapshot("vc1", "scope-1", null, null, null, null)),
                 List.of(new IssuedVerifiableCredentialSnapshot("ivc1", "vc1", "client-uuid", null, 1_600_000_000_003L, 1_600_000_100_000L)));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "switchyard",
-                1_700_000_000_000L, List.of(user), List.of(), null, List.of(upsert), null, null);
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "switchyard", List.of(user), List.of(), null, List.of(upsert), null, null);
 
-        String json = mapper.writeValueAsString(batch);
-
-        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
-        var item = mapper.readTree(json).get("items").get(0);
+        assertRoundTrip(batch, List.of(upsert));
+        var item = mapper.readTree(mapper.writerFor(SwitchyardPayload.class).writeValueAsString(upsert));
         assertEquals("FEDERATED_USER_UPSERT", item.get("type").asText());
         assertFalse(item.has("username") || item.has("email") || item.has("enabled") || item.has("createdTimestamp"), item.toString());
         BatchSummary summary = BatchSummary.of(batch.batchId(), "switchyard", batch.items());
@@ -83,20 +104,21 @@ class WireContractTest {
 
     @Test
     void roundTripOfSingleUseItemsAndEnvelopeFields() throws Exception {
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "switchyard",
-                1_700_000_000_000L, List.of(), List.of(), List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), List.of(
+        List<SwitchyardPayload> payloads = List.of(
                         new SingleUsePut("k1", 1_700_000_060_000L, Map.of("n", "v")),
                         new SingleUsePut("k2", null, Map.of()),
                         new SingleUseRemove("k1"),
-                        new TokenRevoke("t1", 1_700_000_060_000L)),
-                null, true);
+                        new TokenRevoke("t1", 1_700_000_060_000L));
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.GREEN, "switchyard", List.of(), List.of(),
+                List.of(SingleUseKeys.hash("k1"), SingleUseKeys.revokedTokenHash("t1")), payloads, null, true);
 
+        assertRoundTrip(batch, payloads);
         String json = mapper.writeValueAsString(batch);
-
-        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
         assertEquals(List.of("SINGLE_USE_PUT", "SINGLE_USE_PUT", "SINGLE_USE_REMOVE", "TOKEN_REVOKE"),
                 mapper.readTree(json).get("items").valueStream().map(item -> item.get("type").asText()).toList());
-        assertNull(mapper.readTree(json).get("items").get(1).get("expiresAt").numberValue(), "a replace has no expiry");
+        assertNull(mapper.readTree(mapper.writerFor(SwitchyardPayload.class).writeValueAsString(payloads.get(1))).get("expiresAt").numberValue(),
+                "a replace has no expiry");
+        assertFalse(json.contains("\"k1\"") || json.contains("\"k2\""), "the clear fields carry the keys' hashes only: " + json);
         batch.items().forEach(item -> assertNull(item.userId()));
     }
 
@@ -110,17 +132,13 @@ class WireContractTest {
         StoredEvent unknown = new StoredEvent(new StoredEvent.Event("e2", 2L, "FUTURE_EVENT", null, null, null, null, null, "boom", null));
         StoredAdminEvent unknownAdmin = new StoredAdminEvent(new StoredAdminEvent.Event("a2", 3L, null, null, "FUTURE_OPERATION", "FUTURE", null, null,
                 null, null));
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "r", 1L, List.of(),
-                null, null, List.of(event, admin, unknown, unknownAdmin), null, null);
+        List<SwitchyardPayload> payloads = List.of(event, admin, unknown, unknownAdmin);
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of(), null, null, payloads, null, null);
 
-        String json = mapper.writeValueAsString(batch);
-
-        assertEquals(batch, mapper.readValue(json, SwitchyardBatch.class));
-        assertEquals("LOGIN", mapper.readTree(json).get("items").get(0).get("event").get("type").asText());
-        assertEquals("STORED_EVENT", mapper.readTree(json).get("items").get(0).get("type").asText());
-        assertEquals("STORED_ADMIN_EVENT", mapper.readTree(json).get("items").get(1).get("type").asText());
-        assertEquals("admin-cli", mapper.readTree(json).get("items").get(1).get("event").get("authDetails").get("clientId").asText());
-        assertEquals("FUTURE_OPERATION", ((StoredAdminEvent) mapper.readValue(json, SwitchyardBatch.class).items().get(3)).event().operationType());
+        assertRoundTrip(batch, payloads);
+        String json = mapper.writerFor(SwitchyardPayload.class).writeValueAsString(admin);
+        assertEquals("admin-cli", mapper.readTree(json).get("event").get("authDetails").get("clientId").asText());
+        assertEquals(List.of("LOGIN", "CREATE", "FUTURE_EVENT", "FUTURE_OPERATION"), batch.items().stream().map(item -> item.clear().eventType()).toList());
         batch.items().forEach(item -> assertNull(item.userId(), "the event's user is not the item's user"));
     }
 
@@ -132,14 +150,14 @@ class WireContractTest {
                 new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", new StoredAdminEvent.AuthDetails("master", "cli", "admin1", "10.4.5.6"),
                         "UPDATE", "USER", "users/u1", "{\"secret\":\"representation\"}", null, Map.of("k", "detail-value"))));
 
-        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "r", items);
+        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "r", items(items));
 
         assertEquals(List.of("STORED_EVENT e1 LOGIN at 5", "STORED_EVENT e1 LOGIN at 5", "STORED_ADMIN_EVENT a1 UPDATE at 6"), summary.items());
-        assertEquals("STORED_EVENT=2,STORED_ADMIN_EVENT=1", BatchSummary.itemCounts(items));
+        assertEquals("STORED_EVENT=2,STORED_ADMIN_EVENT=1", BatchSummary.itemCounts(items(items)));
         String body = mapper.writeValueAsString(summary.resync());
         assertEquals("{\"users\":[],\"sessions\":[],\"events\":[{\"id\":\"e1\",\"time\":5}],\"adminEvents\":[{\"id\":\"a1\",\"time\":6}]}", body);
         assertEquals(summary.resync(), mapper.readValue(body, ResyncRequest.class));
-        String text = summary + mapper.writeValueAsString(summary) + body;
+        String text = summary + mapper.writeValueAsString(summary) + body + mapper.writeValueAsString(items(items));
         assertFalse(text.contains("10.") || text.contains("detail-value") || text.contains("representation") || text.contains("admin1"), text);
     }
 
@@ -173,39 +191,44 @@ class WireContractTest {
         List<SwitchyardPayload> items = List.of(new SingleUsePut("secret-key", 5L, Map.of("n", "secret-note")), new SingleUsePut("secret-key2", null, Map.of()),
                 new SingleUseRemove("secret-key"), new TokenRevoke("t1", 7L), new UserLogout("u1"));
 
-        BatchSummary summary = BatchSummary.of(id, "r", items);
+        BatchSummary summary = BatchSummary.of(id, "r", items(items));
 
         assertEquals(List.of("SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key") + " expires 5", "SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key2"),
                 "SINGLE_USE_REMOVE " + SingleUseKeys.hash("secret-key"), "TOKEN_REVOKE t1 expires 7", "USER_LOGOUT u1"), summary.items());
         assertEquals(new ResyncRequest(List.of("u1"), List.of(), List.of(new ResyncRequest.RevokedToken("t1", 7L))), summary.resync());
         assertEquals("{\"users\":[\"u1\"],\"sessions\":[],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}",
                 mapper.writeValueAsString(summary.resync()));
-        String text = summary + mapper.writeValueAsString(summary) + items;
+        String text = summary + mapper.writeValueAsString(summary) + mapper.writeValueAsString(items(items));
         assertFalse(text.contains("secret-"), text);
     }
 
     @Test
     void absentFieldsAndFlagsKeepTheirMeaning() throws Exception {
         String json = """
-                {"schemaVersion":2,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
+                {"schemaVersion":3,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
                  "userIds":["u1"],
-                 "items":[{"type":"USER_UPSERT","userId":"u1","username":"alice","realmRoles":["r1"]},
-                          {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","started":1,"clientSessions":[]},
-                          {"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1"}]}""";
+                 "items":[{"type":"SESSION_SYNC","clear":{"sessionId":"s1","userId":"u1"},"nonce":"n","body":"b"}]}""";
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
         assertNull(batch.sourceVersion(), "malformed, which the proxy and the SPI reject");
+        assertNull(batch.keyId(), "malformed, which the SPI rejects");
         assertNull(batch.sessionIds(), "an absent list, which means none");
         assertNull(batch.singleUseKeys(), "an absent list, which means none");
         assertNull(batch.resync(), "an absent flag, which means captured from events");
         assertNull(batch.unguarded(), "an absent flag, which means guarded");
-        UserUpsert upsert = (UserUpsert) batch.items().get(0);
+        assertNull(batch.items().get(0).clear().offline(), "an online session");
+        UserUpsert upsert = (UserUpsert) mapper.readValue("{\"type\":\"USER_UPSERT\",\"userId\":\"u1\",\"username\":\"alice\",\"realmRoles\":[\"r1\"]}",
+                SwitchyardPayload.class);
         assertNull(upsert.credentials());
         assertNull(upsert.groups(), "an absent field is not managed by the item");
-        assertNull(((SessionSync) batch.items().get(1)).offline(), "an online session");
-        assertEquals(new SessionLogout("s1", "u1"), batch.items().get(2));
-        assertNull(((SessionLogout) batch.items().get(2)).offline(), "an online session");
+        SwitchyardPayload sync = mapper.readValue("{\"type\":\"SESSION_SYNC\",\"sessionId\":\"s1\",\"userId\":\"u1\",\"started\":1,\"clientSessions\":[]}",
+                SwitchyardPayload.class);
+        assertNull(((SessionSync) sync).offline(), "an online session");
+        assertEquals(List.of(), ClearFields.of(sync).clientIds(), "no client sessions differs from unmanaged ones");
+        SwitchyardPayload logout = mapper.readValue("{\"type\":\"SESSION_LOGOUT\",\"sessionId\":\"s1\",\"userId\":\"u1\"}", SwitchyardPayload.class);
+        assertEquals(new SessionLogout("s1", "u1"), logout);
+        assertNull(((SessionLogout) logout).offline(), "an online session");
     }
 
     @Test
@@ -219,27 +242,87 @@ class WireContractTest {
     @Test
     void unknownFieldsAreIgnored() throws Exception {
         String json = """
-                {"schemaVersion":2,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"GREEN","sourceVersion":"26.8.2","realm":"r","createdAt":1,
+                {"schemaVersion":3,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"GREEN","sourceVersion":"26.8.2","realm":"r","createdAt":1,
                  "future":{"x":1},"userIds":["u1"],
-                 "items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1","future":true},
-                          {"type":"SESSION_SYNC","sessionId":"s1","userId":"u1","clientSessions":[{"clientId":"c","future":1}]},
-                          {"type":"USER_UPSERT","userId":"u1","credentials":[{"id":"c1","future":1}]}]}""";
+                 "items":[{"type":"SESSION_LOGOUT","clear":{"sessionId":"s1","future":1},"nonce":"n","body":"b","future":true}]}""";
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
         assertEquals(ClusterName.GREEN, batch.sourceCluster());
-        assertInstanceOf(SessionLogout.class, batch.items().get(0));
-        assertEquals("c", ((SessionSync) batch.items().get(1)).clientSessions().get(0).clientId());
-        assertEquals("c1", ((UserUpsert) batch.items().get(2)).credentials().get(0).id());
+        assertEquals("s1", batch.items().get(0).clear().sessionId());
+        assertInstanceOf(SessionLogout.class, mapper.readValue("{\"type\":\"SESSION_LOGOUT\",\"sessionId\":\"s1\",\"userId\":\"u1\",\"future\":true}",
+                SwitchyardPayload.class));
+        assertEquals("c", ((SessionSync) mapper.readValue(
+                "{\"type\":\"SESSION_SYNC\",\"sessionId\":\"s1\",\"userId\":\"u1\",\"clientSessions\":[{\"clientId\":\"c\",\"future\":1}]}",
+                SwitchyardPayload.class)).clientSessions().get(0).clientId());
+        assertEquals("c1", ((UserUpsert) mapper.readValue("{\"type\":\"USER_UPSERT\",\"userId\":\"u1\",\"credentials\":[{\"id\":\"c1\",\"future\":1}]}",
+                SwitchyardPayload.class)).credentials().get(0).id());
     }
 
     @Test
-    void unknownTypeFailsTheBatch() {
+    void unknownTypeFailsTheBodyButNotTheBatch() throws Exception {
         String json = """
-                {"schemaVersion":2,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"r","createdAt":1,
-                 "userIds":["u1"],"items":[{"type":"SESSION_LOGOUT","sessionId":"s1","userId":"u1"},{"type":"USER_MERGE","userId":"u1"}]}""";
+                {"schemaVersion":3,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"r","createdAt":1,
+                 "userIds":["u1"],"items":[{"type":"USER_MERGE","clear":{"userId":"u1"},"nonce":"n","body":"b"}]}""";
 
-        assertThrows(InvalidTypeIdException.class, () -> mapper.readValue(json, SwitchyardBatch.class));
+        assertEquals("USER_MERGE", mapper.readValue(json, SwitchyardBatch.class).items().get(0).type());
+        assertEquals(List.of("USER_MERGE u1"), BatchSummary.of(UUID.randomUUID(), "r", mapper.readValue(json, SwitchyardBatch.class).items()).items());
+        assertThrows(InvalidTypeIdException.class, () -> mapper.readValue("{\"type\":\"USER_MERGE\",\"userId\":\"u1\"}", SwitchyardPayload.class));
+    }
+
+    /** D-106: one value per type, read by the proxy, and nothing that the body alone should carry. */
+    @Test
+    void clearFieldsOfEachType() {
+        SessionSync sync = new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1, 2, Map.of("n", "v"),
+                List.of(new ClientSessionSnapshot("app", null, null, 1, 2, Map.of()), new ClientSessionSnapshot("other", null, null, 1, 2, Map.of())), true);
+        assertEquals(new ClearFields("u1", "s1", true, List.of("app", "other"), null, null, null, null, null, null, null), ClearFields.of(sync));
+        assertEquals(new ClearFields("u1", "s1", null, null, null, null, null, null, null, null, null), ClearFields.of(new SessionLogout("s1", "u1")));
+        assertEquals(new ClearFields(null, "s1", false, null, null, null, null, null, null, null, null), ClearFields.of(new SessionLogout("s1", null, false)));
+        assertEquals(new ClearFields("u1", null, null, null, "app", null, null, null, null, null, null), ClearFields.of(new GrantRevoke("u1", "app", true)));
+        assertEquals(new ClearFields(null, null, null, null, null, SingleUseKeys.hash("k"), 5L, null, null, null, null),
+                ClearFields.of(new SingleUsePut("k", 5L, Map.of("n", "v"))));
+        assertEquals(new ClearFields(null, null, null, null, null, SingleUseKeys.hash("k"), null, null, null, null, null),
+                ClearFields.of(new SingleUseRemove("k")));
+        assertEquals(new ClearFields(null, null, null, null, null, null, 7L, "t1", null, null, null), ClearFields.of(new TokenRevoke("t1", 7L)));
+        assertEquals(new ClearFields(null, null, null, null, null, null, null, null, "e1", "LOGIN", 5L),
+                ClearFields.of(new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of()))));
+        assertEquals(new ClearFields(null, null, null, null, null, null, null, null, "a1", "UPDATE", 6L),
+                ClearFields.of(new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", null, "UPDATE", "USER", "users/u1", "{}", null, null))));
+        for (SwitchyardPayload user : List.<SwitchyardPayload>of(new UserLogout("u1"), new UserDelete("u1"), new UserSessions("u1", List.of(), List.of()),
+                new FederatedUserUpsert("u1", "f", null, null, null, null, null, null, null, null, null, null, null, null, null))) {
+            assertEquals(new ClearFields("u1", null, null, null, null, null, null, null, null, null, null), ClearFields.of(user), user.toString());
+        }
+    }
+
+    /** R-WIRE-16: the authenticated data binds the header's schema version, key ID, realm and source version with the type and clear fields, not the JSON. */
+    @Test
+    void associatedDataIndependentOfJsonOrderAndOfTheBatchIdSourceTimeAndPosition() throws Exception {
+        List<SwitchyardPayload> payloads = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true));
+        SwitchyardBatch batch = batch(UUID.randomUUID(), ClusterName.BLUE, "r", List.of("u1"), List.of("s1"), null, payloads, null, null);
+        SwitchyardItem item = batch.items().get(1);
+        byte[] expected = AssociatedData.of(batch, item.type(), item.clear());
+
+        SwitchyardBatch other = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), ClusterName.GREEN, batch.sourceVersion(), batch.keyId(),
+                batch.realm(), 42L, List.of(), null, null, List.of(item), Boolean.TRUE, Boolean.TRUE);
+        assertArrayEquals(expected, AssociatedData.of(other, other.items().get(0).type(), other.items().get(0).clear()), "another batch ID, source, time, position");
+
+        String reordered = """
+                {"items":[{"body":"b","nonce":"n","clear":{"offline":true,"userId":"u1","sessionId":"s1"},"type":"SESSION_LOGOUT"}],
+                 "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":3}""";
+        SwitchyardBatch parsed = mapper.readValue(reordered, SwitchyardBatch.class);
+        assertArrayEquals(expected, AssociatedData.of(parsed, parsed.items().get(0).type(), parsed.items().get(0).clear()), "another JSON field order");
+
+        for (byte[] changed : List.of(AssociatedData.of(4, batch.keyId(), "r", "26.6.4", item.type(), item.clear()),
+                AssociatedData.of(3, "fedcba9876543210", "r", "26.6.4", item.type(), item.clear()),
+                AssociatedData.of(3, batch.keyId(), "other", "26.6.4", item.type(), item.clear()),
+                AssociatedData.of(3, batch.keyId(), "r", "26.8.2", item.type(), item.clear()),
+                AssociatedData.of(3, batch.keyId(), "r", "26.6.4", "SESSION_SYNC", item.clear()),
+                AssociatedData.of(3, batch.keyId(), "r", "26.6.4", item.type(), ClearFields.of(new SessionLogout("s1", "u2", true))),
+                AssociatedData.of(3, batch.keyId(), "r", "26.6.4", item.type(), ClearFields.of(new SessionLogout("s1", "u1", null))))) {
+            assertFalse(java.util.Arrays.equals(expected, changed));
+        }
+        // the length prefixes keep a value from moving into its neighbour
+        assertFalse(java.util.Arrays.equals(AssociatedData.of(3, "ab", "c", "v", "T", ClearFields.NONE), AssociatedData.of(3, "a", "bc", "v", "T", ClearFields.NONE)));
     }
 
     @Test

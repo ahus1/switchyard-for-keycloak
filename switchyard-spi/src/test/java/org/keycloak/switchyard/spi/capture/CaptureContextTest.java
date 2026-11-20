@@ -69,6 +69,9 @@ import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.spi.ItemCipher;
+import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
@@ -226,8 +229,8 @@ class CaptureContextTest {
 
         assertEquals(1, received.get());
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(1, batch.items().size());
-        assertInstanceOf(SessionSync.class, batch.items().get(0));
+        assertEquals(1, items(batch).size());
+        assertInstanceOf(SessionSync.class, items(batch).get(0));
         assertEquals(List.of("user-2"), batch.userIds());
         assertEquals(List.of(), read, "the user is not read");
     }
@@ -250,7 +253,7 @@ class CaptureContextTest {
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(List.of(new UserLogout("user-1")), batch.items());
+        assertEquals(List.of(new UserLogout("user-1")), items(batch));
     }
 
     // D-112, R-SPI-24: a local row gives a USER_UPSERT, a federated user row a FEDERATED_USER_UPSERT, neither no user item
@@ -292,10 +295,10 @@ class CaptureContextTest {
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
         assertEquals(List.of("f:component-1:fred", "user-1"), batch.userIds());
-        FederatedUserUpsert fred = assertInstanceOf(FederatedUserUpsert.class, batch.items().get(0));
+        FederatedUserUpsert fred = assertInstanceOf(FederatedUserUpsert.class, items(batch).get(0));
         assertEquals("component-1", fred.federationLink());
         assertEquals(Map.of("firstName", List.of("Fred")), fred.attributes());
-        assertEquals("alice", assertInstanceOf(UserUpsert.class, batch.items().get(1)).username());
+        assertEquals("alice", assertInstanceOf(UserUpsert.class, items(batch).get(1)).username());
     }
 
     @Test
@@ -346,20 +349,20 @@ class CaptureContextTest {
         assertEquals(0, attempts.get(), "single-use records name no user or session");
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
         assertEquals(null, batch.unguarded());
-        assertEquals(6, batch.items().size());
-        SingleUsePut par = (SingleUsePut) batch.items().get(0);
+        assertEquals(6, items(batch).size());
+        SingleUsePut par = (SingleUsePut) items(batch).get(0);
         assertEquals("par:a", par.key());
         assertEquals(Map.of("x", "2"), par.notes());
         assertTrue(par.expiresAt() >= before + 60_000 && par.expiresAt() <= System.currentTimeMillis() + 60_000, "the put's expiry stays");
-        SingleUsePut device = (SingleUsePut) batch.items().get(1);
+        SingleUsePut device = (SingleUsePut) items(batch).get(1);
         assertEquals(null, device.notes());
         assertTrue(device.expiresAt() >= before + 30_000);
-        assertEquals(new SingleUsePut("dev:c", null, Map.of("y", "1")), batch.items().get(2));
-        assertEquals(new SingleUseRemove("rm:d"), batch.items().get(3));
-        TokenRevoke g = (TokenRevoke) batch.items().get(4);
+        assertEquals(new SingleUsePut("dev:c", null, Map.of("y", "1")), items(batch).get(2));
+        assertEquals(new SingleUseRemove("rm:d"), items(batch).get(3));
+        TokenRevoke g = (TokenRevoke) items(batch).get(4);
         assertEquals("token-g", g.tokenId());
         assertTrue(g.expiresAt() >= before + 30_000);
-        assertEquals("token-h", ((TokenRevoke) batch.items().get(5)).tokenId(), "one item per token ID");
+        assertEquals("token-h", ((TokenRevoke) items(batch).get(5)).tokenId(), "one item per token ID");
         assertEquals(List.of(SingleUseKeys.hash("par:a"), SingleUseKeys.hash("dev:b"), SingleUseKeys.hash("dev:c"), SingleUseKeys.hash("rm:d"),
                         SingleUseKeys.revokedTokenHash("token-g"), SingleUseKeys.revokedTokenHash("token-h")),
                 batch.singleUseKeys());
@@ -384,14 +387,14 @@ class CaptureContextTest {
         rolledBack.afterCompletion.forEach(KeycloakTransaction::rollback);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(4, batch.items().size());
-        SingleUsePut ifAbsent = (SingleUsePut) batch.items().get(0);
+        assertEquals(4, items(batch).size());
+        SingleUsePut ifAbsent = (SingleUsePut) items(batch).get(0);
         assertEquals("p:b", ifAbsent.key());
         assertEquals(Map.of("x", "2"), ifAbsent.notes());
         assertTrue(ifAbsent.expiresAt() >= before + 30_000, "the replace keeps the expiry of putIfAbsent");
-        assertEquals(new SingleUsePut("p:c", null, Map.of("x", "4")), batch.items().get(1), "the put is gone, the replace remains");
-        assertEquals(new SingleUseRemove("p:d"), batch.items().get(2));
-        assertEquals("t-cache", ((TokenRevoke) batch.items().get(3)).tokenId());
+        assertEquals(new SingleUsePut("p:c", null, Map.of("x", "4")), items(batch).get(1), "the put is gone, the replace remains");
+        assertEquals(new SingleUseRemove("p:d"), items(batch).get(2));
+        assertEquals("t-cache", ((TokenRevoke) items(batch).get(3)).tokenId());
     }
 
     // Single-use writes in a transaction whose context has the realm realm-1.
@@ -416,7 +419,7 @@ class CaptureContextTest {
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(List.of(new UserDelete("user-1")), batch.items());
+        assertEquals(List.of(new UserDelete("user-1")), items(batch));
         assertEquals(List.of(), batch.sessionIds());
     }
 
@@ -440,7 +443,7 @@ class CaptureContextTest {
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(List.of(new SessionLogout("session-1", null, true)), batch.items());
+        assertEquals(List.of(new SessionLogout("session-1", null, true)), items(batch));
         assertEquals(List.of(), batch.userIds());
         assertEquals(List.of("session-1"), batch.sessionIds());
     }
@@ -471,10 +474,10 @@ class CaptureContextTest {
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(2, batch.items().size());
-        assertEquals(new SessionLogout("session-3", "user-3", null), batch.items().get(0));
-        assertInstanceOf(SessionSync.class, batch.items().get(1));
-        assertEquals(true, ((SessionSync) batch.items().get(1)).offline());
+        assertEquals(2, items(batch).size());
+        assertEquals(new SessionLogout("session-3", "user-3", null), items(batch).get(0));
+        assertInstanceOf(SessionSync.class, items(batch).get(1));
+        assertEquals(true, ((SessionSync) items(batch).get(1)).offline());
     }
 
     // R-SPI-33, D-44: the error event arrives in a session of its own, and the request's session reads the session once it closes
@@ -505,8 +508,8 @@ class CaptureContextTest {
 
         assertEquals(1, received.get());
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(1, batch.items().size());
-        assertEquals(true, ((SessionSync) batch.items().get(0)).offline());
+        assertEquals(1, items(batch).size());
+        assertEquals(true, ((SessionSync) items(batch).get(0)).offline());
         assertEquals(List.of("user-4"), batch.userIds());
     }
 
@@ -537,7 +540,7 @@ class CaptureContextTest {
                 new StoredAdminEvent(new StoredAdminEvent.Event("admin-2", 2000L, "realm-1",
                         new StoredAdminEvent.AuthDetails("master-id", "admin-cli", "admin-user", "10.0.0.2"), "UPDATE", "USER", "users/user-9",
                         "{\"enabled\":true}", null, null))),
-                batch.items());
+                items(batch));
     }
 
     @Test
@@ -558,7 +561,7 @@ class CaptureContextTest {
         SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
         assertEquals(List.of("user-1"), batch.userIds());
         assertEquals(List.of("session-1"), batch.sessionIds());
-        assertInstanceOf(StoredEvent.class, batch.items().get(batch.items().size() - 1));
+        assertInstanceOf(StoredEvent.class, items(batch).get(items(batch).size() - 1));
     }
 
     private Transaction stored(Consumer<KeycloakSession> writes) {
@@ -614,13 +617,13 @@ class CaptureContextTest {
 
         clientLogin(TokenUtil.TOKEN_TYPE_REFRESH, false, read).afterCompletion.forEach(KeycloakTransaction::commit);
         SwitchyardBatch online = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(1, online.items().size());
-        assertFalse(Boolean.TRUE.equals(((SessionSync) online.items().get(0)).offline()));
+        assertEquals(1, items(online).size());
+        assertFalse(Boolean.TRUE.equals(((SessionSync) items(online).get(0)).offline()));
 
         clientLogin(TokenUtil.TOKEN_TYPE_OFFLINE, true, read).afterCompletion.forEach(KeycloakTransaction::commit);
         SwitchyardBatch offline = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(new SessionLogout("session-6", "user-6", null), offline.items().get(0));
-        assertEquals(true, ((SessionSync) offline.items().get(1)).offline());
+        assertEquals(new SessionLogout("session-6", "user-6", null), items(offline).get(0));
+        assertEquals(true, ((SessionSync) items(offline).get(1)).offline());
         assertEquals(List.of(), read, "no USER_UPSERT for the service-account user");
     }
 
@@ -767,5 +770,20 @@ class CaptureContextTest {
                     }
                     return method.getReturnType() == long.class ? (Object) 0L : (Object) 0;
                 }));
+    }
+
+    /** The payloads of a sent batch, opened with the test key, which also checks their authenticated data (R-SPI-66). */
+    private static List<SwitchyardPayload> items(SwitchyardBatch batch) {
+        ItemCipher cipher = new ItemCipher(new SecretKeySpec(new byte[32], "AES"));
+        assertEquals(cipher.keyId(), batch.keyId());
+        List<SwitchyardPayload> payloads = new java.util.ArrayList<>();
+        for (SwitchyardItem item : batch.items()) {
+            try {
+                payloads.add(cipher.open(batch, item));
+            } catch (ItemCipher.AuthenticationException | ItemCipher.UnknownTypeException e) {
+                throw new AssertionError(e);
+            }
+        }
+        return payloads;
     }
 }

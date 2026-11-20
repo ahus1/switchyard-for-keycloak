@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 /** The ingestion span of a batch that arrives with a {@code traceparent}, with Quarkus' tracing enabled (R-TRC-2). */
 @QuarkusTest
@@ -42,8 +43,8 @@ class TracingTest {
     @Test
     void recordsTheIngestSpanUnderTheReceivedTraceparent() throws Exception {
         spans.reset();
-        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "master", 1L,
-                List.of("u1"), List.of("s1"), null, List.of(new SessionLogout("s1", "u1")), null, null);
+        SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
+                List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), "nonce", "body")), null, null);
 
         var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
                 .header("Content-Type", "application/json")

@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
+import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
@@ -84,6 +85,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private PostgreSQLContainer blueDatabase;
     private PostgreSQLContainer greenDatabase;
     private Future<String> greenImage;
+    private String stoppedProxyLogs;
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
     private GenericContainer<?> jaeger;
@@ -356,9 +358,17 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         synchronized (containers) {
             containers.remove(old);
         }
+        // a graceful stop, so the proxy logs the batches its shutdown discards (R-DLV-9)
+        DockerClientFactory.instance().client().stopContainerCmd(old.getContainerId()).withTimeout(30).exec();
+        stoppedProxyLogs = old.getLogs();
         old.stop();
         proxy = startProxy(state, bindings);
         return proxy;
+    }
+
+    /** The log of the proxy that the last {@link #restartProxy()} stopped. */
+    public String stoppedProxyLogs() {
+        return stoppedProxyLogs;
     }
 
     private ProxyNode startProxy() {

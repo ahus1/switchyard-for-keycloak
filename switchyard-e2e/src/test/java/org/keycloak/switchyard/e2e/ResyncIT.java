@@ -84,8 +84,7 @@ class ResyncIT {
         assertEquals("{\"users\":[\"" + user.id() + "\"],\"sessions\":[]}", body);
         awaitNoBacklog();
         // The proxy may still read the timed-out request after the pause, so put GREEN back to the state that missed the update.
-        apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
-                ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()), List.of(), null,
+        apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null,
                 List.of(new UserUpsert(user.id(), null, null, null, "Test", null, null, null, null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null)), null, null));
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
@@ -111,8 +110,7 @@ class ResyncIT {
         awaitNoBacklog();
         String revokedId = Browser.claims(revoked).get("jti").asText();
         long expiresAt = Browser.claims(revoked).get("exp").asLong() * 1000;
-        apply(blueNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
-                ClusterName.GREEN, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(), List.of(), null,
+        apply(blueNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.GREEN, "26.6.4", List.of(), List.of(), null,
                 List.of(new TokenRevoke(revokedId, expiresAt)), null, null));
         Browser onGreen = new Browser(environment.publicUrl(), greenNode.baseUrl());
         assertFalse(new Browser(environment.publicUrl(), blueNode.baseUrl()).active(revoked, clientSecret), "the token on BLUE");
@@ -144,8 +142,7 @@ class ResyncIT {
                 leftover(offline, user, now, Boolean.TRUE, SwitchyardEnvironment.CLIENT_ID),
                 // R-APL-16: the batch lists the client sessions of sid, so it keeps the one of the login
                 leftover(sid, user, now, null, "account", SwitchyardEnvironment.CLIENT_ID));
-        assertEquals(204, apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION,
-                UUID.randomUUID(), ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()),
+        assertEquals(204, apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()),
                 List.of(signedOut, offline, sid), null, List.copyOf(leftovers), null, null)).statusCode());
         assertNotNull(session(greenNode, user.id(), signedOut), "the session left by the lost sign-out");
         assertNotNull(offlineSession(greenNode, user.id(), offline), "the offline session left by the lost sign-out");

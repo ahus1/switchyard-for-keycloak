@@ -371,6 +371,9 @@ public class ManagementRoutes {
         if (batch.sourceVersion() == null || batch.sourceVersion().isBlank()) {
             return "missing sourceVersion";
         }
+        if (batch.keyId() == null || batch.keyId().isBlank()) {
+            return "missing keyId";
+        }
         if (batch.realm() == null || batch.realm().isBlank()) {
             return "missing realm";
         }
@@ -385,6 +388,9 @@ public class ManagementRoutes {
         }
         if (batch.items() == null || batch.items().contains(null)) {
             return "missing items";
+        }
+        if (batch.items().stream().anyMatch(i -> i.type() == null || i.type().isBlank())) {
+            return "missing item type";
         }
         return null;
     }

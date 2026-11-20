@@ -16,6 +16,10 @@ public final class AssociatedData {
     private AssociatedData() {
     }
 
+    public static byte[] of(SwitchyardBatch batch, String type, ClearFields clear) {
+        return of(batch.schemaVersion(), batch.keyId(), batch.realm(), batch.sourceVersion(), type, clear);
+    }
+
     public static byte[] of(int schemaVersion, String keyId, String realm, String sourceVersion, String type, ClearFields clear) {
         Writer out = new Writer();
         out.string(LABEL);
@@ -24,6 +28,9 @@ public final class AssociatedData {
         out.string(realm);
         out.string(sourceVersion);
         out.string(type);
+        if (clear == null) {
+            clear = ClearFields.NONE;
+        }
         out.string(clear.userId());
         out.string(clear.sessionId());
         out.string(clear.offline() == null ? null : clear.offline().toString());

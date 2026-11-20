@@ -172,6 +172,8 @@ The lists for 26.6.4 and 26.8.2:
 
 - The store, the status page, the tracing attributes and the log lines read only `SwitchyardItem.type()` and its clear fields (`R-PRX-41`); `isLogout`, `removes` and the echo use `type`, `userId`, `sessionId`, `offline`, `clientIds` and `clientId`, and `withItems` and the echo copy each item unchanged.
 - `GET /q/switchyard/events` shows each item's type, clear fields, nonce and body as received.
+  Note from `T-92`: the proxy has no `GET` on `/q/switchyard/events`; `InMemoryEventStoreTest` shows that the store keeps the nonce and body unchanged, and `FederatedUsersIT` step 10 searches a heap dump of the proxy for the password hash.
+  Note from `T-92`: ingest rejects a batch without `keyId` or with an item without `type`; an item with a well-formed but unknown type passes the proxy, which does not read it, and the peer rejects the batch as not applicable, as for any type it does not know.
 
 ## switchyard-e2e
 
@@ -211,6 +213,9 @@ The lists for 26.6.4 and 26.8.2:
   Revisit when the baseline reaches 26.7, which moves the whole step into `FederatedUsersIT`.
 - `Secrets` generates the encryption key, and the environment passes the same key to both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY`; the sandbox writes it to `dev/.generated/` like the shared secret (`R-SBX-11`).
   Step 11 restarts `GREEN` with another key and restores it afterwards.
+  Note from `T-92`: step 11 posts batches to `GREEN`'s apply endpoint instead, one sealed with another key and one with an item's clear fields swapped, then the untampered batch; it checks the same rejection and `WARN` line without a restart of about 40 seconds.
+  Note from `T-92`: the tests build their batches through a helper of their own, `Sealing`, with its own key ID and AES-GCM code, so a fault in the SPI's `ItemCipher` does not cancel out.
+  Note from `T-92`: `restartProxy` stops the proxy with `docker stop` first, so Quarkus runs its shutdown and logs the discarded batches that step 10 reads; `KeycloakNode` gains `pause` and `unpause` to hold a batch in the queue.
 - The environment sets `capture-check` on both clusters until the removal of the old paths removes it (`D-117`).
 - The `extended` profile runs once at the end of this milestone, because the wrappers and the removal of the old paths touch the paths that `MultiNodeIT` and `StatelessIT` cover.
 
