@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.e2e;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,7 +20,7 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
  * The race guard on one node, with the user's row held from the test the way another node's guard holds it
- * (R-SPI-28 … R-SPI-31, T-45).
+ * (R-SPI-28 … R-SPI-31, T-45, T-88).
  * The SPI's dispatch timeout in this environment is {@code 2s}.
  */
 class GuardIT {
@@ -76,6 +77,34 @@ class GuardIT {
         assertTrue(warnings.stream().allMatch(line -> line.contains("WARN") && line.contains("to resync, send {\"users\":[\"" + user.id() + "\"")),
                 "the WARN line names the resync request: " + warnings);
         assertNotNull(session(environment.greenNode(), user.id(), sid), "the unguarded batch reaches GREEN");
+    }
+
+    /** D-116: for a user without import, the guard waits for the user's federated user row as for a row in USER_ENTITY. */
+    @Test
+    void lockOnTheFederatedUserRowOfAUserWithoutImport() {
+        KeycloakNode blue = environment.blueNode();
+        String username = SwitchyardEnvironment.TEST_FEDERATION_USERS.get(8);
+        String userId = "f:" + SwitchyardEnvironment.TEST_FEDERATION_ID + ":" + username;
+        // a first name in federated storage creates the federated user row
+        assertEquals(204, blue.admin().send("PUT", "/" + SwitchyardEnvironment.REALM + "/switchyard-test/users/" + userId + "/attributes/firstName",
+                "Flynn").statusCode());
+        awaitNoBacklog();
+
+        CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
+                "SELECT 1 FROM federated_user WHERE id = '" + userId + "' FOR NO KEY UPDATE", "1.1");
+        String sid;
+        try {
+            sid = login(blue, new TestUser(userId, username, environment.secrets().userPassword()));
+        } finally {
+            lock.join();
+        }
+        awaitNoBacklog();
+
+        List<String> lines = blue.logs().lines().filter(line -> line.contains("Guard") && line.contains(userId)).toList();
+        assertTrue(lines.stream().anyMatch(line -> line.contains("Guard attempt")), "a failed attempt: " + lines);
+        assertTrue(lines.stream().anyMatch(line -> line.contains("Guard locked users")), "the lock after the release: " + lines);
+        assertFalse(lines.stream().anyMatch(line -> line.contains("Guard timed out")), "no unguarded send: " + lines);
+        assertNotNull(session(environment.greenNode(), userId, sid), "the session on GREEN");
     }
 
     // FOR NO KEY UPDATE conflicts with the guard's lock, but not with the inserts that reference the user

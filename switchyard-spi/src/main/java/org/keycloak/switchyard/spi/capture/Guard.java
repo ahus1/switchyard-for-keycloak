@@ -139,15 +139,26 @@ class Guard {
         });
     }
 
-    /** The realm ID of each user that has a stored row, read in a transaction of its own (R-SPI-37). */
+    /**
+     * The realm ID of each user that has a stored row, or, for a user without import, a federated user row, read in a transaction of
+     * its own (R-SPI-37, D-116).
+     */
     Map<String, String> realms(KeycloakSession origin, Collection<String> userIds) {
         Map<String, String> realms = new HashMap<>();
-        KeycloakModelUtils.runJobInTransaction(origin.getKeycloakSessionFactory(), origin.getContext(), session ->
-                session.getProvider(JpaConnectionProvider.class).getEntityManager()
-                        .createQuery("SELECT u.id, u.realmId FROM UserEntity u WHERE u.id IN :ids", Object[].class)
-                        .setParameter("ids", userIds)
+        KeycloakModelUtils.runJobInTransaction(origin.getKeycloakSessionFactory(), origin.getContext(), session -> {
+            EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
+            em.createQuery("SELECT u.id, u.realmId FROM UserEntity u WHERE u.id IN :ids", Object[].class)
+                    .setParameter("ids", userIds)
+                    .getResultList()
+                    .forEach(row -> realms.put((String) row[0], (String) row[1]));
+            List<String> others = userIds.stream().filter(id -> !realms.containsKey(id)).toList();
+            if (!others.isEmpty()) {
+                em.createQuery("SELECT f.id, f.realmId FROM FederatedUser f WHERE f.id IN :ids", Object[].class)
+                        .setParameter("ids", others)
                         .getResultList()
-                        .forEach(row -> realms.put((String) row[0], (String) row[1])));
+                        .forEach(row -> realms.put((String) row[0], (String) row[1]));
+            }
+        });
         return realms;
     }
 
@@ -157,7 +168,10 @@ class Guard {
         return row != null && realmId.equals(row.getRealmId());
     }
 
-    /** Locks the rows that exist without waiting, users first, each kind in ID order. */
+    /**
+     * Locks the rows that exist without waiting, each kind in ID order: the users' rows in {@code USER_ENTITY}, then the federated
+     * user rows of the users without one, then the sessions' rows (D-116).
+     */
     Rows lock(KeycloakSession session, List<String> users, List<String> sessions) {
         EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
         try {
@@ -170,6 +184,15 @@ class Guard {
                         .setHint("jakarta.persistence.lock.timeout", 0)
                         .getResultList()
                         .forEach(user -> lockedUsers.add(user.getId()));
+                List<String> others = users.stream().filter(id -> !lockedUsers.contains(id)).toList();
+                if (!others.isEmpty()) {
+                    em.createQuery("SELECT f FROM FederatedUser f WHERE f.id IN :ids ORDER BY f.id", FederatedUser.class)
+                            .setParameter("ids", others)
+                            .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                            .setHint("jakarta.persistence.lock.timeout", 0)
+                            .getResultList()
+                            .forEach(user -> lockedUsers.add(user.getId()));
+                }
             }
             if (!sessions.isEmpty()) {
                 em.createQuery("SELECT s FROM PersistentUserSessionEntity s WHERE s.userSessionId IN :ids"

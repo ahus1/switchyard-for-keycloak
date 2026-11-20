@@ -57,7 +57,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
 
 ## Phase C: race guard
 
-- [ ] **T-88 Lock on the federated user row.**
+- [x] **T-88 Lock on the federated user row.**
   `Guard.lock` locks the `FederatedUser` rows after the `USER_ENTITY` rows, both in ID order and without waiting, and `Guard.realms` reads either table (`R-SPI-28`, `D-116`).
   Done when: `GuardTest` covers both groups and a held `FederatedUser` row that fails the lock; `GuardIT` covers a user without import.
 

@@ -45,7 +45,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public static final String REDIRECT_URI = "https://app.example/callback";
     /** The component of the test federation in the test images, whose users have no import and the user password (D-118). */
     public static final String TEST_FEDERATION_ID = "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13";
-    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona", "felix", "flora", "frida", "frank", "fritz", "fanny");
+    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona", "felix", "flora", "frida", "frank", "fritz", "fanny", "flynn");
     /** The realm of the LDAP federation, with one component without import and one with import, both on the shared directory (D-120). */
     public static final String LDAP_REALM = "switchyard-ldap";
     public static final String LDAP_WITHOUT_IMPORT_ID = "3c9d6f2e-1a4b-4e8c-b7d5-6a0f2c8e9b41";
