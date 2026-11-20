@@ -269,6 +269,7 @@ The proxy keeps the queued batches as Java objects with the encrypted bodies as 
 Switchyard can stay installed between upgrades.
 While it sleeps, the extension captures nothing, sends no batches and takes no lock, so it adds no overhead; it still applies the batches it receives.
 While it records, it captures every change and sends it to the proxy, as the rest of this guide describes.
+A proxy that stays in place can run as several instances while Switchyard sleeps, so it adds no single point of failure between upgrades; see [Replace the proxy](#replace-the-proxy).
 
 You set one capture state for both clusters through the proxy.
 Every running node follows it within seconds, and at the latest within the capture refresh interval.

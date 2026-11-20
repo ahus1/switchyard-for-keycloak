@@ -42,6 +42,7 @@ Many of them use Switchyard once, for one upgrade, so it has to work the first t
 Minor and major upgrades of Keycloak; today, upgrades from Keycloak 26.6 to 26.8 and from one 26.8 patch release to a later one, and a later version such as 27.0 once it is tested.
 Both clusters run the same Switchyard version.
 You install Switchyard once and leave it asleep between upgrades, where it adds no overhead; you wake it before an upgrade, so patch releases and releases of your own extensions use the same switch.
+While it sleeps, you can run several proxy instances, so a proxy that stays in place is as available as your load balancer; only during the upgrade window does it run as a single instance.
 
 **Will my users be logged out?**
 No.
