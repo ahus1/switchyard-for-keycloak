@@ -295,13 +295,14 @@ final class Browser {
     }
 
     /**
-     * A TOTP code of the current, previous or next period, which Keycloak's default look-around window accepts, that no earlier login used.
+     * A TOTP code of the current or next period, which Keycloak's default look-around window accepts, that no earlier login used.
+     * The previous period is not used, because Keycloak rejects its code once the next period starts before the login submits it.
      * Switchyard replicates the used codes ({@code SINGLE_USE_PUT}), so each login on either cluster needs a code of a period of its own.
      */
     static String unusedTotp(String secret, Set<Long> usedPeriods) {
         while (true) {
             long now = System.currentTimeMillis();
-            for (long candidate = period(now) - 1; candidate <= period(now) + 1; candidate++) {
+            for (long candidate = period(now); candidate <= period(now) + 1; candidate++) {
                 if (usedPeriods.add(candidate)) {
                     return totp(secret, candidate * 30_000);
                 }
