@@ -29,7 +29,11 @@ Out of scope (Milestone 2f, `D-124`):
 
 - User-managed access (UMA) permissions, which Keycloak keeps in the authorization store (`L-26`).
 
-Out of scope (Milestone 2g):
+Out of scope (Milestone 2g, `D-125`):
+
+- Capture metrics per item type, also while asleep, and the size of the batches sent.
+
+Out of scope (Milestone 2h):
 
 - Transient sessions, including the default service-account session, which Keycloak does not store.
 

@@ -31,21 +31,21 @@ Current feature: `.spec/specs/006-federated-users/` (Milestone 2e, tasks approve
 ## Milestones
 
 - Milestone 1, walking skeleton: in-memory queue, cutover routing, minimal user and session sync, an end-to-end Testcontainers test, and a developer sandbox built on the same Testcontainers environment.
-- Milestone 2, hardening, in seven parts:
+- Milestone 2, hardening, in eight parts:
   - 2a, correct for one real upgrade: trusted `Forwarded`, `USER_DELETE` and event-based user changes, full user fidelity, offline sessions, manual resync of batches Keycloak could not send, and a spike measuring the multi-node race.
   - 2b, high risk: multi-node race guards, dirty tracking, stickiness for other flows, a per-request hold.
   - 2c, operating: a recording and sleeping mode per cluster, so an administrator can add Switchyard to the infrastructure asleep and the proxy can stay in place between upgrades, the proxy's mode persisted in a local file, so a restarted proxy routes to the right cluster, the source Keycloak version in every batch, OpenTelemetry tracing that shows the added latency, a queue purge, and a read-only status page (`D-53`, `D-64`, `D-65`, `D-69`, `D-83`, `D-84`).
   - 2d, completeness: capture of credential writes through a wrapped `UserProvider`, service-account sessions with refresh tokens, and stored event mirroring (`D-54`, `D-58`, `D-68`, `D-69`).
   - 2e, federated users and closing gaps: users of a user federation without import, whose credentials, required actions, role and group mappings and other local data Keycloak keeps in `UserFederatedStorageProvider` (`L-24`, `D-96`); verifiable credentials of users with and without a stored row (`D-103`); capture of all writes through the wrapped user provider and its user models (`L-21`, `D-98`); user capture only through these proxies, without the login, refresh, event and cache invalidation paths (`D-100`); the race guard's lock for users without a stored row, through their row in `FEDERATED_USER` (`L-18`, `D-99`); end-to-end encryption of each item's body with a key that only the Keycloak nodes hold, last (`TM-2`, `D-97`, order in `D-102`).
   - 2f, user-managed access: UMA permissions, the resources that users own, the permissions they share, the requests they receive and the user-managed policies, which Keycloak keeps in the authorization store (`L-26`, `D-124`).
-  - 2g, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
+  - 2g, metrics: a counter of the items each node sends, per type and capture state, also while asleep, and the size of each batch sent, on Keycloak's metrics endpoint, so operators can size the queue before they wake Switchyard (`D-122`, `D-125`).
+  - 2h, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
 - Milestone 3, persistent queue: the JDBC queue, and the idea of answering the SPI before the peer applies a batch outside draining, to refine (`D-67`).
 - Future milestone, not scheduled: capture of structural edits, starting with clients, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
 - Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while Switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.
   Leave room for it, but do not implement it.
 - Future enhancement, not scheduled: user capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
-- Future enhancement, not scheduled: a counter of the items each node sends, per type, on Keycloak's metrics endpoint, so operators see their mix of logins, refreshes and user changes for the queue sizing and spot a jump in user items per login (`D-122`).
 - Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
 
 Don't implement anything from a later milestone while working on an earlier one.
