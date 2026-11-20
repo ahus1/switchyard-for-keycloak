@@ -36,6 +36,7 @@ Developers can explore all of this locally in a sandbox that starts both cluster
 
 **Who is this for?**
 Operators of self-hosted Keycloak who need upgrades without downtime and with a fast rollback.
+Many of them use Switchyard once, for one upgrade, so it has to work the first time for someone who has never used it: Switchyard checks the setup before it acts, refuses what would go wrong, and says what to do next.
 
 **Which upgrades does it cover?**
 Minor and major upgrades of Keycloak; today, upgrades from Keycloak 26.6 to 26.8 and from one 26.8 patch release to a later one, and a later version such as 27.0 once it is tested.

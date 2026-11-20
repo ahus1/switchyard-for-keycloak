@@ -5,6 +5,7 @@ Status: draft, a conversation starter; not reviewed.
 ## Goal
 
 Each person who meets Switchyard finds, in the user-facing docs, what they need to judge and use it, without reading the code, the tests or the specs.
+Many operators use Switchyard once, for one upgrade, so every reader is a first-time reader, and the upgrade has to work the first time (`D-128`).
 The findings come from walkthroughs of the docs and the sandbox after Milestone 2e, one per stakeholder: a new administrator, an on-call SRE, a security reviewer, an application owner, a team with custom Keycloak extensions, a Keycloak maintainer and a community evangelist.
 
 ## Scope
@@ -18,6 +19,13 @@ Out of scope:
 - Filing the follow-ups (`KF-*`) upstream, which the maintainers do themselves.
 
 ## Findings
+
+### First-time users
+
+Major friction:
+
+- **One path through an upgrade:** the operations guide explains each part well, but a first-time operator needs one checklist from installing the extension to removing Switchyard, in the order they act, each step with how to check that it worked and a link to the details.
+- **A rehearsal with the operator's own versions:** the sandbox runs fixed Keycloak versions; a rehearsal with the versions, realm export and extensions the operator will upgrade catches problems before production.
 
 ### New administrator
 
