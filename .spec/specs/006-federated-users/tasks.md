@@ -1,6 +1,6 @@
 # 006 Federated users and closing gaps: tasks
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order, which follows the delivery order of the spec (`D-102`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available).
@@ -87,6 +87,6 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   `docs/operations.md` (`R-DOC-6`), `docs/architecture.md`, `docs/sandbox.md` and `docs/threat-model.md` as the plan describes, the known limitations (`L-24`, `L-8` and `L-18` resolved for users without import, `L-21` and `L-15` narrowed), and `KF-15` checked against the code.
   Done when: the user has reviewed it.
 
-- [ ] **T-94 Close the milestone.**
+- [x] **T-94 Close the milestone.**
   As T-77: check the requirement → test mapping, remove redundant tests, run `./mvnw -B verify -Pextended`, report the duration of both builds, set the statuses to implemented, and update `docs/prfaq.md` and `AGENTS.md` where needed.
   Done when: the user has reviewed the milestone.

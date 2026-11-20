@@ -1,6 +1,6 @@
 # 006 Federated users and closing gaps: technical plan
 
-Status: implemented; awaiting milestone review.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [005 plan](../005-completeness/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-106` and are collected in [decisions.md](../../decisions.md) once accepted.
