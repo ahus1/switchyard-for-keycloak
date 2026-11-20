@@ -79,6 +79,8 @@ Don't implement anything from a later milestone while working on an earlier one.
 - Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
   Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
 - Commits are signed off (`git commit -s`).
+- Commits from the last 60 minutes that are not pushed to `main` may be amended, squashed or reworded without asking.
+  Squash a commit into an earlier one when it only fixes, rewords or completes that change, so each commit stays one logical change with one reason; keep it separate when it records its own decision or reason.
 - Never commit `attic/` additions or IDE files (`.idea/`).
 - No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).
 - Never use bash `/dev/tcp` sockets (for example `exec 3<>/dev/tcp/host/port`), not in scripts and not in ad hoc probes: endpoint security flags them as a reverse shell and quarantines the machine.
