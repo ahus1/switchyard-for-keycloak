@@ -22,7 +22,7 @@ Switchyard runs two Keycloak clusters, blue and green, side by side, each with i
 A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the Switchyard proxy, which replays them on the other cluster, usually before the user's request completes.
 The same proxy sits in front of both clusters and lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.
-Users keep their sessions and refresh tokens, and applications notice nothing.
+Users keep their sessions and refresh tokens, and applications need no changes.
 
 If the new version shows a problem, the operator switches back the same way.
 Because the clusters keep synchronizing in both directions, sessions created on the new version still work on the old one.

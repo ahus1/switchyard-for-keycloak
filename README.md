@@ -16,7 +16,7 @@ Switchyard turns an upgrade into a traffic switch with an undo button:
 - **Kept in sync, both ways.** A small Keycloak extension reports logins, token refreshes, logouts and user changes.
   The Switchyard proxy replays them on the other cluster.
 - **One call to switch.** The proxy moves public traffic from BLUE to GREEN.
-  Users can log in and log out, sessions and refresh tokens keep working, and applications notice nothing.
+  Users can log in and log out, sessions and refresh tokens keep working, and applications need no changes.
 - **One call to roll back.** Sessions created on the new version still work on the old one, so going back is as safe as going forward.
 - **Asleep between upgrades.** Install Switchyard once; it costs nothing until you wake it for the next upgrade.
 

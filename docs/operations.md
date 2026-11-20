@@ -7,6 +7,7 @@ The [architecture guide](architecture.md) explains how Switchyard works inside K
 
 Switchyard aims at minor and major upgrades of Keycloak.
 It supports upgrades from Keycloak 26.6 to 26.8, and from one 26.8 patch release to a later one, each with the rollback to the version you started from.
+Between patch releases, Keycloak's own rolling update may already be enough: when `kc.sh update-compatibility check` allows a rolling update and you need no rollback with the sessions kept, you don't need Switchyard.
 
 ## Build
 
