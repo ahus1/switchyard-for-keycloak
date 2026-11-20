@@ -63,7 +63,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
 
 ## Phase D: fewer capture paths
 
-- [ ] **T-89 Capture check.**
+- [x] **T-89 Capture check.**
   The hidden option `capture-check`, the `ERROR` line with the marker for each target of a user, admin or pre-removal event that no wrapper captured, the allow list with reasons, the option set in the environment, and the scan of the container logs in `SharedEnvironment` after each class (`R-SPI-65`, `D-117`).
   Done when: a test-only write through an unwrapped path makes the scan fail; the full verify and `./mvnw -B verify -Pextended` are green with the check on.
 

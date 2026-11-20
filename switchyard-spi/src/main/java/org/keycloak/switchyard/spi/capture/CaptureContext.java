@@ -17,6 +17,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
+import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
 import org.keycloak.events.Details;
@@ -66,6 +67,8 @@ import org.keycloak.util.TokenUtil;
 public final class CaptureContext {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Logger LOG = Logger.getLogger(CaptureContext.class);
+    static final String CAPTURE_CHECK = "SWITCHYARD-CAPTURE-CHECK";
 
     private enum Kind { USER, SESSION, LOGOUT, DELETE, USER_LOGOUT, GRANT_REVOKE }
 
@@ -104,6 +107,9 @@ public final class CaptureContext {
     // D-52: the writes that Keycloak applies at once, which a rollback leaves in place
     private final Map<String, SwitchyardPayload> immediate = new LinkedHashMap<>();
     private final List<SwitchyardPayload> stored = new ArrayList<>();
+    // D-117: the users that a wrapper captured, and the users that an old path captured, with the path
+    private final Set<String> wrapped = new HashSet<>();
+    private final Map<String, String> checked = new LinkedHashMap<>();
 
     private static final String REUSE_EXCEEDED = "Maximum allowed refresh token reuse exceeded";
 
@@ -135,11 +141,14 @@ public final class CaptureContext {
             return;
         }
         if (USER_CHANGES.contains(event.getType())) {
-            of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId());
+            CaptureContext context = of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId());
+            if (!unchanged(event)) {
+                context.check(event.getUserId(), "event " + event.getType());
+            }
             return;
         }
         if (event.getType() == EventType.DELETE_ACCOUNT) {
-            of(session, dispatcher, event.getRealmId()).captureDelete(event.getUserId());
+            of(session, dispatcher, event.getRealmId()).captureDelete(event.getUserId()).check(event.getUserId(), "event " + event.getType());
             return;
         }
         if (event.getType() == EventType.REVOKE_GRANT) {
@@ -273,6 +282,8 @@ public final class CaptureContext {
                 context.captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), true, true));
             }
         } else if (details.get(Details.REVOKED_CLIENT) != null) {
+            // D-117: unchecked, because without a consent it removes only offline sessions, which the GRANT_REVOKE item carries;
+            // a consent goes through the user provider's revokeConsentForClient
             of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureGrantRevoke(event.getUserId(), details.get(Details.REVOKED_CLIENT));
         }
     }
@@ -301,11 +312,15 @@ public final class CaptureContext {
         String userId = segments[1];
         CaptureContext context = of(session, dispatcher, event.getRealmId());
         boolean userAction = event.getResourceType() == ResourceType.USER;
+        String path = "admin " + event.getOperationType() + " " + event.getResourceType() + " " + event.getResourcePath();
         if (userAction && event.getOperationType() == OperationType.DELETE && segments.length == 2) {
-            context.captureDelete(userId);
+            context.captureDelete(userId).check(userId, path);
             return;
         }
         context.captureUser(userId);
+        if (!unchanged(event, segments)) {
+            context.check(userId, path);
+        }
         if (userAction && event.getOperationType() == OperationType.ACTION) {
             if (segments.length == 3 && segments[2].equals("logout")) {
                 context.targets.putIfAbsent("logout:" + userId, Target.user(Kind.USER_LOGOUT, userId));
@@ -344,16 +359,16 @@ public final class CaptureContext {
             return;
         }
         switch (event) {
-            case GroupModel.GroupMemberJoinEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
-            case GroupModel.GroupMemberLeaveEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
-            case RoleModel.RoleGrantedEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
-            case RoleModel.RoleRevokedEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
-            case FederatedIdentityModel.FederatedIdentityCreatedEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
-            case FederatedIdentityModel.FederatedIdentityRemovedEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER);
+            case GroupModel.GroupMemberJoinEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
+            case GroupModel.GroupMemberLeaveEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
+            case RoleModel.RoleGrantedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
+            case RoleModel.RoleRevokedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
+            case FederatedIdentityModel.FederatedIdentityCreatedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
+            case FederatedIdentityModel.FederatedIdentityRemovedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
             case OrganizationModel.OrganizationMembershipEvent e ->
-                    user(e.getSession(), dispatcher, e.getSession().getContext().getRealm(), e.getUser(), Kind.USER);
+                    model(e.getSession(), dispatcher, e.getSession().getContext().getRealm(), e.getUser(), Kind.USER, e);
             // Removing a managed organization member publishes no UserRemovedEvent, only this one; see the plan's removals.
-            case UserModel.UserPreRemovedEvent e -> user(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.DELETE);
+            case UserModel.UserPreRemovedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.DELETE, e);
             default -> {
             }
         }
@@ -365,18 +380,26 @@ public final class CaptureContext {
      */
     public static void userWritten(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, boolean removed) {
         if (dispatcher.recording()) {
-            user(session, dispatcher, realm != null ? realm : session.getContext().getRealm(), userId, removed ? Kind.DELETE : Kind.USER);
+            CaptureContext context = user(session, dispatcher, realm != null ? realm : session.getContext().getRealm(), userId,
+                    removed ? Kind.DELETE : Kind.USER);
+            if (context != null) {
+                context.wrapped.add(userId);
+            }
         }
     }
 
-    private static void user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, UserModel user, Kind kind) {
-        user(session, dispatcher, realm, user == null ? null : user.getId(), kind);
+    private static void model(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, UserModel user, Kind kind, ProviderEvent event) {
+        String userId = user == null ? null : user.getId();
+        CaptureContext context = user(session, dispatcher, realm, userId, kind);
+        if (context != null) {
+            context.check(userId, "model " + event.getClass().getSimpleName());
+        }
     }
 
-    private static void user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, Kind kind) {
+    private static CaptureContext user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, Kind kind) {
         // Model events also fire outside of requests, for example on a realm import at startup.
         if (session == null || realm == null || userId == null || mirrored(session) || !session.getTransactionManager().isActive()) {
-            return;
+            return null;
         }
         CaptureContext context = of(session, dispatcher, realm.getId());
         if (kind == Kind.DELETE) {
@@ -384,6 +407,7 @@ public final class CaptureContext {
         } else {
             context.captureUser(userId);
         }
+        return context;
     }
 
     /** Records a single-use record written with {@code put}, which Keycloak stores at the commit (R-SPI-34). */
@@ -540,9 +564,48 @@ public final class CaptureContext {
     }
 
     // R-SPI-19: the delete takes the user's place, and the user's other items are dropped when reading
-    private void captureDelete(String userId) {
+    private CaptureContext captureDelete(String userId) {
         deletedUsers.add(userId);
         targets.put("user:" + userId, Target.user(Kind.DELETE, userId));
+        return this;
+    }
+
+    private CaptureContext check(String userId, String path) {
+        checked.putIfAbsent(userId, path);
+        return this;
+    }
+
+    // D-117: a password of a user without import that its provider stores, for example in an LDAP directory, changes no local data
+    private static boolean unchanged(Event event) {
+        return (event.getType() == EventType.UPDATE_PASSWORD || event.getType() == EventType.RESET_PASSWORD
+                || event.getType() == EventType.UPDATE_CREDENTIAL)
+                && !StorageId.isLocalStorage(event.getUserId());
+    }
+
+    // D-117: admin actions that change no user data, so no wrapper captures them
+    private static boolean unchanged(AdminEvent event, String[] segments) {
+        if (event.getOperationType() != OperationType.ACTION || event.getResourceType() != ResourceType.USER || segments.length < 3) {
+            return false;
+        }
+        return switch (segments[2]) {
+            // they send an email with an action token; the user's change comes later, through the token
+            case "send-verify-email", "execute-actions-email", "reset-password-email" -> true;
+            // it creates a session for the administrator in the user's name and leaves the user as it is
+            case "impersonation" -> true;
+            default -> false;
+        };
+    }
+
+    // D-117: one ERROR line per user that an old path captured and no wrapper did, which the end-to-end tests look for
+    private void reportUnwrapped() {
+        if (!dispatcher.config().captureCheck()) {
+            return;
+        }
+        checked.forEach((userId, path) -> {
+            if (!wrapped.contains(userId)) {
+                LOG.errorf("%s %s captured user %s, which no wrapper captured in the same transaction", CAPTURE_CHECK, path, userId);
+            }
+        });
     }
 
     private CaptureContext captureSession(Event event, Kind kind) {
@@ -580,6 +643,7 @@ public final class CaptureContext {
     }
 
     private void guardAndSend() {
+        reportUnwrapped();
         long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
         // A removed session without a stored row has no user (R-SPI-21).
         Set<String> users = new HashSet<>();

@@ -15,6 +15,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 import org.keycloak.credential.CredentialModel;
+import org.keycloak.events.EventBuilder;
+import org.keycloak.events.EventType;
 
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -34,6 +36,18 @@ public final class TestResource {
         this.session = session;
         this.realm = realm;
         this.auth = auth;
+    }
+
+    /**
+     * Emits an {@code UPDATE_PROFILE} event for the user without a write through Keycloak's user provider or user model, as a write
+     * that bypasses them would, so the capture check reports it (D-117).
+     */
+    @POST
+    @Path("users/{id}/unwrapped-update")
+    public Response unwrappedUpdate(@PathParam("id") String id) {
+        auth.users().requireManage();
+        new EventBuilder(realm, session).event(EventType.UPDATE_PROFILE).user(user(id)).success();
+        return Response.noContent().build();
     }
 
     /** Sets a user attribute through the user model, which emits no event (scenario step 5). */

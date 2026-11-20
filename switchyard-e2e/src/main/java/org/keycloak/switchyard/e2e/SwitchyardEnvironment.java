@@ -39,6 +39,9 @@ import org.testcontainers.utility.DockerImageName;
  */
 public final class SwitchyardEnvironment implements AutoCloseable {
 
+    private static final String CAPTURE_CHECK = "SWITCHYARD-CAPTURE-CHECK";
+    private static final List<String> CAPTURE_CHECK_FINDINGS = new ArrayList<>();
+
     public static final String REALM = "switchyard";
     public static final String USERNAME = "alice";
     public static final String CLIENT_ID = "switchyard-app";
@@ -562,6 +565,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
+                // D-117: until the old user capture paths are removed
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_CHECK", Boolean.toString(sandbox == null))
                 // a DEBUG line per dispatched batch, with its item identifiers, and one per scheduled task that ran
                 .withEnv("KC_LOG_LEVEL", "info,org.keycloak.switchyard:debug,org.keycloak.services.scheduled:debug")
                 // Keycloak's expiry tasks run every 15 seconds instead of every 15 minutes, so a test sees them run with the wrapped event store
@@ -607,7 +612,28 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private void forwardLogs(GenericContainer<?> container, String logger) {
         if (sandbox == null) {
-            container.withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger(logger)).withSeparateOutputStreams());
+            Slf4jLogConsumer forward = new Slf4jLogConsumer(LoggerFactory.getLogger(logger)).withSeparateOutputStreams();
+            container.withLogConsumer(frame -> {
+                forward.accept(frame);
+                String line = frame.getUtf8StringWithoutLineEnding();
+                if (line != null && line.contains(CAPTURE_CHECK)) {
+                    synchronized (CAPTURE_CHECK_FINDINGS) {
+                        CAPTURE_CHECK_FINDINGS.add(logger + ": " + line);
+                    }
+                }
+            });
+        }
+    }
+
+    /**
+     * Returns and forgets the lines of all Keycloak containers in this JVM that hold the capture check's marker, kept here because a
+     * stopped container's log is gone (D-117).
+     */
+    public static List<String> captureCheckFindings() {
+        synchronized (CAPTURE_CHECK_FINDINGS) {
+            List<String> findings = List.copyOf(CAPTURE_CHECK_FINDINGS);
+            CAPTURE_CHECK_FINDINGS.clear();
+            return findings;
         }
     }
 
