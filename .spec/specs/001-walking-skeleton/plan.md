@@ -249,7 +249,7 @@ A missing secret fails startup through config validation.
 - A JVM shutdown hook stops all containers; Testcontainers' Ryuk removes them if the JVM dies (`R-SBX-6`).
 - Scripts: `dev/sandbox.sh` (builds and runs `SandboxMain` with one `./mvnw -q package exec:java` over the reactor; `exec:java` is skipped in every module except `switchyard-e2e`), `dev/status.sh`, `dev/cutover.sh <mode>`; both use `curl` and `dev/.generated/sandbox.env`, and pass the secret through a file descriptor, so it doesn't show in the process list (`R-SBX-5`).
 - `SandboxIT` runs `SandboxMain` in the test JVM on free ports with its own sandbox file: start, check the file, run `dev/status.sh`, check the issuer on the public URL, the admin console and that no secret was printed, stop, and check that the containers, the network and the file are gone (`R-SBX-9`).
-  It doesn't run `green`, because `EndToEndIT` covers the clone and the late start of `GREEN`, and the walkthrough in `docs/sandbox.md` covers the command; this keeps it at about 36 seconds.
+  It doesn't run `green`, because `OperatingIT` covers the clone and the late start of `GREEN`, and the walkthrough in `docs/sandbox.md` covers the command; this keeps it at about 36 seconds.
 - `switchyard-e2e` declares `slf4j-api` 2.x itself, because Testcontainers brings 1.7, which can't bind `slf4j-simple` 2.x, so nothing was logged; failsafe writes test output to `target/failsafe-reports/*-output.txt`.
 
 ## Requirement → test mapping
@@ -260,9 +260,9 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 |---|---|
 | `R-WIRE-1` … `R-WIRE-4` | `WireContractTest` (common, unit) |
 | `R-WIRE-5` | Enforcer rule, checked by `./mvnw verify` |
-| `R-WIRE-6` | `EndToEndIT` checks both clusters' versions in the status: `BLUE` reports on ingestion, `GREEN` on its apply responses |
+| `R-WIRE-6` | `OperatingIT` checks both clusters' versions in the status: `BLUE` reports on ingestion, `GREEN` on its apply responses |
 | `R-SPI-1` … `R-SPI-3`, `R-SPI-6`, `R-SPI-7`, `R-SPI-9` | `CaptureIT` (batches the proxy accepted, and the user and session on the other cluster after delivery) |
-| `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `EndToEndIT` steps 7, 9, 11 |
+| `R-SPI-4`, `R-SPI-5` | `ApplyIT` (an applied session produces no batch) and `OperatingIT` step 5 |
 | `R-SPI-8`, `R-SPI-10`, `R-SPI-11` | `CaptureIT` (a batch has arrived when the request returns), `CaptureContextTest` (spi, unit: a batch that prepare serialized is dropped when the transaction then rolls back; a failed login emits `LOGIN_ERROR` and rolls back nothing that was captured, and Keycloak offers no way to roll back a successful login from outside) and `EndToEndIT` step 9 |
 | `R-SPI-12` | `CaptureIT` (paused proxy; container log assertions) and `DispatcherTest` (spi, unit: a rejecting proxy; log without batch contents) |
 | `R-SPI-15` | `UserLocksTest` (spi, unit) |
@@ -273,11 +273,11 @@ Test classes; `@QuarkusTest` classes run in `switchyard-proxy` with Vert.x stub 
 | `R-APL-1` … `R-APL-10` | `ApplyIT`; for `R-APL-4` it moves the target's clock forward (`D-11`) so the session started several seconds earlier and checks that its start times and a refresh with its token survive, so a second boundary never makes the test flaky; `CaptureIT` checks that a password `BLUE` hashed with its default algorithm (argon2) and capture sent logs the user in on `GREEN` |
 | `R-PRX-1` … `R-PRX-9`, `R-PRX-16` | `RoutingTest`, `MarkerTest` |
 | `R-PRX-10` … `R-PRX-15` | `CutoverTest` |
-| `R-STA-1` … `R-STA-3` | `StatusTest`; the Keycloak versions: `EndToEndIT` |
+| `R-STA-1` … `R-STA-3` | `StatusTest`; the Keycloak versions: `OperatingIT` |
 | `R-CFG-1`, `R-CFG-2`, `R-CFG-4`, `R-CFG-5` | `ConfigTest`, `SecretTest`, and the store tests |
 | `R-CFG-3`, `R-CFG-6` | `CaptureIT`, `ApplyIT` |
-| `R-E2E-1`, `R-E2E-2` | `EndToEndIT`, `DrainingIT` |
-| `R-SBX-1` … `R-SBX-9` | `SandboxIT`; `R-SBX-4` through `EndToEndIT` (clone and late start) and the walkthrough; `R-SBX-8` by review of `docs/sandbox.md` |
+| `R-E2E-1`, `R-E2E-2` | `OperatingIT`, which carries the scenario of `EndToEndIT` since Milestone 2e, `DrainingIT` |
+| `R-SBX-1` … `R-SBX-9` | `SandboxIT`; `R-SBX-4` through `OperatingIT` (clone and late start) and the walkthrough; `R-SBX-8` by review of `docs/sandbox.md` |
 
 ## Risks
 

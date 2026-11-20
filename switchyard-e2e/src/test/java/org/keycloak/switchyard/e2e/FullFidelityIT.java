@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
 
 import java.util.ArrayList;
@@ -24,8 +23,6 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 /**
  * The full fidelity scenario (R-E2E-3): a user with every replicated feature, its login, self-service changes, a switch to {@code GREEN}
  * and back, with both clusters' admin API showing the same state after each step.
- * <p>
- * Like {@link EndToEndIT}, it runs on a fresh clone and {@code GREEN} (D-12), which stays for the following tests.
  */
 class FullFidelityIT {
 
@@ -53,17 +50,15 @@ class FullFidelityIT {
         AdminClient admin = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
         assertEquals("BLUE", proxy.status().get("mode").asText());
 
-        // The attribute is outside the user profile, so the admin API accepts it only with this policy; the clone copies it to GREEN.
+        KeycloakNode greenNode = environment.greenNode();
+        // The attribute is outside the user profile, so the admin API accepts it only with this policy, a realm setting that each cluster needs (C-14).
         String profilePath = REALM_PATH + "/users/profile";
         JsonNode originalProfile = blueNode.admin().get(profilePath);
         ObjectNode profile = originalProfile.deepCopy();
         profile.put("unmanagedAttributePolicy", "ADMIN_EDIT");
-        blueNode.admin().put(profilePath, profile);
-
-        environment.stopGreen();
-        Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !proxy.status().get("targets").get("GREEN").get("ready").asBoolean());
-        environment.cloneBlueDatabase();
-        KeycloakNode greenNode = environment.startGreen();
+        for (KeycloakNode node : List.of(blueNode, greenNode)) {
+            node.admin().put(profilePath, profile);
+        }
         awaitNoBacklog();
         try {
             // Step 1

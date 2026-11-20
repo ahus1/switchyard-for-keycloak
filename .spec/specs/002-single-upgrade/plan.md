@@ -149,7 +149,7 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 ## switchyard-e2e
 
 - The test realm adds: organizations enabled with one organization and one organization group, a realm role, a client role, a top-level group, an OIDC identity provider that is never used for login, OTP as an optional credential, and a confidential client that requires consent and allows `offline_access`.
-- The steps of `R-E2E-3` run in a new class `FullFidelityIT`, on a fresh clone and `GREEN` like `EndToEndIT` (`D-12`).
+- The steps of `R-E2E-3` run in a new class `FullFidelityIT`, on a fresh clone and `GREEN` like `EndToEndIT` (`D-12`); since Milestone 2e, it sets the realm's profile policy on both clusters and runs on the shared `GREEN`.
 - The state comparison reads both clusters' admin API: the user representation, credentials (ID, type, label, created date, order), role mappings, groups, organizations with membership type, identity provider links, consents (`D-22`), and sessions with their offline flag.
 - OTP codes are computed in the test from the credential's secret, read from the OTP setup page.
 - `ResyncIT` covers `R-E2E-4`, reading the resync body from `BLUE`'s container log.
@@ -195,4 +195,4 @@ All paths use model APIs, never `EventBuilder` (`R-APL-10`), under `MIRROR_INBOU
 - **Offline session writes (verified)**: `OfflineSessionSpikeIT` (T-20) showed on both versions that `D-7`'s persister path keeps an offline session's ID, start times and client session timestamps, and that the source's offline token refreshes on the target.
 - **Admin event paths**: the triggers match on resource paths, which Keycloak may change; `CaptureIT` covers each row on both versions.
 - **Model events from extensions**: an extension that changes users without these events is not captured (out of scope until 2b).
-- **Test duration**: `FullFidelityIT` adds a fresh `GREEN` (about 14 seconds); the spike runs only on demand.
+- **Test duration**: `FullFidelityIT` adds a fresh `GREEN` (about 14 seconds), no longer since Milestone 2e; the spike runs only on demand.

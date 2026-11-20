@@ -3,6 +3,7 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 /**
  * Operating switchyard between upgrades (D-81): it sleeps until an operator wakes it, a clone inherits the capture record,
  * and a replaced proxy keeps its mode from the state file.
+ * It carries the end-to-end scenario of the walking skeleton (R-E2E-1): a session from a login while {@code GREEN} is not running
+ * survives the switch to {@code GREEN} and the rollback to {@code BLUE}.
  * <p>
  * The scenario replaces the shared {@code GREEN} with a fresh clone and restarts the proxy; it leaves the environment in mode
  * {@code BLUE} with both clusters recording.
@@ -60,7 +63,7 @@ class OperatingIT {
         assertFalse(blueBefore.get("stored").asBoolean(), "no capture record before waking");
         assertTrue(beforeWaking.path("capture").isMissingNode(), "the desired state is unknown while GREEN is not running and BLUE sleeps");
 
-        // Step 2: asleep, a login creates no batch; awake, it is queued for GREEN.
+        // Step 2: asleep, a login creates no batch.
         ProxyNode proxy = environment.proxy();
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         awaitNoBacklog();
@@ -77,15 +80,18 @@ class OperatingIT {
         proxy.capture("RECORDING");
         awaitState(environment.blueNode(), "RECORDING");
         awaitState(environment.greenNode(), "RECORDING");
-        JsonNode tokens = browser.login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
-        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        assertTrue(accepted("GREEN") > toGreen, "the login is queued for GREEN once awake");
 
-        // Step 3: a fresh clone inherits the record that BLUE stored when it woke.
+        // Step 3: GREEN does not run, and its database is a fresh clone; awake, a login is queued for GREEN before it completes (R-E2E-1 steps 1 to 4).
         awaitNoBacklog();
         environment.stopGreen();
         Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !proxy.status().get("targets").get("GREEN").get("ready").asBoolean());
         environment.cloneBlueDatabase();
+        JsonNode tokens = browser.login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+        assertTrue(accepted("GREEN") > toGreen, "the login is queued for GREEN once awake");
+        assertTrue(proxy.status().get("targets").get("GREEN").get("pending").asLong() > 0, "the login's batches wait for GREEN");
+
+        // Step 4: GREEN boots late, catches up, and the clone inherits the record that BLUE stored when it woke.
         KeycloakNode greenNode = environment.startGreen();
         JsonNode blueRecord = report(environment.blueNode()).get("record");
         JsonNode greenReport = report(greenNode);
@@ -93,7 +99,7 @@ class OperatingIT {
         assertEquals("RECORDING", greenReport.get("record").get("state").asText());
         assertEquals(blueRecord.get("storedAt").asLong(), greenReport.get("record").get("storedAt").asLong(), "the record of the clone, not a push");
 
-        // Step 4: cut over; the session from step 2 works on GREEN.
+        // Step 5: cut over; the session from step 3 works on GREEN, and SSO issues a code without a login form (R-E2E-1 steps 5 to 9).
         String userId = environment.blueNode().admin().get(REALM_PATH + "/users?exact=true&username=" + SwitchyardEnvironment.USERNAME)
                 .get(0).get("id").asText();
         Await.until(TIMEOUT, "the session " + sid + " on GREEN", () -> session(greenNode, userId, sid) != null);
@@ -102,10 +108,21 @@ class OperatingIT {
         awaitNoBacklog();
         proxy.cutover("DRAINING_TO_GREEN");
         proxy.cutover("GREEN");
-        tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
-        assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
+        // GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
+        long lastAccessBefore = session(environment.blueNode(), userId, sid).get("lastAccess").asLong();
+        greenNode.setTimeOffset(10);
+        try {
+            tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
+            assertEquals(sid, Browser.claims(tokens.get("access_token").asText()).get("sid").asText());
+            assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
+            assertTrue(session(environment.blueNode(), userId, sid).get("lastAccess").asLong() > lastAccessBefore,
+                    "BLUE has the later last refresh time when the response arrives");
+            assertNotNull(Browser.codeOf(browser.authorizeWithSso()), "GREEN issues a code without a login form");
+        } finally {
+            greenNode.setTimeOffset(0);
+        }
 
-        // Step 5: a new proxy with the state file keeps mode GREEN.
+        // Step 6: a new proxy with the state file keeps mode GREEN.
         awaitNoBacklog();
         ProxyNode restarted = environment.restartProxy();
         assertEquals(proxy.publicUrl(), restarted.publicUrl(), "the same host port, so the clusters' hostname still matches");
@@ -116,18 +133,26 @@ class OperatingIT {
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
 
-        // Step 6: neither the cluster that the mode routes to nor a cluster that is ready can be purged (R-PRX-38).
+        // Step 7: neither the cluster that the mode routes to nor a cluster that is ready can be purged (R-PRX-38).
         assertEquals(409, restarted.purge("GREEN").statusCode());
         assertEquals(409, restarted.purge("BLUE").statusCode());
 
-        // Step 7: back to BLUE, where the session still works.
+        // Step 8: back to BLUE, where the session still works, and its logout reaches GREEN (R-E2E-1 steps 10 to 13).
         awaitNoBacklog();
         restarted.cutover("DRAINING_TO_BLUE");
         restarted.cutover("BLUE");
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
         browser.logout(tokens.get("refresh_token").asText(), clientSecret);
+        Await.until(TIMEOUT, "the session " + sid + " gone from GREEN", () -> session(greenNode, userId, sid) == null);
         awaitNoBacklog();
+        JsonNode targets = restarted.status().get("targets");
+        for (String target : new String[] {"BLUE", "GREEN"}) {
+            assertEquals(0, targets.get(target).get("failed").asLong(), "failed batches for " + target);
+        }
+        E2eSettings settings = E2eSettings.load();
+        assertEquals(settings.keycloakBaselineVersion(), targets.get("BLUE").get("keycloakVersion").asText());
+        assertEquals(settings.keycloakLatestVersion(), targets.get("GREEN").get("keycloakVersion").asText());
     }
 
     // leaves the shared environment in mode BLUE with both clusters recording, also after a failure

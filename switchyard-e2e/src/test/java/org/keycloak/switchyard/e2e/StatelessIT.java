@@ -69,7 +69,7 @@ class StatelessIT {
         assertFalse(browser(environment.blueNode()).active(accessToken, clientSecret), "the token on BLUE");
     }
 
-    /** CompletenessIT steps 1 and 2 without the user cache: only the wrapped user provider carries these writes (R-SPI-46, L-8, L-21). */
+    /** CompletenessIT steps 1 and 2 without the user cache: the wrapped user provider and the user model proxies sit directly on the stored users (R-SPI-46, R-SPI-58). */
     @Test
     void credentialWritesWithoutEventsOnGreenReachBlue() {
         CompletenessIT.labelChangeReaches(environment, environment.greenNode(), environment.blueNode());
