@@ -67,7 +67,7 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   The hidden option `capture-check`, the `ERROR` line with the marker for each target of a user, admin or pre-removal event that no wrapper captured, the allow list with reasons, the option set in the environment, and the scan of the container logs in `SharedEnvironment` after each class (`R-SPI-65`, `D-117`).
   Done when: a test-only write through an unwrapped path makes the scan fail; the full verify and `./mvnw -B verify -Pextended` are green with the check on.
 
-- [ ] **T-90 Removal of the other user capture paths.**
+- [x] **T-90 Removal of the other user capture paths.**
   The user parts of `CaptureContext.record(Event)`, `record(AdminEvent)`, `record(ProviderEvent)` and `invalidated()`, the refresh capture, the `cluster` package with its provider factory, and the check of T-89 (`R-SPI-1`, `R-SPI-17` … `R-SPI-20`, `R-SPI-22`, `R-SPI-37`, `R-SPI-38`, `R-SPI-42`).
   Done when: `FederatedUsersIT` step 6 passes; `CaptureIT`, `FullFidelityIT` and `CompletenessIT` pass without the old paths; `./mvnw -B verify -Pextended` is green.
 

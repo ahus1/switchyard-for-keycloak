@@ -3,7 +3,6 @@ package org.keycloak.switchyard.spi.capture;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,7 +16,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
-import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
 import org.keycloak.events.Details;
@@ -29,16 +27,11 @@ import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
 import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.ClientModel;
-import org.keycloak.models.FederatedIdentityModel;
-import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
-import org.keycloak.models.OrganizationModel;
 import org.keycloak.models.RealmModel;
-import org.keycloak.models.RoleModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.session.UserSessionPersisterProvider;
-import org.keycloak.provider.ProviderEvent;
 import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
@@ -67,22 +60,8 @@ import org.keycloak.util.TokenUtil;
 public final class CaptureContext {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Logger LOG = Logger.getLogger(CaptureContext.class);
-    static final String CAPTURE_CHECK = "SWITCHYARD-CAPTURE-CHECK";
 
     private enum Kind { USER, SESSION, LOGOUT, DELETE, USER_LOGOUT, GRANT_REVOKE }
-
-    // R-SPI-18
-    private static final Set<EventType> USER_CHANGES = EnumSet.of(EventType.REGISTER, EventType.UPDATE_PROFILE, EventType.UPDATE_EMAIL,
-            EventType.VERIFY_EMAIL, EventType.VERIFY_PROFILE, EventType.UPDATE_PASSWORD, EventType.UPDATE_TOTP, EventType.REMOVE_TOTP,
-            EventType.UPDATE_CREDENTIAL, EventType.REMOVE_CREDENTIAL, EventType.RESET_PASSWORD, EventType.FEDERATED_IDENTITY_LINK,
-            EventType.REMOVE_FEDERATED_IDENTITY, EventType.FEDERATED_IDENTITY_OVERRIDE_LINK, EventType.IDENTITY_PROVIDER_LINK_ACCOUNT,
-            EventType.GRANT_CONSENT, EventType.UPDATE_CONSENT, EventType.CUSTOM_REQUIRED_ACTION, EventType.EXECUTE_ACTION_TOKEN,
-            EventType.USER_DISABLED_BY_PERMANENT_LOCKOUT);
-
-    // R-SPI-17: admin events on a user and below; paths of groups or roles are ignored
-    private static final Set<ResourceType> USER_RESOURCES = EnumSet.of(ResourceType.USER, ResourceType.GROUP_MEMBERSHIP,
-            ResourceType.REALM_ROLE_MAPPING, ResourceType.CLIENT_ROLE_MAPPING);
 
     // A SESSION target with orLogout becomes a SESSION_LOGOUT when the session is absent (R-SPI-26).
     private record Target(Kind kind, String userId, String sessionId, boolean offline, boolean orLogout, String clientId) {
@@ -107,9 +86,6 @@ public final class CaptureContext {
     // D-52: the writes that Keycloak applies at once, which a rollback leaves in place
     private final Map<String, SwitchyardPayload> immediate = new LinkedHashMap<>();
     private final List<SwitchyardPayload> stored = new ArrayList<>();
-    // D-117: the users that a wrapper captured, and the users that an old path captured, with the path
-    private final Set<String> wrapped = new HashSet<>();
-    private final Map<String, String> checked = new LinkedHashMap<>();
 
     private static final String REUSE_EXCEEDED = "Maximum allowed refresh token reuse exceeded";
 
@@ -126,7 +102,8 @@ public final class CaptureContext {
     }
 
     /**
-     * Records the targets of a successful user event (R-SPI-1 … R-SPI-4, R-SPI-18, R-SPI-19); ignores other events.
+     * Records the sessions, logouts and revoked grants of a successful event (R-SPI-1 … R-SPI-4, R-SPI-22); ignores other events.
+     * The wrapped user provider and federated storage capture the users (D-100).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, Event event) {
         if (!dispatcher.recording()) {
@@ -140,17 +117,6 @@ public final class CaptureContext {
                 || event.getRealmId() == null) {
             return;
         }
-        if (USER_CHANGES.contains(event.getType())) {
-            CaptureContext context = of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId());
-            if (!unchanged(event)) {
-                context.check(event.getUserId(), "event " + event.getType());
-            }
-            return;
-        }
-        if (event.getType() == EventType.DELETE_ACCOUNT) {
-            of(session, dispatcher, event.getRealmId()).captureDelete(event.getUserId()).check(event.getUserId(), "event " + event.getType());
-            return;
-        }
         if (event.getType() == EventType.REVOKE_GRANT) {
             revokeGrant(session, dispatcher, event);
             return;
@@ -159,11 +125,9 @@ public final class CaptureContext {
             return;
         }
         switch (event.getType()) {
-            case LOGIN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION);
-            case CODE_TO_TOKEN -> of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureSession(event, Kind.SESSION)
-                    .captureOffline(event);
+            case LOGIN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION);
+            case CODE_TO_TOKEN, REFRESH_TOKEN -> of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
             case CLIENT_LOGIN -> clientLogin(session, dispatcher, event);
-            case REFRESH_TOKEN -> refresh(of(session, dispatcher, event.getRealmId()), event);
             case LOGOUT -> logout(session, dispatcher, event);
             default -> {
             }
@@ -175,52 +139,6 @@ public final class CaptureContext {
         if (event.getDetails() != null && event.getDetails().get(Details.REFRESH_TOKEN_TYPE) != null) {
             of(session, dispatcher, event.getRealmId()).captureSession(event, Kind.SESSION).captureOffline(event);
         }
-    }
-
-    // R-SPI-42: without the user cache, no invalidation reports changes without events, so each refresh also sends the user
-    private static void refresh(CaptureContext context, Event event) {
-        if (context.dispatcher.isUserCacheDisabled()) {
-            context.captureUser(event.getUserId());
-        }
-        context.captureSession(event, Kind.SESSION).captureOffline(event);
-    }
-
-    /**
-     * Sends, in a batch of their own per realm, the users whose cached copies the node invalidated and that no capture of the
-     * session names (R-SPI-37); the realm of each comes from its stored row, or for a user without one from the event, which
-     * then sends a {@code USER_DELETE}.
-     */
-    public static void invalidated(KeycloakSession session, Dispatcher dispatcher, Map<String, String> users) {
-        if (!dispatcher.recording() || mirrored(session)) {
-            return;
-        }
-        Set<String> named = new HashSet<>();
-        session.getAttributes().values().forEach(value -> {
-            if (value instanceof CaptureContext context) {
-                context.targets.keySet().stream().filter(key -> key.startsWith("user:")).forEach(key -> named.add(key.substring("user:".length())));
-            }
-        });
-        Map<String, String> unnamed = new LinkedHashMap<>(users);
-        unnamed.keySet().removeAll(named);
-        if (unnamed.isEmpty()) {
-            return;
-        }
-        Map<String, CaptureContext> contexts = new LinkedHashMap<>();
-        try {
-            Map<String, String> stored = dispatcher.guard().realms(session, unnamed.keySet());
-            unnamed.forEach((userId, eventRealmId) -> {
-                String realmId = stored.get(userId);
-                if (realmId != null) {
-                    contexts.computeIfAbsent(realmId, id -> new CaptureContext(session, dispatcher, id)).captureUser(userId);
-                } else if (eventRealmId != null) {
-                    contexts.computeIfAbsent(eventRealmId, id -> new CaptureContext(session, dispatcher, id)).captureDelete(userId);
-                }
-            });
-        } catch (RuntimeException e) {
-            dispatcher.captureFailed("unknown", unnamed.keySet().toString(), e);
-            return;
-        }
-        contexts.values().forEach(CaptureContext::sendAfterCommit);
     }
 
     // R-SPI-33: Keycloak detaches the client session for the error after this event, so the session is read once the request's session closes
@@ -282,15 +200,13 @@ public final class CaptureContext {
                 context.captureSession(Target.session(Kind.SESSION, event.getUserId(), event.getSessionId(), true, true));
             }
         } else if (details.get(Details.REVOKED_CLIENT) != null) {
-            // D-117: unchecked, because without a consent it removes only offline sessions, which the GRANT_REVOKE item carries;
-            // a consent goes through the user provider's revokeConsentForClient
-            of(session, dispatcher, event.getRealmId()).captureUser(event.getUserId()).captureGrantRevoke(event.getUserId(), details.get(Details.REVOKED_CLIENT));
+            of(session, dispatcher, event.getRealmId()).captureGrantRevoke(event.getUserId(), details.get(Details.REVOKED_CLIENT));
         }
     }
 
     /**
-     * Records the targets of a successful admin event on {@code users/{id}} or below, or on {@code sessions/{id}}
-     * (R-SPI-17, R-SPI-19 … R-SPI-22).
+     * Records the logout or revoked grant of a successful admin action on {@code users/{id}}, or the removal of
+     * {@code sessions/{id}} (R-SPI-20 … R-SPI-22).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, AdminEvent event) {
         if (!dispatcher.recording() || mirrored(session) || event.getError() != null || event.getRealmId() == null || event.getOperationType() == null
@@ -306,27 +222,14 @@ public final class CaptureContext {
             removeSession(session, dispatcher, event, segments[1]);
             return;
         }
-        if (!USER_RESOURCES.contains(event.getResourceType()) || !segments[0].equals("users")) {
+        if (event.getResourceType() != ResourceType.USER || event.getOperationType() != OperationType.ACTION || !segments[0].equals("users")) {
             return;
         }
         String userId = segments[1];
-        CaptureContext context = of(session, dispatcher, event.getRealmId());
-        boolean userAction = event.getResourceType() == ResourceType.USER;
-        String path = "admin " + event.getOperationType() + " " + event.getResourceType() + " " + event.getResourcePath();
-        if (userAction && event.getOperationType() == OperationType.DELETE && segments.length == 2) {
-            context.captureDelete(userId).check(userId, path);
-            return;
-        }
-        context.captureUser(userId);
-        if (!unchanged(event, segments)) {
-            context.check(userId, path);
-        }
-        if (userAction && event.getOperationType() == OperationType.ACTION) {
-            if (segments.length == 3 && segments[2].equals("logout")) {
-                context.targets.putIfAbsent("logout:" + userId, Target.user(Kind.USER_LOGOUT, userId));
-            } else if (segments.length == 4 && segments[2].equals("consents")) {
-                context.captureGrantRevoke(userId, segments[3]);
-            }
+        if (segments.length == 3 && segments[2].equals("logout")) {
+            of(session, dispatcher, event.getRealmId()).targets.putIfAbsent("logout:" + userId, Target.user(Kind.USER_LOGOUT, userId));
+        } else if (segments.length == 4 && segments[2].equals("consents")) {
+            of(session, dispatcher, event.getRealmId()).captureGrantRevoke(userId, segments[3]);
         }
     }
 
@@ -352,62 +255,26 @@ public final class CaptureContext {
     }
 
     /**
-     * Records the user of a model event (R-SPI-17, R-SPI-19, D-20); ignores other events.
-     */
-    public static void record(Dispatcher dispatcher, ProviderEvent event) {
-        if (!dispatcher.recording()) {
-            return;
-        }
-        switch (event) {
-            case GroupModel.GroupMemberJoinEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
-            case GroupModel.GroupMemberLeaveEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
-            case RoleModel.RoleGrantedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
-            case RoleModel.RoleRevokedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
-            case FederatedIdentityModel.FederatedIdentityCreatedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
-            case FederatedIdentityModel.FederatedIdentityRemovedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.USER, e);
-            case OrganizationModel.OrganizationMembershipEvent e ->
-                    model(e.getSession(), dispatcher, e.getSession().getContext().getRealm(), e.getUser(), Kind.USER, e);
-            // Removing a managed organization member publishes no UserRemovedEvent, only this one; see the plan's removals.
-            case UserModel.UserPreRemovedEvent e -> model(e.getKeycloakSession(), dispatcher, e.getRealm(), e.getUser(), Kind.DELETE, e);
-            default -> {
-            }
-        }
-    }
-
-    /**
      * Records the user of a write through the wrapped user provider that took effect, or its removal (R-SPI-46, R-SPI-56, D-89);
      * a write that names no realm takes the realm of the session's context.
      */
     public static void userWritten(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, boolean removed) {
         if (dispatcher.recording()) {
-            CaptureContext context = user(session, dispatcher, realm != null ? realm : session.getContext().getRealm(), userId,
-                    removed ? Kind.DELETE : Kind.USER);
-            if (context != null) {
-                context.wrapped.add(userId);
-            }
+            user(session, dispatcher, realm != null ? realm : session.getContext().getRealm(), userId, removed);
         }
     }
 
-    private static void model(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, UserModel user, Kind kind, ProviderEvent event) {
-        String userId = user == null ? null : user.getId();
-        CaptureContext context = user(session, dispatcher, realm, userId, kind);
-        if (context != null) {
-            context.check(userId, "model " + event.getClass().getSimpleName());
-        }
-    }
-
-    private static CaptureContext user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, Kind kind) {
-        // Model events also fire outside of requests, for example on a realm import at startup.
+    private static void user(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, boolean removed) {
+        // Writes also happen outside of requests, for example on a realm import at startup.
         if (session == null || realm == null || userId == null || mirrored(session) || !session.getTransactionManager().isActive()) {
-            return null;
+            return;
         }
         CaptureContext context = of(session, dispatcher, realm.getId());
-        if (kind == Kind.DELETE) {
+        if (removed) {
             context.captureDelete(userId);
         } else {
             context.captureUser(userId);
         }
-        return context;
     }
 
     /** Records a single-use record written with {@code put}, which Keycloak stores at the commit (R-SPI-34). */
@@ -558,54 +425,14 @@ public final class CaptureContext {
         return context;
     }
 
-    private CaptureContext captureUser(String userId) {
+    private void captureUser(String userId) {
         targets.putIfAbsent("user:" + userId, Target.user(Kind.USER, userId));
-        return this;
     }
 
     // R-SPI-19: the delete takes the user's place, and the user's other items are dropped when reading
-    private CaptureContext captureDelete(String userId) {
+    private void captureDelete(String userId) {
         deletedUsers.add(userId);
         targets.put("user:" + userId, Target.user(Kind.DELETE, userId));
-        return this;
-    }
-
-    private CaptureContext check(String userId, String path) {
-        checked.putIfAbsent(userId, path);
-        return this;
-    }
-
-    // D-117: a password of a user without import that its provider stores, for example in an LDAP directory, changes no local data
-    private static boolean unchanged(Event event) {
-        return (event.getType() == EventType.UPDATE_PASSWORD || event.getType() == EventType.RESET_PASSWORD
-                || event.getType() == EventType.UPDATE_CREDENTIAL)
-                && !StorageId.isLocalStorage(event.getUserId());
-    }
-
-    // D-117: admin actions that change no user data, so no wrapper captures them
-    private static boolean unchanged(AdminEvent event, String[] segments) {
-        if (event.getOperationType() != OperationType.ACTION || event.getResourceType() != ResourceType.USER || segments.length < 3) {
-            return false;
-        }
-        return switch (segments[2]) {
-            // they send an email with an action token; the user's change comes later, through the token
-            case "send-verify-email", "execute-actions-email", "reset-password-email" -> true;
-            // it creates a session for the administrator in the user's name and leaves the user as it is
-            case "impersonation" -> true;
-            default -> false;
-        };
-    }
-
-    // D-117: one ERROR line per user that an old path captured and no wrapper did, which the end-to-end tests look for
-    private void reportUnwrapped() {
-        if (!dispatcher.config().captureCheck()) {
-            return;
-        }
-        checked.forEach((userId, path) -> {
-            if (!wrapped.contains(userId)) {
-                LOG.errorf("%s %s captured user %s, which no wrapper captured in the same transaction", CAPTURE_CHECK, path, userId);
-            }
-        });
     }
 
     private CaptureContext captureSession(Event event, Kind kind) {
@@ -643,7 +470,6 @@ public final class CaptureContext {
     }
 
     private void guardAndSend() {
-        reportUnwrapped();
         long deadline = System.nanoTime() + dispatcher.config().dispatchTimeout().toNanos();
         // A removed session without a stored row has no user (R-SPI-21).
         Set<String> users = new HashSet<>();

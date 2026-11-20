@@ -272,6 +272,29 @@ class FederatedUsersIT {
                 () -> value.equals(green.admin().get(REALM_PATH + "/users/" + user.id()).path("firstName").asText()));
     }
 
+    /** Step 6, R-SPI-1, D-100: a login on BLUE of a user whose data did not change sends its sessions and no user item. */
+    @Test
+    void loginOfAnUnchangedUserSendsNoUserItem() {
+        KeycloakNode blue = environment.blueNode();
+        TestUser user = createUser(blue);
+        awaitNoBacklog();
+        long startMicros = System.currentTimeMillis() * 1000;
+        new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), environment.secrets().clientSecret());
+
+        Jaeger jaeger = new Jaeger(environment);
+        List<String> items = new ArrayList<>();
+        // the login and the code exchange each send a batch
+        Await.until(SharedEnvironment.TIMEOUT, "the login's batches in Jaeger", () -> {
+            items.clear();
+            for (Jaeger.Trace found : jaeger.traces("keycloak-blue", "switchyard dispatch", startMicros)) {
+                jaeger.trace(found.id()).all("switchyard dispatch").stream().map(span -> Jaeger.tag(span, "switchyard.items"))
+                        .filter(value -> value != null).forEach(items::add);
+            }
+            return items.size() >= 2;
+        });
+        assertTrue(items.stream().allMatch(value -> value.contains("SESSION_SYNC") && !value.contains("USER_UPSERT")), items.toString());
+    }
+
     /**
      * Step 7, second half, R-APL-27: GREEN on 26.8.2 stores verifiable credentials without the feature, and BLUE on 26.6.4, which does not
      * store them, applies the rest of each item and logs a {@code WARN} with the user and the source's version.

@@ -74,7 +74,7 @@ class GuardIT {
 
         List<String> warnings = guardLines(blue, user).stream().filter(line -> line.contains("Guard timed out")).toList();
         assertFalse(warnings.isEmpty(), "the WARN line of the unguarded send");
-        assertTrue(warnings.stream().allMatch(line -> line.contains("WARN") && line.contains("to resync, send {\"users\":[\"" + user.id() + "\"")),
+        assertTrue(warnings.stream().allMatch(line -> line.contains("WARN") && line.contains("to resync, send {\"users\":[],\"sessions\":[{\"id\":\"" + sid + "\",\"userId\":\"" + user.id() + "\"}]}")),
                 "the WARN line names the resync request: " + warnings);
         assertNotNull(session(environment.greenNode(), user.id(), sid), "the unguarded batch reaches GREEN");
     }

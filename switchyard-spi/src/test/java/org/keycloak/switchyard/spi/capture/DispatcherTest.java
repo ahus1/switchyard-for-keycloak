@@ -96,7 +96,7 @@ class DispatcherTest {
     private Dispatcher dispatcher() {
         return new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, false));
+                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL));
     }
 
     @Test

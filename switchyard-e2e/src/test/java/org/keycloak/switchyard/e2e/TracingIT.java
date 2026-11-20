@@ -6,26 +6,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
+import static org.keycloak.switchyard.e2e.Jaeger.tag;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.switchyard.e2e.Jaeger.Trace;
 import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 
 /**
@@ -33,8 +26,6 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
  */
 class TracingIT {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final List<String> HOPS = List.of("switchyard dispatch", "switchyard ingest", "switchyard deliver", "switchyard apply");
 
     private static SwitchyardEnvironment environment;
@@ -110,12 +101,11 @@ class TracingIT {
 
     /** Waits until Jaeger has the login's trace with all its hops, as the services export in batches. */
     private Trace awaitTrace(long startMicros) {
+        Jaeger jaeger = new Jaeger(environment);
         AtomicReference<Trace> found = new AtomicReference<>();
         Await.until(TIMEOUT, "the login's trace in Jaeger", () -> {
-            JsonNode traces = query("/api/traces?service=keycloak-blue&limit=50&start=" + startMicros + "&operation="
-                    + URLEncoder.encode("switchyard dispatch", StandardCharsets.UTF_8));
-            for (JsonNode candidate : traces.path("data")) {
-                Trace trace = new Trace(query("/api/traces/" + candidate.get("traceID").asText()).get("data").get(0));
+            for (Trace candidate : jaeger.traces("keycloak-blue", "switchyard dispatch", startMicros)) {
+                Trace trace = jaeger.trace(candidate.id());
                 JsonNode dispatch = trace.first("switchyard dispatch");
                 if (dispatch != null && tag(dispatch, "switchyard.items").contains("SESSION_SYNC")
                         && HOPS.stream().allMatch(hop -> trace.first(hop) != null)) {
@@ -126,72 +116,5 @@ class TracingIT {
             return false;
         });
         return found.get();
-    }
-
-    private static JsonNode query(String path) {
-        try {
-            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(environment.jaegerUrl() + path)).build(),
-                    HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 404) {
-                return JSON.createObjectNode();
-            }
-            assertEquals(200, response.statusCode(), response.body());
-            return JSON.readTree(response.body());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static String tag(JsonNode span, String key) {
-        for (JsonNode tag : span.get("tags")) {
-            if (key.equals(tag.get("key").asText())) {
-                return tag.get("value").asText();
-            }
-        }
-        return null;
-    }
-
-    /** A trace in the format of Jaeger's query API. */
-    private record Trace(JsonNode json) {
-
-        List<JsonNode> spans() {
-            return json.get("spans").valueStream().toList();
-        }
-
-        JsonNode first(String operation) {
-            return spans().stream().filter(span -> operation.equals(span.get("operationName").asText())).findFirst().orElse(null);
-        }
-
-        JsonNode single(String operation) {
-            List<JsonNode> matching = spans().stream().filter(span -> operation.equals(span.get("operationName").asText())).toList();
-            assertEquals(1, matching.size(), operation);
-            return matching.getFirst();
-        }
-
-        String service(JsonNode span) {
-            return json.get("processes").get(span.get("processID").asText()).get("serviceName").asText();
-        }
-
-        JsonNode parent(JsonNode span) {
-            for (JsonNode reference : span.path("references")) {
-                if ("CHILD_OF".equals(reference.get("refType").asText())) {
-                    String id = reference.get("spanID").asText();
-                    return spans().stream().filter(candidate -> id.equals(candidate.get("spanID").asText())).findFirst().orElse(null);
-                }
-            }
-            return null;
-        }
-
-        boolean isAncestor(JsonNode ancestor, JsonNode span) {
-            for (JsonNode current = parent(span); current != null; current = parent(current)) {
-                if (ancestor.get("spanID").asText().equals(current.get("spanID").asText())) {
-                    return true;
-                }
-            }
-            return false;
-        }
     }
 }

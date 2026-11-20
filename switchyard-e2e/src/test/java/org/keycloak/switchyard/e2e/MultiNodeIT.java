@@ -30,7 +30,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.RegisterExtension;
 
 /**
  * Two {@code BLUE} nodes in one Keycloak cluster change the same user or session at the same moment, and after the queue has
@@ -45,9 +44,6 @@ class MultiNodeIT {
     private static final Pattern SEVERAL_MEMBERS = Pattern.compile("ISPN000094: Received new cluster view .*\\([2-9]\\)");
 
     private static SwitchyardEnvironment environment;
-
-    @RegisterExtension
-    static final Diagnostics DIAGNOSTICS = new Diagnostics(() -> environment == null ? "no environment" : environment.diagnostics());
     private static KeycloakNode first;
     private static KeycloakNode second;
     private static String clientSecret;

@@ -35,7 +35,6 @@ public final class Dispatcher {
     private final AtomicLong captureFailures = new AtomicLong();
     private final AtomicLong guardTimeouts = new AtomicLong();
     private final AtomicLong withoutRows = new AtomicLong();
-    private volatile boolean userCacheDisabled;
 
     public Dispatcher(SwitchyardConfig config) {
         this(config, new Guard());
@@ -132,16 +131,6 @@ public final class Dispatcher {
     void sentWithoutRows(BatchSummary summary) {
         long count = withoutRows.incrementAndGet();
         LOG.debugf("No stored rows to lock for %s, sending it unguarded; batches without rows: %d", summary, count);
-    }
-
-    // R-SPI-40, D-45
-    public void userCacheDisabled() {
-        userCacheDisabled = true;
-        LOG.info("Keycloak's user cache is disabled, so user changes without events reach the other cluster only with the user's next login or refresh");
-    }
-
-    boolean isUserCacheDisabled() {
-        return userCacheDisabled;
     }
 
     void captureFailed(String realm, String targets, RuntimeException e) {

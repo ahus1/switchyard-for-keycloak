@@ -57,25 +57,6 @@ class CaptureIT {
         environment = SharedEnvironment.get();
     }
 
-    /** D-117: a user event without a write through the wrappers, as an unwrapped write sends one, logs the capture check's marker. */
-    @Test
-    void captureCheckReportsAUserThatNoWrapperCaptured() {
-        KeycloakNode blue = environment.blueNode();
-        TestUser user = createUser(blue);
-        awaitNoBacklog();
-        assertEquals(204, blue.admin().send("POST", REALM_PATH + "/switchyard-test/users/" + user.id() + "/unwrapped-update", "").statusCode());
-        awaitNoBacklog();
-
-        List<String> findings = new ArrayList<>();
-        Await.until(SharedEnvironment.TIMEOUT, "the capture check's marker", () -> {
-            findings.addAll(SwitchyardEnvironment.captureCheckFindings());
-            return findings.stream().anyMatch(line -> line.contains(user.id()));
-        });
-        assertTrue(findings.stream().anyMatch(line -> line.contains("ERROR") && line.contains("event UPDATE_PROFILE captured user " + user.id())),
-                "the ERROR line names the path and the user: " + findings);
-        assertEquals(List.of(), findings.stream().filter(line -> !line.contains(user.id())).toList(), "no other findings");
-    }
-
     @Test
     void loginRefreshAndLogoutAreCaptured() {
         KeycloakNode blueNode = environment.blueNode();

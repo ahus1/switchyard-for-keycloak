@@ -35,8 +35,7 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
  * The completeness scenario of Milestone 2d (D-95): credential writes without events reach the other cluster.
  * <p>
  * It runs in the shared environment with its own users and leaves the proxy in mode {@code BLUE}.
- * {@code BLUE} has the user cache, whose invalidations carry these writes too (R-SPI-37), so {@link StatelessIT} repeats
- * steps 1 and 2 on a cluster without it, which only the wrapped user provider covers.
+ * {@link StatelessIT} repeats steps 1 and 2 on a cluster without the user cache.
  */
 class CompletenessIT {
 

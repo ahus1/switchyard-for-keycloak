@@ -30,6 +30,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.keycloak.common.Version;
 import org.keycloak.common.util.MultivaluedHashMap;
 import org.keycloak.events.Details;
@@ -67,6 +69,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.util.TokenUtil;
@@ -86,7 +89,6 @@ class CaptureContextTest {
     private final AtomicInteger lockedRows = new AtomicInteger(1);
     private final AtomicInteger attempts = new AtomicInteger();
     private volatile boolean sessionRowsGone;
-    private final List<String> realmLookups = new ArrayList<>();
     private final Set<String> federatedRows = new HashSet<>();
     private HttpServer ingestion;
     private Dispatcher dispatcher;
@@ -96,14 +98,6 @@ class CaptureContextTest {
         @Override
         void transaction(KeycloakSession origin, String realmId, Job job) {
             job.run(origin, origin.realms().getRealm(realmId));
-        }
-
-        @Override
-        Map<String, String> realms(KeycloakSession origin, java.util.Collection<String> userIds) {
-            realmLookups.addAll(userIds);
-            Map<String, String> realms = new HashMap<>();
-            userIds.stream().filter(id -> id.startsWith("user-") && !id.equals("user-gone")).forEach(id -> realms.put(id, "realm-1"));
-            return realms;
         }
 
         @Override
@@ -144,7 +138,7 @@ class CaptureContextTest {
         dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofMillis(500),
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, false), new FakeGuard());
+                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL), new FakeGuard());
     }
 
     @AfterEach
@@ -210,8 +204,10 @@ class CaptureContextTest {
         assertEquals(0, dispatcher.guardTimeouts());
     }
 
-    @Test
-    void userWithoutALocalCopyGetsNoUpsertButItsSessionIsCaptured() throws IOException {
+    // R-SPI-1, D-100: the wrapped providers capture the user's changes, so a login or refresh sends only its session
+    @ParameterizedTest
+    @EnumSource(value = EventType.class, names = {"LOGIN", "CODE_TO_TOKEN", "REFRESH_TOKEN"})
+    void loginOrRefreshSendsItsSessionAndNoUser(EventType type) throws IOException {
         UserModel user = stub(UserModel.class, (name, args) -> name.equals("getId") ? "user-2" : null);
         UserSessionModel userSession = stub(UserSessionModel.class, (name, args) -> switch (name) {
             case "getId" -> "session-2";
@@ -220,13 +216,9 @@ class CaptureContextTest {
             default -> null;
         });
         UserSessionProvider sessions = stub(UserSessionProvider.class, (name, args) -> name.equals("getUserSession") ? userSession : null);
-        UserProvider localUsers = stub(UserProvider.class, (name, args) -> null);
-        Transaction committed = record(EventType.LOGIN, "user-2", "session-2", (session, name, args) -> switch (name) {
-            case "getProvider" -> args[0] == DatastoreProvider.class ? new DefaultDatastoreProvider(null, session)
-                    : args[0] == UserProvider.class ? localUsers : null;
-            case "sessions" -> sessions;
-            default -> throw new UnsupportedOperationException(name);
-        });
+        List<String> read = new ArrayList<>();
+        SessionHandler users = localUsers(read);
+        Transaction committed = record(type, "user-2", "session-2", (session, name, args) -> name.equals("sessions") ? sessions : users.handle(session, name, args));
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
         assertEquals(1, received.get());
@@ -234,6 +226,28 @@ class CaptureContextTest {
         assertEquals(1, batch.items().size());
         assertInstanceOf(SessionSync.class, batch.items().get(0));
         assertEquals(List.of("user-2"), batch.userIds());
+        assertEquals(List.of(), read, "the user is not read");
+    }
+
+    // R-SPI-20, D-100: an admin event on a user adds its logout; the wrapped providers capture the user's changes
+    @Test
+    void adminEventsOnAUserSendOnlyTheLogout() throws IOException {
+        Transaction committed = new Transaction(new ArrayList<>());
+        KeycloakSession session = session(committed, (self, name, args) -> {
+            throw new UnsupportedOperationException(name);
+        });
+        for (String path : List.of("users/user-1", "users/user-1/role-mappings/realm", "users/user-1/logout")) {
+            AdminEvent event = new AdminEvent();
+            event.setRealmId("realm-1");
+            event.setResourceType(path.endsWith("realm") ? ResourceType.REALM_ROLE_MAPPING : ResourceType.USER);
+            event.setOperationType(path.endsWith("logout") ? OperationType.ACTION : OperationType.UPDATE);
+            event.setResourcePath(path);
+            CaptureContext.record(session, dispatcher, event);
+        }
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
+        assertEquals(List.of(new UserLogout("user-1")), batch.items());
     }
 
     // D-112, R-SPI-24: a local row gives a USER_UPSERT, a federated user row a FEDERATED_USER_UPSERT, neither no user item
@@ -392,17 +406,9 @@ class CaptureContextTest {
         Transaction committed = record(EventType.LOGOUT, "user-1", "session-1", (session, name, args) -> {
             throw new UnsupportedOperationException(name);
         }, session -> {
-            AdminEvent delete = new AdminEvent();
-            delete.setRealmId("realm-1");
-            delete.setResourceType(ResourceType.USER);
-            delete.setOperationType(OperationType.DELETE);
-            delete.setResourcePath("users/user-1");
-            CaptureContext.record(session, dispatcher, delete);
-            Event update = new Event();
-            update.setType(EventType.UPDATE_PROFILE);
-            update.setRealmId("realm-1");
-            update.setUserId("user-1");
-            CaptureContext.record(session, dispatcher, update);
+            RealmModel realm = stub(RealmModel.class, (name, args) -> name.equals("getId") ? "realm-1" : null);
+            CaptureContext.userWritten(session, dispatcher, realm, "user-1", true);
+            CaptureContext.userWritten(session, dispatcher, realm, "user-1", false);
         });
         committed.afterCompletion.forEach(KeycloakTransaction::commit);
 
@@ -499,39 +505,6 @@ class CaptureContextTest {
         assertEquals(1, batch.items().size());
         assertEquals(true, ((SessionSync) batch.items().get(0)).offline());
         assertEquals(List.of("user-4"), batch.userIds());
-    }
-
-    // R-SPI-37: a user that the transaction's capture names is not sent twice, and one without a stored row is deleted
-    @Test
-    void invalidatedUsersThatNoCaptureNamesAreSentInABatchOfTheirOwn() throws IOException {
-        List<String> read = new ArrayList<>();
-        Transaction committed = record(EventType.LOGIN, "user-1", "session-1", localUsers(read), session -> {
-            Map<String, String> invalidated = new java.util.LinkedHashMap<>();
-            invalidated.put("user-1", null);
-            invalidated.put("user-2", null);
-            invalidated.put("user-gone", "realm-1");
-            invalidated.put("cache-key", null);
-            CaptureContext.invalidated(session, dispatcher, invalidated);
-        });
-
-        assertEquals(List.of("user-2", "user-gone", "cache-key"), realmLookups);
-        assertEquals(List.of("user-2"), read, "the invalidated user without a capture");
-        assertEquals(1, received.get());
-        SwitchyardBatch batch = new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class);
-        assertEquals(List.of(new UserDelete("user-gone")), batch.items());
-
-        committed.afterCompletion.forEach(KeycloakTransaction::commit);
-        assertEquals(List.of("user-2", "user-1"), read, "the login's own batch reads its user");
-    }
-
-    // R-SPI-42, D-45
-    @Test
-    void refreshSendsTheUserWhenTheUserCacheIsDisabled() {
-        dispatcher.userCacheDisabled();
-        List<String> read = new ArrayList<>();
-        Transaction committed = record(EventType.REFRESH_TOKEN, "user-5", "session-5", localUsers(read));
-        committed.afterCompletion.forEach(KeycloakTransaction::commit);
-        assertEquals(List.of("user-5"), read);
     }
 
     // R-SPI-43, R-SPI-53, R-SPI-55: stored events travel as written, without a lock, and name no user or session in the envelope

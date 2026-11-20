@@ -13,7 +13,6 @@ import org.keycloak.events.EventListenerProviderFactory;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
-import org.keycloak.models.cache.UserCache;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.provider.Provider;
 import org.keycloak.storage.configuration.ServerConfigStorageProvider;
@@ -77,11 +76,6 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     @Override
     public void postInit(KeycloakSessionFactory factory) {
         if (dispatcher != null) {
-            factory.register(event -> CaptureContext.record(dispatcher, event));
-            // D-45: the stateless feature or a disabled Infinispan user cache leaves no factory
-            if (factory.getProviderFactory(UserCache.class) == null) {
-                dispatcher.userCacheDisabled();
-            }
             startCapture(factory, dispatcher.capture());
         }
     }

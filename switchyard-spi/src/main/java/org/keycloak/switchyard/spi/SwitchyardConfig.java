@@ -18,7 +18,7 @@ import org.keycloak.switchyard.common.ClusterName;
  * The SPI options {@code --spi-events-listener--switchyard--*} (R-CFG-3).
  */
 public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
-        CaptureState defaultCaptureState, Duration captureRefreshInterval, boolean captureCheck) {
+        CaptureState defaultCaptureState, Duration captureRefreshInterval) {
 
     public static final Duration DEFAULT_DISPATCH_TIMEOUT = Duration.ofMillis(300);
     public static final int DEFAULT_RESYNC_MAX_ENTRIES = 100;
@@ -58,13 +58,11 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
         String maxEntries = blankToNull(options.apply("resync-max-entries"));
         String captureState = blankToNull(options.apply("default-capture-state"));
         String refresh = blankToNull(options.apply("capture-refresh-interval"));
-        // D-117: hidden, set only by the end-to-end environment until the old capture paths are removed
-        boolean captureCheck = Boolean.parseBoolean(blankToNull(options.apply("capture-check")));
         return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), URI.create(ingestionUrl), secret,
                 timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
                 maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive("resync-max-entries", maxEntries),
                 captureState == null ? DEFAULT_CAPTURE_STATE : CaptureState.valueOf(captureState.toUpperCase(Locale.ROOT)),
-                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive("capture-refresh-interval", parseDuration(refresh)), captureCheck));
+                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive("capture-refresh-interval", parseDuration(refresh))));
     }
 
     private static int positive(String option, String value) {

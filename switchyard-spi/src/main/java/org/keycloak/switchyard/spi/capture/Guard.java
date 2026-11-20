@@ -2,10 +2,8 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -137,29 +135,6 @@ class Guard {
             }
             job.run(session, realm);
         });
-    }
-
-    /**
-     * The realm ID of each user that has a stored row, or, for a user without import, a federated user row, read in a transaction of
-     * its own (R-SPI-37, D-116).
-     */
-    Map<String, String> realms(KeycloakSession origin, Collection<String> userIds) {
-        Map<String, String> realms = new HashMap<>();
-        KeycloakModelUtils.runJobInTransaction(origin.getKeycloakSessionFactory(), origin.getContext(), session -> {
-            EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
-            em.createQuery("SELECT u.id, u.realmId FROM UserEntity u WHERE u.id IN :ids", Object[].class)
-                    .setParameter("ids", userIds)
-                    .getResultList()
-                    .forEach(row -> realms.put((String) row[0], (String) row[1]));
-            List<String> others = userIds.stream().filter(id -> !realms.containsKey(id)).toList();
-            if (!others.isEmpty()) {
-                em.createQuery("SELECT f.id, f.realmId FROM FederatedUser f WHERE f.id IN :ids", Object[].class)
-                        .setParameter("ids", others)
-                        .getResultList()
-                        .forEach(row -> realms.put((String) row[0], (String) row[1]));
-            }
-        });
-        return realms;
     }
 
     /** Whether federated storage holds a row for the user in the realm, which a user without import has once it stores local data (D-112). */
