@@ -18,7 +18,7 @@ Each entry in that group is accepted by decision or planned for removal by a sch
 
 A revocation, sign-out or disabled account that holds on one cluster does not hold on the other, or a single-use item can be used again.
 
-- **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`).
+- **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`); the item encryption does not change this, because the records expire before a resync could help (`D-127`).
   Until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-21** A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user entities without the user provider, its user models or the federated storage, passes none of the wrappers, so it reaches the other cluster only with the user's next change through the API, which sends the whole user, or a resync (`R-RSY-1`); logins and refreshes send no user, so until then the other cluster keeps the user's previous state.
