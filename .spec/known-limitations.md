@@ -30,6 +30,9 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   - Source: [006 spec](specs/006-federated-users/spec.md); status: not accepted; planned for Milestone 2f (`D-124`).
 - **L-27** The freeze on structural edits (`C-14`) is not enforced: an edit on one cluster, such as a disabled client, a rotated client secret, a removed role or a changed authentication flow, does not reach the other, so after a switch a revoked client or permission works again.
   - Source: [constitution](constitution.md) `C-14`; status: not accepted; planned for Milestone 2f, the proxy refuses structural writes to the admin REST API and dynamic client registration (`D-126`); admin traffic that bypasses the proxy and realm imports at startup accepted.
+- **L-28** Keycloak's workflows, enabled by default, are not replicated: the state of each running workflow (`WORKFLOW_STATE`, with the step that is due next and when) stays on the cluster where an event started it, and the scheduled task that runs due steps runs on both clusters.
+  A step that is due may run twice, once on each cluster, for example an email sent twice or a user disabled on both clusters, or not at all after a switch, because the serving cluster lacks the workflow's state; a workflow that an event starts directly runs once, on the serving cluster.
+  - Source: walkthrough of `keycloak/keycloak#50802`; status: open, see [009](specs/009-hardening/spec.md).
 
 ## Users
 

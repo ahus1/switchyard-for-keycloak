@@ -743,6 +743,8 @@ Users:
   Replicating them is planned.
 - **L-27** Switchyard does not enforce the freeze on structural changes, see [Preconditions](#preconditions); an edit on one cluster, such as a disabled client or a rotated client secret, does not reach the other.
   A proxy that refuses such edits through the admin API and dynamic client registration while Switchyard records is planned.
+- **L-28** Switchyard does not replicate the state of Keycloak's workflows, and their scheduled steps run on both clusters: a step that is due, such as an email or disabling an inactive user, may run twice or, after a switch, not at all.
+  Workflows that an event starts run once, on the serving cluster; avoid scheduled workflow steps during the migration window.
 
 Changes that need a resync:
 

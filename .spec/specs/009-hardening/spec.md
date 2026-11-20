@@ -43,6 +43,11 @@ To be turned into EARS requirements once the open questions are settled.
 
 ## Open questions
 
+- Workflows (`L-28`): workflows that an event starts directly may be fine, since they run once on the serving cluster, but scheduled steps are the problem.
+  Could Switchyard pause workflows on both clusters while it records, only record the events that would start or advance them, and let the serving cluster run them once the window ends?
+  Or pause only the scheduled task that runs due steps, replicate the rows of `WORKFLOW_STATE` like other user data, and let the serving cluster catch up afterwards?
+  How does a pause interact with Keycloak's own scheduling, and with steps that are due for hours, such as disabling inactive users?
+
 - Which preflight checks can the proxy run itself, and which need a new read-only endpoint in the extension, such as one that reports its version, the key ID, the cache cluster's name and the node's clock?
 - Can an operator override a failed preflight check, and how? An override would need to name the check and be logged with the caller (`D-128`).
 - Is there a read-only fit check that runs against a deployment before Switchyard is installed, for example a command that lists custom providers of the types Switchyard wraps, user-managed access in use, and the database, or is that a documented checklist?
