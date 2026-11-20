@@ -21,9 +21,9 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 - **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`).
   Until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
-- **L-21** A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user entities without the user provider, its user models or the federated storage, emits no event and passes none of the wrappers, so it reaches the other cluster only with the user's next login (`R-SPI-1`) or refresh (`R-SPI-42`), a later change of the user through the API, or a resync (`R-RSY-1`); for a user without an active session, this can be much later.
+- **L-21** A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user entities without the user provider, its user models or the federated storage, passes none of the wrappers, so it reaches the other cluster only with the user's next change through the API, which sends the whole user, or a resync (`R-RSY-1`); logins and refreshes send no user, so until then the other cluster keeps the user's previous state.
   Every write through the user provider, the user models it returns and `UserFederatedStorageProvider` reaches the other cluster at once, with or without an event and with or without the user cache, also for users of a user federation without import (`R-SPI-56`, `R-SPI-58`, `R-SPI-61`).
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for writes that bypass Keycloak's user API; the other writes removed by Milestone 2d, credential writes through the wrapped `UserProvider` (`D-54`), and by Milestone 2e, all writes through the user provider, its user models and the federated storage (`D-98`, `D-100`).
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted (`D-98`, `D-100`); not planned.
 
 ## Users
 
@@ -55,12 +55,12 @@ Operators plan around a constraint or do extra work.
   While `BLUE` is active, the operator restores the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so the operator resyncs the users who changed since the crash.
   The JDBC queue in Milestone 3 keeps the queue across restarts.
   The single instance is by design: several proxy instances and rolling updates are not planned, and the proxy is replaced only while Switchyard sleeps (`D-60`).
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); the lost mode removed by Milestone 2c, the state file (`D-64`); the lost queue planned for Milestone 3, the JDBC queue.
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); the lost queue planned for Milestone 3, the JDBC queue.
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
 - **L-15** One shared secret guards the ingestion, apply, capture, status, cutover and purge paths in both directions (`C-11`), the batches are not signed, and changing the secret needs a restart of the proxy and of every Keycloak node.
-  Since Milestone 2e, each item's body is encrypted and authenticated end to end, so the proxy and a holder of the secret alone can neither read nor forge one (`D-97`); a holder of the secret can still post a recorded item again, switch the traffic, put Switchyard to sleep and purge a queue ([threat model](../docs/threat-model.md) `TM-1`).
-  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; narrowed by Milestone 2e, the end-to-end encryption (`D-97`); the restart for a change of the secret stays.
+  Each item's body is encrypted and authenticated end to end, so the proxy and a holder of the secret alone can neither read nor forge one (`D-97`); a holder of the secret can still post a recorded item again, switch the traffic, put Switchyard to sleep and purge a queue ([threat model](../docs/threat-model.md) `TM-1`).
+  - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, user decision; not planned.
 - **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.
   Waiting one capture refresh interval before cloning a cluster's database covers a missed notification, not a longer outage, so the operator clones only while all the cluster's nodes are healthy.
   - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
