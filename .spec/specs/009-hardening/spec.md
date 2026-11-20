@@ -40,6 +40,8 @@ To be turned into EARS requirements once the open questions are settled.
 - WHEN the proxy or the extension starts with a shared secret shorter than an agreed minimum, THE component SHALL refuse to start.
 - WHEN the extension's proxy URL or the proxy's cluster URLs use `http` rather than `https`, THE component SHALL log a `WARN` at startup.
 - THE end-to-end tests SHALL cover TLS between the extension, the proxy and the clusters, and on the proxy's public port.
+- THE end-to-end tests SHALL cover a SAML client like the OIDC ones: a login on one cluster, the session used across the switch on the other, single logout, and a rollback.
+- WHEN a SAML single logout spans several applications and the switch happens between its steps, THE chain SHALL complete on either cluster, or the operations guide SHALL name the limitation.
 - WHEN an operator forces a rollback while the target's queue is not empty, THE proxy SHALL switch traffic, keep the queue, and report what was not yet applied, so the operator can resync it.
 
 ## Open questions
@@ -57,6 +59,9 @@ To be turned into EARS requirements once the open questions are settled.
 
 - A forced rollback breaks the guarantee that the target holds all changes before it gets traffic: is it worth it, or is bypassing the proxy at the load balancer, as documented in 008, the emergency path?
 - How does an operator find the users to resync after a rejected batch, when the proxy cannot read the encrypted items (`D-97`) and the source logged nothing: does the source extension log the user IDs of each batch, and at which level, given that they are personal data?
+- SAML single logout: Keycloak keeps the progress of a front-channel logout chain in the user session while it redirects the browser from one application to the next, and removes the session at the end.
+  Does a switch mid-chain work with the replicated notes, given that the session is being removed, or does the proxy have to send the chain's steps back to where it started, like a login?
+  Does a back-channel SOAP logout from an application behave like an OIDC back-channel logout?
 - What is the minimum length of the shared secret, and does the check count bytes of a Base64 value like the encryption key?
 - Does the extension refuse to capture, or only warn, on a Keycloak version that no test covers?
 - Does the status page get an option to require the secret, or to turn it off?
