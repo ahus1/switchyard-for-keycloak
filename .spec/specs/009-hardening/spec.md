@@ -42,6 +42,11 @@ To be turned into EARS requirements once the open questions are settled.
 - THE end-to-end tests SHALL cover TLS between the extension, the proxy and the clusters, and on the proxy's public port.
 - THE end-to-end tests SHALL cover a SAML client like the OIDC ones: a login on one cluster, the session used across the switch on the other, single logout, and a rollback.
 - WHEN a SAML single logout spans several applications and the switch happens between its steps, THE chain SHALL complete on either cluster, or the operations guide SHALL name the limitation.
+- WHEN an operator requests `GREEN` while the mode is `BLUE`, or `BLUE` while it is `GREEN`, THE proxy SHALL enter the draining mode toward the requested cluster and switch to it once a configurable drain time has passed, 60 seconds by default, under the same refusals as today (`R-PRX-12`).
+  A request for the mode it came from during the drain returns at once; the explicit draining modes stay available.
+  The status shows the drain and the time left, the timeline records it, and the state file keeps the deadline, so a restarted proxy finishes the drain.
+  A login still open on the drained-from cluster when the drain ends starts again on the requested one.
+  Why a fixed time: it is simple to explain and to show in a demo; ending the drain once no request was routed back by a login marker for a while was considered and left for later.
 - WHEN an operator forces a rollback while the target's queue is not empty, THE proxy SHALL switch traffic, keep the queue, and report what was not yet applied, so the operator can resync it.
 
 ## Open questions
