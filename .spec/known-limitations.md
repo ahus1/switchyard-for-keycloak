@@ -11,8 +11,8 @@ Each entry's status says:
 - whether it is accepted, which means Switchyard keeps it by design, or not accepted, which means it is to be removed;
 - whether a milestone is planned to remove it, and which one.
 
-Goal: when Milestone 2 ends, no limitation that weakens Keycloak's security guarantees is open.
-An entry in that group that no Milestone 2 stage plans to remove needs a decision.
+Goal: no limitation that weakens Keycloak's security guarantees is open without a decision.
+The entries in that group are accepted by decision; a new one needs a decision or a milestone that removes it.
 
 ## Security guarantees
 
