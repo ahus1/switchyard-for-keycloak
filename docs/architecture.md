@@ -154,7 +154,7 @@ A removal of such a user removes the user's local data and sessions on the other
 
 ### Verifiable credentials
 
-From Keycloak 26.7, the OID4VC feature stores verifiable credentials for users, with and without a stored row, and the credentials issued from them.
+From Keycloak 26.7, the OID4VC feature stores, for each user, the verifiable credentials the user can get, one per credential scope, and a record of each issuance to a client, such as a wallet, with its expiry.
 The extension sends them with the user and writes them on the other cluster with the same IDs, through Keycloak's entity manager, because Keycloak's own writes generate new IDs.
 It reaches them by reflection, because it compiles against the oldest supported Keycloak version, which lacks them.
 A cluster whose version does not store them applies the rest of the user and logs a `WARN` (`L-25`).
