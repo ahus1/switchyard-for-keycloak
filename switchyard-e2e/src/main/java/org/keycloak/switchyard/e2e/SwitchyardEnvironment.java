@@ -45,7 +45,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     public static final String REDIRECT_URI = "https://app.example/callback";
     /** The component of the test federation in the test images, whose users have no import and the user password (D-118). */
     public static final String TEST_FEDERATION_ID = "5f1e0c2a-7d3b-4c8e-9a61-2b4d8e0f7a13";
-    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona", "felix", "flora", "frida", "frank", "fritz");
+    public static final List<String> TEST_FEDERATION_USERS = List.of("fred", "fiona", "felix", "flora", "frida", "frank", "fritz", "fanny");
     /** The realm of the LDAP federation, with one component without import and one with import, both on the shared directory (D-120). */
     public static final String LDAP_REALM = "switchyard-ldap";
     public static final String LDAP_WITHOUT_IMPORT_ID = "3c9d6f2e-1a4b-4e8c-b7d5-6a0f2c8e9b41";
@@ -94,6 +94,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private KeycloakNode greenNode;
     private KeycloakNode secondBlueNode;
     private Future<String> blueImage;
+    /** The build options of both clusters' images on the latest version, or {@code null} for BLUE on the baseline version. */
+    private String latestFeatures;
 
     private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
         this.settings = settings;
@@ -119,6 +121,16 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     /**
+     * Starts the same environment with both clusters on the latest Keycloak version and one image built with the given build options,
+     * such as {@code --features=oid4vc-vci}, for a feature that the baseline version does not have (D-119).
+     */
+    public static SwitchyardEnvironment startWithProxyOnLatestVersion(String features) {
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
+        environment.latestFeatures = features;
+        return start(environment);
+    }
+
+    /**
      * Starts the same environment for the developer sandbox (R-SBX-1): the proxy's public listener and the clusters'
      * admin consoles bind fixed host ports (R-SBX-7), the SPI keeps its default dispatch timeout, the Keycloak images
      * have no time offset provider (D-11), and container logs are not forwarded to the console.
@@ -132,9 +144,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
-            Future<String> blueImage = environment.keycloakImage("BLUE", environment.settings.keycloakBaselineVersion());
+            Future<String> blueImage = environment.latestFeatures == null
+                    ? environment.keycloakImage("BLUE", environment.settings.keycloakBaselineVersion())
+                    : environment.keycloakImage("BLUE", environment.settings.keycloakLatestVersion(), environment.latestFeatures);
             environment.blueImage = blueImage;
-            environment.greenImage = environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion());
+            environment.greenImage = environment.latestFeatures == null
+                    ? environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion())
+                    : blueImage;
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
             CompletableFuture<GenericContainer<?>> ldap = CompletableFuture.supplyAsync(environment::startLdap, executor);
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);

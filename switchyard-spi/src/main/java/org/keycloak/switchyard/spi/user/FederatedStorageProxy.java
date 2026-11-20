@@ -8,6 +8,7 @@ import java.lang.reflect.Proxy;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 import org.jboss.logging.Logger;
 import org.keycloak.models.RealmModel;
@@ -25,20 +26,22 @@ public final class FederatedStorageProxy implements InvocationHandler {
 
     private final Object delegate;
     private final UserProviderProxy.Written written;
+    private final UnaryOperator<String> issuedCredentialOwner;
 
-    private FederatedStorageProxy(Object delegate, UserProviderProxy.Written written) {
+    private FederatedStorageProxy(Object delegate, UserProviderProxy.Written written, UnaryOperator<String> issuedCredentialOwner) {
         this.delegate = delegate;
         this.written = written;
+        this.issuedCredentialOwner = issuedCredentialOwner;
     }
 
     @SuppressWarnings("unchecked")
-    static <T> T wrap(T delegate, UserProviderProxy.Written written) {
+    static <T> T wrap(T delegate, UserProviderProxy.Written written, UnaryOperator<String> issuedCredentialOwner) {
         Set<Class<?>> interfaces = new LinkedHashSet<>();
         for (Class<?> type = delegate.getClass(); type != null; type = type.getSuperclass()) {
             interfaces.addAll(List.of(type.getInterfaces()));
         }
         return (T) Proxy.newProxyInstance(delegate.getClass().getClassLoader(), interfaces.toArray(Class<?>[]::new),
-                new FederatedStorageProxy(delegate, written));
+                new FederatedStorageProxy(delegate, written, issuedCredentialOwner));
     }
 
     /**
@@ -67,23 +70,34 @@ public final class FederatedStorageProxy implements InvocationHandler {
         if (name.equals("close") && count == 0) {
             return null;
         }
+        WriteList.Write write = WRITES.write(method);
+        String owner = write != null && write.needsOwner() ? owner(args[0]) : null;
         Object result;
         try {
             result = method.invoke(delegate, args);
         } catch (InvocationTargetException e) {
             throw e.getCause();
         }
-        WriteList.Write write = WRITES.write(method);
         if (write != null && write.tookEffect(result)) {
-            report(write, args, result);
+            report(write, args, result, owner);
         }
         return result;
     }
 
-    // The write took effect, so a failure to record it must not fail Keycloak's request (C-5).
-    private void report(WriteList.Write write, Object[] args, Object result) {
+    // Read before the removal, which leaves nothing to read; a failure only loses the capture (C-5).
+    private String owner(Object issuedCredentialId) {
         try {
-            String userId = write.userId(args, result);
+            return issuedCredentialId instanceof String id ? issuedCredentialOwner.apply(id) : null;
+        } catch (RuntimeException e) {
+            LOG.warn("Could not look up the user of an issued verifiable credential", e);
+            return null;
+        }
+    }
+
+    // The write took effect, so a failure to record it must not fail Keycloak's request (C-5).
+    private void report(WriteList.Write write, Object[] args, Object result, String owner) {
+        try {
+            String userId = write.userId(args, result, owner);
             if (userId != null) {
                 written.user(args.length > 0 && args[0] instanceof RealmModel realm ? realm : null, userId, write.delete());
             }

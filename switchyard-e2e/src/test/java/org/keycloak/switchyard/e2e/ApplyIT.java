@@ -248,7 +248,7 @@ class ApplyIT {
         // R-APL-25: a user without import of a federation that the target lacks
         String federationLink = UUID.randomUUID().toString();
         FederatedUserUpsert federated = new FederatedUserUpsert("f:" + federationLink + ":" + username, federationLink, null,
-                Map.of("firstName", List.of("Erin")), List.of(), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of());
+                Map.of("firstName", List.of("Erin")), List.of(), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
         HttpResponse<String> response = apply(node, secret, batch(federated));
         assertEquals(422, response.statusCode(), response.body());
         assertTrue(read(response.body()).get("reason").asText().contains(federationLink), response.body());
@@ -554,14 +554,14 @@ class ApplyIT {
                 membershipType == null ? Map.of() : Map.of(SwitchyardEnvironment.CLIENT_ID, List.of("viewer")), groups,
                 membershipType == null ? List.of() : List.of(new OrganizationMembership(ORGANIZATION, membershipType)),
                 membershipType == null ? List.of() : List.of(new OrganizationGroupMembership(ORGANIZATION, "/engineering")),
-                consentScopes == null ? List.of() : List.of(new ConsentSnapshot(CONSENT_CLIENT, consentScopes)));
+                consentScopes == null ? List.of() : List.of(new ConsentSnapshot(CONSENT_CLIENT, consentScopes)), null, null);
     }
 
     // Only the scalar fields and realm roles; all other fields are absent.
     private static UserUpsert basic(String userId, String username, String email, Boolean emailVerified, String firstName, String lastName,
             Boolean enabled, Long createdTimestamp, List<String> realmRoles) {
         return new UserUpsert(userId, username, email, emailVerified, firstName, lastName, enabled, createdTimestamp, realmRoles, null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
     }
 
     private static UserUpsert with(UserUpsert base, Map<String, List<String>> clientRoles, List<String> groups,
@@ -572,7 +572,7 @@ class ApplyIT {
                 base.requiredActions(), base.credentials(), links == null ? base.identityProviderLinks() : links,
                 clientRoles == null ? base.clientRoles() : clientRoles, groups == null ? base.groups() : groups,
                 organizations == null ? base.organizations() : organizations, organizationGroups == null ? base.organizationGroups() : organizationGroups,
-                consents == null ? base.consents() : consents);
+                consents == null ? base.consents() : consents, null, null);
     }
 
     private static void assertUser(KeycloakNode node, UserUpsert expected) {

@@ -4,6 +4,7 @@ package org.keycloak.switchyard.e2e.providers;
 import java.util.Map;
 
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -61,6 +62,51 @@ public final class TestResource {
         credential.setCredentialData(body.get("credentialData"));
         credential.setCreatedDate(System.currentTimeMillis());
         return Response.ok(Map.of("id", user(id).credentialManager().createStoredCredential(credential).getId())).build();
+    }
+
+    /**
+     * Adds a verifiable credential through {@code session.users()} (Keycloak 26.7 and later, by reflection, as this module compiles against
+     * 26.6). The body has the {@code clientScopeId} and the {@code userAttributes} of the credential.
+     */
+    @POST
+    @Path("users/{id}/verifiable-credentials")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response addVerifiableCredential(@PathParam("id") String id, Map<String, Object> body) throws ReflectiveOperationException {
+        auth.users().requireManage();
+        Class<?> type = Class.forName("org.keycloak.models.UserVerifiableCredentialModel");
+        Object model = type.getConstructor(String.class, String.class).newInstance(null, body.get("clientScopeId"));
+        type.getMethod("setUserAttributes", Map.class).invoke(model, body.get("userAttributes"));
+        Object added = session.users().getClass().getMethod("addVerifiableCredential", String.class, type).invoke(session.users(), user(id).getId(), model);
+        return Response.ok(Map.of("id", type.getMethod("getId").invoke(added))).build();
+    }
+
+    /**
+     * Adds an issued credential through {@code session.users()}, by reflection as above.
+     * The body has the {@code verifiableCredentialId}, the internal {@code clientId} and {@code expiresAt} in epoch milliseconds.
+     */
+    @POST
+    @Path("users/{id}/issued-verifiable-credentials")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response addIssuedVerifiableCredential(@PathParam("id") String id, Map<String, Object> body) throws ReflectiveOperationException {
+        auth.users().requireManage();
+        Class<?> type = Class.forName("org.keycloak.models.IssuedVerifiableCredentialModel");
+        Object model = type.getConstructor(String.class, String.class, String.class)
+                .newInstance(user(id).getId(), body.get("verifiableCredentialId"), body.get("clientId"));
+        type.getMethod("setIssuedAt", Long.class).invoke(model, System.currentTimeMillis());
+        type.getMethod("setExpiresAt", Long.class).invoke(model, body.get("expiresAt") == null ? null : ((Number) body.get("expiresAt")).longValue());
+        Object added = session.users().getClass().getMethod("addIssuedVerifiableCredential", type).invoke(session.users(), model);
+        return Response.ok(Map.of("id", type.getMethod("getId").invoke(added))).build();
+    }
+
+    /** Removes an issued credential by its ID alone, which names no user, through {@code session.users()}, by reflection as above. */
+    @DELETE
+    @Path("issued-verifiable-credentials/{id}")
+    public Response removeIssuedVerifiableCredential(@PathParam("id") String id) throws ReflectiveOperationException {
+        auth.users().requireManage();
+        boolean removed = (boolean) session.users().getClass().getMethod("removeIssuedVerifiableCredential", String.class).invoke(session.users(), id);
+        return removed ? Response.noContent().build() : Response.status(Response.Status.NOT_FOUND).build();
     }
 
     private UserModel user(String id) {

@@ -87,7 +87,7 @@ class ResyncIT {
         apply(greenNode, environment.secrets().switchyardSecret(), new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
                 ClusterName.BLUE, "26.6.4", SwitchyardEnvironment.REALM, System.currentTimeMillis(), List.of(user.id()), List.of(), null,
                 List.of(new UserUpsert(user.id(), null, null, null, "Test", null, null, null, null, null, null, null, null, null, null, null, null,
-                        null, null, null)), null, null));
+                        null, null, null, null, null)), null, null));
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
 
         // D-85: the administrator sends the resync to the cluster that sent the batch, not through the proxy.

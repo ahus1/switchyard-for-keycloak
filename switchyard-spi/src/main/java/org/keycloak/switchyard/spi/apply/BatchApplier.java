@@ -42,6 +42,7 @@ final class BatchApplier {
     private final UserWriter users;
     private final FederatedUserWriter federatedUsers;
     private final StoredEventWriter events;
+    private final VerifiableCredentialWriter verifiableCredentials;
 
     BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion) {
         this.session = session;
@@ -50,12 +51,19 @@ final class BatchApplier {
         this.users = new UserWriter(session, realm);
         this.federatedUsers = new FederatedUserWriter(session, realm, users);
         this.events = new StoredEventWriter(session, sourceVersion);
+        this.verifiableCredentials = new VerifiableCredentialWriter(session, realm, sourceVersion);
     }
 
     void apply(SwitchyardPayload item) {
         switch (item) {
-            case UserUpsert upsert -> users.upsert(upsert);
-            case FederatedUserUpsert upsert -> federatedUsers.upsert(upsert);
+            case UserUpsert upsert -> {
+                users.upsert(upsert);
+                verifiableCredentials.apply(upsert.userId(), upsert.verifiableCredentials(), upsert.issuedVerifiableCredentials());
+            }
+            case FederatedUserUpsert upsert -> {
+                federatedUsers.upsert(upsert);
+                verifiableCredentials.apply(upsert.userId(), upsert.verifiableCredentials(), upsert.issuedVerifiableCredentials());
+            }
             case SessionSync sync -> syncSession(sync);
             case SessionLogout logout -> logout(logout);
             case UserDelete delete when FederatedUserWriter.isFederated(delete.userId()) -> federatedUsers.delete(delete.userId());

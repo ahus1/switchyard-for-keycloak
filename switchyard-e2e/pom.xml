@@ -161,6 +161,7 @@
                     <excludes>
                         <exclude>**/MultiNodeIT.java</exclude>
                         <exclude>**/StatelessIT.java</exclude>
+                        <exclude>**/VerifiableCredentialsIT.java</exclude>
                     </excludes>
                 </configuration>
                 <executions>
@@ -188,6 +189,7 @@
                             <includes>
                                 <include>**/MultiNodeIT.java</include>
                                 <include>**/StatelessIT.java</include>
+                                <include>**/VerifiableCredentialsIT.java</include>
                             </includes>
                             <excludes combine.self="override"/>
                         </configuration>

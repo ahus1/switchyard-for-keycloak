@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.spi.user;
 
 import org.jboss.logging.Logger;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.Config;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
@@ -34,7 +35,8 @@ public final class SwitchyardFederatedStorageProviderFactory implements UserFede
             return delegate;
         }
         checkMethods(delegate);
-        return FederatedStorageProxy.wrap(delegate, (realm, userId, removed) -> CaptureContext.userWritten(session, dispatcher, realm, userId, removed));
+        return FederatedStorageProxy.wrap(delegate, (realm, userId, removed) -> CaptureContext.userWritten(session, dispatcher, realm, userId, removed),
+                id -> VerifiableCredentials.get().issuedCredentialOwner(session.getProvider(JpaConnectionProvider.class).getEntityManager(), id, true));
     }
 
     // D-109: a new Keycloak version shows its new methods before a test misses them

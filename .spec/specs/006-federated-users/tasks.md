@@ -51,8 +51,8 @@ SPI tasks run in the main loop, as they depend on Keycloak internals; the proxy'
   The sandbox starts the directory and the realm `switchyard-ldap` with one directory user, and writes the LDAP entries to `sandbox.env` (`R-SBX-12`, `D-121`).
   Done when: `SandboxIT` checks the LDAP entries in `sandbox.env` and a login of the directory user on `BLUE`.
 
-- [ ] **T-87 Verifiable credentials.**
-  `VerifiableCredentials` with its reflection resolved at startup, the snapshot fields in `UserUpsert` and `FederatedUserUpsert`, the capture of the verifiable credential writes in both wrappers, including the removal by issued credential ID, the apply through the entity manager with the cache invalidation, the expired issued credentials, the missing client scope, and the `WARN` on a target without them; the realm resource's verifiable credential writes and the client scope in `realm-test.json`; `VerifiableCredentialsIT` in the `extended` profile (`R-SPI-68` … `R-SPI-70`, `R-APL-26`, `R-APL-27`, `D-113`, `D-119`).
+- [x] **T-87 Verifiable credentials.**
+  `VerifiableCredentials` with its reflection resolved at startup, the snapshot fields in `UserUpsert` and `FederatedUserUpsert`, the capture of the verifiable credential writes in both wrappers, including the removal by issued credential ID, the apply through the entity manager with the cache invalidation, the expired issued credentials, the missing client scope, and the `WARN` on a target without them; the realm resource's verifiable credential writes and the client scope that `VerifiableCredentialsIT` creates; `VerifiableCredentialsIT` in the `extended` profile (`R-SPI-68` … `R-SPI-70`, `R-APL-26`, `R-APL-27`, `D-113`, `D-119`).
   Done when: `FederatedUsersIT` step 7's second half passes; `VerifiableCredentialsIT` covers capture and apply both ways, removal by an administrator and by issued credential ID, an expired issued credential and a missing client scope; `./mvnw -B verify -Pextended` is green.
 
 ## Phase C: race guard

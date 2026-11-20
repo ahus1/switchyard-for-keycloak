@@ -29,7 +29,9 @@ class WireContractTest {
                 Map.of("switchyard-app", List.of("viewer")), List.of("/staff/admins"),
                 List.of(new OrganizationMembership("acme", OrganizationMembership.MANAGED)),
                 List.of(new OrganizationGroupMembership("acme", "/engineering")),
-                List.of(new ConsentSnapshot("consent-app", List.of("profile", "email"))));
+                List.of(new ConsentSnapshot("consent-app", List.of("profile", "email"))),
+                List.of(new VerifiableCredentialSnapshot("vc1", "scope-1", "r1", 1_600_000_000_000L, 1_600_000_000_002L, Map.of("email", List.of("a@b")))),
+                List.of(new IssuedVerifiableCredentialSnapshot("ivc1", "vc1", "client-uuid", "r1", 1_600_000_000_003L, null)));
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "switchyard",
                 1_700_000_000_000L, List.of("u1"), List.of("s1"), null, List.of(
                         upsert,
@@ -61,7 +63,9 @@ class WireContractTest {
                 Map.of("switchyard-app", List.of("viewer")), List.of("/staff"),
                 List.of(new OrganizationMembership("acme", OrganizationMembership.UNMANAGED)),
                 List.of(new OrganizationGroupMembership("acme", "/engineering")),
-                List.of(new ConsentSnapshot("consent-app", List.of("profile"))));
+                List.of(new ConsentSnapshot("consent-app", List.of("profile"))),
+                List.of(new VerifiableCredentialSnapshot("vc1", "scope-1", null, null, null, null)),
+                List.of(new IssuedVerifiableCredentialSnapshot("ivc1", "vc1", "client-uuid", null, 1_600_000_000_003L, 1_600_000_100_000L)));
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "switchyard",
                 1_700_000_000_000L, List.of(user), List.of(), null, List.of(upsert), null, null);
 
@@ -209,7 +213,7 @@ class WireContractTest {
         UserUpsert upsert = (UserUpsert) mapper.readValue("{\"type\":\"USER_UPSERT\",\"userId\":\"u1\"}", SwitchyardPayload.class);
 
         assertEquals(new UserUpsert("u1", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null), upsert);
+                null, null, null), upsert);
     }
 
     @Test
@@ -251,7 +255,7 @@ class WireContractTest {
         CredentialSnapshot credential = new CredentialSnapshot("c2", "otp", "phone", 1L, "{\"value\":\"secret-seed\"}", "{}");
         IdentityProviderLink link = new IdentityProviderLink("idp", "idp-user", "alice", "{\"access_token\":\"secret-token\"}");
         UserUpsert upsert = new UserUpsert("u1", null, null, null, null, null, null, null, null, null, null, null, null, List.of(credential),
-                List.of(link), null, null, null, null, null);
+                List.of(link), null, null, null, null, null, null, null);
 
         assertFalse(upsert.toString().contains("secret-"), upsert.toString());
     }

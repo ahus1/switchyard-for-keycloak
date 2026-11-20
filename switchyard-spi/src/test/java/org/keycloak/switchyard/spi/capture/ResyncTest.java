@@ -126,7 +126,7 @@ class ResyncTest {
 
         assertEquals(new FederatedUserUpsert(userId, "component-1", 7, Map.of("firstName", List.of("Fred")), List.of("CONFIGURE_TOTP", "VERIFY_EMAIL"),
                 List.of(new CredentialSnapshot("cred-1", "otp", "Phone", 5L, "{}", "{}")), List.of(), List.of(), Map.of(), List.of(), List.of(),
-                List.of(), List.of()), Resync.userItem(session(storage), REALM, userId, null));
+                List.of(), List.of(), null, null), Resync.userItem(session(storage), REALM, userId, null));
     }
 
     @Test
@@ -134,7 +134,7 @@ class ResyncTest {
         UserFederatedStorageProvider storage = stub(UserFederatedStorageProvider.class, (name, args) -> name.equals("getNotBeforeOfUser") ? 0 : empty(name));
 
         assertEquals(new FederatedUserUpsert("f:component-1:fiona", "component-1", 0, Map.of(), List.of(), List.of(), List.of(), List.of(), Map.of(),
-                List.of(), List.of(), List.of(), List.of()), Resync.userItem(session(storage), REALM, "f:component-1:fiona", null));
+                List.of(), List.of(), List.of(), List.of(), null, null), Resync.userItem(session(storage), REALM, "f:component-1:fiona", null));
     }
 
     @Test

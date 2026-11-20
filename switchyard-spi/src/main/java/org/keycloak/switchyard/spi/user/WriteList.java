@@ -24,21 +24,30 @@ final class WriteList {
     private static final List<String> READ_PREFIXES = List.of("get", "search", "is", "has");
 
     /** Where the user ID of a write comes from. */
-    enum Source { USER_ARGUMENT, ID_ARGUMENT, USER_OR_ID_ARGUMENT, USER_RESULT, USER_ID_OF_ARGUMENT }
+    enum Source { USER_ARGUMENT, ID_ARGUMENT, USER_OR_ID_ARGUMENT, USER_RESULT, USER_ID_OF_ARGUMENT, ISSUED_CREDENTIAL_OWNER }
 
     /**
      * One write: the user it names, whether it counts only when it answers {@code true}, and whether it removes the user.
      */
     record Write(Source source, int index, boolean ifTrue, boolean delete) {
 
-        String userId(Object[] args, Object result) {
+        /**
+         * The user of the write; for {@link Source#ISSUED_CREDENTIAL_OWNER}, the owner that the proxy looked up before the call.
+         */
+        String userId(Object[] args, Object result, String owner) {
             return switch (source) {
                 case USER_ARGUMENT -> args[index] instanceof UserModel user ? user.getId() : null;
                 case ID_ARGUMENT -> args[index] instanceof String id ? id : null;
                 case USER_OR_ID_ARGUMENT -> args[index] instanceof UserModel user ? user.getId() : args[index] instanceof String id ? id : null;
                 case USER_RESULT -> result instanceof UserModel user ? user.getId() : null;
                 case USER_ID_OF_ARGUMENT -> userIdOf(args[index]);
+                case ISSUED_CREDENTIAL_OWNER -> owner;
             };
+        }
+
+        /** Whether the proxy must look up the owner of the issued credential in the argument before the call removes it. */
+        boolean needsOwner() {
+            return source == Source.ISSUED_CREDENTIAL_OWNER;
         }
 
         boolean tookEffect(Object result) {
@@ -164,9 +173,9 @@ final class WriteList {
                 .idIfTrue("removeVerifiableCredential", 2, 0)
                 .add("addIssuedVerifiableCredential", 1, new Write(Source.USER_ID_OF_ARGUMENT, 0, false, false))
                 .idIfTrue("removeIssuedVerifiableCredential", 2, 0)
-                // the removal by issued credential ID alone names no user (D-113)
-                .structural("grantToAllUsers", "removeImportedUsers", "unlinkUsers", "preRemove", "removeExpiredIssuedVerifiableCredentials",
-                        "removeIssuedVerifiableCredential", "close");
+                // the removal by issued credential ID alone names no user, so the proxy looks up its owner (D-113)
+                .add("removeIssuedVerifiableCredential", 1, new Write(Source.ISSUED_CREDENTIAL_OWNER, 0, true, false))
+                .structural("grantToAllUsers", "removeImportedUsers", "unlinkUsers", "preRemove", "removeExpiredIssuedVerifiableCredentials", "close");
     }
 
     /**
@@ -203,7 +212,9 @@ final class WriteList {
                 .idIfTrue("removeVerifiableCredential", 2, 0)
                 .add("addIssuedVerifiableCredential", 1, new Write(Source.USER_ID_OF_ARGUMENT, 0, false, false))
                 .idIfTrue("removeIssuedVerifiableCredential", 2, 0)
-                // R-SPI-63: the other preRemove methods follow frozen structural edits; the removal by issued credential ID names no user (D-113)
-                .structural("preRemove", "removeExpiredIssuedVerifiableCredentials", "removeIssuedVerifiableCredential", "close");
+                // the removal by issued credential ID alone names no user, so the proxy looks up its owner (D-113)
+                .add("removeIssuedVerifiableCredential", 1, new Write(Source.ISSUED_CREDENTIAL_OWNER, 0, true, false))
+                // R-SPI-63: the other preRemove methods follow frozen structural edits
+                .structural("preRemove", "removeExpiredIssuedVerifiableCredentials", "close");
     }
 }

@@ -19,10 +19,12 @@ import org.keycloak.models.OrganizationModel;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserConsentModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.UserProvider;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.organization.OrganizationProvider;
 import org.keycloak.storage.StorageId;
+import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.storage.UserStorageUtil;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
@@ -35,6 +37,7 @@ import org.keycloak.switchyard.common.OrganizationMembership;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.user.FederatedStorageProxy;
+import org.keycloak.switchyard.spi.user.VerifiableCredentials;
 
 /**
  * Reads the wire snapshots from the model inside the triggering transaction (R-SPI-6, R-SPI-7, R-SPI-8).
@@ -96,10 +99,14 @@ final class SnapshotReader {
                 .map(SnapshotReader::consent)
                 .sorted(Comparator.comparing(ConsentSnapshot::clientId))
                 .toList();
+        // the local storage, not the cache, whose entry another node's write may just have invalidated (D-113)
+        UserProvider local = UserStoragePrivateUtil.userLocalStorage(session);
+        VerifiableCredentials vc = VerifiableCredentials.get();
         return new UserUpsert(user.getId(), user.getUsername(), user.getEmail(), user.isEmailVerified(), user.getFirstName(), user.getLastName(),
                 user.isEnabled(), user.getCreatedTimestamp(), realmRoles.stream().sorted().toList(), session.users().getNotBeforeOfUser(realm, user),
                 user.getFederationLink(), attributes, user.getRequiredActionsStream().sorted().toList(), credentials, links, clientRoles, groups,
-                organizations, organizationGroups, consents);
+                organizations, organizationGroups, consents, vc.verifiableCredentials(local, user.getId()),
+                vc.issuedVerifiableCredentials(local, user.getId()));
     }
 
     /**
@@ -154,7 +161,8 @@ final class SnapshotReader {
                 .toList();
         return new FederatedUserUpsert(userId, new StorageId(userId).getProviderId(), storage.getNotBeforeOfUser(realm, userId), attributes,
                 storage.getRequiredActionsStream(realm, userId).sorted().toList(), credentials, links, realmRoles.stream().sorted().toList(),
-                clientRoles, List.copyOf(groups), organizations, organizationGroups, consents);
+                clientRoles, List.copyOf(groups), organizations, organizationGroups, consents, VerifiableCredentials.get().verifiableCredentials(storage, userId),
+                VerifiableCredentials.get().issuedVerifiableCredentials(storage, userId));
     }
 
     private static CredentialSnapshot credential(CredentialModel credential) {

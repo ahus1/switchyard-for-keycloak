@@ -21,6 +21,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param groups                paths of the group memberships, without organization groups
  * @param organizationGroups    memberships in groups of organizations
  * @param consents              consents by client ID
+ * @param verifiableCredentials        the verifiable credentials, or {@code null} if the source's Keycloak version does not store them
+ * @param issuedVerifiableCredentials  the credentials issued from them, or {@code null} likewise
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record FederatedUserUpsert(
@@ -36,7 +38,9 @@ public record FederatedUserUpsert(
         List<String> groups,
         List<OrganizationMembership> organizations,
         List<OrganizationGroupMembership> organizationGroups,
-        List<ConsentSnapshot> consents) implements SwitchyardPayload {
+        List<ConsentSnapshot> consents,
+        List<VerifiableCredentialSnapshot> verifiableCredentials,
+        List<IssuedVerifiableCredentialSnapshot> issuedVerifiableCredentials) implements SwitchyardPayload {
 
     public static final String TYPE = "FEDERATED_USER_UPSERT";
 }

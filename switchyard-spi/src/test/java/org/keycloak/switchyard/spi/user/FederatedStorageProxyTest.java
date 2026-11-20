@@ -36,7 +36,8 @@ class FederatedStorageProxyTest {
 
     private Storage storage(boolean result) {
         return FederatedStorageProxy.wrap(delegate(result),
-                (realm, userId, removed) -> users.add((realm == REALM ? "realm " : "") + userId + (removed ? " removed" : "")));
+                (realm, userId, removed) -> users.add((realm == REALM ? "realm " : "") + userId + (removed ? " removed" : "")),
+                id -> id.equals("ivc1") ? "f:c:fred" : null);
     }
 
     // D-109, R-SPI-61
@@ -87,6 +88,22 @@ class FederatedStorageProxyTest {
         assertEquals(List.of("realm f:c:fred"), users);
     }
 
+    // D-113: 26.8.2's removal by issued credential ID, whose owner the proxy reads before the removal
+    @Test
+    void reportsTheOwnerOfARemovedIssuedCredential() {
+        storage(false).removeIssuedVerifiableCredential("ivc1");
+        assertEquals(List.of(), users);
+        storage(true).removeIssuedVerifiableCredential("unknown");
+        assertEquals(List.of(), users);
+        storage(true).removeIssuedVerifiableCredential("ivc1");
+        assertEquals(List.of("f:c:fred"), users);
+        Storage failing = FederatedStorageProxy.wrap(delegate(true), (realm, userId, removed) -> users.add(userId), id -> {
+            throw new IllegalStateException("no database");
+        });
+        assertEquals(true, failing.removeIssuedVerifiableCredential("ivc1"), "the removal runs without the capture");
+        assertEquals(List.of("f:c:fred"), users);
+    }
+
     @Test
     void reportsNoWriteThatAnswersFalseOrThrows() {
         Storage storage = storage(false);
@@ -129,7 +146,7 @@ class FederatedStorageProxyTest {
     @Test
     void implementsTheStoragesInterfacesAndUnwrapsToItsDelegate() {
         Storage delegate = delegate(true);
-        Storage storage = FederatedStorageProxy.wrap(delegate, (realm, userId, removed) -> { });
+        Storage storage = FederatedStorageProxy.wrap(delegate, (realm, userId, removed) -> { }, id -> null);
         assertInstanceOf(UserFederatedStorageProvider.class, storage);
         assertInstanceOf(UserCredentialStore.class, storage);
         assertSame(delegate, FederatedStorageProxy.unwrap(storage));
@@ -145,6 +162,8 @@ class FederatedStorageProxyTest {
 
     interface Storage extends UserFederatedStorageProvider, UserCredentialStore {
         boolean updateCredential(RealmModel realm, UserModel user, CredentialModel expected, CredentialModel updated);
+
+        boolean removeIssuedVerifiableCredential(String issuedCredentialId);
     }
 
     interface Archiving extends UserFederatedStorageProvider {

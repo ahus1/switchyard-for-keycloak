@@ -8,6 +8,7 @@ import java.lang.reflect.Proxy;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 import org.jboss.logging.Logger;
 import org.keycloak.credential.UserCredentialStore;
@@ -32,17 +33,19 @@ final class UserProviderProxy implements InvocationHandler {
 
     private final Object delegate;
     private final Written written;
+    private final UnaryOperator<String> issuedCredentialOwner;
 
-    private UserProviderProxy(Object delegate, Written written) {
+    private UserProviderProxy(Object delegate, Written written, UnaryOperator<String> issuedCredentialOwner) {
         this.delegate = delegate;
         this.written = written;
+        this.issuedCredentialOwner = issuedCredentialOwner;
     }
 
     /**
      * The proxy over the delegate, or the delegate itself if it stores no credentials (R-SPI-50).
      */
     @SuppressWarnings("unchecked")
-    static <T> T wrap(T delegate, Written written) {
+    static <T> T wrap(T delegate, Written written, UnaryOperator<String> issuedCredentialOwner) {
         if (!(delegate instanceof UserCredentialStore)) {
             return delegate;
         }
@@ -51,7 +54,7 @@ final class UserProviderProxy implements InvocationHandler {
             interfaces.addAll(List.of(type.getInterfaces()));
         }
         return (T) Proxy.newProxyInstance(delegate.getClass().getClassLoader(), interfaces.toArray(Class<?>[]::new),
-                new UserProviderProxy(delegate, written));
+                new UserProviderProxy(delegate, written, issuedCredentialOwner));
     }
 
     @Override
@@ -69,6 +72,8 @@ final class UserProviderProxy implements InvocationHandler {
         if (name.equals("close") && count == 0) {
             return null;
         }
+        WriteList.Write write = WRITES.write(method);
+        String owner = write != null && write.needsOwner() ? owner(args[0]) : null;
         Object result;
         try {
             result = method.invoke(delegate, args);
@@ -76,18 +81,27 @@ final class UserProviderProxy implements InvocationHandler {
             throw e.getCause();
         }
         RealmModel realm = args != null && args.length > 0 && args[0] instanceof RealmModel named ? named : null;
-        WriteList.Write write = WRITES.write(method);
         if (write != null && write.tookEffect(result)) {
-            report(write, args, result, realm);
+            report(write, args, result, owner, realm);
         }
         // D-110: writes through a returned model, such as an edit in the admin console, reach the model, not the provider
         return UserModelProxy.wrapResult(result, realm, written);
     }
 
-    // The write took effect, so a failure to record it must not fail Keycloak's request (C-5).
-    private void report(WriteList.Write write, Object[] args, Object result, RealmModel realm) {
+    // Read before the removal, which leaves nothing to read; a failure only loses the capture (C-5).
+    private String owner(Object issuedCredentialId) {
         try {
-            String userId = write.userId(args, result);
+            return issuedCredentialId instanceof String id ? issuedCredentialOwner.apply(id) : null;
+        } catch (RuntimeException e) {
+            LOG.warn("Could not look up the user of an issued verifiable credential", e);
+            return null;
+        }
+    }
+
+    // The write took effect, so a failure to record it must not fail Keycloak's request (C-5).
+    private void report(WriteList.Write write, Object[] args, Object result, String owner, RealmModel realm) {
+        try {
+            String userId = write.userId(args, result, owner);
             if (userId != null) {
                 written.user(realm, userId, write.delete());
             }

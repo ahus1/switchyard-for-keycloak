@@ -38,7 +38,7 @@ class UserProviderProxyTest {
         assertSame(REALM, realm);
         assertEquals("user-1", userId);
         reported.add(delegate.calls.getLast());
-    });
+    }, id -> null);
 
     @Test
     void implementsTheInterfacesOfTheWholeClassHierarchy() {
@@ -95,7 +95,7 @@ class UserProviderProxyTest {
     void leavesAProviderWithoutCredentialsUnwrapped() {
         Provider provider = () -> {
         };
-        assertSame(provider, UserProviderProxy.wrap(provider, (realm, userId, removed) -> reported.add("unexpected")));
+        assertSame(provider, UserProviderProxy.wrap(provider, (realm, userId, removed) -> reported.add("unexpected"), id -> null));
     }
 
     // D-109
@@ -103,7 +103,7 @@ class UserProviderProxyTest {
     void reportsTheUserOfEachListedWrite() {
         List<String> users = new ArrayList<>();
         UserProvider provider = UserProviderProxy.wrap(provider(true),
-                (realm, userId, removed) -> users.add((realm == null ? "" : "realm ") + userId + (removed ? " removed" : "")));
+                (realm, userId, removed) -> users.add((realm == null ? "" : "realm ") + userId + (removed ? " removed" : "")), id -> null);
         provider.addUser(REALM, "name");
         provider.addUser(REALM, "id", "name", true, true);
         provider.setNotBeforeForUser(REALM, USER, 1);
@@ -121,7 +121,7 @@ class UserProviderProxyTest {
     @Test
     void reportsNoWriteThatAnswersFalseOrThrows() {
         List<String> users = new ArrayList<>();
-        UserProvider provider = UserProviderProxy.wrap(provider(false), (realm, userId, removed) -> users.add(userId));
+        UserProvider provider = UserProviderProxy.wrap(provider(false), (realm, userId, removed) -> users.add(userId), id -> null);
         provider.removeFederatedIdentity(REALM, USER, "idp");
         provider.revokeConsentForClient(REALM, "user-2", "client");
         provider.removeUser(REALM, USER);
@@ -132,7 +132,7 @@ class UserProviderProxyTest {
     @Test
     void reportsNoReadOrStructuralWrite() {
         List<String> users = new ArrayList<>();
-        UserProvider provider = UserProviderProxy.wrap(provider(true), (realm, userId, removed) -> users.add(userId));
+        UserProvider provider = UserProviderProxy.wrap(provider(true), (realm, userId, removed) -> users.add(userId), id -> null);
         provider.getUserById(REALM, "user-1");
         provider.getConsentsStream(REALM, "user-1");
         provider.grantToAllUsers(REALM, null);
@@ -157,7 +157,8 @@ class UserProviderProxyTest {
     void wrapsTheReturnedModelsAloneAndInEachContainer() {
         List<String> users = new ArrayList<>();
         UserModel model = UserModelProxyTest.model("user-3");
-        Finder finder = UserProviderProxy.<Finder>wrap(new FinderStore(model), (realm, userId, removed) -> users.add((realm == REALM ? "realm " : "") + userId));
+        Finder finder = UserProviderProxy.<Finder>wrap(new FinderStore(model), (realm, userId, removed) -> users.add((realm == REALM ? "realm " : "") + userId),
+                id -> null);
         List<UserModel> returned = new ArrayList<>();
         returned.add(finder.one(REALM));
         returned.add(finder.stream(REALM).findFirst().orElseThrow());
@@ -176,14 +177,14 @@ class UserProviderProxyTest {
     void wrapsAModelOnlyOnce() {
         UserModel model = UserModelProxyTest.model("user-3");
         UserModel once = UserModelProxy.wrap(model, REALM, (realm, userId, removed) -> { });
-        Finder finder = UserProviderProxy.<Finder>wrap(new FinderStore(once), (realm, userId, removed) -> { });
+        Finder finder = UserProviderProxy.<Finder>wrap(new FinderStore(once), (realm, userId, removed) -> { }, id -> null);
         assertSame(once, finder.one(REALM));
     }
 
     @Test
     void comparesAWrappedModelEqualToItsModelBothWays() {
         UserModel model = UserModelProxyTest.model("user-3");
-        UserModel wrapped = UserProviderProxy.<Finder>wrap(new FinderStore(model), (realm, userId, removed) -> { }).one(REALM);
+        UserModel wrapped = UserProviderProxy.<Finder>wrap(new FinderStore(model), (realm, userId, removed) -> { }, id -> null).one(REALM);
         assertNotSame(model, wrapped);
         assertEquals(model, wrapped);
         assertEquals(wrapped, model);

@@ -226,7 +226,7 @@ class FederatedUsersIT {
         int now = (int) (System.currentTimeMillis() / 1000);
         String leftover = UUID.randomUUID().toString();
         SwitchyardPayload stale = new FederatedUserUpsert(userId, SwitchyardEnvironment.TEST_FEDERATION_ID, 0, Map.of("firstName", List.of("Stale")),
-                List.of("VERIFY_EMAIL"), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of());
+                List.of("VERIFY_EMAIL"), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
         SwitchyardPayload session = new SessionSync(leftover, userId, SwitchyardEnvironment.TEST_FEDERATION_USERS.get(6), "127.0.0.1",
                 "openid-connect", false, now, now, Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now, Map.of())), null);
@@ -270,6 +270,48 @@ class FederatedUsersIT {
 
         Await.until(SharedEnvironment.TIMEOUT, "the attribute on GREEN",
                 () -> value.equals(green.admin().get(REALM_PATH + "/users/" + user.id()).path("firstName").asText()));
+    }
+
+    /**
+     * Step 7, second half, R-APL-27: GREEN on 26.8.2 stores verifiable credentials without the feature, and BLUE on 26.6.4, which does not
+     * store them, applies the rest of each item and logs a {@code WARN} with the user and the source's version.
+     */
+    @Test
+    void verifiableCredentialsFromGreenAreSkippedOnBlueWithAWarning() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        TestUser user = createUser(blue);
+        Await.until(SharedEnvironment.TIMEOUT, "the user on GREEN",
+                () -> green.admin().send("GET", REALM_PATH + "/users/" + user.id(), "").statusCode() == 200);
+        String federated = federatedUser(7);
+        String scopeId = UUID.randomUUID().toString();
+
+        for (String userId : List.of(user.id(), federated)) {
+            String credentialId = post(green, "/users/" + userId + "/verifiable-credentials",
+                    Map.of("clientScopeId", scopeId, "userAttributes", Map.of("email", List.of("vc@example.org"))));
+            post(green, "/users/" + userId + "/issued-verifiable-credentials", Map.of("verifiableCredentialId", credentialId,
+                    "clientId", SwitchyardEnvironment.CLIENT_ID, "expiresAt", System.currentTimeMillis() + 3_600_000));
+        }
+        awaitNoBacklog();
+
+        for (String userId : List.of(user.id(), federated)) {
+            String warning = "User " + userId + " has verifiable credentials on the source's Keycloak 26.8.2";
+            Await.until(SharedEnvironment.TIMEOUT, "the warning on BLUE for " + userId, () -> blue.logs().contains(warning));
+        }
+        assertEquals("1", environment.queryGreenDatabase("select count(*) from user_ver_credential where user_id = '" + user.id() + "'").strip());
+        assertEquals("1", environment.queryGreenDatabase("select count(*) from issued_ver_credential where user_id = '" + user.id() + "'").strip());
+        assertEquals("1", environment.queryGreenDatabase("select count(*) from fed_user_ver_credential where user_id = '" + federated + "'").strip());
+        assertEquals("1", environment.queryGreenDatabase("select count(*) from fed_issued_ver_credential where user_id = '" + federated + "'").strip());
+    }
+
+    private static String post(KeycloakNode node, String path, Map<String, Object> body) {
+        try {
+            HttpResponse<String> response = node.admin().send("POST", REALM_PATH + "/switchyard-test" + path, JSON.writeValueAsString(body));
+            assertEquals(200, response.statusCode(), response.body());
+            return JSON.readTree(response.body()).get("id").asText();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String federatedUser(int index) {
