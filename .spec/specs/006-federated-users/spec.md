@@ -25,9 +25,10 @@ In scope, in the order of delivery (`D-102`, see [Delivery order](#delivery-orde
 5. End-to-end encryption of each item's body (`D-97`).
 6. Documentation of all five.
 
-Out of scope (Milestone 2f, `D-124`):
+Out of scope (Milestone 2f, `D-124`, `D-126`):
 
 - User-managed access (UMA) permissions, which Keycloak keeps in the authorization store (`L-26`).
+- The proxy enforces the freeze on structural edits (`L-27`, `D-126`).
 
 Out of scope (Milestone 2g, `D-125`):
 

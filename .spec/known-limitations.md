@@ -28,6 +28,8 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   A share that its owner revokes on one cluster still holds on the other, so after a switch the requesting party gets access again; a resource, share or request made on one cluster is missing on the other.
   Resource servers change them through the protection API as part of normal use, so a freeze during the migration window cannot prevent this.
   - Source: [006 spec](specs/006-federated-users/spec.md); status: not accepted; planned for Milestone 2f (`D-124`).
+- **L-27** The freeze on structural edits (`C-14`) is not enforced: an edit on one cluster, such as a disabled client, a rotated client secret, a removed role or a changed authentication flow, does not reach the other, so after a switch a revoked client or permission works again.
+  - Source: [constitution](constitution.md) `C-14`; status: not accepted; planned for Milestone 2f, the proxy refuses structural writes to the admin REST API and dynamic client registration (`D-126`); admin traffic that bypasses the proxy and realm imports at startup accepted.
 
 ## Users
 

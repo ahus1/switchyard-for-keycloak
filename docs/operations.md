@@ -726,6 +726,8 @@ Users:
 - **L-26** User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares, stay on the cluster where they were made, see [User changes](#user-changes).
   A share that the owner revokes on one cluster still grants access on the other after a switch.
   Milestone 2f replicates them.
+- **L-27** Switchyard does not enforce the freeze on structural changes, see [Preconditions](#preconditions); an edit on one cluster, such as a disabled client or a rotated client secret, does not reach the other.
+  From Milestone 2f, the proxy refuses such edits through the admin API and dynamic client registration while Switchyard records.
 
 Changes that need a resync:
 
