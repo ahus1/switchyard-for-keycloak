@@ -3,7 +3,7 @@
 Improvements to Keycloak that would let the SPI capture user changes from events alone, without reading state that Keycloak is about to remove or relying on a later snapshot.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and a resolved entry stays with its status.
-`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), and `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md).
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), and `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md).
 Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
@@ -83,4 +83,10 @@ The limitations they would remove are in the [known limitations](known-limitatio
 - **KF-15** `UserCache.evict(realm, user)` clears the user's entry by ID, username and email, but not the separate cache entries of the user's consents and verifiable credentials (`<userId>.verifiableCredentials`), and there is no eviction by user ID alone (26.8.2).
   - Workaround: the apply evicts with a detached user model (`D-114`) and invalidates the verifiable credentials with a removal that finds nothing (`D-113`).
   - Proposal: an eviction by realm and user ID in `UserCache` that also clears the user's consents and verifiable credentials.
+  - Status: open, not filed upstream.
+
+- **KF-16** Keycloak code reaches the implementation behind a provider, a factory or a model by casting it to a class or an interface, for example `JpaEventStoreProviderFactory.invalidate` to `JpaEventStoreProvider` (`KF-14`) and `UserCredentialManager.getStoreForUser` to `UserCredentialStore` (26.6.4 and 26.8.2), so every wrapper must subclass the class or implement every interface of the delegate.
+  - Workaround: the wrapped event store subclasses `JpaEventStoreProvider` (`D-92`), the wrapped federated storage is a dynamic proxy over all the delegate's interfaces (`D-111`), and the user model proxies rely on no code casting a user model to a class (`A-46`).
+  - Proposal: an `unwrap(Class<T>)` method, as in JPA's `EntityManager.unwrap`, on providers, factories and models, with a default that returns the object itself when it is an instance of the type; a wrapper overrides it to ask its delegate, and Keycloak calls it instead of casting.
+    It also lets wrappers stack, so several extensions can wrap the same provider, and lets an extension reach a delegate's own methods, such as the JPA entity behind a model, without knowing how many wrappers sit in between.
   - Status: open, not filed upstream.
