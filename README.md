@@ -36,6 +36,23 @@ The [sandbox guide](docs/sandbox.md) walks you through it step by step, includin
 ## Status
 
 Switchyard is under active development and not released yet.
+
+What is kept in sync between the two clusters:
+
+- **Users**, including users of a user federation, with their credentials, role, group and organization memberships, consents, identity provider links and verifiable credentials.
+- **Sessions**, online and offline, including those of service accounts, and logouts.
+- **Single-use records and revoked tokens**, such as device codes and used action tokens.
+- **Stored user and admin events.**
+
+Not yet kept in sync: the resources of user-managed access (UMA) that users own and the permissions they share.
+
+During an upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, because Switchyard does not synchronize them.
+Memberships in groups and organizations are user data and can change.
+The proxy does not yet refuse such edits.
+The [operations guide](docs/operations.md) lists all preconditions.
+
+The proxy keeps its queue in memory, which is enough for an upgrade when you [size it](docs/operations.md#size-the-queue) for the time it takes to clone the database and start the new cluster.
+
 We are looking for Keycloak operators who try it in their test environments with their own realms and upgrade paths, and tell us what breaks.
 Open an issue with what you tried and what you saw.
 
