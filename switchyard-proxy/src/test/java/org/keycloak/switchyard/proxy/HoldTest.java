@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -145,7 +147,7 @@ class HoldTest {
 
     private long queue(String batchUser, String batchSession) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "hold-realm", 1L,
-                List.of(batchUser), List.of(batchSession), null, List.of(SwitchyardItem.of(new SessionLogout(batchSession, batchUser), "nonce", "body")), null, null));
+                List.of(batchUser), List.of(batchSession), null, List.of(SwitchyardItem.of(new SessionLogout(batchSession, batchUser), NONCE, BODY)), null, null));
     }
 
     private void deliver(long seqId) {

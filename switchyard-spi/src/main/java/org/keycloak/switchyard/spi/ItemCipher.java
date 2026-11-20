@@ -82,8 +82,7 @@ public final class ItemCipher {
             throw new IllegalStateException("the payload cannot be serialized", e);
         }
         Sealed sealed = encrypt(plaintext, AssociatedData.of(schemaVersion, keyId, realm, sourceVersion, clear.type(), clear.clear()));
-        Base64.Encoder base64 = Base64.getEncoder();
-        return new SwitchyardItem(clear.type(), clear.clear(), base64.encodeToString(sealed.nonce()), base64.encodeToString(sealed.body()));
+        return new SwitchyardItem(clear.type(), clear.clear(), sealed.nonce(), sealed.body());
     }
 
     /**
@@ -97,14 +96,7 @@ public final class ItemCipher {
             throw new AuthenticationException("the batch is encrypted with key " + batch.keyId() + ", not with key " + keyId, null);
         }
         ClearFields clear = item.clear() == null ? ClearFields.NONE : item.clear();
-        byte[] plaintext;
-        try {
-            Base64.Decoder base64 = Base64.getDecoder();
-            plaintext = decrypt(new Sealed(item.nonce() == null ? null : base64.decode(item.nonce()), item.body() == null ? null : base64.decode(item.body())),
-                    AssociatedData.of(batch, item.type(), clear));
-        } catch (IllegalArgumentException e) {
-            throw new AuthenticationException("the item's nonce or body is not base64", null);
-        }
+        byte[] plaintext = decrypt(new Sealed(item.nonce(), item.body()), AssociatedData.of(batch, item.type(), clear));
         SwitchyardPayload payload;
         try {
             payload = MAPPER.readValue(plaintext, SwitchyardPayload.class);

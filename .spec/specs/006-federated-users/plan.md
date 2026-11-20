@@ -173,6 +173,7 @@ The lists for 26.6.4 and 26.8.2:
 - The store, the status page, the tracing attributes and the log lines read only `SwitchyardItem.type()` and its clear fields (`R-PRX-41`); `isLogout`, `removes` and the echo use `type`, `userId`, `sessionId`, `offline`, `clientIds` and `clientId`, and `withItems` and the echo copy each item unchanged.
 - `GET /q/switchyard/events` shows each item's type, clear fields, nonce and body as received.
   Note from `T-92`: the proxy has no `GET` on `/q/switchyard/events`; `InMemoryEventStoreTest` shows that the store keeps the nonce and body unchanged, and `ItemCipherTest` shows that a sealed item's JSON hides the password hash; `FederatedUsersIT` step 10 checks only the proxy's log, because the unit test makes a heap dump search of the proxy redundant (user decision).
+  Note after `T-93`: `SwitchyardItem` holds the nonce and body as `byte[]`, base64 only in JSON, so the proxy queues bytes; ingest rejects a nonce or body that is not base64 as a malformed batch (`D-123`, user decision).
   Note from `T-92`: ingest rejects a batch without `keyId` or with an item without `type`; an item with a well-formed but unknown type passes the proxy, which does not read it, and the peer rejects the batch as not applicable, as for any type it does not know.
 
 ## switchyard-e2e

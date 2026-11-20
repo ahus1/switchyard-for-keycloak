@@ -20,8 +20,8 @@ class WireContractTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
-    private static final String NONCE = "AAECAwQFBgcICQoL";
-    private static final String BODY = "b3BhcXVl";
+    private static final byte[] NONCE = java.util.Base64.getDecoder().decode("AAECAwQFBgcICQoL");
+    private static final byte[] BODY = java.util.Base64.getDecoder().decode("b3BhcXVl");
 
     /** A batch whose items carry the payloads' types and clear fields with a placeholder body, as the proxy sees them. */
     private static SwitchyardBatch batch(UUID batchId, ClusterName source, String realm, List<String> userIds, List<String> sessionIds,
@@ -207,7 +207,7 @@ class WireContractTest {
         String json = """
                 {"schemaVersion":3,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","realm":"r","createdAt":1,
                  "userIds":["u1"],
-                 "items":[{"type":"SESSION_SYNC","clear":{"sessionId":"s1","userId":"u1"},"nonce":"n","body":"b"}]}""";
+                 "items":[{"type":"SESSION_SYNC","clear":{"sessionId":"s1","userId":"u1"},"nonce":"bg==","body":"Yg=="}]}""";
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
@@ -244,7 +244,7 @@ class WireContractTest {
         String json = """
                 {"schemaVersion":3,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"GREEN","sourceVersion":"26.8.2","realm":"r","createdAt":1,
                  "future":{"x":1},"userIds":["u1"],
-                 "items":[{"type":"SESSION_LOGOUT","clear":{"sessionId":"s1","future":1},"nonce":"n","body":"b","future":true}]}""";
+                 "items":[{"type":"SESSION_LOGOUT","clear":{"sessionId":"s1","future":1},"nonce":"bg==","body":"Yg==","future":true}]}""";
 
         SwitchyardBatch batch = mapper.readValue(json, SwitchyardBatch.class);
 
@@ -263,7 +263,7 @@ class WireContractTest {
     void unknownTypeFailsTheBodyButNotTheBatch() throws Exception {
         String json = """
                 {"schemaVersion":3,"batchId":"6f1c2b7e-0a7d-4a43-9d1e-2b1f6f0d9a11","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"r","createdAt":1,
-                 "userIds":["u1"],"items":[{"type":"USER_MERGE","clear":{"userId":"u1"},"nonce":"n","body":"b"}]}""";
+                 "userIds":["u1"],"items":[{"type":"USER_MERGE","clear":{"userId":"u1"},"nonce":"bg==","body":"Yg=="}]}""";
 
         assertEquals("USER_MERGE", mapper.readValue(json, SwitchyardBatch.class).items().get(0).type());
         assertEquals(List.of("USER_MERGE u1"), BatchSummary.of(UUID.randomUUID(), "r", mapper.readValue(json, SwitchyardBatch.class).items()).items());
@@ -307,7 +307,7 @@ class WireContractTest {
         assertArrayEquals(expected, AssociatedData.of(other, other.items().get(0).type(), other.items().get(0).clear()), "another batch ID, source, time, position");
 
         String reordered = """
-                {"items":[{"body":"b","nonce":"n","clear":{"offline":true,"userId":"u1","sessionId":"s1"},"type":"SESSION_LOGOUT"}],
+                {"items":[{"body":"Yg==","nonce":"bg==","clear":{"offline":true,"userId":"u1","sessionId":"s1"},"type":"SESSION_LOGOUT"}],
                  "realm":"r","keyId":"0123456789abcdef","sourceVersion":"26.6.4","schemaVersion":3}""";
         SwitchyardBatch parsed = mapper.readValue(reordered, SwitchyardBatch.class);
         assertArrayEquals(expected, AssociatedData.of(parsed, parsed.items().get(0).type(), parsed.items().get(0).clear()), "another JSON field order");

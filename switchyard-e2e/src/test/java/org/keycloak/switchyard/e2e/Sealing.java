@@ -70,7 +70,7 @@ final class Sealing {
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
             cipher.updateAAD(AssociatedData.of(SwitchyardBatch.SCHEMA_VERSION, keyId, SwitchyardEnvironment.REALM, sourceVersion, clear.type(), clear.clear()));
             byte[] body = cipher.doFinal(JSON.writerFor(SwitchyardPayload.class).writeValueAsBytes(payload));
-            return new SwitchyardItem(clear.type(), clear.clear(), Base64.getEncoder().encodeToString(nonce), Base64.getEncoder().encodeToString(body));
+            return new SwitchyardItem(clear.type(), clear.clear(), nonce, body);
         } catch (GeneralSecurityException | JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

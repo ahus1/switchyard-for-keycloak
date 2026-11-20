@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
+import static org.keycloak.switchyard.proxy.TestBodies.bytes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -401,7 +404,7 @@ class InMemoryEventStoreTest {
     }
 
     static List<SwitchyardItem> items(SwitchyardPayload... payloads) {
-        return java.util.Arrays.stream(payloads).map(p -> SwitchyardItem.of(p, "nonce", "body")).toList();
+        return java.util.Arrays.stream(payloads).map(p -> SwitchyardItem.of(p, NONCE, BODY)).toList();
     }
 
     static SessionSync sync(String session, String user, boolean offline, String... clients) {
@@ -549,9 +552,9 @@ class InMemoryEventStoreTest {
 
     @Test
     void supersedeDropAndEchoPassNonceAndBodyThroughUnchangedAndKeepTheAuthenticatedHeader() {
-        SwitchyardItem snapshot = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s1", "u", false)), "n-snapshot", "b-snapshot");
-        SwitchyardItem kept = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s2", "u", false)), "n-kept", "b-kept");
-        SwitchyardItem logout = new SwitchyardItem(SessionLogout.TYPE, ClearFields.of(new SessionLogout("s1", "u")), "n-logout", "b-logout");
+        SwitchyardItem snapshot = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s1", "u", false)), bytes("n-snapshot"), bytes("b-snapshot"));
+        SwitchyardItem kept = new SwitchyardItem(SessionSync.TYPE, ClearFields.of(sync("s2", "u", false)), bytes("n-kept"), bytes("b-kept"));
+        SwitchyardItem logout = new SwitchyardItem(SessionLogout.TYPE, ClearFields.of(new SessionLogout("s1", "u")), bytes("n-logout"), bytes("b-logout"));
         SwitchyardBatch original = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "fedcba9876543210",
                 "realm", 0L, List.of("u"), List.of("s1"), null, List.of(logout), null, null);
         long queued = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "fedcba9876543210",

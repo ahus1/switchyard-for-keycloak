@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -173,17 +175,17 @@ class DeliveryTest {
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4", "0123456789abcdef", "my realm", 1L, List.of(user),
-                List.of(label), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), "nonce", "body")), null, null);
+                List.of(label), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY)), null, null);
     }
 
     private Future<IngestResponse> toGreen(String user, String label, String session) {
         return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm",
-                1L, List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), "nonce", "body")), null, null), 100);
+                1L, List.of(user), List.of(session), null, List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY)), null, null), 100);
     }
 
     private Future<IngestResponse> toGreenWithKey(String user, String label, String hash) {
         return ingestion.ingest(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm",
-                1L, List.of(user), List.of(), List.of(hash), List.of(SwitchyardItem.of(new SessionLogout(label, user), "nonce", "body")), null, null), 100);
+                1L, List.of(user), List.of(), List.of(hash), List.of(SwitchyardItem.of(new SessionLogout(label, user), NONCE, BODY)), null, null), 100);
     }
 
     private Future<IngestResponse> toGreen(String user, String label) {
@@ -226,7 +228,7 @@ class DeliveryTest {
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
         SwitchyardBatch batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "my realm", 1L,
                 List.of("secret-user"), List.of("secret-session"), null,
-                List.of(SwitchyardItem.of(new SessionLogout("secret-session", "secret-user"), "nonce", "body"), SwitchyardItem.of(new SessionLogout("s2", "secret-user"), "nonce", "body")), null, Boolean.TRUE);
+                List.of(SwitchyardItem.of(new SessionLogout("secret-session", "secret-user"), NONCE, BODY), SwitchyardItem.of(new SessionLogout("s2", "secret-user"), NONCE, BODY)), null, Boolean.TRUE);
 
         IngestResponse response = get(ingestion.ingest(batch, 100, caller()));
 

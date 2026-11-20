@@ -248,7 +248,7 @@ For example, 10 logins and 100 refreshes per second need 10 × 4.0 KB + 100 × 2
 If your clone takes longer, raise the limit.
 
 Single-use records and revoked tokens add small batches, for example for a device authorization, a used action token or a revoked token.
-The proxy keeps the queued batches as Java objects, which take more memory than their JSON, so give the proxy a heap well above the limit.
+The proxy keeps the queued batches as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects, so give the proxy a heap well above the limit.
 
 ## Sleeping and recording
 

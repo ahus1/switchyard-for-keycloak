@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -78,7 +80,7 @@ class StatusTest {
 
     private long store(String realm, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
-                "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), "nonce", "body")), null, null));
+                "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), NONCE, BODY)), null, null));
     }
 
     @Test

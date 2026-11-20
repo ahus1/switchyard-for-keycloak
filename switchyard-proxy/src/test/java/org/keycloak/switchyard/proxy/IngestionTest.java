@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,7 +63,7 @@ class IngestionTest {
 
     private String envelope(ClusterName source, Boolean resync) throws Exception {
         return mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), source, "26.6.4",
-                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), "nonce", "body")), resync, null));
+                "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY)), resync, null));
     }
 
     private long pending(ClusterName target) {
@@ -140,13 +142,14 @@ class IngestionTest {
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":null"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[{\"nonce\":\"n\",\"body\":\"b\"}]"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[null]"),
+                valid.replaceAll("\"body\":\"[^\"]*\"", "\"body\":\"not base64!\""),
         };
         for (String body : bodies) {
             assertEquals(400, post(SECRET, body).statusCode(), body);
         }
         String withKeys = mapper.writeValueAsString(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(),
                 ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L, List.of("u1"), List.of("s1"), List.of("h1"),
-                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), "nonce", "body")), null, null));
+                List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), NONCE, BODY)), null, null));
         assertEquals(400, post(SECRET, withKeys.replace("[\"h1\"]", "[\"h1\",null]")).statusCode());
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));

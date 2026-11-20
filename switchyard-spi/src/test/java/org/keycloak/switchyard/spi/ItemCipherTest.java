@@ -129,7 +129,7 @@ class ItemCipherTest {
     private static SwitchyardItem sealRaw(ItemCipher cipher, String type, ClearFields clear, String body) {
         Sealed sealed = cipher.encrypt(body.getBytes(StandardCharsets.UTF_8),
                 AssociatedData.of(SwitchyardBatch.SCHEMA_VERSION, cipher.keyId(), "switchyard", "26.6.4", type, clear));
-        return new SwitchyardItem(type, clear, Base64.getEncoder().encodeToString(sealed.nonce()), Base64.getEncoder().encodeToString(sealed.body()));
+        return new SwitchyardItem(type, clear, sealed.nonce(), sealed.body());
     }
 
     // R-SPI-66, R-APL-22, R-PRX-41: the item as the proxy receives and queues it shows neither the hash nor the username
@@ -144,7 +144,7 @@ class ItemCipherTest {
         assertEquals("USER_UPSERT", item.type());
         assertEquals(ClearFields.of(upsert), item.clear());
         String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(item);
-        String body = new String(Base64.getDecoder().decode(item.body()), StandardCharsets.ISO_8859_1);
+        String body = new String(item.body(), StandardCharsets.ISO_8859_1);
         for (String text : List.of(json, body, item.toString())) {
             assertFalse(text.contains("alice") || text.contains("the-password-hash"), text);
         }
@@ -165,7 +165,7 @@ class ItemCipherTest {
         assertThrows(AuthenticationException.class, () -> cipher.open(batch(cipher.keyId(), "other", item), item), "another realm");
         SwitchyardItem moved = new SwitchyardItem(item.type(), ClearFields.of(new SessionLogout("session-2", "user-1", true)), item.nonce(), item.body());
         assertThrows(AuthenticationException.class, () -> cipher.open(batch(cipher.keyId(), "switchyard", moved), moved), "another session");
-        SwitchyardItem noBody = new SwitchyardItem(item.type(), item.clear(), item.nonce(), "not base64!");
+        SwitchyardItem noBody = new SwitchyardItem(item.type(), item.clear(), item.nonce(), null);
         assertThrows(AuthenticationException.class, () -> cipher.open(batch(cipher.keyId(), "switchyard", noBody), noBody));
 
         // authentic, but the sender's clear fields do not match its body

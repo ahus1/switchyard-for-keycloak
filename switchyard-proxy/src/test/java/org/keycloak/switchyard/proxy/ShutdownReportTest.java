@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,9 +32,9 @@ class ShutdownReportTest {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, first, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of("u1"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("u1"), "nonce", "body")), null, null));
+                List.of("u1"), List.of(), null, List.of(SwitchyardItem.of(new UserLogout("u1"), NONCE, BODY)), null, null));
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, second, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
-                List.of("u2"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u2"), "nonce", "body")), null, null));
+                List.of("u2"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u2"), NONCE, BODY)), null, null));
         store.claim(ClusterName.GREEN, 1);
 
         assertEquals(List.of(
@@ -50,7 +52,7 @@ class ShutdownReportTest {
         UUID id = UUID.randomUUID();
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L, List.of(), List.of(),
                 List.of(SingleUseKeys.hash("secret-key"), SingleUseKeys.revokedTokenHash("t1")),
-                List.of(SwitchyardItem.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), "nonce", "body"), SwitchyardItem.of(new SingleUseRemove("secret-key"), "nonce", "body"), SwitchyardItem.of(new TokenRevoke("t1", 7L), "nonce", "body")),
+                List.of(SwitchyardItem.of(new SingleUsePut("secret-key", 9L, Map.of("n", "secret-note")), NONCE, BODY), SwitchyardItem.of(new SingleUseRemove("secret-key"), NONCE, BODY), SwitchyardItem.of(new TokenRevoke("t1", 7L), NONCE, BODY)),
                 null, null));
 
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
@@ -65,9 +67,9 @@ class ShutdownReportTest {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID id = UUID.randomUUID();
         store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, id, ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L, List.of(), List.of(), null,
-                List.of(SwitchyardItem.of(new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("k", "secret-detail"))), "nonce", "body"),
+                List.of(SwitchyardItem.of(new StoredEvent(new StoredEvent.Event("e1", 5L, "LOGIN", "r", "app", "u1", "s1", "10.1.2.3", null, Map.of("k", "secret-detail"))), NONCE, BODY),
                         SwitchyardItem.of(new StoredAdminEvent(new StoredAdminEvent.Event("a1", 6L, "r", new StoredAdminEvent.AuthDetails("master", "cli", "admin1", "10.4.5.6"),
-                                "UPDATE", "USER", "users/u1", "secret-representation", null, null)), "nonce", "body")),
+                                "UPDATE", "USER", "users/u1", "secret-representation", null, null)), NONCE, BODY)),
                 null, null));
 
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
