@@ -59,8 +59,17 @@ Send all traffic to the clusters through the proxy, including back-channel and a
 Refresh token rotation may stay on; it behaves as on a single cluster.
 
 **What is synchronized?**
-In the first version: users with their core profile fields, password and realm roles, user sessions with their client sessions, and logouts.
-Later versions add other credential types, federation and identity provider links, client roles, groups, required actions, user deletion and the stored event history.
+Users, including users of a user federation, with their credentials, role, group and organization memberships, consents, identity provider links and verifiable credentials; sessions, online and offline, including those of service accounts, and logouts; single-use records and revoked tokens, such as device codes and used action tokens; and the stored user and admin events.
+The resources of user-managed access (UMA) that users own and the permissions they share come in a later version.
+Realm settings, clients, roles, groups and the other structural configuration are not synchronized, which is why they are frozen during an upgrade.
+
+**What is Switchyard not?**
+It is not a multi-region setup: each change reaches the other cluster before the user's request completes, so the latency between regions would slow down every login and refresh.
+It is temporary, for an upgrade: the freeze on structural edits is too restrictive to run two clusters side by side for long.
+It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
+Background jobs that run on both clusters, such as scheduled tasks of extensions, can still cause conflicts.
+It synchronizes state, not operations: each change carries the user's or the session's whole state, and the last write wins.
+Concurrent requests to one user or session are serialized to avoid conflicts and lost writes.
 
 **What happens if the Switchyard proxy is down?**
 All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure during the migration window, by design.

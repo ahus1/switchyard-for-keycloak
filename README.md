@@ -56,6 +56,13 @@ The proxy keeps its queue in memory, which is enough for an upgrade when you [si
 We are looking for Keycloak operators who try it in their test environments with their own realms and upgrade paths, and tell us what breaks.
 Open an issue with what you tried and what you saw.
 
+## What Switchyard is not
+
+- **Not multi-region.** Each change reaches the other cluster before the request completes, so the latency between regions would slow down every login.
+- **Not permanent.** It runs for an upgrade; the freeze on structural edits is too restrictive for longer.
+- **Not active-active.** The proxy sends the requests for a user or a session to one cluster at a time; background jobs on both clusters can still conflict.
+- **Not a merge of operations.** It copies the whole state of a user or session, and the last write wins; concurrent requests are serialized to avoid conflicts and lost writes.
+
 ## Learn more
 
 - [PRFAQ](docs/prfaq.md): why Switchyard exists and what it promises.
