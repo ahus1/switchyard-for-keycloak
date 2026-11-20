@@ -48,7 +48,7 @@ They never talk to each other; everything goes through the proxy:
 - **Traffic**: users and applications reach Keycloak only through the proxy's public port.
   The mode decides which cluster gets the traffic, and while draining, a login finishes on the cluster where it started.
   While draining, the router also checks the queue of the drained-to cluster and [holds](#the-hold) a request whose user or session still has a batch queued there.
-- **Replication**: the Switchyard extension, a Keycloak provider JAR built from `switchyard-spi`, on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed.
+- **Replication**: the Switchyard extension, a Keycloak provider JAR built from `switchyard-spi`, on each node captures every change to users, sessions and single-use records, and sends it to the proxy after the change has committed, with each change's content [encrypted](#encrypted-items) for the other cluster.
   The proxy puts it in order and applies it on the other cluster, usually before the user's request completes.
 - **Control**: the operator switches the mode, wakes Switchyard or puts it to sleep, and purges the queue of a stopped cluster, through the proxy's management API; the proxy switches only to a cluster that is ready and has caught up.
 
@@ -60,14 +60,14 @@ Realm configuration is not replicated, which is why it is frozen during the migr
 While Switchyard sleeps, the extension captures nothing, and none of this happens; see [Sleeping and recording](#sleeping-and-recording).
 While it records:
 
-1. A Keycloak request changes a user or a session, for example a login, and Keycloak emits an event or writes to a wrapped provider.
+1. A Keycloak request changes a user or a session, for example a login, and Keycloak writes it through a wrapped provider or a wrapped user model, or emits an event.
 2. Inside the Keycloak transaction, the extension records which users, sessions and single-use records changed.
-3. After the transaction has committed, the extension takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, and sends it as one batch to the proxy.
+3. After the transaction has committed, the extension takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, encrypts each item's content, and sends them as one batch to the proxy.
    The user's request waits for this at most for the dispatch timeout, and succeeds even if the proxy cannot be reached.
 4. The proxy gives the batch the next `seqId`, the only sequence number in the system, and stores it in the queue of the other cluster.
 5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the extension.
    Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster reports ready on `/health/ready`.
-6. The other cluster applies the batch in one transaction through its extension's apply endpoint.
+6. The other cluster decrypts every item and then applies the batch in one transaction through its extension's apply endpoint.
    It marks the Keycloak session as applying a batch, so it captures nothing of it and sends nothing back.
 
 A batch carries the state, not the change: the current user and session as the source read them.
@@ -84,14 +84,14 @@ The `seqId` reflects the order in which the batches reach the proxy.
 On one node, Keycloak serializes changes to the same rows; across the nodes of one cluster, two transactions can commit in one order and reach the proxy in the other.
 The race guard makes the order in which batches reach the proxy match the order of the snapshots they carry:
 
-1. After the commit, the extension starts a new transaction and locks the stored rows of the batch's users, in ID order, and then those of its online and offline sessions.
+1. After the commit, the extension starts a new transaction and locks the stored rows of the batch's users in ID order: first their rows in Keycloak's user table, then, for users of a user federation without import, the row that Keycloak's federated storage keeps for each, and then the rows of its online and offline sessions.
 2. It reads the users and sessions under the lock, sends the batch to the proxy, and releases the lock once the proxy has answered or the dispatch timeout has passed.
 
 A change on another node waits for the lock, so it reads its snapshot only after the earlier batch has its place in the proxy's queue.
 The lock is a pessimistic row lock that doesn't wait, which Hibernate renders for each database; the extension retries it with a short random backoff until the dispatch timeout has passed since the commit, so it never blocks a Keycloak thread.
 
 If the lock cannot be taken in time, the extension sends the batch without it and marks it unguarded.
-A batch whose users and sessions have no stored rows, for example users of a user federation without import, has nothing to lock and is unguarded as well.
+A batch whose users and sessions have no stored rows, for example for a user without import who has no local data and sessions kept only in memory, has nothing to lock and is unguarded as well.
 A batch that holds only single-use records or revoked tokens carries only what its transaction wrote and needs no lock.
 
 ### Sign-outs and session updates
@@ -109,40 +109,55 @@ The extension captures through Keycloak's own extension points, so Keycloak runs
 
 | Source | Captures |
 |---|---|
-| User events and admin events | logins, refreshes, sign-outs, profile and credential changes, consents and administrator changes to users |
-| Model events | role mappings, group and organization memberships, identity provider links and removals of users, also when no admin event fires |
+| Wrapped user provider and its user models | every change to a user with a stored row: profile, attributes, credentials, required actions, role and group mappings, identity provider links, consents, the not-before time, verifiable credentials, and adding and removing the user |
+| Wrapped federated storage | the same for users of a user federation without import, which Keycloak keeps in its federated storage |
+| User events and admin events | logins, refreshes, sign-outs, revoked grants, an administrator's removal of a session and sign-out of all of a user's sessions |
 | Wrapped single-use store | device and CIBA requests, pushed authorization requests, SAML artifacts, used action tokens, OTP codes, client assertions and DPoP proofs |
 | Wrapped revoked token store | revoked tokens with Keycloak 26.7 and later, also with the `stateless` feature |
-| Wrapped cluster provider | the user cache's invalidations, which reveal user changes without an event |
-| Wrapped user provider | credential writes, such as a used HOTP or recovery code, a WebAuthn counter, a password rehash and a changed credential label, also without the user cache |
 | Wrapped event store | the user and admin events that Keycloak stores, as written |
 
-The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working; the delegate is the provider of the SPI with the highest order after the wrapper, which can be a custom user provider or event store.
+The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working; the delegate is the provider of the SPI with the highest order after the wrapper, which can be a custom user provider, federated storage or event store.
 Selecting a provider by option bypasses the wrapper, and the extension warns at startup.
 
-### User changes without events
+### User changes
 
-Some changes to a user emit no event, for example a login with a recovery code, the counter of an HOTP or a WebAuthn credential, a password rehash, a periodic user federation sync, or an extension that changes users.
-Keycloak's user cache tells the other nodes of its cluster about each of these changes, and the extension sees these messages through the wrapped cluster provider on the node that sends them, with an embedded and an external Infinispan.
-It then sends the user's current state, or a removal if the user no longer exists.
-Invalidations sent while applying a batch are ignored, so applying never echoes back.
+Keycloak changes a user only through its user provider, the user models that the provider returns, and, for users of a user federation without import, its federated storage.
+The extension wraps all three, so it sees every change when Keycloak writes it, whether or not an event fires and whether or not the user cache is enabled, for example a login with a recovery code, the counter of an HOTP or a WebAuthn credential, a password rehash, a changed credential label, a periodic user federation sync, or an extension that changes users through Keycloak's API.
+Each write adds the user to the transaction's batch, which carries the user's state read after the commit, or a removal if the user no longer exists.
+Writes while applying a batch capture nothing, so applying never echoes back.
 
-A message that names no user follows a cache clear, which changes no user, or a frozen change, so the extension ignores it.
-Without the user cache, for example with the `stateless` feature, there are no messages, and the extension sends the user with every refresh instead.
-Credential writes are the exception: the wrapped user provider captures them in any case, see [Credential writes](#credential-writes).
+Because the wrappers see every change, events add no user to a batch: a login or a refresh sends only its session, and an administrator's sign-out of all sessions sends a sign-out, while the new not-before time reaches the batch through the user provider.
+Bulk writes that bypass the per-user methods, such as Keycloak's removal of all users of a realm or of a federation, run only in database migrations and frozen edits.
+Writes that bypass Keycloak's user API, for example directly in the database, are not captured (`L-21`).
 
-### Credential writes
+Earlier milestones also captured users through events, model events and the user cache's invalidations; the wrappers replaced them, after a check in the tests showed that they missed no change that those paths saw.
 
-Keycloak writes a user's stored credentials through the credential store of its user provider, JPA by default, for example when a login validates a HOTP or recovery code before the login completes, or when an administrator changes a credential's label.
-The wrapped user provider sends the user after each successful write, in the transaction that wrote it, so the change reaches the other cluster with or without the user cache and without an event.
+### The user provider and its user models
 
-The wrapper is a dynamic proxy, not a class:
+Each wrapper is a dynamic proxy, not a class:
 
 - `UserProvider` is a set of interfaces that changes between Keycloak versions, and the delegate implements more of them, which Keycloak casts to; the proxy implements every interface of the delegate and forwards each call, including methods that a later version adds.
-- It recognizes a credential write by the method's name and parameters, so it also captures the compare-and-swap `updateCredential` that a later Keycloak release adds, without a reference to it at compile time.
-- A user provider without a credential store is used as is.
+- It recognizes a write by the method's name and parameters, from a list per Keycloak version, so it also captures the compare-and-swap `updateCredential` of later Keycloak versions, which counts only when it succeeds, without a reference to it at compile time.
+  A provider method that is in neither list of reads and writes logs a `WARN` at startup.
+- Every `UserModel` that the provider returns, alone or in a stream or collection, gets a user model proxy of its own, which implements every interface of the model and forwards each call.
+  Every method of the model that the extension does not list as a read counts as a write, so a setter that a later Keycloak version adds is captured as well.
+  Equality, hash code and casts to interfaces behave as without the proxy; Keycloak casts the user models that the provider returns only to interfaces.
 
-Users of a user federation without import have no stored row; Keycloak keeps their credentials in a separate store that the wrapper does not see (`L-24`).
+### Users without import
+
+A user of a user federation without import, such as LDAP with import off, has no row in Keycloak's user table, and an ID of the form `f:<component ID>:<external ID>`, which names the same user on both clusters because the clone keeps the component IDs and both clusters reach the same federation.
+Keycloak keeps what the federation does not store for the user, such as credentials, required actions, role and group mappings, identity provider links, consents and attributes that it stores locally, in its federated storage, which the extension wraps like the user provider.
+
+The extension sends such a user as an item of its own, read from the federated storage only, so building it never calls the federation.
+The other cluster writes the item to its own federated storage, through a detached user model that knows only the user's ID and federation link, so the apply never calls the federation either and creates no user row.
+A removal of such a user removes the user's local data and sessions on the other cluster, and publishes Keycloak's removal events so its caches and listeners follow.
+
+### Verifiable credentials
+
+From Keycloak 26.7, the OID4VC feature stores verifiable credentials for users, with and without a stored row, and the credentials issued from them.
+The extension sends them with the user and writes them on the other cluster with the same IDs, through Keycloak's entity manager, because Keycloak's own writes generate new IDs.
+It reaches them by reflection, because it compiles against the oldest supported Keycloak version, which lacks them.
+A cluster whose version does not store them applies the rest of the user and logs a `WARN` (`L-25`).
 
 ### Stored events
 
@@ -170,6 +185,21 @@ The extension replicates them so that a step started on one cluster can finish o
 Keycloak 26 stores online user sessions in its database by default.
 When an administrator removes a single session, Keycloak's event names only the session ID, and the extension reads the session's user from the database, so the proxy can order the removal after that user's other changes.
 The race guard also locks the stored session rows.
+
+## Encrypted items
+
+Each item of a batch travels as its type, a few clear fields, a nonce and an encrypted body.
+The body holds all of the item's fields, encrypted with AES-256-GCM under a key that both clusters share and the proxy never holds; the key ID in the batch header names it.
+
+The clear fields are what the proxy needs: the user ID, a session's ID, its offline flag and its clients, a revoked grant's client, the hash and expiry of a single-use key, the ID and expiry of a revoked token, and the ID, type and time of a stored event.
+With them, the proxy orders, holds and drops items, and logs each batch it discards with the resync request that heals it, without reading a body.
+
+The authenticated data of each body is the batch's schema version, key ID, realm and source version, with the item's type and clear fields.
+So the other cluster rejects an item whose body or clear fields were changed, or that was moved to a batch of another realm or key, and it compares the decrypted fields with the clear ones.
+It leaves out the batch ID, the source cluster, the time and the item's position, because the proxy rebuilds batches by design, when it drops superseded items or sends a sign-out back to the cluster it came from, and it is trusted with the order.
+
+The other cluster decrypts every item before it applies any, so a batch with one bad item applies nothing, and is rejected with the key ID and the item's index.
+The key ID is a one-way function of the key, an HMAC with a fixed label, so it names the key without revealing it.
 
 ## Sleeping and recording
 
@@ -199,7 +229,7 @@ sequenceDiagram
   Without a record, a node uses its configured default, `SLEEPING`, so a new installation sleeps until the operator wakes it.
 - **The notification and the refresh**: the storing node tells the other nodes of its cluster with a cluster event, and each reads the record again in a transaction of its own.
   Each node also reads the record at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old record and join after the notification, and a cluster event can be lost in a network split.
-- **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the user cache invalidations, the single-use and revoked-token stores and the resync endpoint, returns at once while it sleeps.
+- **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the wrapped user provider, user models and federated storage, the single-use and revoked-token stores and the resync endpoint, returns at once while it sleeps.
   A sleeping node takes no lock, reads nothing and sends nothing, but still applies the batches it receives.
 - **The proxy**: it reads each cluster's capture report on every readiness check, sends the desired state again with backoff to a cluster that reports another one or cannot be reached, so a cluster that starts later gets it, and refuses a switch to a draining mode unless both clusters record.
 

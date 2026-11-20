@@ -1,7 +1,7 @@
 # Threat model
 
 This document lists the threats that Switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
-It covers Milestones 2a to 2c; later milestones update it when they add trust paths.
+It covers Milestones 2a to 2e; later milestones update it when they add trust paths.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
 ## Scope
@@ -19,14 +19,18 @@ Out of scope:
 
 - Keycloak's own threats, for which Keycloak's security policy and documentation apply;
 - changes made directly in the database, which neither Keycloak nor Switchyard supports;
-- the infrastructure: the network, the container platform, the database and the operators' workstations.
+- the infrastructure: the network, the container platform, the database and the operators' workstations;
+- the test-only providers of `switchyard-e2e-providers`, a user federation and an admin realm resource that writes users without events, which only the end-to-end tests add to their images and which no release ships.
 
 ## Assets
 
 - **The shared secret.**
-  Whoever holds it can write any user, credential and session into either cluster, read the status, and switch the traffic.
+  Whoever holds it can post batches to the proxy and to either cluster, read the status, switch the traffic, put Switchyard to sleep and purge a queue.
+- **The encryption key.**
+  Whoever holds it can read the replicated data in the batches, and with the shared secret write any user, credential and session into either cluster.
 - **The replicated data.**
-  Batches carry password hashes, OTP and WebAuthn credential data, stored identity provider tokens, user attributes and session data, including the session IDs that tokens and cookies refer to.
+  Batches carry password hashes, OTP and WebAuthn credential data, verifiable credentials, stored identity provider tokens, user attributes and session data, including the session IDs that tokens and cookies refer to, for users with a stored row and for users of a user federation without import alike.
+  Each item's body is encrypted end to end; its clear fields carry user, session and client IDs, single-use key hashes, revoked token IDs, stored event IDs, types and times, and expiry times.
   They also carry single-use records, whose keys can be bearer secrets, such as device codes, and whose notes can hold pending device, CIBA and pushed authorization requests, and the IDs of revoked tokens.
   With event storage enabled in a realm, they carry its stored user and admin events, with IP addresses, event details and, where the realm includes them, the representations of admin changes.
 - **The routing decision.**
@@ -56,24 +60,24 @@ Each threat names its mitigation, and the limitation or decision that leaves a r
 
 ### TM-1 Forged batches with a leaked secret
 
-An attacker with the shared secret posts batches to the ingestion endpoint or to an apply endpoint, and creates users, sets passwords or creates sessions on either cluster, which amounts to taking over any account.
+An attacker with the shared secret posts batches to the ingestion endpoint or to an apply endpoint, to create users, set passwords or create sessions on either cluster, which would amount to taking over any account.
 
 - Mitigation: no default secret, and neither component runs without one (`C-11`); constant-time comparison and no secret in logs, status or errors (`R-CFG-4`); the management interface and the Keycloak instances are reachable only on the internal network (`C-14`); the public listener answers `404` for the extension's paths `/realms/{realm}/switchyard` and `/admin/realms/{realm}/switchyard` in every form Keycloak resolves to them (`R-PRX-8`, `R-PRX-39`, `R-PRX-40`).
-- Residual: one secret guards all paths and both directions, and changing it needs a restart of the proxy and of every node.
-  The batches are not signed, so the target cannot tell a batch of the proxy from one of another holder of the secret.
-  Accepted as `L-15`.
-  Planned for Milestone 2e: the end-to-end encryption of `TM-2` authenticates each item's body, so a holder of the secret alone can no longer forge one (`D-97`).
+- Mitigation: each item's body is encrypted and authenticated with the encryption key, which the proxy never holds, and the target decrypts every item before it applies any (`R-SPI-66`, `R-APL-22`, `R-APL-23`, `D-97`); without the key, a forged or altered item applies nothing.
+- Residual: one secret guards all paths and both directions, and changing it needs a restart of the proxy and of every node (`L-15`).
+  A holder of the secret who also recorded batches, from the proxy's memory or from the traffic between the components, can post a recorded item again in a batch of the same realm and key, and so restore an older state of a user or session, because the authenticated data leaves out the batch ID and the item's position, which the proxy rewrites by design (`D-107`).
+  A holder of the secret alone can drop, delay or reorder batches, as the proxy can (`C-8`), and abuse the management endpoints (`TM-7`).
 
 ### TM-2 Eavesdropping between the components
 
 An attacker on the internal network reads the secret or the replicated credential data on the ingestion or apply calls.
 
 - Mitigation: the components are on the internal network, and the calls between them use TLS (`C-14`, `CA-7`); `docs/operations.md` lists the replicated credential material and describes the TLS configuration of each call.
+- Mitigation: the extension encrypts each item's body end to end with AES-256-GCM and a key that is a configured secret of the extension on both clusters, never in the database and never given to the proxy (`R-SPI-66`, `R-PRX-41`, `D-97`).
+  The batch header and each item's clear fields stay readable as authenticated data, so the proxy routes, orders, holds and reports without being able to read, alter or move a body; the proxy's memory and logs, and Milestone 3's JDBC queue, hold only encrypted bodies.
+  The end-to-end tests search a heap dump of the proxy and its logs for a queued password hash.
 - Residual: TLS between the components is not tested yet; a test is deferred as low risk, user decision.
-  The proxy reads the credential material of every batch and keeps it in memory, and Milestone 3's JDBC queue would keep it at rest; whoever controls the proxy or its storage can read it.
-  Planned for Milestone 2e (`D-97`): the extension encrypts each item's body end to end with AES-256-GCM and a key that is a configured secret of the extension on both clusters, never in the database and never given to the proxy.
-  The batch header and each item's envelope stay in the clear as associated data, so the proxy routes, orders, holds and reports without being able to read, alter or move a body.
-  The envelope holds only identifiers that the log lines already show, such as user, session and client IDs, key hashes and expiry times, so the proxy can still log each batch it discards with the resync request that heals it.
+  Without TLS, a reader of the traffic sees the shared secret and the clear fields, which hold only identifiers that the log lines already show, such as user, session and client IDs, key hashes and expiry times, so the proxy can still log each batch it discards with the resync request that heals it.
 
 ### TM-3 Bypassing the proxy
 
@@ -126,10 +130,9 @@ An administrator overwrites a newer change on the target with the source's state
 
 During the window, a change that should restrict access happens on one cluster but not on the other, and holds no longer after a switch or a rollback: a revoked session or client session that lives on, a single-use record that can be used again, a user that a federation sync disabled, or an older snapshot that overwrites a password change or a disabled user.
 
-- Mitigation: the extension replicates users, credentials, sessions and logouts, and captures credential writes without events through the wrapped user provider, also without the user cache (`R-SPI-46`); the proxy delivers each user's and session's batches in `seqId` order (`C-8`).
-- Mitigation: the extension reads each batch's snapshots under a lock on the rows of its users and sessions, so concurrent changes on several nodes arrive in commit order (`C-3`, `R-SPI-28`); it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists (`R-SPI-33`, `R-APL-16`); it replicates single-use records and revoked tokens (`R-SPI-34`, `R-SPI-41`); and it sends the users whose cached copies Keycloak invalidates without an event (`R-SPI-37`).
-- Residual: `L-17` (single-use records of a lost batch are not resynced), `L-18` (batches sent without the lock), `L-21` (no tracking of user changes without events other than credential writes without Keycloak's user cache), and `L-24` (users of a user federation without import are replicated only with their sessions, so a removed credential, role or group membership, or a sign-out of all their sessions, holds only on one cluster).
-  Milestone 2e removes `L-24`; each of the others needs a decision before Milestone 2 ends, as the [known limitations](../.spec/known-limitations.md) state for this group.
+- Mitigation: the extension replicates users, credentials, sessions and logouts, and captures every user change that Keycloak writes through its user provider, the user models it returns and its federated storage, with or without events and with or without the user cache, also for users of a user federation without import (`R-SPI-56`, `R-SPI-58`, `R-SPI-61`); the proxy delivers each user's and session's batches in `seqId` order (`C-8`).
+- Mitigation: the extension reads each batch's snapshots under a lock on the rows of its users, including the federated user rows of users without import, and of its sessions, so concurrent changes on several nodes arrive in commit order (`C-3`, `R-SPI-28`); it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists (`R-SPI-33`, `R-APL-16`); and it replicates single-use records and revoked tokens (`R-SPI-34`, `R-SPI-41`).
+- Residual: `L-17` (single-use records of a lost batch are not resynced) and `L-21` (user changes that bypass Keycloak's user API, for example in the database), both accepted; a batch whose lock wait timed out logs a `WARN` line with the resync request that heals it.
 
 ### TM-10 Stale or missing changes at a switch
 
@@ -159,7 +162,7 @@ An applied batch is captured again and sent back, and the clusters overwrite eac
 
 Logs, status output or error responses reveal credential data.
 
-- Mitigation: no secret, `secretData`, `credentialData`, identity provider token, single-use key, note, or detail, IP address or representation of a stored event in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`); the hold logs nothing of the cookies and tokens it reads (`R-PRX-20`).
+- Mitigation: no secret, encryption key, `secretData`, `credentialData`, identity provider token, single-use key, note, or detail, IP address or representation of a stored event in logs, status or errors (`R-CFG-4`, `A-16`); failed batches in the status list no item contents (`R-STA-2`); the hold logs nothing of the cookies and tokens it reads (`R-PRX-20`); the proxy holds only encrypted item bodies, so nothing it logs can reveal them (`R-PRX-41`).
 - Mitigation: Switchyard's spans carry the batch ID, the `seqId`, the realm, the clusters, the source version, the item types with their counts and the outcome, and no user ID, session ID, single-use key or credential material (`R-TRC-4`); the end-to-end tests check it.
 - Residual: the failed-dispatch, unguarded-batch and lost-batch log lines name user, session, revoked token and stored event IDs, which the operator needs for a resync; single-use keys appear only as hashes, so their records are not resynced (`L-17`).
 - Residual: Keycloak's own spans, which tracing enables, carry what Keycloak puts in them; and the proxy continues a `traceparent` that a public client sends, so a client can choose the trace of its request's spans and, with a sampler that follows the parent, have them sampled.
@@ -197,5 +200,14 @@ The status page on the management port needs no secret, so anyone who reaches th
 With event storage enabled in a realm, each batch carries the user and admin events that its transaction stored, so the proxy's queue and the other cluster's event store hold users' IP addresses, event details and, where the realm includes them, the representations of admin changes, which can include personal data.
 A reader of the traffic between the components or of the proxy's memory sees them, and a forged batch can add events to the other cluster's audit history.
 
-- Mitigation: the same transport, secret and internal network as the other replicated data (`TM-1`, `TM-2`); the queue is in memory only; no detail, IP address or representation of a stored event in logs, status, spans or errors, and the log lines name an event only by its ID and time (`R-CFG-4`, `R-SPI-25`); the apply writes an event only once per ID, so a repeated batch or resync adds no duplicate (`R-APL-20`); events that the realm does not store are not replicated.
-- Residual: the other cluster keeps the events for as long as its realm's expiry settings say, which the freeze keeps the same as on the source; a holder of the secret can add forged events to the audit history, as in `TM-1`.
+- Mitigation: the same transport, secret, encryption and internal network as the other replicated data (`TM-1`, `TM-2`), so the proxy sees only each event's ID, type or operation type, and time; the queue is in memory only; no detail, IP address or representation of a stored event in logs, status, spans or errors, and the log lines name an event only by its ID and time (`R-CFG-4`, `R-SPI-25`); the apply writes an event only once per ID, so a repeated batch or resync adds no duplicate (`R-APL-20`); events that the realm does not store are not replicated.
+- Residual: the other cluster keeps the events for as long as its realm's expiry settings say, which the freeze keeps the same as on the source; a holder of the secret and the encryption key can add forged events to the audit history, as in `TM-19`.
+
+### TM-19 A leaked or mismatched encryption key
+
+An attacker who learns the encryption key and reads the traffic between the components or the proxy's memory reads the replicated data, and with the shared secret as well forges items that the clusters apply (`TM-1`, `TM-2`).
+A wrong key on one cluster, by mistake or on purpose, makes it reject every batch, so changes stop reaching it.
+
+- Mitigation: the key is a configured secret of the extension, never in the database, never sent to the proxy, and never in logs, status, spans or errors; batches name it only by a key ID, an HMAC of a fixed label that does not reveal it (`R-CFG-4`, `R-SPI-67`); a node without a valid key captures nothing and rejects every batch, with an `ERROR` line at startup (`R-CFG-8`); the sandbox and the tests generate their key at runtime (`R-SBX-11`).
+- Mitigation: a cluster with another key rejects each batch as not applicable before it applies any item, with the key ID and the item's index in the rejection and a `WARN` line; the status counts the batches as failed, and the switch to a cluster with failed or pending batches is refused (`R-APL-23`, `R-PRX-12`).
+- Residual: the operator rotates the key only while Switchyard sleeps with empty queues, with a restart of every node, because a cluster accepts only its own key (`R-CFG-3`); a leaked key stays usable for recorded traffic after the rotation.

@@ -19,7 +19,7 @@ dev/sandbox.sh
 ```
 
 The script builds the project and runs the sandbox in the foreground.
-When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials and the shared secret.
+When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials, the shared secret and the encryption key (`ENCRYPTION_KEY`).
 The file is git-ignored, readable only by you, and removed when the sandbox stops.
 
 | What | Where |

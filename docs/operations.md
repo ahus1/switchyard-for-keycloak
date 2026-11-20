@@ -62,6 +62,7 @@ Both clusters run the Switchyard extension, the provider JAR `switchyard-spi`, i
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN`, the name of this cluster. |
 | `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `http://<proxy>:9000/q/switchyard/events`. |
 | `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's. |
+| `--spi-events-listener--switchyard--encryption-key` | The [encryption key](#the-encryption-key), a base64-encoded 256-bit key, the same on both clusters and unknown to the proxy. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](#the-race-guard), and then for the proxy; default `300ms`. |
 | `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions, revoked tokens and stored events in one resync request; default `100`. |
 | `--spi-events-listener--switchyard--default-capture-state` | `SLEEPING` (default) or `RECORDING`, the [capture state](#sleeping-and-recording) of a new installation until you set one through the proxy. |
@@ -69,21 +70,22 @@ Both clusters run the Switchyard extension, the provider JAR `switchyard-spi`, i
 
 As environment variables, the options are `KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER` and so on.
 Without the cluster, the URL or the secret, the extension logs one `WARN` at startup, captures nothing and rejects every apply request.
+Without a valid encryption key, it logs one `ERROR` that names the option, and does the same.
 
 The event listener `switchyard` is global: it captures the changes of every realm, including `master`, as soon as the extension is configured, so you don't enable it per realm.
 Don't add it to a realm's event listeners; Keycloak rejects a realm's events configuration that names a global listener.
 Keycloak's `--proxy-headers forwarded` option makes Keycloak read the client address from the `Forwarded` header that the proxy sends.
 
-The extension also wraps five Keycloak providers to see changes that emit no events, and the events that Keycloak stores: the single-use store, the store of revoked tokens (from Keycloak 26.7), the cluster provider, the user provider and the event store.
+The extension also wraps five Keycloak providers to see every change to users, single-use records and revoked tokens, also those without events, and the events that Keycloak stores: the single-use store, the store of revoked tokens (from Keycloak 26.7), the user provider, the user federated storage and the event store.
 Keycloak selects the wrappers by default, also with the `stateless` feature.
-Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider`, `--spi-cluster--provider`, `--spi-user--provider` or `--spi-events-store--provider`: Keycloak then bypasses the wrapper, and the extension logs at startup:
+Don't select a provider for these SPIs with `--spi-single-use-object--provider`, `--spi-revoked-token--provider`, `--spi-user--provider`, `--spi-user-federated-storage--provider` or `--spi-events-store--provider`: Keycloak then bypasses the wrapper, and the extension logs at startup:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so the SPI does not see its writes; do not select a provider for this SPI
 ```
 
 Options of the wrapped providers themselves, such as `--spi-single-use-object--infinispan--…` or `--spi-events-store--jpa--…`, keep working, because the wrapper only delegates.
-A custom user provider or event store is wrapped as well, as long as its factory has the highest order of its SPI after the wrapper's, as the wrapper delegates to that one.
+A custom user provider, user federated storage or event store is wrapped as well, as long as its factory has the highest order of its SPI after the wrapper's, as the wrapper delegates to that one.
 
 ### The proxy
 
@@ -142,10 +144,11 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
 - Start `GREEN` from a database clone of `BLUE` taken after every `BLUE` node records, see [Wake before an upgrade](#wake-before-an-upgrade).
 - Don't rotate, add or reprioritize realm keys; the clone shares them, so tokens from one cluster are valid on the other.
 - Give both clusters the same public hostname (`--hostname`), so the token issuer and the cookies are the same.
+- Give both clusters the same user federation backends, for example the same LDAP directory, and keep them reachable from both; a user of a user federation is the same user on both clusters only if both see the same entry.
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   Switchyard replicates users, their memberships and their sessions, not the realm configuration.
-- Don't use **Remove imported users** or **Unlink users** of a user federation; they change users without an event.
+- Don't use **Remove imported users** or **Unlink users** of a user federation; they change users in bulk, without naming them.
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
 - Expose `/health/ready` on both clusters' management port; the proxy delivers to a cluster and switches to it only while it is ready.
 - Keep the proxy's management port and the Keycloak instances on the internal network.
@@ -154,7 +157,7 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
 
 ### Protect the replicated data
 
-The batches between the clusters carry credential material:
+The batches between the clusters carry credential material, which the extension [encrypts end to end](#the-encryption-key), so the proxy can neither read nor change it:
 
 - password hashes;
 - recovery codes, hashed with a weaker algorithm than passwords;
@@ -166,6 +169,8 @@ The batches between the clusters carry credential material:
 - the IDs and expiry times of revoked tokens;
 - with event storage enabled, the stored user and admin events, with IP addresses, event details and, where the realm includes them, the representations of admin changes.
 
+Each batch also carries in the clear what the proxy needs to order, hold and drop changes and to log what it discards: the IDs of users, sessions and clients, whether a session is offline, the hashes and expiry times of single-use keys, the IDs and expiry times of revoked tokens, and the IDs, types and times of stored events.
+TLS protects these and the shared secret.
 Configure TLS for every call between the components:
 
 - The extension: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`, which the extension uses.
@@ -174,6 +179,36 @@ Configure TLS for every call between the components:
 - The proxy's calls to the clusters: set the cluster URLs and management URLs to `https` URLs, and give the proxy a trust store with the clusters' CA certificate through `JAVA_OPTS`, for example `-Djavax.net.ssl.trustStore=/opt/truststore.p12 -Djavax.net.ssl.trustStorePassword=…`.
 
 Switchyard's tests and the sandbox use plain HTTP; TLS between the components is not tested yet.
+
+### The encryption key
+
+The extension encrypts the body of each change with AES-256-GCM under a key that both clusters share and the proxy never sees.
+The proxy stores and forwards the encrypted bodies as it receives them, and the other cluster decrypts them before it applies anything.
+An altered body, or a change moved to another batch or realm, fails to decrypt there, and the other cluster applies none of the batch.
+
+Generate a key, for example with `openssl rand -base64 32`, and give the same key to every node of both clusters as `--spi-events-listener--switchyard--encryption-key`, or as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY`.
+Keep it like the shared secret, in your secret store; Switchyard writes it nowhere, not to the database, the logs or the status.
+Each batch names its key by a key ID, the first 16 hex characters of an HMAC-SHA256 of the text `switchyard-key-id` with the key, which reveals nothing about the key:
+
+```shell
+printf %s switchyard-key-id | openssl dgst -sha256 -mac HMAC -macopt hexkey:$(printf %s "$KEY" | base64 -d | od -An -tx1 | tr -d ' \n') | sed 's/.* //' | cut -c1-16
+```
+
+If the clusters have different keys, every batch fails on the other cluster.
+The proxy counts them as failed in the status and logs `Cluster … rejected batch …` with the reason, and the other cluster logs:
+
+```text
+WARN  [org.keycloak.switchyard.spi.apply.ApplyResource] (executor-thread-1) Rejected batch 6f1c… from BLUE for realm switchyard with keyId 999b9b677e9863fd at item 0: the batch is encrypted with key 999b9b677e9863fd, not with key 2a41c0e8d7b35f60
+```
+
+Give both clusters the same key, restart the nodes with the wrong one, and resync the users and sessions of the failed batches, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+A rejection at an item other than the key check, for example `the item's type or clear fields do not match its body`, means that something between the clusters changed the batch.
+
+Rotate the key between upgrades, while Switchyard sleeps and the status shows no pending batches, because a cluster accepts only batches of its own key:
+
+1. [Put Switchyard to sleep](#sleep-after-an-upgrade) and wait until the status shows no pending batches.
+2. Configure the new key on every node of every running cluster, and restart the nodes.
+3. Wake Switchyard for the next upgrade as usual.
 
 ## Recommendations
 
@@ -199,20 +234,18 @@ One MB of queue holds about:
 
 | Change | Size | Per MB |
 |---|---|---|
-| Login (two batches: login and code exchange) | 4.7 KB | 220 logins |
-| Token refresh | 1.3 KB | 780 refreshes |
-| Logout | 0.4 KB | 2,700 logouts |
+| Login (two batches: login and code exchange) | 4.0 KB | 250 logins |
+| Token refresh | 2.0 KB | 500 refreshes |
+| Logout | 0.7 KB | 1,400 logouts |
+| Change to a user, such as a new password | 1.9 KB | 520 changes |
 
-These sizes come from a user with a password, two realm roles and one client.
+These sizes come from a session with one client and a user with a password and two realm roles.
+Logins and refreshes carry only the session; a change to the user adds a batch with the user.
 Attributes, more credentials, groups, client roles and sessions with several clients make the batches larger, so plan with a margin, for example half these numbers.
 
 To estimate the time the queue can bridge, divide the limit by the rate of changes.
-For example, 10 logins and 100 refreshes per second need 10 × 4.7 KB + 100 × 1.3 KB ≈ 180 KB per second, so the default `64M` lasts about 6 minutes, or 3 minutes with the margin.
+For example, 10 logins and 100 refreshes per second need 10 × 4.0 KB + 100 × 2.0 KB = 240 KB per second, so the default `64M` lasts about 4 minutes, or 2 minutes with the margin.
 If your clone takes longer, raise the limit.
-
-Without Keycloak's user cache, which the `stateless` feature always disables, each refresh also carries the user, see [User changes without events](#user-changes-without-events).
-A refresh then takes about as much space as one of the two batches of a login, about 2.4 KB, estimated from the sizes above.
-In the example, the queue then needs about 290 KB per second, and the default `64M` lasts about 4 minutes, or 2 minutes with the margin.
 
 Single-use records and revoked tokens add small batches, for example for a device authorization, a used action token or a revoked token.
 The proxy keeps the queued batches as Java objects, which take more memory than their JSON, so give the proxy a heap well above the limit.
@@ -499,7 +532,7 @@ A `WARN` line that starts with `Capture failed in realm` means the extension cou
 Resync those users and sessions with a body you write yourself, for example `{"users":["<user ID>"],"sessions":[{"id":"<session ID>","userId":"<user ID>"}]}`.
 
 Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the proxy logs a `WARN` line `Cluster … rejected batch …` with the reason.
-Fix the cause, usually a structural change that broke the freeze, and resync the users.
+Fix the cause, usually a structural change that broke the freeze or a different [encryption key](#the-encryption-key), and resync the users.
 
 ## The race guard
 
@@ -518,12 +551,11 @@ If the lock stays taken for the whole dispatch timeout, for example during a lon
 WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Guard timed out for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…], sending it unguarded; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
-Such a batch can overtake an older one and deliver the older state last (`L-18`).
+Such a batch can overtake an older one and deliver the older state last.
 Resync it once the queue has drained, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 
-The extension also sends a batch without the lock when none of its users and sessions has a stored row.
-This happens for users of a user federation without import, such as LDAP with import off, when the batch names none of their sessions with a stored row.
-These batches log only at `DEBUG`, with `No stored rows to lock for batch …`, because they are expected.
+For a user of a user federation without import, the guard locks the row that Keycloak keeps for the user's local data.
+A batch without any stored row to lock, for example for such a user without local data whose sessions are kept only in memory, is sent without the lock, and logs only at `DEBUG`, with `No stored rows to lock for batch …`.
 If two nodes change such a user at the same moment, resync the user.
 
 A batch that holds only single-use records, revoked tokens or stored events needs no lock and is sent right after the commit.
@@ -574,25 +606,42 @@ WARN  [org.keycloak.switchyard.spi.apply.StoredEventWriter] (executor-thread-1) 
 With Keycloak's metrics enabled (`--metrics-enabled=true`), the counter `switchyard_apply_skipped_events_total` on the management port's `/metrics` counts the skipped events, with the tag `kind` set to `user` or `admin`.
 A skipped event is in the history of the cluster where it happened only.
 
-## User changes without events
+## User changes
 
-Some changes to a user emit no Keycloak event: a login with a recovery code, a counter of an HOTP or a WebAuthn credential, a password rehash, a changed credential label or position, a periodic user federation sync, or an extension that changes users.
-The extension sends credential changes when Keycloak writes them, for every user with a stored row, including users of a user federation with import.
-It detects the other changes through Keycloak's user cache, with an embedded and an external Infinispan, and sends the user's current state to the other cluster, or a removal if the user no longer exists.
-For users of a user federation without import, such as LDAP with import off, none of these changes reach the other cluster (`L-24`).
+The extension sends a user to the other cluster when Keycloak writes a change to it, with or without a Keycloak event, with or without the user cache, and also with the `stateless` feature.
+This covers changes that emit no event, such as a login with a recovery code, the counter of an HOTP or a WebAuthn credential, a password rehash, a changed credential label or position, a periodic user federation sync, and an extension that changes users through Keycloak's API.
+A removed user reaches the other cluster as a removal.
 
+A login or a refresh sends only the session, not the user, because the user did not change.
+So a user change that the other cluster missed, for example in a batch that a full queue rejected, does not heal with the user's next login; resync the user, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+
+Changes that bypass Keycloak's user API, for example directly in the database, reach the other cluster only with a resync (`L-21`).
 An administrator's **Clear user cache** changes no user, so the extension sends nothing for it.
-**Remove imported users** and **Unlink users** of a user federation change users without telling which, so they are frozen, see [Preconditions](#preconditions).
+**Remove imported users** and **Unlink users** of a user federation change users in bulk, so they are frozen, see [Preconditions](#preconditions).
 
-When Keycloak's user cache is disabled, for example by the `stateless` feature, the extension cannot detect changes other than credential writes, and logs at startup:
+## Users of a user federation without import
+
+A user federation without import, such as LDAP with import off, keeps its users in the federation, and Keycloak keeps no user row for them.
+Keycloak stores what the federation does not hold locally: OTP, recovery code and WebAuthn credentials, required actions, role mappings, group memberships, identity provider links, consents, the time of an administrator's sign-out of all sessions, and attributes that the federation's mappers keep in Keycloak.
+The extension sends these to the other cluster as for any other user, together with the user's sessions, so a user who set up OTP on one cluster logs in with it on the other, and a removed credential, role or consent holds on both.
+
+The extension reads and writes this data in Keycloak's own storage and never calls the federation for it, so it adds no load to the directory.
+What the federation itself stores, such as the password in LDAP, stays in the federation, which both clusters share, see [Preconditions](#preconditions).
+When an administrator removes such a user, the other cluster removes the user's local data and sessions, also without calling the federation.
+
+A resync of such a user sends the user's local data and sessions, as for any other user.
+
+## Verifiable credentials
+
+With the OID4VC feature enabled, Keycloak 26.7 and later store verifiable credentials for users, and the credentials issued from them.
+The extension sends them with the user, and the other cluster stores them with the same IDs.
+A cluster on a Keycloak version that does not store them, for example 26.6 after a rollback, applies the rest of the user and logs:
 
 ```text
-INFO  [org.keycloak.switchyard.spi.capture.Dispatcher] (main) Keycloak's user cache is disabled, so user changes without events reach the other cluster only with the user's next login or refresh
+WARN  [org.keycloak.switchyard.spi.apply.VerifiableCredentialWriter] (executor-thread-1) User 1b2c… has verifiable credentials on the source's Keycloak 26.8.2, which this Keycloak version does not store
 ```
 
-Each refresh then also sends the user, which makes refresh batches larger, see [Size the queue](#size-the-queue).
-Such a change to a user without an active session, for example a federation sync that disables the user, reaches the other cluster only with the user's next login, a later event, or a resync (`L-21`).
-Credential writes still reach it at once.
+The cluster on the newer version keeps them, so they are back after the next switch to it (`L-25`).
 
 ## Tracing
 
@@ -648,7 +697,8 @@ Delivery and switching:
 - **L-23** A node that misses a capture change, for example because its database is unreachable, keeps its previous capture state until it can check again.
   Waiting one capture refresh interval before cloning covers a missed change, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
   Accepted; not planned.
-- **L-15** One shared secret guards all Switchyard endpoints in both directions, and the batches are not signed; whoever holds the secret can change users and sessions on either cluster.
+- **L-15** One shared secret guards all Switchyard endpoints in both directions; whoever holds it can switch the traffic, put Switchyard to sleep and purge a queue.
+  The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
   Accepted; not planned.
 - **L-19** While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach a cluster before the change it depends on and fail.
@@ -667,21 +717,15 @@ Single-use records:
   Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
   Not planned.
 
-Users of a user federation without import:
+Users:
 
-- **L-24** For a user of a user federation without import, such as LDAP with import off, only the sessions reach the other cluster.
-  What Keycloak stores for such a user besides the federation, such as OTP and WebAuthn credentials, required actions, role and group mappings, consents and an administrator's sign-out of all sessions, stays on the cluster where it changed.
-  So a removed credential, role or group membership holds only there, and a used one-time code works once more on the other cluster.
-  Milestone 2e replicates them.
+- **L-25** A cluster on a Keycloak version that does not store verifiable credentials, for example 26.6 after a rollback, does not store those it receives, so users cannot use them there until the next switch to the newer version, see [Verifiable credentials](#verifiable-credentials).
+  Accepted.
+- **L-26** User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares in the account console, stay on the cluster where they were made.
+  A future milestone replicates them; not scheduled.
 
 Changes that need a resync:
 
 - **L-6** A resync overwrites a newer change on the other cluster; the proxy's checks prevent that case, see above.
-- **L-8** For a user of a user federation without import, changing a credential's label or order, or disabling a credential type, emits no event and stays on the cluster where it happened, as `L-24` describes.
-  Milestone 2e replicates them; Keycloak follow-up `KF-4` would emit events for them.
-- **L-18** A batch sent without the lock of the [race guard](#the-race-guard), mostly one for a user of a user federation without import, can deliver an older state after a newer one, including a session after its sign-out.
-  Resync the users and sessions of the `Guard timed out` lines, and the users without a stored row that two nodes changed at the same moment.
-  Not planned.
-- **L-21** Without Keycloak's user cache, for example with the `stateless` feature, user changes without events other than credential writes, such as a federation sync that disables a user, reach the other cluster only with the user's next login or refresh, a later event, or a resync; for a user without an active session, this can be much later.
-  Resync users that such changes touched, see [User changes without events](#user-changes-without-events).
-  Not planned.
+- **L-21** Changes to users that bypass Keycloak's user API, for example directly in the database, reach the other cluster only with a resync, see [User changes](#user-changes).
+  Accepted.

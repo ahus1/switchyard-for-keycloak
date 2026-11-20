@@ -81,7 +81,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Status: open, not filed upstream.
 
 - **KF-15** `UserCache.evict(realm, user)` clears the user's entry by ID, username and email, but not the separate cache entries of the user's consents and verifiable credentials (`<userId>.verifiableCredentials`), and there is no eviction by user ID alone (26.8.2).
-  - Workaround: the apply evicts with a detached user model (`D-114`) and invalidates the verifiable credentials with a removal that finds nothing (`D-113`).
+  - Workaround: the apply evicts with a detached user model (`D-114`) and invalidates the verifiable credentials with a removal that finds nothing (`D-113`); it writes consents and identity provider links through `session.users()`, whose cache layer invalidates their entries.
   - Proposal: an eviction by realm and user ID in `UserCache` that also clears the user's consents and verifiable credentials.
   - Status: open, not filed upstream.
 
