@@ -30,7 +30,7 @@ To be turned into EARS requirements once the open questions are settled.
 - THE release SHALL attach a SHA-256 checksum for each artifact, an SBOM and a build provenance attestation.
 - THE release workflow SHALL not need secrets other than the repository's own token.
 - THE build SHALL run the end-to-end tests for each supported upgrade path, from Keycloak 26.6 to 26.8 and from one 26.8 patch release to a later one, each with the rollback, as a test matrix (`C-2`).
-- WHEN scheduled, THE build SHALL run the end-to-end tests against Keycloak's nightly build, so a change in Keycloak's internals that Switchyard uses shows up before a release.
+- WHEN scheduled, THE build SHALL run the end-to-end tests from the latest supported Keycloak version to Keycloak's nightly build and back, so a change in Keycloak's internals that Switchyard uses, and the next major version such as 27.0, show up before their release; a failure there does not block a Switchyard release.
 - THE release SHALL sign its artifacts, or its container image, so operators can verify them without trusting the download location.
 - THE repository SHALL hold a contributing guide for humans that names the JDK the build needs (21 or 25), how to run one test and the extended tests, how to debug the extension inside the test containers, the sign-off (DCO), and when a change needs a spec, a plan and tasks; `AGENTS.md` stays the guide for coding agents.
 - THE README SHALL state who maintains Switchyard and how it relates to the Keycloak project, so readers know who backs it.
@@ -49,6 +49,7 @@ To be turned into EARS requirements once the open questions are settled.
 - Who may push a release tag, and is the tag signed?
 - Does the build require JDK 25, or is JDK 21 enough to build and test, so the contributing guide can name one?
 - Does a nightly failure against Keycloak's nightly build open an issue, or only show in the workflow's status?
+- The nightly build has the version `999.0.0-SNAPSHOT`: do the tests take the test framework's providers from Keycloak's snapshot repository, and do Switchyard's version checks treat it as the newest version?
 
 ## Sources
 

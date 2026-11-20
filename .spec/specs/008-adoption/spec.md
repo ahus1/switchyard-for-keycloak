@@ -118,6 +118,7 @@ Minor friction:
 Major friction:
 
 - **No demo for a stage:** the sandbox walkthrough is ten manual steps across three terminals, with no timings; a demo kit needs a script that runs the upgrade and the rollback step by step, a probe that keeps a user signed in, refreshes a token every second and counts the errors during each switch, a step that pulls and builds all images ahead of time for poor conference networks, and a recording to fall back on.
+  The demo shows the supported path, from 26.6 to 26.8 and back, which production users plan today; an optional preview step upgrades to Keycloak's nightly build, the next major version, labelled as not supported, once the nightly run of 007 passes.
 - **No comparison:** a short table against Keycloak's own rolling update, a blue-green upgrade with a read-only or downtime window, and a multi-site setup, saying when each fits.
 - **No public roadmap:** the PRFAQ's internal FAQ names milestones, the README says only "planned"; one roadmap section that both link to.
 - **The PRFAQ reads as an internal draft:** it calls itself a target state and links into `.spec/`; the public part needs to stand alone.
