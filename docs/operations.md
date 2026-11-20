@@ -717,7 +717,7 @@ Delivery and switching:
   Inherent in the per-user order.
 - **L-4** The proxy runs as a single instance and keeps the queue in memory; a restart keeps the mode in the [state file](#the-state-file) but loses the queue, and only a graceful stop logs what it lost.
   After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
-  A persistent queue is planned; several proxy instances run only while Switchyard sleeps, and you [replace the proxy](#replace-the-proxy) only then.
+  A planned spill of the queue to files keeps it across a graceful stop, but not a crash; several proxy instances run only while Switchyard sleeps, and you [replace the proxy](#replace-the-proxy) only then.
 - **L-23** A node that misses a capture change, for example because its database is unreachable, keeps its previous capture state until it can check again.
   Waiting one capture refresh interval before cloning covers a missed change, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
   Accepted; not planned.

@@ -120,11 +120,11 @@ The queue remains the fallback when the peer is slow or down.
 Ignoring the operational preconditions, especially key rotation and structural edits.
 The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
 Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
-The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue until Milestone 3.
+The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue; from Milestone 3, a graceful stop delivers or saves it, and only a crash loses it.
 
 **What are we deliberately not doing yet?**
 User-managed access (UMA) permissions, such as the resources that users share with others, and a proxy that enforces the freeze on structural edits come in Milestone 2f, metrics that show how much Switchyard will queue, even while asleep, in Milestone 2g, and transient sessions in Milestone 2h.
-A persistent queue comes in Milestone 3.
+A spill of the queue to files, so a long outage of one cluster costs disk instead of memory, comes in Milestone 3.
 Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
