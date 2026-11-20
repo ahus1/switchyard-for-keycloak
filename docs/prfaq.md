@@ -110,8 +110,6 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue until Milestone 3.
 
 **What are we deliberately not doing yet?**
-What Keycloak stores locally for users of a user federation without import, such as their OTP credentials, required actions and role mappings, comes in Milestone 2e; until then only their sessions reach the other cluster.
-Milestone 2e also replicates user changes without events that go through Keycloak's user provider, such as a periodic federation sync that disables a user, guards the order of every batch, and encrypts the replicated data end to end, so the proxy can neither read nor alter it.
 User-managed access (UMA) permissions, such as the resources that users share with others, and a proxy that enforces the freeze on structural edits come in Milestone 2f, metrics that show how much Switchyard will queue, even while asleep, in Milestone 2g, and transient sessions in Milestone 2h.
 A persistent queue comes in Milestone 3.
 Rolling updates of the proxy and running several proxy instances are not planned: you replace the proxy while Switchyard sleeps.
@@ -137,3 +135,8 @@ A login while recording yields one trace from the Keycloak request to the apply 
 A changed credential label and a HOTP code used in an abandoned login reach the other cluster without a login or an event, also on a cluster without Keycloak's user cache.
 A service-account session with a refresh token works after a switch and a rollback, and each cluster's stored user and admin events cover the whole migration window, each stored once, on real Keycloak containers with two different minor versions.
 A lost stored event is healed by a resync, the operations guide describes which changes reach the other cluster and which do not, and every Milestone 2d requirement has an automated test.
+
+**How do we know we are done with Milestone 2e?**
+A user of a user federation without import keeps its OTP credential, required actions, role mappings and other local data after a switch and a rollback, with the test federation and with an LDAP directory that both clusters share, and a password change on the new cluster reaches the directory and works on the old one.
+A user change without an event, written through Keycloak's user API, reaches the other cluster without a login, a login of an unchanged user sends no user, and verifiable credentials reach a cluster that stores them, on real Keycloak containers with two different minor versions.
+A queued batch shows no credential material in the proxy, a batch sealed with another key or with a moved item applies nothing, the operations guide describes configuring and rotating the encryption key, and every Milestone 2e requirement has an automated test.

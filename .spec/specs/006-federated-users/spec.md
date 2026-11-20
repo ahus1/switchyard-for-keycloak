@@ -1,6 +1,6 @@
 # 006 Federated users and closing gaps (Milestone 2e)
 
-Status: approved.
+Status: implemented; awaiting milestone review.
 
 ## Goal
 
@@ -111,7 +111,7 @@ A withdrawn requirement no longer applies.
 - **R-SPI-19** (restated) WHEN a Keycloak transaction removes a user through the wrapped user provider, or calls `preRemove(realm, user)` of federated storage (`R-SPI-62`), THE SPI SHALL add a `USER_DELETE` for the user ID to that transaction's batch, and drop any other item for that user from the batch.
 - **R-SPI-20** (restated) WHEN an administrator signs a user out of all sessions, THE SPI SHALL add a `USER_LOGOUT` for that user to the current transaction's batch; the new not-before time reaches the batch through `R-SPI-56` or `R-SPI-61`.
 - **R-SPI-22** (restated) WHEN a grant is revoked, by the user with `REVOKE_GRANT` from the account console or by an administrator who removes a user's consent, THE SPI SHALL add a `GRANT_REVOKE` with the user ID and client ID to the current transaction's batch, with the `online` flag of the 002 spec; the removed consent reaches the batch through `R-SPI-56` or `R-SPI-61`.
-- **R-SPI-17**, **R-SPI-18**, **R-SPI-37**, **R-SPI-38** and **R-SPI-42** (withdrawn): the SPI no longer adds user items for admin events, user events, model events, user cache invalidations or refreshes, and no longer wraps the `ClusterProvider` (`D-34`, `D-35`, `D-45`, `D-57`, `D-100`).
+- **R-SPI-17**, **R-SPI-18**, **R-SPI-37**, **R-SPI-38**, **R-SPI-40** and **R-SPI-42** (withdrawn): the SPI no longer adds user items for admin events, user events, model events, user cache invalidations or refreshes, no longer wraps the `ClusterProvider`, and no longer logs the `INFO` line of a node without the user cache, whose message about refreshes no longer holds (`D-34`, `D-35`, `D-45`, `D-57`, `D-100`).
 - **R-SPI-65** BEFORE the withdrawn paths are removed, THE test suite SHALL run the end-to-end tests with a test-only check that fails when one of those paths would add a user item for a user whose change none of `R-SPI-56`, `R-SPI-58`, `R-SPI-61` and `R-SPI-62` captured in the same transaction; the check is removed with the paths.
 
 ### Encryption (SPI on both clusters, proxy)
