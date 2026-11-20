@@ -73,11 +73,10 @@ An attacker with the shared secret posts batches to the ingestion endpoint or to
 An attacker on the internal network reads the secret or the replicated credential data on the ingestion or apply calls.
 
 - Mitigation: the components are on the internal network, and the calls between them use TLS (`C-14`, `CA-7`); `docs/operations.md` lists the replicated credential material and describes the TLS configuration of each call.
-- Mitigation: the extension encrypts each item's body end to end with AES-256-GCM and a key that is a configured secret of the extension on both clusters, never in the database and never given to the proxy (`R-SPI-66`, `R-PRX-41`, `D-97`).
-  The batch header and each item's clear fields stay readable as authenticated data, so the proxy routes, orders, holds and reports without being able to read, alter or move a body; the proxy's memory and logs, and Milestone 3's JDBC queue, hold only encrypted bodies.
-  The end-to-end tests search a heap dump of the proxy and its logs for a queued password hash.
+- Mitigation: the extension encrypts each item's body end to end with AES-256-GCM and a key that only the clusters hold, never in the database and never given to the proxy (`R-SPI-66`, `D-97`).
+  The proxy works with the batch header and the items' clear fields only, so its memory, its logs and Milestone 3's JDBC queue hold only encrypted bodies (`R-PRX-41`).
 - Residual: TLS between the components is not tested yet; a test is deferred as low risk, user decision.
-  Without TLS, a reader of the traffic sees the shared secret and the clear fields, which hold only identifiers that the log lines already show, such as user, session and client IDs, key hashes and expiry times, so the proxy can still log each batch it discards with the resync request that heals it.
+  Without TLS, a reader of the traffic sees the shared secret and the clear fields, which hold only identifiers that the log lines already show, such as user, session and client IDs.
 
 ### TM-3 Bypassing the proxy
 

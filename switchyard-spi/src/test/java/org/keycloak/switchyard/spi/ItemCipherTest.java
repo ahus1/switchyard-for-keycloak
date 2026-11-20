@@ -132,7 +132,7 @@ class ItemCipherTest {
         return new SwitchyardItem(type, clear, Base64.getEncoder().encodeToString(sealed.nonce()), Base64.getEncoder().encodeToString(sealed.body()));
     }
 
-    // R-SPI-66, R-APL-22
+    // R-SPI-66, R-APL-22, R-PRX-41: the item as the proxy receives and queues it shows neither the hash nor the username
     @Test
     void sealedPayloadOpensWithItsTypeAndClearFieldsAndHidesTheRest() throws Exception {
         ItemCipher cipher = new ItemCipher(KEY);
@@ -143,7 +143,11 @@ class ItemCipherTest {
 
         assertEquals("USER_UPSERT", item.type());
         assertEquals(ClearFields.of(upsert), item.clear());
-        assertFalse(item.toString().contains("alice") || new String(Base64.getDecoder().decode(item.body()), StandardCharsets.ISO_8859_1).contains("the-password-hash"));
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(item);
+        String body = new String(Base64.getDecoder().decode(item.body()), StandardCharsets.ISO_8859_1);
+        for (String text : List.of(json, body, item.toString())) {
+            assertFalse(text.contains("alice") || text.contains("the-password-hash"), text);
+        }
         assertEquals(upsert, cipher.open(batch(cipher.keyId(), "switchyard", item), item));
     }
 

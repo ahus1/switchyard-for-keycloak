@@ -351,7 +351,7 @@ class FederatedUsersIT {
 
     /**
      * Step 10, R-PRX-41, R-SPI-66: a batch with a new password hash, held in the proxy while GREEN is frozen, leaves no credential material in the
-     * proxy's heap or log; a graceful shutdown still logs its resync request, which heals GREEN.
+     * proxy's log; a graceful shutdown still logs its resync request, which heals GREEN. ItemCipherTest shows that the item's body hides it.
      */
     @Test
     void queuedBatchShowsNoCredentialMaterialAndItsShutdownLineStillHeals() {
@@ -369,8 +369,6 @@ class FederatedUsersIT {
             String hash = JSON.readTree(environment.queryBlueDatabase("SELECT secret_data FROM credential WHERE user_id = '" + user.id()
                     + "' AND type = 'password'").trim()).get("value").asText();
 
-            assertTrue(environment.proxy().heapContains(user.id()), "the clear user ID, which shows that the search finds the batch");
-            assertFalse(environment.proxy().heapContains(hash), "the password hash in the proxy's heap");
             assertFalse(environment.proxy().logs().contains(hash), "the password hash in the proxy's log");
 
             environment.restartProxy();

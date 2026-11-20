@@ -172,7 +172,7 @@ The lists for 26.6.4 and 26.8.2:
 
 - The store, the status page, the tracing attributes and the log lines read only `SwitchyardItem.type()` and its clear fields (`R-PRX-41`); `isLogout`, `removes` and the echo use `type`, `userId`, `sessionId`, `offline`, `clientIds` and `clientId`, and `withItems` and the echo copy each item unchanged.
 - `GET /q/switchyard/events` shows each item's type, clear fields, nonce and body as received.
-  Note from `T-92`: the proxy has no `GET` on `/q/switchyard/events`; `InMemoryEventStoreTest` shows that the store keeps the nonce and body unchanged, and `FederatedUsersIT` step 10 searches a heap dump of the proxy for the password hash.
+  Note from `T-92`: the proxy has no `GET` on `/q/switchyard/events`; `InMemoryEventStoreTest` shows that the store keeps the nonce and body unchanged, and `ItemCipherTest` shows that a sealed item's JSON hides the password hash; `FederatedUsersIT` step 10 checks only the proxy's log, because the unit test makes a heap dump search of the proxy redundant (user decision).
   Note from `T-92`: ingest rejects a batch without `keyId` or with an item without `type`; an item with a well-formed but unknown type passes the proxy, which does not read it, and the peer rejects the batch as not applicable, as for any type it does not know.
 
 ## switchyard-e2e
@@ -239,7 +239,7 @@ The lists for 26.6.4 and 26.8.2:
 | `R-SPI-28` | `GuardTest` (both groups locked, a held `FederatedUser` row fails the lock), `GuardIT` (a user without import) |
 | `R-SPI-1`, `R-SPI-17` … `R-SPI-20`, `R-SPI-22`, `R-SPI-37`, `R-SPI-38`, `R-SPI-42`, `R-SPI-65` | the whole suite with `capture-check` until the old paths are removed, then `FederatedUsersIT` step 6 and the existing `CaptureIT`, `FullFidelityIT` and `CompletenessIT` without the old paths |
 | `R-SPI-66`, `R-SPI-67`, `R-APL-22`, `R-APL-23` | `ItemCipherTest` (SPI, unit: round trip, tampered body, nonce, clear field or authenticated data, another key, the key ID), `FederatedUsersIT` steps 10 and 11 |
-| `R-PRX-41` | `InMemoryEventStoreTest` (supersede, drop and echo with opaque bodies), `FederatedUsersIT` step 10 |
+| `R-PRX-41` | `InMemoryEventStoreTest` (supersede, drop and echo with opaque bodies), `ItemCipherTest` (the sealed item's JSON), `FederatedUsersIT` step 10 (the proxy's log) |
 | `R-APL-24`, `R-APL-25`, `R-APL-11` | `FederatedUsersIT` steps 1 to 4 and 8, `LdapIT` (apply and removal without calling LDAP), `ApplyIT` (a missing component) |
 | `A-48`, `A-51` | `LdapIT` |
 | `R-RSY-1` | `ResyncTest`, `FederatedUsersIT` step 9 |
