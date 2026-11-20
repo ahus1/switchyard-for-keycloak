@@ -97,7 +97,7 @@ Major friction:
 - **No page for them:** the PRFAQ and the operations guide address operators; an application owner finds no list of what their application and its users may see, what to test and what is frozen.
 - **Logout:** whether an application receives its back-channel logout once, twice or never across a switch is documented only in a plan (`D-23`); SAML and front-channel logout are not mentioned.
 - **The freeze in application terms:** no rotation of client secrets, no new redirect URIs or clients, no dynamic client registration, and how long a window typically lasts.
-- **Testing `GREEN` before the switch:** the guide does not say how an application team can try the new version before the cutover.
+- **Testing `GREEN` before the switch:** the guide does not say how an application team can try the new version before the cutover, for example by pointing a test instance of their application at `GREEN`'s own address and calling its endpoints directly; canary routing through the proxy is a later milestone (`D-129`).
 - **Offline tokens and SAML sessions** get one phrase each: their timers and whether they survive a switch.
 - **Event listeners and webhooks** see each event once, on the cluster where it happens; the guide does not frame it that way.
 - **Added latency per request:** up to about twice the dispatch timeout plus the hold, which applications with tight timeouts need to know.
@@ -161,4 +161,5 @@ Minor friction:
 - Is the application owners' page part of the operations guide, or a page of its own?
 - Does the sandbox take extra provider JARs (a code change, small enough to stay here), or is that left to the team's own test setup?
 - Does the Maven group and package name stay `org.keycloak.switchyard`?
+- May an application call `GREEN` directly to verify it before the switch, while `C-14` (`CA-2`) requires all traffic to pass the proxy: is it safe when `GREEN` records, so its changes reach `BLUE`, and what happens when the same user is active on both clusters at once?
 - Is the fallback recording of the demo kept in the repository, or published elsewhere and linked?

@@ -43,6 +43,7 @@ Current feature: `.spec/specs/007-release/` (release, spec draft), `.spec/specs/
   - 2g, metrics: a counter of the items each node sends, per type and capture state, also while asleep, and the size of each batch sent, on Keycloak's metrics endpoint, so operators can size the queue before they wake Switchyard (`D-122`, `D-125`).
   - 2h, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
 - Milestone 3, persistent queue: the JDBC queue, and the idea of answering the SPI before the peer applies a batch outside draining, to refine (`D-67`).
+- Future milestone, not scheduled: canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`).
 - Future milestone, not scheduled: capture of structural edits, starting with clients, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
 - Not planned: rolling updates of the proxy and several proxy instances; the proxy runs as a single instance and is replaced only while Switchyard sleeps (`D-60`).
 - Phase 2, future: differential token and HTTP analysis.
