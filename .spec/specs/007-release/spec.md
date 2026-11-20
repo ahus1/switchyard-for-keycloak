@@ -14,6 +14,7 @@ In scope:
 - GitHub Actions workflows for pull requests and for releases.
 - The artifacts of a release, their checksums and their provenance.
 - How a tag sets the version.
+- What a human contributor needs once CI exists: a contributing guide, issue and pull request templates.
 
 Out of scope:
 
@@ -29,6 +30,10 @@ To be turned into EARS requirements once the open questions are settled.
 - THE release SHALL attach a SHA-256 checksum for each artifact, an SBOM and a build provenance attestation.
 - THE release workflow SHALL not need secrets other than the repository's own token.
 - THE build SHALL run the end-to-end tests for each supported upgrade path, from Keycloak 26.6 to 26.8 and from one 26.8 patch release to a later one, each with the rollback, as a test matrix (`C-2`).
+- WHEN scheduled, THE build SHALL run the end-to-end tests against Keycloak's nightly build, so a change in Keycloak's internals that Switchyard uses shows up before a release.
+- THE release SHALL sign its artifacts, or its container image, so operators can verify them without trusting the download location.
+- THE repository SHALL hold a contributing guide for humans that names the JDK the build needs (21 or 25), how to run one test and the extended tests, how to debug the extension inside the test containers, the sign-off (DCO), and when a change needs a spec, a plan and tasks; `AGENTS.md` stays the guide for coding agents.
+- THE repository SHALL hold issue templates for bugs and for upgrade reports, and a pull request template.
 - THE release SHALL replace the build-from-source section of the operations guide with how to download and verify the artifacts, and name the supported upgrade paths that the matrix tests.
 
 ## Open questions
@@ -40,3 +45,9 @@ To be turned into EARS requirements once the open questions are settled.
 - Versioning: does the tag set the Maven version during the build, or does a release commit change the POMs?
 - Which 26.8 patch releases does the matrix pair: the oldest with the latest, or each with the next?
 - Who may push a release tag, and is the tag signed?
+- Does the build require JDK 25, or is JDK 21 enough to build and test, so the contributing guide can name one?
+- Does a nightly failure against Keycloak's nightly build open an issue, or only show in the workflow's status?
+
+## Sources
+
+The stakeholder walkthroughs after Milestone 2e: a security reviewer (supply chain), a new contributor and a Keycloak maintainer (nightly builds).

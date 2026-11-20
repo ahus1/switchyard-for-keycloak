@@ -4,25 +4,28 @@ Status: draft, a conversation starter; not reviewed.
 
 ## Goal
 
-An administrator who has never seen Switchyard can judge from the user-facing docs whether it fits their deployment, and run a real upgrade without reading the code or the tests.
-The findings come from a walkthrough of the docs and the sandbox as a new administrator, after Milestone 2e.
+Each person who meets Switchyard finds, in the user-facing docs, what they need to judge and use it, without reading the code, the tests or the specs.
+The findings come from walkthroughs of the docs and the sandbox after Milestone 2e, one per stakeholder: a new administrator, an on-call SRE, a security reviewer, an application owner, a team with custom Keycloak extensions and a Keycloak maintainer.
 
 ## Scope
 
-In scope: the user-facing docs (`README.md`, `docs/operations.md`, `docs/sandbox.md`) and small helper script changes.
+In scope: the user-facing docs (`README.md`, `SECURITY.md`, `docs/`) and small helper script changes.
 
 Out of scope:
 
-- Release artifacts, CI and the test matrix of supported versions ([007](../007-release/spec.md)).
-- Changes to the extension's or the proxy's behaviour.
+- Release artifacts, CI, the test matrix of supported versions and the contributing guide ([007](../007-release/spec.md)).
+- Changes to the extension's or the proxy's behaviour ([009](../009-hardening/spec.md)).
+- Filing the follow-ups (`KF-*`) upstream, which the maintainers do themselves.
 
 ## Findings
+
+### New administrator
 
 Major friction:
 
 - **Keycloak options:** the operations guide lists the extension's options but has no complete example of a node's start options; `--health-enabled=true`, which the proxy's readiness check needs, is never named, and `--proxy-headers forwarded` reads as a description rather than an instruction.
 - **Kubernetes and the Keycloak Operator:** the guide does not say how to add the extension and its options to a Keycloak custom resource, how to run `GREEN` as a second resource on the cloned database, or how to keep `GREEN` out of `BLUE`'s cluster with DNS-based discovery.
-- **TLS on the proxy's public port:** the deployment diagram shows HTTPS reaching the proxy, but the guide names no option for it; TLS between the components is untested.
+- **TLS on the proxy's public port:** the deployment diagram shows HTTPS reaching the proxy, but the guide names no option for it.
 - **Backing out:** the PRFAQ promises that the load balancer can bypass the proxy in an emergency, but the guide has no section on bypassing the proxy during a migration window or on removing Switchyard afterwards.
 - **Cloning the database:** the cutover says to clone `BLUE`'s database, but not how, for example with `pg_dump` and `pg_restore` or a storage snapshot, and how the clone's duration affects the queue size.
 
@@ -35,8 +38,86 @@ Minor friction:
 - `dev/capture.sh` is not documented.
 - A killed sandbox process leaves `dev/.generated/sandbox.env` behind, which the sandbox guide does not mention.
 
+### On-call SRE
+
+Major friction:
+
+- **No runbook:** the guide has procedures, but no table from symptom to action: wait, roll back, bypass, purge or resync.
+- **Status fields:** `lastError`, `oldestPendingSeqId` and `failedBatches` are not documented, nor the healthy range of `pending`, `inFlight`, `failed`, `rejected` and `holdTimeouts`.
+- **Lost or delayed:** which counters mean lost unless resynced (`rejected`, `failed`, a discard on shutdown, a guard timeout), delayed (`pending`) or superseded on purpose (`droppedItems`) is spread across the guide.
+- **After a restart:** the guide does not say that the proxy's counters and its list of failed batches reset with the queue.
+- **A Keycloak node that dies** between its commit and its dispatch loses the batch without a log line; neither the guide nor the known limitations say so.
+- **Delivery options:** `switchyard.delivery.request-timeout`, `initial-backoff`, `max-backoff`, `poll-interval` and the readiness probe's interval and timeout are missing from the options table.
+
+Minor friction:
+
+- The reasons for a `409` on cutover, sleep, capture and purge, and how to fix each, are not listed.
+- With a full state volume, routing keeps working while cutover and capture refuse; the guide says only the second half.
+- The proxy's log lines are not listed in one table with the action for each.
+
+### Security reviewer
+
+Major friction:
+
+- **The shared secret:** the guide shows how to generate the encryption key, but not the secret, and shows the secret as a command-line option, which process listings reveal; it should show the environment variable.
+- **The apply endpoint** sits on Keycloak's public port, guarded only by the secret; the blocking rule for it belongs in the install section, not only in the threat model.
+- **Vulnerability reports:** `SECURITY.md` only points to Keycloak's policy, without saying which Switchyard versions get fixes.
+
+Minor friction:
+
+- The status page needs no credentials and reveals internal URLs; the guide should say so where it introduces the page.
+- The proxy's trust store is JVM-wide, with its password in `JAVA_OPTS`.
+
+### Application owner
+
+Major friction:
+
+- **No page for them:** the PRFAQ and the operations guide address operators; an application owner finds no list of what their application and its users may see, what to test and what is frozen.
+- **Logout:** whether an application receives its back-channel logout once, twice or never across a switch is documented only in a plan (`D-23`); SAML and front-channel logout are not mentioned.
+- **The freeze in application terms:** no rotation of client secrets, no new redirect URIs or clients, no dynamic client registration, and how long a window typically lasts.
+- **Testing `GREEN` before the switch:** the guide does not say how an application team can try the new version before the cutover.
+- **Offline tokens and SAML sessions** get one phrase each: their timers and whether they survive a switch.
+- **Event listeners and webhooks** see each event once, on the cluster where it happens; the guide does not frame it that way.
+- **Added latency per request:** up to about twice the dispatch timeout plus the hold, which applications with tight timeouts need to know.
+
+Minor friction:
+
+- Writes through the admin REST API: user writes replicate, client and role writes are frozen.
+- Errors to expect when the proxy is bypassed, such as `invalid_grant` for logins in progress.
+
+### Team with custom extensions
+
+Major friction:
+
+- **No compatibility statement:** which kinds of extension work, which need testing and which don't.
+- **Custom JPA entities and tables** are not replicated; they belong to the freeze or to the team's own migration, and the guide does not say so.
+- **Casts to concrete classes:** Switchyard wraps the user provider and its user models in proxies that implement only interfaces, so `(UserAdapter) user` or `(JpaUserProvider) session.users()` throws.
+- **Provider order:** a custom provider of a type that Switchyard wraps needs an order below 100 and different from the others' order, or Switchyard does not capture it.
+- **Replaced session or single-use providers:** the guide does not say whether they work.
+- **The sandbox** cannot load the team's own provider JARs.
+
+Minor friction:
+
+- Event listeners don't see changes that Switchyard applies from the other cluster; audit or provisioning listeners need to run on the active cluster.
+- Writes from scheduled tasks and background jobs are captured, but the guide does not say so.
+- No tool compares the two clusters, so a team cannot check that its extension writes nothing outside what Switchyard captures.
+
+### Keycloak maintainer
+
+Major friction:
+
+- **No list of the Keycloak internals that Switchyard uses:** JPA entities and row locks, Infinispan cache classes, `ClearCacheEvent`, reflection on `ParEndpoint` and on JPA entities, `UserStoragePrivateUtil`, `UserSessionManager`, a subclass of `JpaEventStoreProvider`, each with the guard that protects it across versions; it belongs in the architecture guide.
+- **Follow-ups for upstream readers:** the entries in `.spec/keycloak-follow-ups.md` cite internal IDs and lack impact and reproduction steps; the riskiest internals from the list above have no follow-up yet.
+
+Minor friction:
+
+- The Maven group and packages are `org.keycloak.switchyard` for a project that is not part of Keycloak.
+
 ## Open questions
 
 - Which of the major items need a test, for example TLS on the public port, and which are documentation only?
 - Does the Operator guidance become a tested recipe, or a documented but untested one?
 - Do the specification IDs stay in the user docs, with a link that explains them, or go?
+- Is the application owners' page part of the operations guide, or a page of its own?
+- Does the sandbox take extra provider JARs (a code change, small enough to stay here), or is that left to the team's own test setup?
+- Does the Maven group and package name stay `org.keycloak.switchyard`?
