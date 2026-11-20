@@ -35,6 +35,7 @@ To be turned into EARS requirements once the open questions are settled.
 - THE repository SHALL hold a contributing guide for humans that names the JDK the build needs (21 or 25), how to run one test and the extended tests, how to debug the extension inside the test containers, the sign-off (DCO), and when a change needs a spec, a plan and tasks; `AGENTS.md` stays the guide for coding agents.
 - THE README SHALL state who maintains Switchyard and how it relates to the Keycloak project, so readers know who backs it.
 - THE repository SHALL name a place for questions and feedback besides issues, such as GitHub Discussions, and a changelog that each release extends.
+- THE release SHALL publish which Switchyard version supports which Keycloak versions, and how to upgrade Switchyard itself between two Keycloak upgrades while it sleeps, since both clusters must run the same Switchyard version.
 - THE repository SHALL hold issue templates for bugs and for upgrade reports, and a pull request template.
 - THE release SHALL replace the build-from-source section of the operations guide with how to download and verify the artifacts, and name the supported upgrade paths that the matrix tests.
 
@@ -47,10 +48,12 @@ To be turned into EARS requirements once the open questions are settled.
 - Versioning: does the tag set the Maven version during the build, or does a release commit change the POMs?
 - Which 26.8 patch releases does the matrix pair: the oldest with the latest, or each with the next?
 - Who may push a release tag, and is the tag signed?
+- Which source versions does Switchyard support beyond 26.6, such as 26.7 or 26.4, and does the guide explain how to reach a supported source version first?
+- Does the test matrix cover databases other than PostgreSQL, such as MySQL, Oracle and SQL Server, for which the race guard is untested?
 - Does the build require JDK 25, or is JDK 21 enough to build and test, so the contributing guide can name one?
 - Does a nightly failure against Keycloak's nightly build open an issue, or only show in the workflow's status?
 - The nightly build has the version `999.0.0-SNAPSHOT`: do the tests take the test framework's providers from Keycloak's snapshot repository, and do Switchyard's version checks treat it as the newest version?
 
 ## Sources
 
-The stakeholder walkthroughs after Milestone 2e: a security reviewer (supply chain), a new contributor, a Keycloak maintainer (nightly builds) and a community evangelist (ownership, feedback channels, changelog).
+The stakeholder walkthroughs after Milestone 2e: a security reviewer (supply chain), a new contributor, a Keycloak maintainer (nightly builds) a community evangelist (ownership, feedback channels, changelog) and a migration consultant (compatibility and support policy).

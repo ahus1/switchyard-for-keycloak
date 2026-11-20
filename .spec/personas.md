@@ -1,0 +1,78 @@
+# Personas
+
+The people who meet Switchyard, what they need from it, and where their needs are specified.
+Specs, reviews and walkthroughs use these personas to check that a change serves the people it is for.
+Many operators use Switchyard for one upgrade only, so every persona counts as a first-time user, except the migration consultant (`D-128`).
+
+## Administrator, new to Switchyard
+
+Runs the organization's Keycloak and plans an upgrade with Switchyard, maybe the only one they run with it.
+
+- Needs: to judge whether Switchyard fits the deployment, install it without downtime, and run one upgrade and, if needed, a rollback, without reading code, tests or specs.
+- Reads: `README.md`, `docs/operations.md`, `docs/sandbox.md`.
+- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page).
+
+## On-call SRE
+
+Is on call during the migration window, did not set Switchyard up, and has to decide fast whether to wait, roll back, bypass the proxy or purge a queue.
+
+- Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, and the difference between lost and delayed changes.
+- Reads: the status page and the status JSON, the logs, `docs/operations.md`.
+- Specified in: [008](specs/008-adoption/spec.md) (runbook), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback).
+
+## Security reviewer
+
+Approves Switchyard before it may touch production, since it carries password hashes, credentials and sessions.
+
+- Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key, audit attribution, and a supply chain they can verify.
+- Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
+- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, TLS tests, authentication and audit logging).
+
+## Application owner
+
+Owns an application that signs in with this Keycloak and hears that the upgrade happens next week.
+
+- Needs: what the application and its users may notice, what to test, which flows (refresh, offline tokens, logout, SAML) keep working, and what the freeze forbids.
+- Reads: a page written for them, which does not exist yet.
+- Specified in: [008](specs/008-adoption/spec.md).
+
+## Team with custom extensions
+
+Runs Keycloak with its own providers: user storage, authenticators, required actions, credential types, event listeners, JPA entities.
+
+- Needs: a compatibility statement, which writes Switchyard misses, provider ordering rules, and a way to test their extensions in the sandbox.
+- Reads: `docs/operations.md`, `docs/architecture.md`.
+- Specified in: [008](specs/008-adoption/spec.md).
+
+## New contributor
+
+An experienced Java developer, often from the Keycloak community, who wants to fix a bug or add a Keycloak version.
+
+- Needs: a contributing guide for humans, how to build, run one test and debug the extension, when a change needs a spec, and CI on their pull request.
+- Reads: `README.md`, a contributing guide, `docs/architecture.md`, `.spec/`.
+- Specified in: [007](specs/007-release/spec.md).
+
+## Keycloak maintainer
+
+Reviews the requests to Keycloak, judges which internals Switchyard depends on, and decides how Keycloak relates to it.
+
+- Needs: one list of the Keycloak internals that Switchyard uses with how each is guarded, follow-ups that read well upstream, and a nightly run against Keycloak's next version.
+- Reads: `docs/architecture.md`, `.spec/keycloak-follow-ups.md`.
+- Specified in: [007](specs/007-release/spec.md) (nightly run), [008](specs/008-adoption/spec.md) (list of internals).
+  The maintainers file the follow-ups upstream themselves.
+
+## Community evangelist
+
+Writes posts, gives talks with a live demo and answers "how do I upgrade Keycloak without downtime?" in forums.
+
+- Needs: a stated owner and status, a comparison with the alternatives, a roadmap, a short list of limitations, diagrams for slides, and a demo that works on a stage.
+- Reads: `README.md`, `docs/prfaq.md`, `docs/sandbox.md`.
+- Specified in: [007](specs/007-release/spec.md) (ownership, feedback channel, changelog), [008](specs/008-adoption/spec.md) (demo kit, comparison, roadmap).
+
+## Migration consultant
+
+Upgrades Keycloak for many customers, one after the other, each with a different deployment: virtual machines or the Keycloak Operator, PostgreSQL, MySQL, Oracle or SQL Server, LDAP or Active Directory, custom extensions; a repeat, expert user.
+
+- Needs: a fast fit check of a customer's setup before installing anything, an estimate of the effort and the window, automation that keeps working across Switchyard releases, evidence for the customer's sign-off, a handover to the customer's team, and which Switchyard version works with which Keycloak versions.
+- Reads: `docs/operations.md`, the status JSON, the helper scripts.
+- Specified in: [007](specs/007-release/spec.md) (compatibility and support policy, databases), [008](specs/008-adoption/spec.md) (estimates, platform checklists, scripts, handover), [009](specs/009-hardening/spec.md) (machine-readable codes, override, upgrade report, fit check).

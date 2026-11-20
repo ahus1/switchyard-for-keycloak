@@ -6,7 +6,7 @@ Status: draft, a conversation starter; not reviewed.
 
 Every operator is a first-time operator, and the upgrade has to work the first time (`D-128`): Switchyard checks the setup before it acts and says what to do next.
 An operator under pressure sees why a cluster falls behind and can act on it, and a security reviewer can approve Switchyard for production without conditions that only code changes can meet.
-The findings come from the stakeholder walkthroughs after Milestone 2e, by an on-call SRE, a security reviewer and a Keycloak maintainer.
+The findings come from the stakeholder walkthroughs after Milestone 2e, by an on-call SRE, a security reviewer, a Keycloak maintainer and a migration consultant.
 
 ## Scope
 
@@ -31,6 +31,8 @@ To be turned into EARS requirements once the open questions are settled.
 - THE status page SHALL show the counters of each cluster next to its pending batches: delivered, in flight, failed, rejected, dropped items, held requests and hold timeouts, and the age of the oldest pending batch.
   Like today (`D-84`), the page needs no credentials, so it shows no batch or user IDs, realms, reasons, errors or versions; the advice points to the authenticated status JSON for them, which carries the same advice with the details.
 - WHEN the proxy refuses a request with `409` or `503`, THE answer SHALL name the reason and the next step.
+- THE status JSON and every refusal SHALL carry a stable, documented code for each state, piece of advice and refusal reason, and the status JSON a schema version, so automation keeps working across Switchyard releases.
+- THE proxy SHALL keep a timeline of the upgrade, each change of mode and capture state with its time, the duration of each drain and the counters at each switch, and the status JSON SHALL show it, so an operator can hand a report to the sign-off.
 - WHEN a delivery to a cluster fails with a status other than `204` or `422`, or times out, THE proxy SHALL log a `WARN` with the cluster, the status and the sequence ID, at most once per cluster and status for a given time, instead of only at `DEBUG`.
 - WHEN a request to the proxy's management interface or to the extension's endpoint fails authentication, THE receiver SHALL log a `WARN` with the caller's address, rate-limited.
 - WHEN a cutover, sleep, wake, capture or purge succeeds or is refused, THE proxy SHALL log the caller's address with the old and the new state, so an audit can tell who acted.
@@ -42,7 +44,9 @@ To be turned into EARS requirements once the open questions are settled.
 ## Open questions
 
 - Which preflight checks can the proxy run itself, and which need a new read-only endpoint in the extension, such as one that reports its version, the key ID, the cache cluster's name and the node's clock?
-- Can an operator override a failed preflight check, and how?
+- Can an operator override a failed preflight check, and how? An override would need to name the check and be logged with the caller (`D-128`).
+- Is there a read-only fit check that runs against a deployment before Switchyard is installed, for example a command that lists custom providers of the types Switchyard wraps, user-managed access in use, and the database, or is that a documented checklist?
+- Does the timeline survive a restart of the proxy, in the state file?
 - Does the age of the oldest pending batch need a timestamp per queued batch, which the queue does not keep today?
 
 - A forced rollback breaks the guarantee that the target holds all changes before it gets traffic: is it worth it, or is bypassing the proxy at the load balancer, as documented in 008, the emergency path?

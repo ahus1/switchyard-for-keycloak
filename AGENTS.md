@@ -25,6 +25,8 @@ The specifications are the source of truth, and the code follows them.
 - `.spec/known-limitations.md`: the current known limitations (`L-*`) across all milestones, each with its source spec and status.
   A spec introduces new entries here and lists their IDs; a milestone or Keycloak version that removes one updates its status.
 - `.spec/keycloak-follow-ups.md`: improvements to Keycloak (`KF-*`) that would remove workarounds or limitations, each with its upstream status.
+- `.spec/personas.md`: the people who meet Switchyard, what each needs and which spec covers it.
+  A spec names the personas it serves; a review or walkthrough checks a change against them.
 
 Current feature: `.spec/specs/007-release/` (release, spec draft), `.spec/specs/008-adoption/` (adoption docs, spec draft) and `.spec/specs/009-hardening/` (hardening for operators and security review, spec draft); previous: `.spec/specs/006-federated-users/` (Milestone 2e, accepted), `.spec/specs/005-completeness/` (Milestone 2d, accepted), `.spec/specs/004-operating/` (Milestone 2c, accepted), `.spec/specs/003-multi-node/` (Milestone 2b, accepted), `.spec/specs/002-single-upgrade/` (Milestone 2a, accepted) and `.spec/specs/001-walking-skeleton/` (Milestone 1, accepted).
 
