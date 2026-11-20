@@ -130,8 +130,6 @@ Because the wrappers see every change, events add no user to a batch: a login or
 Bulk writes that bypass the per-user methods, such as Keycloak's removal of all users of a realm or of a federation, run only in database migrations and frozen edits.
 Writes that bypass Keycloak's user API, for example directly in the database, are not captured (`L-21`).
 
-Earlier milestones also captured users through events, model events and the user cache's invalidations; the wrappers replaced them, after a check in the tests showed that they missed no change that those paths saw.
-
 ### The user provider and its user models
 
 Each wrapper is a dynamic proxy, not a class:
@@ -237,7 +235,7 @@ sequenceDiagram
 
 The proxy keeps its mode and the desired capture state in a state file in a directory of its own, which an operator mounts from a persistent volume.
 It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted proxy routes to the cluster the operator last chose.
-The queue and the `seqId` counter stay in memory until Milestone 3's persistent queue.
+The queue and the `seqId` counter stay in memory; a persistent queue is planned.
 
 ## Routing
 

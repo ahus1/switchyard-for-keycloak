@@ -38,7 +38,7 @@ Developers can explore all of this locally in a sandbox that starts both cluster
 Operators of self-hosted Keycloak who need upgrades without downtime and with a fast rollback.
 
 **Which upgrades does it cover?**
-Minor and major upgrades of Keycloak, starting with Keycloak 26; the tested pairs are listed in the operations guide, and a major version such as 27.0 is supported once it is tested.
+Minor and major upgrades of Keycloak; today, upgrades from Keycloak 26.6 to 26.8 and from one 26.8 patch release to a later one, and a later version such as 27.0 once it is tested.
 Both clusters run the same Switchyard version.
 You install Switchyard once and leave it asleep between upgrades, where it adds no overhead; you wake it before an upgrade, so patch releases and releases of your own extensions use the same switch.
 

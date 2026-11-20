@@ -35,7 +35,8 @@ The [sandbox guide](docs/sandbox.md) walks you through it step by step, includin
 
 ## Status
 
-Switchyard is under active development and not released yet.
+Switchyard is under active development and not released yet; you [build it from source](docs/operations.md#build).
+It supports upgrades from Keycloak 26.6 to 26.8, and from one 26.8 patch release to a later one.
 
 What is kept in sync between the two clusters:
 

@@ -6,7 +6,18 @@ To try the procedure on your machine first, use the [developer sandbox](sandbox.
 The [architecture guide](architecture.md) explains how Switchyard works inside Keycloak and the proxy.
 
 Switchyard aims at minor and major upgrades of Keycloak.
-It is tested from Keycloak 26.6.4 to 26.8.2 and back; other versions from 26.6 on are expected to work, and a new major version is supported once it is tested.
+It supports upgrades from Keycloak 26.6 to 26.8, and from one 26.8 patch release to a later one, each with the rollback to the version you started from.
+
+## Build
+
+Switchyard has no release yet, so you build it from source with Java 21 or later:
+
+```shell
+./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am
+```
+
+- The Switchyard extension is `switchyard-spi/target/switchyard-spi-<version>.jar`; copy it to Keycloak's `providers` directory.
+- The proxy is the directory `switchyard-proxy/target/quarkus-app/`; copy all of it and start it with Java 21 or later, with the [options](#the-proxy) as environment variables, for example `SWITCHYARD_SECRET=… java -jar quarkus-app/quarkus-run.jar`.
 
 ## Deployment
 
@@ -278,9 +289,12 @@ Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state
 
 ### Install asleep
 
-1. Install and configure the extension on every node of the running cluster, here `BLUE`, and restart its nodes; Keycloak loads providers only at startup.
+1. Install and configure the extension on every node of the running cluster, here `BLUE`, and restart its nodes one at a time, as for any rolling update; Keycloak loads providers only at startup.
    The nodes sleep, as on every new installation.
-2. Start the proxy with a [state file](#the-state-file) on a persistent volume, and route all traffic through it in mode `BLUE`.
+2. Start the proxy with a [state file](#the-state-file) on a persistent volume, in mode `BLUE`, and point your load balancer at it instead of at `BLUE`'s nodes.
+   The load balancer stays in front, so clients keep their address, and the proxy forwards each request to `BLUE` as before.
+
+Neither step interrupts users.
 
 The proxy can now stay in place; `GREEN` does not exist yet, so its status shows it as not ready and unreachable.
 
@@ -695,7 +709,7 @@ Delivery and switching:
   Inherent in the per-user order.
 - **L-4** The proxy runs as a single instance and keeps the queue in memory; a restart keeps the mode in the [state file](#the-state-file) but loses the queue, and only a graceful stop logs what it lost.
   After a crash while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone; while `GREEN` is active, resync the users who changed since the crash, because Keycloak cannot downgrade a database.
-  Milestone 3 adds a persistent queue; several proxy instances are not planned, and you [replace the proxy](#replace-the-proxy) only while Switchyard sleeps.
+  A persistent queue is planned; several proxy instances are not planned, and you [replace the proxy](#replace-the-proxy) only while Switchyard sleeps.
 - **L-23** A node that misses a capture change, for example because its database is unreachable, keeps its previous capture state until it can check again.
   Waiting one capture refresh interval before cloning covers a missed change, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
   Accepted; not planned.
@@ -725,9 +739,9 @@ Users:
   Accepted.
 - **L-26** User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares, stay on the cluster where they were made, see [User changes](#user-changes).
   A share that the owner revokes on one cluster still grants access on the other after a switch.
-  Milestone 2f replicates them.
+  Replicating them is planned.
 - **L-27** Switchyard does not enforce the freeze on structural changes, see [Preconditions](#preconditions); an edit on one cluster, such as a disabled client or a rotated client secret, does not reach the other.
-  From Milestone 2f, the proxy refuses such edits through the admin API and dynamic client registration while Switchyard records.
+  A proxy that refuses such edits through the admin API and dynamic client registration while Switchyard records is planned.
 
 Changes that need a resync:
 

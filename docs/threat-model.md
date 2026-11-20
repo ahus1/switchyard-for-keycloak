@@ -1,7 +1,7 @@
 # Threat model
 
 This document lists the threats that Switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
-It covers Milestones 2a to 2e; later milestones update it when they add trust paths.
+It describes the current state, and changes that add trust paths update it.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
 ## Scope
@@ -74,7 +74,7 @@ An attacker on the internal network reads the secret or the replicated credentia
 
 - Mitigation: the components are on the internal network, and the calls between them use TLS (`C-14`, `CA-7`); `docs/operations.md` lists the replicated credential material and describes the TLS configuration of each call.
 - Mitigation: the extension encrypts each item's body end to end with AES-256-GCM and a key that only the clusters hold, never in the database and never given to the proxy (`R-SPI-66`, `D-97`).
-  The proxy works with the batch header and the items' clear fields only, so its memory, its logs and Milestone 3's JDBC queue hold only encrypted bodies (`R-PRX-41`).
+  The proxy works with the batch header and the items' clear fields only, so its memory, its logs and a persistent queue, once there is one, hold only encrypted bodies (`R-PRX-41`).
 - Residual: TLS between the components is not tested yet; a test is deferred as low risk, user decision.
   Without TLS, a reader of the traffic sees the shared secret and the clear fields, which hold only identifiers that the log lines already show, such as user, session and client IDs.
 
@@ -131,7 +131,7 @@ During the window, a change that should restrict access happens on one cluster b
 
 - Mitigation: the extension replicates users, credentials, sessions and logouts, and captures every user change that Keycloak writes through its user provider, the user models it returns and its federated storage, with or without events and with or without the user cache, also for users of a user federation without import (`R-SPI-56`, `R-SPI-58`, `R-SPI-61`); the proxy delivers each user's and session's batches in `seqId` order (`C-8`).
 - Mitigation: the extension reads each batch's snapshots under a lock on the rows of its users, including the federated user rows of users without import, and of its sessions, so concurrent changes on several nodes arrive in commit order (`C-3`, `R-SPI-28`); it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists (`R-SPI-33`, `R-APL-16`); and it replicates single-use records and revoked tokens (`R-SPI-34`, `R-SPI-41`).
-- Residual: `L-17` (single-use records of a lost batch are not resynced) and `L-21` (user changes that bypass Keycloak's user API, for example in the database), both accepted; `L-26` (a revoked UMA share still holds on the other cluster) and `L-27` (the freeze on structural edits is not enforced), until Milestone 2f; a batch whose lock wait timed out logs a `WARN` line with the resync request that heals it.
+- Residual: `L-17` (single-use records of a lost batch are not resynced) and `L-21` (user changes that bypass Keycloak's user API, for example in the database), both accepted; `L-26` (a revoked UMA share still holds on the other cluster) and `L-27` (the freeze on structural edits is not enforced), both planned to close; a batch whose lock wait timed out logs a `WARN` line with the resync request that heals it.
 
 ### TM-10 Stale or missing changes at a switch
 
