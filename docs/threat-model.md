@@ -202,6 +202,13 @@ A reader of the traffic between the components or of the proxy's memory sees the
 - Mitigation: the same transport, secret, encryption and internal network as the other replicated data (`TM-1`, `TM-2`), so the proxy sees only each event's ID, type or operation type, and time; the queue is in memory only; no detail, IP address or representation of a stored event in logs, status, spans or errors, and the log lines name an event only by its ID and time (`R-CFG-4`, `R-SPI-25`); the apply writes an event only once per ID, so a repeated batch or resync adds no duplicate (`R-APL-20`); events that the realm does not store are not replicated.
 - Residual: the other cluster keeps the events for as long as its realm's expiry settings say, which the freeze keeps the same as on the source; a holder of the secret and the encryption key can add forged events to the audit history, as in `TM-19`.
 
+### TM-20 Replay of a client assertion across Keycloak versions
+
+An attacker who captures a signed client assertion or JWT authorization grant, for example from a log or a compromised client host, replays it on the other cluster after a switch between Keycloak 26.6 and 26.7 or later, while it has not expired.
+
+- Mitigation: none yet; client assertions are short-lived, often a minute, and the switch happens once per window.
+- Residual: `L-29` until the extension translates the keys, as drafted in [009](../.spec/specs/009-hardening/spec.md).
+
 ### TM-19 A leaked or mismatched encryption key
 
 An attacker who learns the encryption key and reads the traffic between the components or the proxy's memory reads the replicated data, and with the shared secret as well forges items that the clusters apply (`TM-1`, `TM-2`).

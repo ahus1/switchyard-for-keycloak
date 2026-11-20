@@ -23,13 +23,18 @@ Out of scope:
 
 ## Draft requirements
 
+Keycloak 26.7 joins the supported versions with this release.
+It sits between the two tested versions, so the extension's handling of the differences between 26.6 and 26.8 should cover most of it; the tests show what differs, such as the keys of client assertions (`L-29`).
+
+- THE build SHALL test Keycloak 26.7 like the other versions, with its own version property and test providers, and the operations guide SHALL list the upgrade paths from and to it.
+
 To be turned into EARS requirements once the open questions are settled.
 
 - WHEN a pull request is opened or updated, THE build SHALL run the full verify (`./mvnw -B verify`), including the Testcontainers end-to-end tests, with JDK 25 and `--release 21`.
 - WHEN a version tag `v<major>.<minor>.<patch>` is pushed, THE release workflow SHALL build that version, run the full verify and publish a GitHub Release with the extension JAR and the proxy.
 - THE release SHALL attach a SHA-256 checksum for each artifact, an SBOM and a build provenance attestation.
 - THE release workflow SHALL not need secrets other than the repository's own token.
-- THE build SHALL run the end-to-end tests for each supported upgrade path, from Keycloak 26.6 to 26.8 and from one 26.8 patch release to a later one, each with the rollback, as a test matrix (`C-2`).
+- THE build SHALL run the end-to-end tests for each supported upgrade path, from Keycloak 26.6 to 26.7 and to 26.8, from 26.7 to 26.8, and from one 26.8 patch release to a later one, each with the rollback, as a test matrix (`C-2`).
 - WHEN scheduled, THE build SHALL run the end-to-end tests from the latest supported Keycloak version to Keycloak's nightly build and back, so a change in Keycloak's internals that Switchyard uses, and the next major version such as 27.0, show up before their release; a failure there does not block a Switchyard release.
 - THE release SHALL sign its artifacts, or its container image, so operators can verify them without trusting the download location.
 - THE repository SHALL hold a contributing guide for humans that names the JDK the build needs (21 or 25), how to run one test and the extended tests, how to debug the extension inside the test containers, the sign-off (DCO), and when a change needs a spec, a plan and tasks; `AGENTS.md` stays the guide for coding agents.
@@ -48,7 +53,7 @@ To be turned into EARS requirements once the open questions are settled.
 - Versioning: does the tag set the Maven version during the build, or does a release commit change the POMs?
 - Which 26.8 patch releases does the matrix pair: the oldest with the latest, or each with the next?
 - Who may push a release tag, and is the tag signed?
-- Which source versions does Switchyard support beyond 26.6, such as 26.7 or 26.4, and does the guide explain how to reach a supported source version first?
+- Which source versions does Switchyard support beyond 26.6 and 26.7, such as 26.4, and does the guide explain how to reach a supported source version first?
 - Does the test matrix cover databases other than PostgreSQL, such as MySQL, Oracle and SQL Server, for which the race guard is untested?
 - Does the build require JDK 25, or is JDK 21 enough to build and test, so the contributing guide can name one?
 - Does a nightly failure against Keycloak's nightly build open an issue, or only show in the workflow's status?

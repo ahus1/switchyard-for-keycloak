@@ -586,7 +586,7 @@ Switchyard replicates them, so a step that one cluster started can finish on the
 - CIBA requests and their results;
 - pushed authorization requests, whose keys Switchyard translates between Keycloak 26.6 and 26.8;
 - SAML artifacts;
-- used action tokens, such as a password reset link, used OTP codes, client assertions and DPoP proofs;
+- used action tokens, such as a password reset link, used OTP codes, client assertions and DPoP proofs; between Keycloak 26.6 and 26.7 or later, client assertions are the exception (`L-29`);
 - revoked tokens, also with the `stateless` feature, which keeps them in the database instead of the single-use store.
 
 Authorization codes stay on the cluster that issued them, because the proxy routes their redemption there.
@@ -733,6 +733,7 @@ Single-use records:
 - **L-17** Single-use records of a batch that could not be delivered are not resynced, because the logs show only the hash of their keys.
   Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
   Not planned.
+- **L-29** Between Keycloak 26.6 and 26.7 or later, a signed client assertion or JWT authorization grant used on one cluster is accepted once more on the other until it expires, because the two versions store its token ID under different keys.
 
 Users:
 
