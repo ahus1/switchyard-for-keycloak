@@ -5,11 +5,11 @@ Status: draft, a conversation starter; not reviewed.
 ## Goal
 
 Each person who meets Switchyard finds, in the user-facing docs, what they need to judge and use it, without reading the code, the tests or the specs.
-The findings come from walkthroughs of the docs and the sandbox after Milestone 2e, one per stakeholder: a new administrator, an on-call SRE, a security reviewer, an application owner, a team with custom Keycloak extensions and a Keycloak maintainer.
+The findings come from walkthroughs of the docs and the sandbox after Milestone 2e, one per stakeholder: a new administrator, an on-call SRE, a security reviewer, an application owner, a team with custom Keycloak extensions, a Keycloak maintainer and a community evangelist.
 
 ## Scope
 
-In scope: the user-facing docs (`README.md`, `SECURITY.md`, `docs/`) and small helper script changes.
+In scope: the user-facing docs (`README.md`, `SECURITY.md`, `docs/`), small helper script changes and a demo kit for the sandbox; the demo kit may later become a spec of its own.
 
 Out of scope:
 
@@ -113,6 +113,23 @@ Minor friction:
 
 - The Maven group and packages are `org.keycloak.switchyard` for a project that is not part of Keycloak.
 
+### Community evangelist
+
+Major friction:
+
+- **No demo for a stage:** the sandbox walkthrough is ten manual steps across three terminals, with no timings; a demo kit needs a script that runs the upgrade and the rollback step by step, a probe that keeps a user signed in, refreshes a token every second and counts the errors during each switch, a step that pulls and builds all images ahead of time for poor conference networks, and a recording to fall back on.
+- **No comparison:** a short table against Keycloak's own rolling update, a blue-green upgrade with a read-only or downtime window, and a multi-site setup, saying when each fits.
+- **No public roadmap:** the PRFAQ's internal FAQ names milestones, the README says only "planned"; one roadmap section that both link to.
+- **The PRFAQ reads as an internal draft:** it calls itself a target state and links into `.spec/`; the public part needs to stand alone.
+- **No short list of limitations:** the operations guide lists them all; a reader needs the five that matter most, in one place.
+- **The version is invisible in the sandbox:** the account console shows which cluster serves, but not its Keycloak version.
+
+Minor friction:
+
+- The diagrams exist only as Mermaid source; exported SVG files would serve slides.
+- The logo has no note on its use, or on how it relates to Keycloak's mark.
+- The docs claim little added latency, but publish no sample numbers from the sandbox's traces.
+
 ## Open questions
 
 - Which of the major items need a test, for example TLS on the public port, and which are documentation only?
@@ -121,3 +138,4 @@ Minor friction:
 - Is the application owners' page part of the operations guide, or a page of its own?
 - Does the sandbox take extra provider JARs (a code change, small enough to stay here), or is that left to the team's own test setup?
 - Does the Maven group and package name stay `org.keycloak.switchyard`?
+- Is the fallback recording of the demo kept in the repository, or published elsewhere and linked?

@@ -33,6 +33,8 @@ To be turned into EARS requirements once the open questions are settled.
 - WHEN scheduled, THE build SHALL run the end-to-end tests against Keycloak's nightly build, so a change in Keycloak's internals that Switchyard uses shows up before a release.
 - THE release SHALL sign its artifacts, or its container image, so operators can verify them without trusting the download location.
 - THE repository SHALL hold a contributing guide for humans that names the JDK the build needs (21 or 25), how to run one test and the extended tests, how to debug the extension inside the test containers, the sign-off (DCO), and when a change needs a spec, a plan and tasks; `AGENTS.md` stays the guide for coding agents.
+- THE README SHALL state who maintains Switchyard and how it relates to the Keycloak project, so readers know who backs it.
+- THE repository SHALL name a place for questions and feedback besides issues, such as GitHub Discussions, and a changelog that each release extends.
 - THE repository SHALL hold issue templates for bugs and for upgrade reports, and a pull request template.
 - THE release SHALL replace the build-from-source section of the operations guide with how to download and verify the artifacts, and name the supported upgrade paths that the matrix tests.
 
@@ -50,4 +52,4 @@ To be turned into EARS requirements once the open questions are settled.
 
 ## Sources
 
-The stakeholder walkthroughs after Milestone 2e: a security reviewer (supply chain), a new contributor and a Keycloak maintainer (nightly builds).
+The stakeholder walkthroughs after Milestone 2e: a security reviewer (supply chain), a new contributor, a Keycloak maintainer (nightly builds) and a community evangelist (ownership, feedback channels, changelog).
