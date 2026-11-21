@@ -97,6 +97,7 @@ Don't implement anything from a later milestone while working on an earlier one.
 - JDK 25 runs the build; all modules compile with `--release 21`: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
 - Full verify, once the build exists: `./mvnw -B verify` from the repository root.
   It includes the Testcontainers end-to-end tests, which need a running Docker or Podman socket.
+- `-Dswitchyard.debug=true` opens a debug port in each Keycloak container of the end-to-end tests; the test log names the mapped port.
 - Extended tests (`C-15`): `./mvnw -B verify -Pextended`, run only where the feature's plan says and at the end of a feature's implementation.
 - Markdown checks, as in CI: `npm ci`, `npx markdownlint-cli2`, `lychee --no-progress '**/*.md'` and `java .github/scripts/CheckIds.java`.
 - Workflow and script checks, as in CI: `actionlint`, `zizmor .github/` and `shellcheck .github/scripts/*.sh dev/*.sh switchyard-e2e/src/main/resources/ldap/start.sh`.

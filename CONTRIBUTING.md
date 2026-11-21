@@ -1,0 +1,93 @@
+# Contributing to Switchyard
+
+Thank you for helping with Switchyard.
+This guide says how to report a problem, how a change finds its way into the specifications and the code, and what a code contribution needs.
+Coding agents follow [`AGENTS.md`](AGENTS.md), which holds the same rules in the form they need.
+
+## Issues
+
+- **Bug**: something does not work as the [operations guide](docs/operations.md) describes.
+  Reproduce it on the [latest release](https://github.com/ahus1/switchyard/releases/latest) or the [nightly snapshot](https://github.com/ahus1/switchyard/releases/tag/nightly) first, and give the versions, the database, the platform and the mode the form asks for.
+- **Feature**: something Switchyard should do, with the value it brings and what it should not do.
+- **Task**: any other change, such as documentation, tests, the build or a dependency.
+
+Report a vulnerability privately as the [security policy](SECURITY.md) describes, never in an issue.
+Ask questions, and tell us about upgrades that worked, in [GitHub Discussions](https://github.com/ahus1/switchyard/discussions).
+
+## How a change flows
+
+Switchyard is developed spec-driven, and the specifications in [`.spec/`](.spec) are the source of truth; the code follows them.
+
+1. The [constitution](.spec/constitution.md) holds the rules that every feature keeps (`C-*`).
+2. A feature's `spec.md` in `.spec/specs/NNN-<feature>/` states its requirements (`R-*`), its scope and its assumptions (`A-*`).
+3. Its `plan.md`, written once the spec is approved, holds the design decisions (`D-*`) and which test verifies each requirement.
+4. Its `tasks.md`, written once the plan is approved, lists small tasks (`T-*`) in order, each with what shows that it is done.
+5. The implementation follows the tasks, one at a time.
+
+A change of behaviour therefore starts as a change of a spec, a plan or a decision, discussed in an issue.
+Decisions across features, and deviations from a plan, are recorded in [`.spec/decisions.md`](.spec/decisions.md) with the reason, the alternatives rejected, and when to revisit them.
+A fix that restores the specified behaviour, or a change to documentation or tests, needs only an issue.
+
+## Build from source
+
+You need JDK 21 or later and, for the tests, a running Docker or Podman socket.
+The Maven wrapper brings its own Maven.
+CI builds with JDK 21; all modules compile for Java 21 with any later JDK.
+
+```shell
+./mvnw -B package -DskipTests
+```
+
+- The Switchyard extension is `switchyard-spi/target/switchyard-spi-<version>.jar`.
+- The proxy is the single file `switchyard-proxy/target/switchyard-proxy-<version>-runner.jar`.
+- The distribution ZIP, the JARs, and their SBOMs are in `switchyard-dist/target/release/`, as a release publishes them.
+
+The version on `main` is always `999.0.0-SNAPSHOT`; a release sets its version on a branch of its own.
+
+## Tests
+
+The full verify runs the unit tests and the end-to-end tests, which start Keycloak, PostgreSQL and the proxy in containers through Testcontainers:
+
+```shell
+./mvnw -B verify
+```
+
+Run one unit test, or one end-to-end test:
+
+```shell
+./mvnw -B verify -pl switchyard-proxy -am -Dtest=DeliveryTest -Dsurefire.failIfNoSpecifiedTests=false -DskipITs
+./mvnw -B verify -pl switchyard-e2e -am -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=ApplyIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+The end-to-end tests upgrade from the Keycloak version in `keycloak.blue.version` to the one in `keycloak.green.version`; CI also runs the other paths of [`.github/supported-versions.json`](.github/supported-versions.json), and you can run one of them with, for example, `-Dkeycloak.blue.version=26.7.5 -Dkeycloak.green.version=26.8.2`.
+The extended tests, such as several nodes per cluster, run weekly in CI, and on your machine with `./mvnw -B verify -Pextended`.
+The profile `keycloak-nightly` upgrades to Keycloak's nightly build.
+
+A failed end-to-end test leaves the logs of its containers in `switchyard-e2e/target/failsafe-reports/*-output.txt`.
+
+## Debug the extension
+
+Start the end-to-end tests with `-Dswitchyard.debug=true`, on the Maven command line or in your IDE's run configuration.
+Each Keycloak container then opens a debug port without waiting for a debugger, and the test log names its port on your machine, for example `Debugger of keycloak-BLUE at localhost:33923`.
+Attach your IDE's remote JVM debugger to that port, and set breakpoints in `switchyard-spi`.
+
+To try a change by hand, the [developer sandbox](docs/sandbox.md) starts the same environment and keeps it running.
+
+## Documentation checks
+
+Markdown files have one sentence per line.
+CI checks the Markdown, the links and anchors, and that each ID is defined only once:
+
+```shell
+npm ci
+npx markdownlint-cli2
+lychee --no-progress '**/*.md'
+java .github/scripts/CheckIds.java
+```
+
+## Pull requests
+
+- Link the issue the pull request closes, and the spec it implements or changes.
+- Add a line to the coming release notes in `docs/release-notes/` when users or operators notice the change.
+- Keep each commit to one logical change, with a message that says why.
+- Sign off each commit with `git commit -s`, which certifies the [Developer Certificate of Origin](https://developercertificate.org/); CI checks it.

@@ -66,6 +66,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String JAEGER_ALIAS = "jaeger";
     private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
     private static final int JAEGER_UI_PORT = 16686;
+    private static final int DEBUG_PORT = 8787;
     private static final String STATE_FILE = "/home/build/data/switchyard-state.json";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
@@ -590,6 +591,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if (dispatchTimeout != null) {
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DISPATCH_TIMEOUT", dispatchTimeout);
         }
+        boolean debug = Boolean.getBoolean("switchyard.debug");
+        if (debug) {
+            // kc.sh opens the debug port without suspending; a debugger attaches at the mapped port that the log names
+            container.withEnv("DEBUG", "true").withEnv("DEBUG_PORT", "*:" + DEBUG_PORT).withEnv("DEBUG_SUSPEND", "n");
+            container.addExposedPort(DEBUG_PORT);
+        }
         if (importRealm) {
             String realm = (sandbox == null ? withTestFederation(readResource("/realm-test.json")) : readResource("/realm-test.json"))
                     .replace("@USER_PASSWORD@", secrets.userPassword())
@@ -604,6 +611,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             container.withCommand("start", "--optimized");
         }
         start(container);
+        if (debug) {
+            LoggerFactory.getLogger(SwitchyardEnvironment.class).info("Debugger of keycloak-{} at localhost:{}", name, container.getMappedPort(DEBUG_PORT));
+        }
         KeycloakNode node = new KeycloakNode(name, container, secrets.adminPassword());
         if (sandbox != null) {
             // The admin console logs in at its realm's frontend URL; without this, it would log in through the proxy.

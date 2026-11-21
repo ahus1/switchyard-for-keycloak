@@ -1,0 +1,11 @@
+name: Task
+description: Any other change, such as documentation, tests, the build or a dependency
+labels: ["task"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What should change, and why?
+    validations:
+      required: true

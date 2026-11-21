@@ -1,0 +1,104 @@
+name: Bug report
+description: Report a bug in Switchyard that is not a vulnerability
+labels: ["bug"]
+body:
+  - type: checkboxes
+    attributes:
+      label: Before reporting a bug
+      description: |
+        Search the issues to see if the bug is already reported, and try to reproduce it on the [latest release](https://github.com/ahus1/switchyard/releases/latest) or the [nightly snapshot](https://github.com/ahus1/switchyard/releases/tag/nightly).
+
+        Report a vulnerability privately as the [security policy](https://github.com/ahus1/switchyard/blob/main/SECURITY.md) describes, not here.
+      options:
+        - label: I searched the issues and reproduced the bug on the latest release or the nightly snapshot.
+          required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What is the problem?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Switchyard version
+      description: The version of the extension and the proxy, or the commit of the nightly snapshot.
+    validations:
+      required: true
+  - type: input
+    id: blue
+    attributes:
+      label: Keycloak version of BLUE
+    validations:
+      required: true
+  - type: input
+    id: green
+    attributes:
+      label: Keycloak version of GREEN
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database
+      description: The database and its version, for example PostgreSQL 17.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: Where Keycloak and the proxy run, for example Kubernetes 1.34 with the Keycloak Operator, or virtual machines, and how many nodes each cluster has.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: The proxy's mode when the bug happened, as its status shows it.
+      options:
+        - BLUE
+        - DRAINING_TO_GREEN
+        - GREEN
+        - DRAINING_TO_BLUE
+        - Not known
+    validations:
+      required: true
+  - type: dropdown
+    id: capture
+    attributes:
+      label: Capture state
+      description: Whether Switchyard recorded or slept when the bug happened.
+      options:
+        - RECORDING
+        - SLEEPING
+        - Not known
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead, with the logs of the proxy and the Keycloak nodes around that time, and the status of the proxy.
+    validations:
+      required: true
+  - type: textarea
+    id: reproducer
+    attributes:
+      label: How to reproduce
+      description: The steps that reproduce the bug, ideally in the developer sandbox.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else
+    validations:
+      required: false

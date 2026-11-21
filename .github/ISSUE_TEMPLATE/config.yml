@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security policy
+    url: https://github.com/ahus1/switchyard/blob/main/SECURITY.md
+    about: Report a vulnerability privately, not in an issue
+  - name: Discussions
+    url: https://github.com/ahus1/switchyard/discussions
+    about: Ask questions, and tell us about upgrades that worked

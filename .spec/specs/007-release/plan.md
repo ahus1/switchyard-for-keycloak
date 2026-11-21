@@ -136,7 +136,8 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 ## Contributing and documentation
 
 - `CONTRIBUTING.md`: issues, the spec flow, the build from source moved from the operations guide, the full verify, one test, the extended tests, debugging the extension in the test containers, and the sign-off (`R-DOC-7`, `R-DOC-12`).
-- `.github/ISSUE_TEMPLATE/`: `bug.yml`, `feature.yml`, `task.yml` as forms modelled on Keycloak's, and `config.yml` with blank issues off and links to `SECURITY.md` and Discussions (`R-DOC-8`, `R-DOC-9`).
+- `SwitchyardEnvironment` opens Keycloak's debug port in each Keycloak container, without suspending, when the system property `switchyard.debug` is `true`, and logs the port it maps to, so a contributor can attach a debugger to the extension in the test containers (`R-DOC-7`).
+- `.github/ISSUE_TEMPLATE/`: `bug.yml`, `feature.yml`, `task.yml` as forms modelled on Keycloak's, with the labels `bug`, `enhancement` and `task`, as issue types need an organization, and `config.yml` with blank issues off and links to `SECURITY.md` and Discussions (`R-DOC-8`, `R-DOC-9`); a change to them alone runs no checks.
 - `.github/pull_request_template.md` (`R-DOC-10`).
 - `docs/release-notes/0.1.0.md` with the three sections (`R-REL-8`).
 - `README.md`: the link to `MAINTAINERS.md`, how Switchyard relates to Keycloak, the trademark notice, the download section (`R-DOC-11`).

@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose something Switchyard should do
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What should Switchyard do, at a high level?
+    validations:
+      required: true
+  - type: textarea
+    id: value
+    attributes:
+      label: Value
+      description: Who needs it, and what does it bring them?
+    validations:
+      required: true
+  - type: textarea
+    id: goals
+    attributes:
+      label: Goals
+      description: What should the feature provide?
+    validations:
+      required: true
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Non-goals
+      description: What should it not provide, or what is out of scope?
+    validations:
+      required: true
+  - type: input
+    id: discussion
+    attributes:
+      label: Discussion
+      description: A link to the discussion of the feature, if there was one.
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Design ideas, the specs or decisions it touches, or anything else that gives context.
+    validations:
+      required: false
