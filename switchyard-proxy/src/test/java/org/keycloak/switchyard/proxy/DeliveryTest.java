@@ -233,6 +233,9 @@ class DeliveryTest {
         IngestResponse response = get(ingestion.ingest(batch, 100, caller()));
 
         assertEquals(DeliveryOutcome.APPLIED, response.outcome());
+        // The response can complete before the spans end
+        await("the spans", () -> spans.getFinishedSpanItems().stream().map(SpanData::getName).distinct()
+                .filter(n -> n.equals("switchyard ingest") || n.equals("switchyard deliver")).count() == 2);
         SpanData ingest = span("switchyard ingest");
         SpanData deliver = span("switchyard deliver");
         assertEquals(TRACE_ID, ingest.getTraceId());
@@ -290,11 +293,14 @@ class DeliveryTest {
         Tracing off = new Tracing(OpenTelemetry.noop(), true);
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.secret", "s3cret");
+        properties.put("switchyard.forward-timeout", "2s");
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         properties.put("switchyard.clusters.green.management-url", "http://localhost:" + greenStub.port());
         SwitchyardConfig config = ConfigTest.map(properties);
-        Deliverer plain = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), off);
-        Ingestion untraced = new Ingestion(store, readiness, plain, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), off);
+        // A store of its own, so the shared worker, which delivers through the traced deliverer, never claims this batch
+        InMemoryEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off);
+        Ingestion untraced = new Ingestion(own, readiness, plain, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), off);
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
