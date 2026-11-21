@@ -373,17 +373,21 @@ class FederatedUsersIT {
         String password = "pw-" + UUID.randomUUID();
         green.pause();
         try {
+            // the paused GREEN may still apply an in-flight batch after the unpause, so a first change takes the user's one delivery slot,
+            // and the password change waits behind it in the queue, where the restart discards it unsent
+            blue.admin().put(REALM_PATH + "/users/" + user.id(), Map.of("firstName", "Queued"));
+            Await.until(SharedEnvironment.TIMEOUT, "the first change in flight to GREEN",
+                    () -> environment.proxy().status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
             blue.admin().put(REALM_PATH + "/users/" + user.id() + "/reset-password", Map.of("type", "password", "value", password, "temporary", false));
             Await.until(SharedEnvironment.TIMEOUT, "the password change queued for GREEN",
-                    () -> environment.proxy().status().get("targets").get("GREEN").get("pending").asLong()
-                            + environment.proxy().status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
+                    () -> environment.proxy().status().get("targets").get("GREEN").get("pending").asLong() > 0);
             String hash = JSON.readTree(environment.queryBlueDatabase("SELECT secret_data FROM credential WHERE user_id = '" + user.id()
                     + "' AND type = 'password'").trim()).get("value").asText();
 
             assertFalse(environment.proxy().logs().contains(hash), "the password hash in the proxy's log");
 
             environment.restartProxy();
-            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Shutdown discarded") && l.contains(user.id())).findFirst()
+            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Shutdown discarded queued") && l.contains(user.id())).findFirst()
                     .orElseThrow(() -> new AssertionError("no shutdown line for " + user.id() + "\n" + environment.stoppedProxyLogs()));
             assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
