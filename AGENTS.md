@@ -88,6 +88,7 @@ Don't implement anything from a later milestone while working on an earlier one.
   Squash a commit into an earlier one when it only fixes, rewords or completes that change, so each commit stays one logical change with one reason; keep it separate when it records its own decision or reason.
 - Never commit `attic/` additions or IDE files (`.idea/`).
 - No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).
+- Pull Docker Hub images through Google's mirror (`mirror.gcr.io/library/postgres`, `mirror.gcr.io/jaegertracing/jaeger`), never from Docker Hub directly; images with a registry of their own, such as `quay.io/keycloak` and the Red Hat Hardened Images on `registry.access.redhat.com/hi`, come from that registry, because Docker Hub limits pulls (`D-137`).
 - Never use bash `/dev/tcp` sockets (for example `exec 3<>/dev/tcp/host/port`), not in scripts and not in ad hoc probes: endpoint security flags them as a reverse shell and quarantines the machine.
   Use `curl`, or small Java programs run inside containers that have no `curl`.
 

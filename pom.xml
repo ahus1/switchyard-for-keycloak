@@ -47,10 +47,10 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <jsoup.version>1.24.1</jsoup.version>
         <slf4j.version>2.0.17</slf4j.version>
-        <postgres.image>postgres:17</postgres.image>
-        <jaeger.image>jaegertracing/jaeger:2.11.0</jaeger.image>
+        <postgres.image>mirror.gcr.io/library/postgres:17</postgres.image>
+        <jaeger.image>mirror.gcr.io/jaegertracing/jaeger:2.11.0</jaeger.image>
         <!-- the base of the shared LDAP directory, which adds OpenLDAP from Alpine's packages (D-120) -->
-        <alpine.image>alpine:3.22</alpine.image>
+        <alpine.image>mirror.gcr.io/library/alpine:3.22</alpine.image>
 
         <compiler-plugin.version>3.16.0</compiler-plugin.version>
         <surefire-plugin.version>3.6.1</surefire-plugin.version>
