@@ -211,6 +211,15 @@ Refresh token rotation (`Revoke Refresh Token`) is not a precondition: Switchyar
 - Tests that need an environment of their own or many repeated runs belong to the Maven profile `extended`, which the full verify does not run (`CA-10`).
   The feature's plan names the tasks after which they run, and they run at least once at the end of the feature's implementation.
 
+## C-16 Right the first time
+
+Every operator counts as a first-time operator, and an upgrade has to succeed the first time, because many operators use Switchyard for one upgrade only (`D-128`, `CA-20`).
+
+- A feature that needs a step or a precondition from the operator also lets Switchyard check it, where Switchyard can observe it, before it wakes, drains or switches, and refuse with a message that names the failed check and the next step.
+- Documentation alone does not satisfy this rule where a check is possible.
+- Log lines and refusals name what to do next, not only what went wrong.
+- What repeat users need on top, such as reference checklists, machine-readable codes or an override, adds to the checks and never replaces them; an override names the check it skips and is logged with its caller.
+
 ## Governance
 
 - The specifications under `.spec/` are the source of truth.

@@ -4,7 +4,7 @@ Status: draft, a conversation starter; not reviewed.
 
 ## Goal
 
-Every operator is a first-time operator, and the upgrade has to work the first time (`D-128`): Switchyard checks the setup before it acts and says what to do next.
+Every operator is a first-time operator, and the upgrade has to work the first time (`C-16`, `D-128`): Switchyard checks the setup before it acts and says what to do next.
 An operator under pressure sees why a cluster falls behind and can act on it, and a security reviewer can approve Switchyard for production without conditions that only code changes can meet.
 The findings come from the stakeholder walkthroughs after Milestone 2e, by an on-call SRE, a security reviewer, a Keycloak maintainer and a migration consultant.
 

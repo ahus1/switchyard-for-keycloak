@@ -5,7 +5,7 @@ Status: draft, a conversation starter; not reviewed.
 ## Goal
 
 Each person who meets Switchyard finds, in the user-facing docs, what they need to judge and use it, without reading the code, the tests or the specs.
-Many operators use Switchyard once, for one upgrade, so every reader is a first-time reader, and the upgrade has to work the first time (`D-128`).
+Many operators use Switchyard once, for one upgrade, so every reader is a first-time reader, and the upgrade has to work the first time (`C-16`, `D-128`).
 The findings come from walkthroughs of the docs and the sandbox after Milestone 2e, one per stakeholder: a new administrator, an on-call SRE, a security reviewer, an application owner, a team with custom Keycloak extensions, a Keycloak maintainer, a community evangelist and a migration consultant.
 
 ## Scope
