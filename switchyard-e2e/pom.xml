@@ -127,6 +127,8 @@
                         </goals>
                         <configuration>
                             <outputDirectory>${project.build.directory}/test-providers</outputDirectory>
+                            <!-- the snapshot of R-CI-11 as 999.0.0-SNAPSHOT, without its timestamp -->
+                            <useBaseVersion>true</useBaseVersion>
                             <artifactItems>
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>

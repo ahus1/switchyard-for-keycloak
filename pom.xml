@@ -26,6 +26,7 @@
         <module>switchyard-proxy</module>
         <module>switchyard-e2e-providers</module>
         <module>switchyard-e2e</module>
+        <module>switchyard-dist</module>
     </modules>
 
     <properties>
@@ -64,6 +65,8 @@
         <build-helper-plugin.version>3.6.1</build-helper-plugin.version>
         <antrun-plugin.version>3.2.0</antrun-plugin.version>
         <license-plugin.version>2.9.0</license-plugin.version>
+        <cyclonedx-plugin.version>2.9.3</cyclonedx-plugin.version>
+        <assembly-plugin.version>3.8.0</assembly-plugin.version>
     </properties>
 
     <dependencyManagement>
@@ -161,9 +164,50 @@
                     <version>${antrun-plugin.version}</version>
                 </plugin>
                 <plugin>
+                    <!-- the list of bundled third-party dependencies and their licences in target/licenses (R-REL-17) -->
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>license-maven-plugin</artifactId>
                     <version>${license-plugin.version}</version>
+                    <executions>
+                        <execution>
+                            <id>third-party</id>
+                            <goals>
+                                <goal>add-third-party</goal>
+                            </goals>
+                            <configuration>
+                                <outputDirectory>${project.build.directory}/licenses</outputDirectory>
+                                <excludedScopes>test,provided,system</excludedScopes>
+                                <excludedGroups>org\.keycloak\.switchyard</excludedGroups>
+                                <addOutputDirectoryAsResourceDir>false</addOutputDirectoryAsResourceDir>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <!-- a CycloneDX SBOM of what the module's file bundles, attached with the classifier cyclonedx (R-REL-6) -->
+                    <groupId>org.cyclonedx</groupId>
+                    <artifactId>cyclonedx-maven-plugin</artifactId>
+                    <version>${cyclonedx-plugin.version}</version>
+                    <executions>
+                        <execution>
+                            <id>sbom</id>
+                            <phase>package</phase>
+                            <goals>
+                                <goal>makeBom</goal>
+                            </goals>
+                            <configuration>
+                                <outputFormat>json</outputFormat>
+                                <includeProvidedScope>false</includeProvidedScope>
+                                <includeSystemScope>false</includeSystemScope>
+                                <includeTestScope>false</includeTestScope>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-assembly-plugin</artifactId>
+                    <version>${assembly-plugin.version}</version>
                 </plugin>
                 <plugin>
                     <groupId>io.quarkus.platform</groupId>
@@ -173,4 +217,27 @@
             </plugins>
         </pluginManagement>
     </build>
+
+    <profiles>
+        <profile>
+            <!-- the end-to-end tests from the latest supported version to Keycloak's nightly build (R-CI-11) -->
+            <id>keycloak-nightly</id>
+            <properties>
+                <keycloak.blue.version>${keycloak.latest.version}</keycloak.blue.version>
+                <keycloak.green.version>999.0.0-SNAPSHOT</keycloak.green.version>
+            </properties>
+            <repositories>
+                <repository>
+                    <id>central-snapshots</id>
+                    <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+                    <releases>
+                        <enabled>false</enabled>
+                    </releases>
+                    <snapshots>
+                        <enabled>true</enabled>
+                    </snapshots>
+                </repository>
+            </repositories>
+        </profile>
+    </profiles>
 </project>

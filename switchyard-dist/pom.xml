@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.keycloak.switchyard</groupId>
+        <artifactId>switchyard-parent</artifactId>
+        <version>999.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>switchyard-dist</artifactId>
+    <name>switchyard-dist</name>
+    <description>The distribution ZIP and the files of a release, with their SBOMs (D-144).</description>
+    <packaging>pom</packaging>
+
+    <!-- the ZIP's SBOM lists both JARs and what they bundle -->
+    <dependencies>
+        <dependency>
+            <groupId>org.keycloak.switchyard</groupId>
+            <artifactId>switchyard-spi</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.keycloak.switchyard</groupId>
+            <artifactId>switchyard-proxy</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>zip</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <finalName>switchyard-${project.version}</finalName>
+                            <appendAssemblyId>false</appendAssemblyId>
+                            <descriptors>
+                                <descriptor>src/main/assembly/zip.xml</descriptor>
+                            </descriptors>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <!-- after the ZIP and its SBOM: every file that a release publishes, in target/release -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>release-files</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <property name="release" value="${project.build.directory}/release"/>
+                                <property name="spi" value="${project.basedir}/../switchyard-spi/target"/>
+                                <property name="proxy" value="${project.basedir}/../switchyard-proxy/target"/>
+                                <delete dir="${release}"/>
+                                <copy file="${spi}/switchyard-spi-${project.version}.jar" todir="${release}"/>
+                                <copy file="${spi}/bom.json"
+                                      tofile="${release}/switchyard-spi-${project.version}.cdx.json"/>
+                                <copy file="${proxy}/switchyard-proxy-${project.version}-runner.jar" todir="${release}"/>
+                                <copy file="${proxy}/bom.json"
+                                      tofile="${release}/switchyard-proxy-${project.version}-runner.cdx.json"/>
+                                <copy file="${project.build.directory}/switchyard-${project.version}.zip" todir="${release}"/>
+                                <copy file="${project.build.directory}/bom.json"
+                                      tofile="${release}/switchyard-${project.version}.cdx.json"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

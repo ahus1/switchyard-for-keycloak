@@ -86,21 +86,10 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>license-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>third-party</id>
-                        <goals>
-                            <goal>add-third-party</goal>
-                        </goals>
-                        <configuration>
-                            <!-- the list that the image carries (R-REL-17) -->
-                            <outputDirectory>${project.build.directory}/licenses</outputDirectory>
-                            <excludedScopes>test,provided,system</excludedScopes>
-                            <excludedGroups>org\.keycloak\.switchyard</excludedGroups>
-                            <addOutputDirectoryAsResourceDir>false</addOutputDirectoryAsResourceDir>
-                        </configuration>
-                    </execution>
-                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
             </plugin>
             <plugin>
                 <!-- after the Quarkus build in the same phase: the image's build context (D-143) -->

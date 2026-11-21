@@ -102,6 +102,15 @@
                 </configuration>
             </plugin>
             <plugin>
+                <!-- empty while the JAR shades only switchyard-common (R-REL-17) -->
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>license-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
                 <!-- C-1: one provider JAR with switchyard-common shaded in, without relocation -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>

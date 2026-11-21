@@ -29,7 +29,7 @@ Test images, the test release and the issues of forced failures are deleted once
   The uber-JAR, `THIRD-PARTY.txt` of the proxy with `license-maven-plugin`, the Dockerfile of `D-143` with its static labels, the build context in `switchyard-proxy/target/image/`, and `SwitchyardEnvironment` and the sandbox building the image from it with the state file at `/home/build/data/switchyard-state.json` (`R-REL-5`, `R-REL-16`, `R-REL-17`, `D-142`, `D-143`).
   Done when: a full verify and `SandboxIT` are green with Podman; the image runs as user `65532` and holds `/licenses/THIRD-PARTY.txt`; `podman inspect` shows the static labels; `A-56` holds, or the task stops for the fallback.
 
-- [ ] **T-98 Distribution, SBOMs and supported versions.**
+- [x] **T-98 Distribution, SBOMs and supported versions.**
   The module `switchyard-dist` with the ZIP of `R-REL-3`, the SPI's licence list, the CycloneDX SBOMs of both JARs and the ZIP (`R-REL-3`, `R-REL-6`, `R-REL-17`, `D-144`); `.github/supported-versions.json` (`D-145`); the profile `keycloak-nightly` with the snapshot repository and the mapping of `999.0.0-SNAPSHOT` to the image tag `nightly` (`R-CI-11`).
   Done when: `./mvnw -B package -DskipTests` writes the ZIP with both JARs, `README.md`, `LICENSE` and both licence lists, and an SBOM next to each file; the test against Keycloak's nightly build starts both clusters locally, and its result is reported.
 

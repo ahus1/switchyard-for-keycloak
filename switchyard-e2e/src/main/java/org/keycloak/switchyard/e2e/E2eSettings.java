@@ -58,6 +58,11 @@ public record E2eSettings(String blueVersion, String greenVersion, String postgr
         return numbers;
     }
 
+    /** The tag of Keycloak's image for a version: {@code nightly} for the snapshot {@code 999.0.0-SNAPSHOT} (R-CI-11). */
+    public static String imageTag(String keycloakVersion) {
+        return keycloakVersion.endsWith("-SNAPSHOT") ? "nightly" : keycloakVersion;
+    }
+
     /** The time offset provider of the Keycloak test framework for one Keycloak version (D-11). */
     public Path timeOffsetProvider(String keycloakVersion) {
         return testProviders.resolve("keycloak-test-framework-remote-providers-" + keycloakVersion + ".jar");

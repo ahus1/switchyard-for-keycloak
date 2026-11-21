@@ -506,10 +506,15 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     private Future<String> keycloakImage(String cluster, String version, String features) {
-        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + version : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + version)
+        String tag = E2eSettings.imageTag(version);
+        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""));
         ImageFromDockerfile image = new ImageFromDockerfile(name, true)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar());
+        if (!tag.equals(version)) {
+            // the tag nightly moves, so the build pulls it instead of using a cached image (R-CI-11)
+            image.withBuildImageCmdModifier(cmd -> cmd.withPull(true));
+        }
         if (sandbox == null) {
             image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
             image.withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar());
@@ -518,8 +523,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster));
         }
         return image.withDockerfileFromBuilder(builder -> {
-            builder.from("quay.io/keycloak/keycloak:" + version)
+            builder.from("quay.io/keycloak/keycloak:" + tag)
                     .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
+            if (!tag.equals(version)) {
+                // the nightly build refuses a database that a release migrated, such as BLUE's copy, unless allowed (R-CI-11)
+                builder.env("KC_SPI_DATASTORE__LEGACY__ALLOW_MIGRATE_EXISTING_DATABASE_TO_SNAPSHOT", "true");
+            }
             if (sandbox == null) {
                 builder.copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/");
                 builder.copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/");

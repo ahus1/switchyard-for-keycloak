@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+    <id>zip</id>
+    <formats>
+        <format>zip</format>
+    </formats>
+    <baseDirectory>switchyard-${project.version}</baseDirectory>
+    <files>
+        <file>
+            <source>../switchyard-spi/target/switchyard-spi-${project.version}.jar</source>
+        </file>
+        <file>
+            <source>../switchyard-proxy/target/switchyard-proxy-${project.version}-runner.jar</source>
+        </file>
+        <file>
+            <source>src/main/assembly/README.md</source>
+            <filtered>true</filtered>
+        </file>
+        <file>
+            <source>../LICENSE.txt</source>
+        </file>
+        <file>
+            <source>../switchyard-spi/target/licenses/THIRD-PARTY.txt</source>
+            <outputDirectory>licenses</outputDirectory>
+            <destName>switchyard-spi-THIRD-PARTY.txt</destName>
+        </file>
+        <file>
+            <source>../switchyard-proxy/target/licenses/THIRD-PARTY.txt</source>
+            <outputDirectory>licenses</outputDirectory>
+            <destName>switchyard-proxy-THIRD-PARTY.txt</destName>
+        </file>
+    </files>
+</assembly>
