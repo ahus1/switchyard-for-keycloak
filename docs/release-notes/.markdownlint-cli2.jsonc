@@ -1,0 +1,6 @@
+// A release's notes become the body of its GitHub Release, under its title, so they start with a section, not a title.
+{
+  "config": {
+    "MD041": false
+  }
+}

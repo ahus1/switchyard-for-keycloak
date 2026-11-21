@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit on main to release
+        required: true
+      version:
+        description: The version, as <major>.<minor>.<patch>
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # reads the CI run of the commit
+      actions: read
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+        # R-REL-1, R-REL-8
+        run: |
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The version $VERSION is not <major>.<minor>.<patch>."; exit 1
+          fi
+          if ! sha=$(git rev-parse -q --verify "$COMMIT^{commit}"); then
+            echo "::error::The commit $COMMIT does not exist."; exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::The commit $sha is not on main."; exit 1
+          fi
+          ci=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" --event push -L 1 --json conclusion -q '.[0].conclusion // ""')
+          if [[ "$ci" != success ]]; then
+            echo "::error::The CI run of the push of $sha did not succeed (${ci:-none})."; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::The tag v$VERSION exists."; exit 1
+          fi
+          if ! git cat-file -e "$sha:docs/release-notes/$VERSION.md" 2> /dev/null; then
+            echo "::error::The commit $sha has no docs/release-notes/$VERSION.md."; exit 1
+          fi
+          echo "Releasing $sha as $VERSION."
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # pushes the release branch and the tag, and creates the release
+      contents: write
+      # lists the closed issues for the notes
+      issues: read
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+      latest: ${{ steps.tag.outputs.latest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        # the version commit lives on a temporary branch, so main stays unchanged (R-REL-2, D-149)
+        run: |
+          git switch -c "release/$VERSION"
+          ./mvnw -B -q versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -s -a -m "Release $VERSION"
+          git tag -a "v$VERSION" -m "Switchyard $VERSION"
+          gh auth setup-git
+          git push origin "release/$VERSION" "v$VERSION"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          highest=$(git tag -l 'v*' | sed 's/^v//' | sort -V | tail -1)
+          echo "latest=$([[ "$highest" == "$VERSION" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - run: ./mvnw -B package -DskipTests
+      - name: Checksums
+        working-directory: switchyard-dist/target/release
+        run: for file in *; do sha256sum "$file" > "$file.sha256"; done
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          LATEST: ${{ steps.tag.outputs.latest }}
+        run: |
+          .github/scripts/release-notes.sh "$VERSION" "docs/release-notes/$VERSION.md" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --title "Switchyard $VERSION" \
+            --latest="$LATEST" --notes-file "$RUNNER_TEMP/notes.md" switchyard-dist/target/release/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: switchyard-proxy/target/image
+          include-hidden-files: true
+          retention-days: 1
+
+  image:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: quay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+      - env:
+          SHA: ${{ needs.build.outputs.sha }}
+          VERSION: ${{ inputs.version }}
+          LATEST: ${{ needs.build.outputs.latest }}
+        run: |
+          tags=("quay.io/ahus1/switchyard:$VERSION")
+          if [[ "$LATEST" == true ]]; then tags+=(quay.io/ahus1/switchyard:latest); fi
+          .github/scripts/build-image.sh image "$SHA" "$VERSION" "${tags[@]}"
+
+  cleanup:
+    needs: [check, build]
+    if: always() && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      # deletes the release branch; the tag keeps the commit
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/release/$VERSION" || echo "No branch release/$VERSION."

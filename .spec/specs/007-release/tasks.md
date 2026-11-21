@@ -53,11 +53,11 @@ Test images, the test release and the issues of forced failures are deleted once
   `.github/scripts/report-failure.sh`, `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml` (`R-CI-9` … `R-CI-13`, `R-REL-4`, `R-REL-9`, `R-REL-15`, `D-148`, `D-150`, `D-153`).
   Done when: a run started by hand publishes the pre-release `nightly` with the files, checksums and SBOMs, and pushes the multi-architecture image `nightly` whose labels name the commit and the base image's digest; a second run without a new green commit publishes nothing; a forced failure opens an issue, and a second one comments on it; the extended tests and the test against Keycloak's nightly build run once.
 
-- [ ] **T-103 Release.**
+- [x] **T-103 Release.**
   `release.yml` with its checks, the temporary branch, the tag, the build, the checksums, the GitHub Release with the notes and the image (`R-REL-1` … `R-REL-4`, `R-REL-7`, `R-REL-8`, `R-REL-15`, `R-REL-16`, `D-149`).
   Done when: each refusal of `R-REL-1` and `R-REL-8` shows in a run; a release of the version `0.0.1` with a test notes file publishes a GitHub Release whose body holds the notes, the supported versions and the closed issues, with the files and checksums, and the image `0.0.1` with `latest`, which no real release uses yet; the temporary branch is gone; `sha256sum -c` passes on the downloaded files; the release, its tag, the notes file and the image tags, `latest` included, are deleted after T-104.
 
-- [ ] **T-104 Respin.**
+- [x] **T-104 Respin.**
   `respin.yml` (`R-REL-10`).
   Done when: a respin of the test release of T-103, before its deletion, pushes the image again on the current base image with the JAR unchanged, tagged `0.0.1-1`, moves `0.0.1` to it, and leaves the GitHub Release unchanged.
 

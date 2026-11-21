@@ -1,0 +1,89 @@
+name: Respin
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version whose image to build again on the current base image
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  respin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: quay
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        # R-REL-10: the respin counts from 1, and moves latest only for the highest release
+        run: |
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The version $VERSION is not <major>.<minor>.<patch>."; exit 1
+          fi
+          if ! gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null; then
+            echo "::error::There is no release v$VERSION."; exit 1
+          fi
+          last=0
+          page=1
+          while :; do
+            json=$(curl -fsS "https://quay.io/api/v1/repository/ahus1/switchyard/tag/?onlyActiveTags=true&limit=100&page=$page&filter_tag_name=like:$VERSION-")
+            n=$(jq -r --arg v "$VERSION" '[.tags[].name | select(startswith($v + "-")) | ltrimstr($v + "-") | select(test("^[0-9]+$")) | tonumber] | max // 0' <<< "$json")
+            if (( n > last )); then last=$n; fi
+            [[ "$(jq -r .has_additional <<< "$json")" == true ]] || break
+            page=$((page + 1))
+          done
+          highest=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts -L 1000 --json tagName -q '.[].tagName' \
+            | sed 's/^v//' | sort -V | tail -1)
+          echo "respin=$VERSION-$((last + 1))" >> "$GITHUB_OUTPUT"
+          echo "latest=$([[ "$highest" == "$VERSION" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "Respin $VERSION-$((last + 1)); the highest release is $highest."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ inputs.version }}
+          path: tag
+          sparse-checkout: switchyard-proxy/src/main/docker
+          persist-credentials: false
+      - id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        # the released JAR and its licence list, not built again; the commit is the tag's
+        run: |
+          mkdir -p "$RUNNER_TEMP/release" image
+          cd "$RUNNER_TEMP/release"
+          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "switchyard-proxy-$VERSION-runner.jar*" -p "switchyard-$VERSION.zip*"
+          sha256sum -c "switchyard-proxy-$VERSION-runner.jar.sha256" "switchyard-$VERSION.zip.sha256"
+          unzip -q "switchyard-$VERSION.zip" "switchyard-$VERSION/licenses/switchyard-proxy-THIRD-PARTY.txt"
+          cd "$GITHUB_WORKSPACE"
+          cp tag/switchyard-proxy/src/main/docker/Dockerfile image/
+          cp "$RUNNER_TEMP/release/switchyard-proxy-$VERSION-runner.jar" image/switchyard-proxy.jar
+          cp "$RUNNER_TEMP/release/switchyard-$VERSION/licenses/switchyard-proxy-THIRD-PARTY.txt" image/THIRD-PARTY.txt
+          echo "sha=$(git -C tag rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+      - env:
+          SHA: ${{ steps.context.outputs.sha }}
+          VERSION: ${{ inputs.version }}
+          RESPIN: ${{ steps.check.outputs.respin }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          tags=("quay.io/ahus1/switchyard:$RESPIN" "quay.io/ahus1/switchyard:$VERSION")
+          if [[ "$LATEST" == true ]]; then tags+=(quay.io/ahus1/switchyard:latest); fi
+          .github/scripts/build-image.sh image "$SHA" "$RESPIN" "${tags[@]}"

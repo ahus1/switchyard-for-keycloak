@@ -84,6 +84,7 @@ On `push` to `main`, on `pull_request` and on `workflow_dispatch`; a newer run o
 - `summary`, with `if: always()` and all other jobs as needs: fails if any of them failed or was cancelled, and passes when they passed or were skipped (`R-CI-17`).
 
 `.markdownlint-cli2.jsonc` ignores `attic/`, turns off the line-length rule and the table style, which would ask for spaces in the delimiter rows, allows a repeated heading under different parents and the centred logo of the README; it loads the sentence rule through `.github/markdownlint/max-one-sentence-per-line.cjs`, which passes `undefined` for the rule's `null` detail, as markdownlint 0.40 otherwise throws instead of reporting the line, until the rule is fixed.
+`docs/release-notes/.markdownlint-cli2.jsonc` lets the notes start with a section rather than a title, as they become the body of a GitHub Release under its title.
 `lychee.toml` checks offline, with anchors, and includes the hidden `.spec/`.
 A task fixes the existing Markdown findings before the check becomes required.
 
@@ -112,10 +113,12 @@ On `workflow_dispatch` only, while the repository is private (`D-153`): the end-
 
 On `workflow_dispatch` with the inputs `commit` and `version` (`D-149`).
 
-- `check`: refuses the release unless the version matches `<major>.<minor>.<patch>`, the commit is an ancestor of `origin/main`, the newest `ci.yml` run on a push of that commit succeeded, the tag `v<version>` does not exist, and the commit holds `docs/release-notes/<version>.md` (`R-REL-1`, `R-REL-8`).
-- `build`, with `contents: write`: creates the branch `release/<version>` from the commit, runs `versions:set`, commits as the GitHub Actions bot with a sign-off, tags `v<version>`, pushes both, builds with `-DskipTests`, writes a `.sha256` file per file, and creates the GitHub Release with the notes file, followed by the supported versions and the issues closed since the previous tag (`R-REL-2`, `R-REL-3`, `R-REL-6`, `R-REL-8`).
-- `image`, in the environment `quay`: builds the image from the tag's build context with Buildx for `linux/amd64` and `linux/arm64`, pushes it with the tags `<version>` and `latest` (`R-REL-4`, `R-REL-15`, `R-REL-16`).
-- `cleanup`, with `if: always()`: deletes the branch `release/<version>`; the tag keeps the commit.
+- `check`, with `actions: read`: refuses the release unless the version matches `<major>.<minor>.<patch>`, the commit is an ancestor of `origin/main`, the newest `ci.yml` run on a push of that commit succeeded, the tag `v<version>` does not exist, and the commit holds `docs/release-notes/<version>.md` (`R-REL-1`, `R-REL-8`).
+- `build`, with `contents: write` and `issues: read`, without the Maven cache, so no other run can change what a release ships: creates the branch `release/<version>` from the commit, runs `versions:set` of the `versions-maven-plugin` pinned in the POM, commits as the GitHub Actions bot with a sign-off, tags `v<version>`, pushes both, builds with `-DskipTests`, writes a `.sha256` file per file, and creates the GitHub Release (`R-REL-2`, `R-REL-3`, `R-REL-6`, `R-REL-8`).
+  `.github/scripts/release-notes.sh` writes its body: the notes file, the supported versions and upgrade paths from `supported-versions.json`, and the issues closed as completed since the previous release, the highest lower tag, without those labelled `ci-failure`.
+  The release is GitHub's latest release only if its version is the highest.
+- `image`, in the environment `quay`: `build-image.sh` builds the image from the tag's build context, labelled with the tagged commit, and pushes it with the tag `<version>`, and with `latest` if the version is the highest, so a patch of an older minor version does not move it (`R-REL-4`, `R-REL-15`, `R-REL-16`).
+- `cleanup`, with `if: always()` once `check` passed: deletes the branch `release/<version>`; the tag keeps the commit.
 
 The pushes with the workflow's token start no other workflow, and `ci.yml` runs on pushes to `main` only.
 
@@ -123,7 +126,7 @@ The pushes with the workflow's token start no other workflow, and `ci.yml` runs 
 
 On `workflow_dispatch` with the input `version` only; the daily check waits for [010](../010-public/spec.md) (`R-REL-10`).
 
-- `respin`, in the environment `quay`: downloads the proxy JAR and the licence list from the GitHub Release, checks out the tag's Dockerfile, builds and pushes as in `release.yml`, with `<n>` one more than the highest `<version>-<n>` tag in the registry, and moves `<version>` and, for the latest release, `latest`.
+- `respin`, in the environment `quay`: downloads the proxy JAR and the ZIP from the GitHub Release, checks them against their checksums, takes the licence list from the ZIP and the Dockerfile from the tag, and builds and pushes with `build-image.sh`, labelled with the tag's commit and the version `<version>-<n>`, where `<n>` is one more than the highest `<version>-<n>` tag that Quay's tag API lists; it moves `<version>` and, if the version is the highest release, `latest`.
 
 ### Other files
 
