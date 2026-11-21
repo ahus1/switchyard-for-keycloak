@@ -50,9 +50,10 @@ Users see an error, log in again, or see outdated data.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-19** A request that names neither a user nor a session, for example a device poll or a CIBA poll, is not held, so during a backlog it can still fail as if the session did not exist.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
-- **L-30** After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can fail: the React application of the other version has different chunks, so loading one fails, and from 26.8.2 the Admin API refuses access tokens that an earlier version issued, because they lack the `kc-admin-api` scope and audience (CVE-2026-19688).
+- **L-30** After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can fail: the React application of the other version has different chunks, so loading one fails, and the other version may refuse tokens that the open console holds.
+  For example, the fix for CVE-2026-19688 makes the Admin API require the `kc-admin-api` scope and audience, which tokens from a version without the fix lack; this is one example of such incompatibilities between Keycloak versions, not a complete list.
   The administrator or user reloads the console, stays logged in, and gets new tokens; applications that Keycloak serves are not affected.
-  - Source: Keycloak's consoles and its 26.8.2 upgrade notes; status: accepted, inherent in Keycloak's consoles; not planned.
+  - Source: Keycloak's consoles and its upgrade notes; status: accepted, inherent in Keycloak's consoles; not planned.
 
 ## Operators and administrators
 
