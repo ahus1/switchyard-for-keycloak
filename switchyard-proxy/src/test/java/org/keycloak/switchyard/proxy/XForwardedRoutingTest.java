@@ -48,6 +48,10 @@ class XForwardedRoutingTest {
     static void startStub() throws Exception {
         vertx = Vertx.vertx();
         blueStub = vertx.createHttpServer().requestHandler(req -> {
+            if (req.path().equals(RoutingTest.CAPTURE_POLL)) {
+                req.response().setStatusCode(404).end();
+                return;
+            }
             var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
             req.headers().forEach(e -> headers.merge(e.getKey(), e.getValue(), (a, b) -> a + "," + b));
             seen.add(headers);
