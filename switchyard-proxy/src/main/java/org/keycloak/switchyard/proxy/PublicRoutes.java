@@ -10,6 +10,7 @@ import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.web.Router;
@@ -103,6 +104,7 @@ public class PublicRoutes {
 
     private Future<Void> prepare(ProxyContext context) {
         ProxyRequest request = context.request();
+        streamBodyWithoutLength(request);
         Mode mode = modes.current().mode();
         ClusterName cookieMarker = stripCookieMarkers(request);
         List<String> cookies = request.headers().getAll("Cookie");
@@ -121,6 +123,23 @@ public class PublicRoutes {
             }
             return hold.await(target, keys);
         });
+    }
+
+    /**
+     * HTTP/2 and HTTP/3 clients may send a body without {@code Content-Length}; vertx-http-proxy 4.5 then sends it upstream
+     * unchunked, which fails and drops the body, so the request names chunked encoding for it, or has no body once it ended.
+     */
+    private static void streamBodyWithoutLength(ProxyRequest request) {
+        HttpServerRequest incoming = request.proxiedRequest();
+        HttpVersion version = incoming.version();
+        if (version == HttpVersion.HTTP_1_0 || version == HttpVersion.HTTP_1_1 || incoming.headers().contains("Content-Length")) {
+            return;
+        }
+        if (incoming.isEnded()) {
+            request.setBody(null);
+        } else {
+            incoming.headers().set("Transfer-Encoding", "chunked");
+        }
     }
 
     /** The code marker of a token request and its form body, if the proxy read it. */
