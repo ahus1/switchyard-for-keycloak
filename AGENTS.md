@@ -99,6 +99,7 @@ Don't implement anything from a later milestone while working on an earlier one.
   It includes the Testcontainers end-to-end tests, which need a running Docker or Podman socket.
 - Extended tests (`C-15`): `./mvnw -B verify -Pextended`, run only where the feature's plan says and at the end of a feature's implementation.
 - Markdown checks, as in CI: `npm ci`, `npx markdownlint-cli2`, `lychee --no-progress '**/*.md'` and `java .github/scripts/CheckIds.java`.
+- Workflow and script checks, as in CI: `actionlint`, `zizmor .github/` and `shellcheck .github/scripts/*.sh dev/*.sh switchyard-e2e/src/main/resources/ldap/start.sh`.
 - The Maven wrapper (script only, no JAR) pins the Maven version in `.mvn/wrapper/maven-wrapper.properties`, so no local Maven installation is needed.
 - Tests either verify behaviour or explore, for example a spike or a first proof of an environment.
   Remove a test, or fold it into another one, when it no longer serves a purpose, such as when a later test covers the same behaviour, so developer iterations stay fast.

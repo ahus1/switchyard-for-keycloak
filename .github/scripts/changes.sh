@@ -31,7 +31,7 @@ while IFS= read -r file; do
     *) code=true ;;
   esac
   case "$file" in
-    .github/workflows/* | *.sh) workflows=true ;;
+    .github/workflows/* | .github/dependabot.yml | *.sh) workflows=true ;;
   esac
 done <<< "$files"
 

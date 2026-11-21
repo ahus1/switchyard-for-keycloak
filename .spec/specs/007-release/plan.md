@@ -79,7 +79,7 @@ On `push` to `main`, on `pull_request` and on `workflow_dispatch`; a newer run o
 - `upgrade-paths`, if `code`: one job per path of `supported-versions.json`, which builds the modules without their unit tests and runs the end-to-end tests with `-Dkeycloak.blue.version` and `-Dkeycloak.green.version` (`R-CI-2`, `R-CI-5`).
 - Both test jobs upload `**/target/surefire-reports` and `**/target/failsafe-reports`, which hold the containers' logs, as an artifact when they fail (`R-CI-7`).
 - `docs`, if `markdown`: `markdownlint-cli2` with `markdownlint-rule-max-one-sentence-per-line`, pinned in `package.json` and run with `npm ci`; `lychee --offline --include-fragments`; `java .github/scripts/CheckIds.java` (`R-CI-15`).
-- `lint`, if `workflows`: `actionlint`, which runs ShellCheck on the `run` steps, `zizmor`, and ShellCheck on `.github/scripts/*.sh`, `dev/*.sh` and the LDAP start script (`R-CI-16`).
+- `lint`, if `workflows`, which a change to `dependabot.yml` sets too: `actionlint` from its release with a pinned checksum, which runs ShellCheck on the `run` steps, `zizmor` with the job's read-only token for its online audits, and ShellCheck on `.github/scripts/*.sh`, `dev/*.sh` and the LDAP start script (`R-CI-16`).
 - `dco`, on pull requests: a script fails on any commit between base and head without a `Signed-off-by` line (`R-CI-14`).
 - `summary`, with `if: always()` and all other jobs as needs: fails if any of them failed or was cancelled, and passes when they passed or were skipped (`R-CI-17`).
 
@@ -125,7 +125,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 
 ### Other files
 
-- `.github/dependabot.yml`: the `github-actions` ecosystem, weekly (`R-CI-18`, `D-151`).
+- `.github/dependabot.yml`: the `github-actions` ecosystem, weekly, with a cooldown of seven days, so a compromised release is likely found before it is proposed (`R-CI-18`, `D-151`).
 - `.github/scripts/CheckIds.java`: a single-file Java program that finds the definitions of `C-*`, `R-*`, `D-*`, `DV-*`, `CA-*`, `A-*`, `L-*`, `KF-*` and `TM-*` in `.spec/` and `docs/`, without `attic/`, and fails on an ID defined twice in its scope (`D-155`), so it needs no runtime beyond the JDK (`R-CI-15`, `D-147`).
 
 ## Contributing and documentation
