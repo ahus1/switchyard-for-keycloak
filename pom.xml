@@ -62,6 +62,8 @@
         <exec-plugin.version>3.7.0</exec-plugin.version>
         <dependency-plugin.version>3.11.0</dependency-plugin.version>
         <build-helper-plugin.version>3.6.1</build-helper-plugin.version>
+        <antrun-plugin.version>3.2.0</antrun-plugin.version>
+        <license-plugin.version>2.9.0</license-plugin.version>
     </properties>
 
     <dependencyManagement>
@@ -152,6 +154,16 @@
                         <!-- dev/sandbox.sh runs exec:java across the reactor; only switchyard-e2e runs it (R-SBX-2) -->
                         <skip>true</skip>
                     </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-antrun-plugin</artifactId>
+                    <version>${antrun-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>license-maven-plugin</artifactId>
+                    <version>${license-plugin.version}</version>
                 </plugin>
                 <plugin>
                     <groupId>io.quarkus.platform</groupId>

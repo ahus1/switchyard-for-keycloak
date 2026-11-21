@@ -84,6 +84,49 @@
                 </executions>
             </plugin>
             <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>license-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>third-party</id>
+                        <goals>
+                            <goal>add-third-party</goal>
+                        </goals>
+                        <configuration>
+                            <!-- the list that the image carries (R-REL-17) -->
+                            <outputDirectory>${project.build.directory}/licenses</outputDirectory>
+                            <excludedScopes>test,provided,system</excludedScopes>
+                            <excludedGroups>org\.keycloak\.switchyard</excludedGroups>
+                            <addOutputDirectoryAsResourceDir>false</addOutputDirectoryAsResourceDir>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!-- after the Quarkus build in the same phase: the image's build context (D-143) -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>image-context</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <delete dir="${project.build.directory}/image"/>
+                                <copy file="${project.basedir}/src/main/docker/Dockerfile" todir="${project.build.directory}/image"/>
+                                <copy file="${project.build.directory}/${project.build.finalName}-runner.jar"
+                                      tofile="${project.build.directory}/image/switchyard-proxy.jar"/>
+                                <copy file="${project.build.directory}/licenses/THIRD-PARTY.txt" todir="${project.build.directory}/image"/>
+                                <mkdir dir="${project.build.directory}/image/data"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>

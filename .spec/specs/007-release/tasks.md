@@ -25,7 +25,7 @@ Test images, the test release and the issues of forced failures are deleted once
   The three paths of the matrix run locally; tests that need a newer feature are gated by `E2eSettings` with an assumption that names the version, and versions in assertions come from `E2eSettings` (`R-CI-2`, `D-141`).
   Done when: the end-to-end tests pass on 26.6.4 → 26.7.5, 26.7.5 → 26.8.2 and 26.8.0 → 26.8.2, with the skipped tests listed in the report; the default run skips none; the runtime of each path is reported.
 
-- [ ] **T-97 Standalone JAR and the shared image.**
+- [x] **T-97 Standalone JAR and the shared image.**
   The uber-JAR, `THIRD-PARTY.txt` of the proxy with `license-maven-plugin`, the Dockerfile of `D-143` with its static labels, the build context in `switchyard-proxy/target/image/`, and `SwitchyardEnvironment` and the sandbox building the image from it with the state file at `/home/build/data/switchyard-state.json` (`R-REL-5`, `R-REL-16`, `R-REL-17`, `D-142`, `D-143`).
   Done when: a full verify and `SandboxIT` are green with Podman; the image runs as user `65532` and holds `/licenses/THIRD-PARTY.txt`; `podman inspect` shows the static labels; `A-56` holds, or the task stops for the fallback.
 

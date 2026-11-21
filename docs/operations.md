@@ -18,7 +18,7 @@ Switchyard has no release yet, so you build it from source with Java 21 or later
 ```
 
 - The Switchyard extension is `switchyard-spi/target/switchyard-spi-<version>.jar`; copy it to Keycloak's `providers` directory.
-- The proxy is the directory `switchyard-proxy/target/quarkus-app/`; copy all of it and start it with Java 21 or later, with the [options](#the-proxy) as environment variables, for example `SWITCHYARD_SECRET=… java -jar quarkus-app/quarkus-run.jar`.
+- The proxy is the single file `switchyard-proxy/target/switchyard-proxy-<version>-runner.jar`; start it with Java 21 or later, with the [options](#the-proxy) as environment variables, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-<version>-runner.jar`.
 
 ## Deployment
 
