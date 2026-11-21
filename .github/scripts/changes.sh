@@ -8,8 +8,8 @@ base=$1
 head=$2
 always=$3
 
-if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-  # a new branch or a force push without the old commit: treat everything as changed
+if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  # no successful run yet, or its commit is gone: treat everything as changed
   files=$(git ls-files)
 else
   files=$(git diff --name-only "$base" "$head")

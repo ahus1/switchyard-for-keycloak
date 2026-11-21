@@ -10,13 +10,17 @@ on:
 permissions:
   contents: read
 
+# a newer run of the same event and branch or pull request cancels the older one; changes covers what it did not test (D-154)
 concurrency:
-  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
       markdown: ${{ steps.filter.outputs.markdown }}
@@ -27,9 +31,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: base
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # the head of the newest successful run on the branch, so the changes of a failed or cancelled run are tested again
+        run: |
+          sha=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$GITHUB_REF_NAME" --status success -L 50 \
+            --json headSha,event -q '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].headSha // ""')
+          echo "Comparing with ${sha:-every file, as no run on the branch succeeded}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: filter
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || steps.base.outputs.sha }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           ALWAYS: ${{ github.event_name == 'workflow_dispatch' }}
         run: .github/scripts/changes.sh "$BASE" "$HEAD" "$ALWAYS"

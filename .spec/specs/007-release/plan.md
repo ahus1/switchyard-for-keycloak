@@ -72,9 +72,9 @@ JDK 21 comes from `actions/setup-java` (Temurin) with its Maven cache.
 
 ### `ci.yml`
 
-On `push` to `main`, on `pull_request` and on `workflow_dispatch`; runs of a pull request cancel the older run of the same pull request.
+On `push` to `main`, on `pull_request` and on `workflow_dispatch`; a newer run of the same event on the same branch or pull request cancels the older one (`D-154`).
 
-- `changes`: compares the pull request with its base, or a push with the previous commit, through `git diff --name-only` in a script, and sets the outputs `code`, `markdown` and `workflows`; a push to `main` uses the same filter as a pull request, and a Markdown file inside a module, such as the README of the ZIP, counts as code, and a run by hand sets all three to true (`R-CI-1`, `R-CI-3`, `D-146`, `D-154`).
+- `changes`: compares the pull request with its base, or a push with the head of the newest successful run on the branch, read from the Actions API with `actions: read`, through `git diff --name-only` in a script, and sets the outputs `code`, `markdown` and `workflows`; a push to `main` uses the same filter as a pull request, and a Markdown file inside a module, such as the README of the ZIP, counts as code, and a run by hand sets all three to true (`R-CI-1`, `R-CI-3`, `D-146`, `D-154`).
 - `verify`, if `code`: `./mvnw -B verify` (`R-CI-1`, `R-CI-4`).
 - `upgrade-paths`, if `code`: one job per path of `supported-versions.json`, which builds the modules without their unit tests and runs the end-to-end tests with `-Dkeycloak.blue.version` and `-Dkeycloak.green.version` (`R-CI-2`, `R-CI-5`).
 - Both test jobs upload `**/target/surefire-reports` and `**/target/failsafe-reports`, which hold the containers' logs, as an artifact when they fail (`R-CI-7`).
@@ -152,7 +152,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 - `D-149` The release creates the branch `release/<version>` for the commit of `versions:set`, tags it and deletes the branch, as `R-REL-2` requires, and commits as the Actions bot with a sign-off, so the DCO holds; a release without a version commit was rejected, since the JARs would carry `999.0.0-SNAPSHOT`; revisit never.
 - `D-150` A failed scheduled job opens one issue per job with the label `ci-failure` and then comments on it, so repeated failures do not flood the tracker; one issue per run was rejected for that reason; revisit never.
 - `D-151` Dependabot proposes updates of the pinned actions weekly, because SHA pins otherwise keep old versions with known issues; updating them by hand was rejected as forgotten; Maven updates stay manual, since each Keycloak or Quarkus update is a decision (`C-2`); revisit when Renovate or Dependabot covers Maven safely.
-- `D-154` A push to `main` that changes only Markdown files, `.spec/` and `docs/` skips the build and tests, as a pull request does, and a maintainer who needs them anyway starts the CI by hand, which sets every output of `changes` to true; running the full pipeline for every push to `main` was rejected, because small documentation commits are frequent and each run takes about ten minutes; revisit if a documentation change can break the build.
+- `D-154` A push compares with the head of the newest successful run on the branch, not with the previous commit, so the changes of a failed or cancelled run are tested again until a run passes, and a documentation commit after a failed one cannot turn `main` green; a newer push to `main` therefore cancels the older run, as on a pull request, and a push that changes only Markdown files outside the modules, `.spec/` and `docs/` skips the build and tests; a run by hand always builds and tests; the full pipeline for every push was rejected for its cost, as small documentation commits are frequent and each run takes about ten minutes, and a tag on the last green commit was rejected, as moving it needs a token that can write; revisit if a documentation change can break the build.
 
 ## Requirement → verification mapping
 
