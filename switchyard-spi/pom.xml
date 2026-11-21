@@ -134,6 +134,13 @@
                                         <exclude>org/keycloak/models/**</exclude>
                                     </excludes>
                                 </filter>
+                                <filter>
+                                    <!-- the SPI's own manifest stays -->
+                                    <artifact>org.keycloak.switchyard:switchyard-common</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/MANIFEST.MF</exclude>
+                                    </excludes>
+                                </filter>
                             </filters>
                         </configuration>
                     </execution>

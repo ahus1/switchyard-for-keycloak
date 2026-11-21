@@ -43,7 +43,9 @@ final class DelegatingEventStoreProvider implements EventStoreProvider {
         return delegate.createAdminQuery();
     }
 
+    // Keycloak still calls the deprecated methods, so the delegate must receive them
     @Override
+    @SuppressWarnings("deprecation")
     public void clear() {
         delegate.clear();
     }
@@ -60,11 +62,13 @@ final class DelegatingEventStoreProvider implements EventStoreProvider {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void clearExpiredEvents() {
         delegate.clearExpiredEvents();
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void clearAdmin() {
         delegate.clearAdmin();
     }

@@ -31,7 +31,7 @@ import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 
-import org.jboss.logmanager.ExtLogRecord;
+import org.jboss.logmanager.formatters.PatternFormatter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +52,8 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
  */
 class DispatcherTest {
 
+    private static final PatternFormatter MESSAGE = new PatternFormatter("%s");
+
     private static final String SECRET = "the-switchyard-secret";
     private static final String BODY = "{\"secretData\":\"the-password-hash\"}";
     private static final List<SwitchyardPayload> PAYLOADS = List.of(new UserLogout("u1"), new SessionLogout("s1", "u1", true),
@@ -64,7 +66,7 @@ class DispatcherTest {
         @Override
         public void publish(LogRecord record) {
             synchronized (messages) {
-                messages.add(record instanceof ExtLogRecord ext ? ext.getFormattedMessage() : record.getMessage());
+                messages.add(MESSAGE.format(record));
             }
         }
 
