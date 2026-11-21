@@ -39,7 +39,7 @@ Test images, the test release and the issues of forced failures are deleted once
   `ci.yml` with the jobs `changes`, `verify`, `upgrade-paths` from `supported-versions.json`, the artifacts of a failed run, and `summary` (`R-CI-1` … `R-CI-5`, `R-CI-7`, `R-CI-8`, `R-CI-17`, `D-146`); the first push of the task commits to `origin/main`.
   Done when: the run on `main` is green with all four test jobs, and a throwaway pull request that changes code runs them too; a commit with a failing test, reverted afterwards, keeps the reports and the containers' logs as an artifact; the runtime of each job and the minutes of one run are reported.
 
-- [ ] **T-100 Docs checks.**
+- [x] **T-100 Docs checks.**
   `package.json` with the pinned `markdownlint-cli2` and `markdownlint-rule-max-one-sentence-per-line`, `.markdownlint-cli2.jsonc`, `lychee.toml`, `.github/scripts/CheckIds.java` with the check of `supported-versions.json` against the POM, the job `docs`, and the fixes of the existing findings (`R-CI-15`, `D-147`).
   Done when: the three checks pass locally and in CI; a duplicated ID, a broken anchor and two sentences on one line each fail locally; a commit that changes only Markdown skips the test jobs while `summary` passes.
 
