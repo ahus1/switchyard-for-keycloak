@@ -7,7 +7,7 @@
 
     <groupId>org.keycloak.switchyard</groupId>
     <artifactId>switchyard-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>999.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>Switchyard - zero-downtime upgrades for Keycloak</name>
@@ -26,6 +26,7 @@
         <module>switchyard-proxy</module>
         <module>switchyard-e2e-providers</module>
         <module>switchyard-e2e</module>
+        <module>switchyard-dist</module>
     </modules>
 
     <properties>
@@ -33,9 +34,12 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-        <!-- BLUE in tests and the SPI compile baseline; GREEN in tests (plan, Versions) -->
+        <!-- the SPI compile baseline and the latest supported version (plan, Versions) -->
         <keycloak.baseline.version>26.6.4</keycloak.baseline.version>
         <keycloak.latest.version>26.8.2</keycloak.latest.version>
+        <!-- the clusters in the end-to-end tests; a matrix job overrides them, not the compile baseline (D-140) -->
+        <keycloak.blue.version>${keycloak.baseline.version}</keycloak.blue.version>
+        <keycloak.green.version>${keycloak.latest.version}</keycloak.green.version>
 
         <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
         <micrometer.version>1.16.3</micrometer.version>
@@ -59,6 +63,10 @@
         <exec-plugin.version>3.7.0</exec-plugin.version>
         <dependency-plugin.version>3.11.0</dependency-plugin.version>
         <build-helper-plugin.version>3.6.1</build-helper-plugin.version>
+        <antrun-plugin.version>3.2.0</antrun-plugin.version>
+        <license-plugin.version>2.9.0</license-plugin.version>
+        <cyclonedx-plugin.version>2.9.3</cyclonedx-plugin.version>
+        <assembly-plugin.version>3.8.0</assembly-plugin.version>
     </properties>
 
     <dependencyManagement>
@@ -151,6 +159,57 @@
                     </configuration>
                 </plugin>
                 <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-antrun-plugin</artifactId>
+                    <version>${antrun-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <!-- the list of bundled third-party dependencies and their licences in target/licenses (R-REL-17) -->
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>license-maven-plugin</artifactId>
+                    <version>${license-plugin.version}</version>
+                    <executions>
+                        <execution>
+                            <id>third-party</id>
+                            <goals>
+                                <goal>add-third-party</goal>
+                            </goals>
+                            <configuration>
+                                <outputDirectory>${project.build.directory}/licenses</outputDirectory>
+                                <excludedScopes>test,provided,system</excludedScopes>
+                                <excludedGroups>org\.keycloak\.switchyard</excludedGroups>
+                                <addOutputDirectoryAsResourceDir>false</addOutputDirectoryAsResourceDir>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <!-- a CycloneDX SBOM of what the module's file bundles, attached with the classifier cyclonedx (R-REL-6) -->
+                    <groupId>org.cyclonedx</groupId>
+                    <artifactId>cyclonedx-maven-plugin</artifactId>
+                    <version>${cyclonedx-plugin.version}</version>
+                    <executions>
+                        <execution>
+                            <id>sbom</id>
+                            <phase>package</phase>
+                            <goals>
+                                <goal>makeBom</goal>
+                            </goals>
+                            <configuration>
+                                <outputFormat>json</outputFormat>
+                                <includeProvidedScope>false</includeProvidedScope>
+                                <includeSystemScope>false</includeSystemScope>
+                                <includeTestScope>false</includeTestScope>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-assembly-plugin</artifactId>
+                    <version>${assembly-plugin.version}</version>
+                </plugin>
+                <plugin>
                     <groupId>io.quarkus.platform</groupId>
                     <artifactId>quarkus-maven-plugin</artifactId>
                     <version>${quarkus.platform.version}</version>
@@ -158,4 +217,27 @@
             </plugins>
         </pluginManagement>
     </build>
+
+    <profiles>
+        <profile>
+            <!-- the end-to-end tests from the latest supported version to Keycloak's nightly build (R-CI-11) -->
+            <id>keycloak-nightly</id>
+            <properties>
+                <keycloak.blue.version>${keycloak.latest.version}</keycloak.blue.version>
+                <keycloak.green.version>999.0.0-SNAPSHOT</keycloak.green.version>
+            </properties>
+            <repositories>
+                <repository>
+                    <id>central-snapshots</id>
+                    <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+                    <releases>
+                        <enabled>false</enabled>
+                    </releases>
+                    <snapshots>
+                        <enabled>true</enabled>
+                    </snapshots>
+                </repository>
+            </repositories>
+        </profile>
+    </profiles>
 </project>

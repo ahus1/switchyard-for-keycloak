@@ -8,7 +8,7 @@
     <parent>
         <groupId>org.keycloak.switchyard</groupId>
         <artifactId>switchyard-parent</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>999.0.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>switchyard-e2e</artifactId>
@@ -127,16 +127,18 @@
                         </goals>
                         <configuration>
                             <outputDirectory>${project.build.directory}/test-providers</outputDirectory>
+                            <!-- the snapshot of R-CI-11 as 999.0.0-SNAPSHOT, without its timestamp -->
+                            <useBaseVersion>true</useBaseVersion>
                             <artifactItems>
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>
                                     <artifactId>keycloak-test-framework-remote-providers</artifactId>
-                                    <version>${keycloak.baseline.version}</version>
+                                    <version>${keycloak.blue.version}</version>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.keycloak.testframework</groupId>
                                     <artifactId>keycloak-test-framework-remote-providers</artifactId>
-                                    <version>${keycloak.latest.version}</version>
+                                    <version>${keycloak.green.version}</version>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>

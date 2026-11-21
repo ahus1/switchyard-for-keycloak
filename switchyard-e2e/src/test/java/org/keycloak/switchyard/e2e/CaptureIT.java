@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
@@ -395,9 +396,11 @@ class CaptureIT {
         assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the online client sessions");
     }
 
-    // R-SPI-27, L-10: GREEN runs 26.8.2, which has the endpoint
+    // R-SPI-27, L-10: the endpoint is new in 26.8.0
     @Test
     void endingAnApplicationsSessionsRemovesBothSessionFormsOnTheOtherCluster() {
+        String green = E2eSettings.load().greenVersion();
+        assumeTrue(E2eSettings.atLeast(green, "26.8.0"), "ending an application's sessions needs Keycloak 26.8.0 on GREEN, which runs " + green);
         KeycloakNode greenNode = environment.greenNode();
         KeycloakNode blueNode = environment.blueNode();
         TestUser user = createUser(greenNode);

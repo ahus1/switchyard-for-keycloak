@@ -109,7 +109,7 @@ class MultiNodeIT {
         scenarios.put("logout on one node, refresh on the other", this::logoutAndRefresh);
 
         StringBuilder report = new StringBuilder();
-        report.append("Multi-node test: BLUE on Keycloak ").append(E2eSettings.load().keycloakBaselineVersion())
+        report.append("Multi-node test: BLUE on Keycloak ").append(E2eSettings.load().blueVersion())
                 .append(", ").append(runs).append(" concurrent runs per scenario\n");
         List<String> failures = new ArrayList<>();
         for (Map.Entry<String, Scenario> scenario : scenarios.entrySet()) {

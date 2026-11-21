@@ -151,8 +151,8 @@ class OperatingIT {
             assertEquals(0, targets.get(target).get("failed").asLong(), "failed batches for " + target);
         }
         E2eSettings settings = E2eSettings.load();
-        assertEquals(settings.keycloakBaselineVersion(), targets.get("BLUE").get("keycloakVersion").asText());
-        assertEquals(settings.keycloakLatestVersion(), targets.get("GREEN").get("keycloakVersion").asText());
+        assertEquals(settings.blueVersion(), targets.get("BLUE").get("keycloakVersion").asText());
+        assertEquals(settings.greenVersion(), targets.get("GREEN").get("keycloakVersion").asText());
     }
 
     // leaves the shared environment in mode BLUE with both clusters recording, also after a failure

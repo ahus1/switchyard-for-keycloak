@@ -8,7 +8,7 @@
     <parent>
         <groupId>org.keycloak.switchyard</groupId>
         <artifactId>switchyard-parent</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>999.0.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>switchyard-spi</artifactId>
@@ -100,6 +100,15 @@
                         <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                     </systemPropertyVariables>
                 </configuration>
+            </plugin>
+            <plugin>
+                <!-- empty while the JAR shades only switchyard-common (R-REL-17) -->
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>license-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
             </plugin>
             <plugin>
                 <!-- C-1: one provider JAR with switchyard-common shaded in, without relocation -->

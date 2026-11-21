@@ -66,7 +66,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String JAEGER_ALIAS = "jaeger";
     private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
     private static final int JAEGER_UI_PORT = 16686;
-    private static final String STATE_FILE = "/deployments/data/switchyard-state.json";
+    private static final String STATE_FILE = "/home/build/data/switchyard-state.json";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
     private static final String SANDBOX_THEME = "switchyard";
@@ -147,11 +147,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
             Future<String> blueImage = environment.latestFeatures == null
-                    ? environment.keycloakImage("BLUE", environment.settings.keycloakBaselineVersion())
-                    : environment.keycloakImage("BLUE", environment.settings.keycloakLatestVersion(), environment.latestFeatures);
+                    ? environment.keycloakImage("BLUE", environment.settings.blueVersion())
+                    : environment.keycloakImage("BLUE", environment.settings.greenVersion(), environment.latestFeatures);
             environment.blueImage = blueImage;
             environment.greenImage = environment.latestFeatures == null
-                    ? environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion())
+                    ? environment.keycloakImage("GREEN", environment.settings.greenVersion())
                     : blueImage;
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
             CompletableFuture<GenericContainer<?>> ldap = CompletableFuture.supplyAsync(environment::startLdap, executor);
@@ -266,7 +266,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             throw new IllegalStateException("Clone the BLUE database first");
         }
         cloned = false;
-        Future<String> image = keycloakImage("GREEN", settings.keycloakLatestVersion(), "--features=stateless");
+        Future<String> image = keycloakImage("GREEN", settings.greenVersion(), "--features=stateless");
         greenNode = startKeycloak("GREEN", "GREEN", "kc-green", image, "db-green", false, env);
         return greenNode;
     }
@@ -372,17 +372,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     private ProxyNode startProxy() {
+        // The image that the release publishes, from the build context of switchyard-proxy (D-143)
         proxyImage = new ImageFromDockerfile("switchyard-proxy-e2e", true)
-                .withFileFromPath("quarkus-app", settings.proxyApp())
-                .withDockerfileFromBuilder(builder -> builder
-                        .from("registry.access.redhat.com/ubi9/openjdk-21-runtime")
-                        .copy("quarkus-app/", "/deployments/")
-                        .user("root")
-                        .workDir("/deployments")
-                        .run("mkdir -p /deployments/data && chown 185:0 /deployments/data && chmod 770 /deployments/data")
-                        .user("185")
-                        .entryPoint("java", "-jar", "/deployments/quarkus-run.jar")
-                        .build());
+                .withDockerfile(settings.proxyImage().resolve("Dockerfile"));
         return startProxy(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.publicPort(), 8080), sandbox.binding(sandbox.managementPort(), 9000)));
     }
 
@@ -514,10 +506,15 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     private Future<String> keycloakImage(String cluster, String version, String features) {
-        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + version : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + version)
+        String tag = E2eSettings.imageTag(version);
+        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""));
         ImageFromDockerfile image = new ImageFromDockerfile(name, true)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar());
+        if (!tag.equals(version)) {
+            // the tag nightly moves, so the build pulls it instead of using a cached image (R-CI-11)
+            image.withBuildImageCmdModifier(cmd -> cmd.withPull(true));
+        }
         if (sandbox == null) {
             image.withFileFromPath("keycloak-test-framework-remote-providers.jar", settings.timeOffsetProvider(version));
             image.withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar());
@@ -526,8 +523,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster));
         }
         return image.withDockerfileFromBuilder(builder -> {
-            builder.from("quay.io/keycloak/keycloak:" + version)
+            builder.from("quay.io/keycloak/keycloak:" + tag)
                     .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
+            if (!tag.equals(version)) {
+                // the nightly build refuses a database that a release migrated, such as BLUE's copy, unless allowed (R-CI-11)
+                builder.env("KC_SPI_DATASTORE__LEGACY__ALLOW_MIGRATE_EXISTING_DATABASE_TO_SNAPSHOT", "true");
+            }
             if (sandbox == null) {
                 builder.copy("keycloak-test-framework-remote-providers.jar", "/opt/keycloak/providers/");
                 builder.copy("switchyard-e2e-providers.jar", "/opt/keycloak/providers/");

@@ -8,10 +8,10 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 /**
- * Versions and build output locations, filtered in by Maven from the parent POM.
+ * The clusters' Keycloak versions (D-140), images and build output locations, filtered in by Maven from the parent POM.
  */
-public record E2eSettings(String keycloakBaselineVersion, String keycloakLatestVersion, String postgresImage, String jaegerImage, String alpineImage, Path spiJar,
-        Path e2eProvidersJar, Path proxyApp, Path testProviders) {
+public record E2eSettings(String blueVersion, String greenVersion, String postgresImage, String jaegerImage, String alpineImage, Path spiJar,
+        Path e2eProvidersJar, Path proxyImage, Path testProviders) {
 
     public static E2eSettings load() {
         Properties properties = new Properties();
@@ -21,15 +21,46 @@ public record E2eSettings(String keycloakBaselineVersion, String keycloakLatestV
             throw new UncheckedIOException(e);
         }
         return new E2eSettings(
-                properties.getProperty("keycloak.baseline.version"),
-                properties.getProperty("keycloak.latest.version"),
+                properties.getProperty("keycloak.blue.version"),
+                properties.getProperty("keycloak.green.version"),
                 properties.getProperty("postgres.image"),
                 properties.getProperty("jaeger.image"),
                 properties.getProperty("alpine.image"),
                 Path.of(properties.getProperty("switchyard.spi.jar")).normalize(),
                 Path.of(properties.getProperty("switchyard.e2e.providers.jar")).normalize(),
-                Path.of(properties.getProperty("switchyard.proxy.app")).normalize(),
+                Path.of(properties.getProperty("switchyard.proxy.image")).normalize(),
                 Path.of(properties.getProperty("keycloak.test.providers")).normalize());
+    }
+
+    /**
+     * Whether a Keycloak version is at least the given release, for tests that need a newer feature than an upgrade path offers (D-141);
+     * a snapshot such as {@code 999.0.0-SNAPSHOT} counts as newer than any release.
+     */
+    public static boolean atLeast(String version, String minimum) {
+        int[] actual = numbers(version);
+        int[] required = numbers(minimum);
+        for (int i = 0; i < Math.max(actual.length, required.length); i++) {
+            int a = i < actual.length ? actual[i] : 0;
+            int r = i < required.length ? required[i] : 0;
+            if (a != r) {
+                return a > r;
+            }
+        }
+        return true;
+    }
+
+    private static int[] numbers(String version) {
+        String[] parts = version.split("-", 2)[0].split("\\.");
+        int[] numbers = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            numbers[i] = Integer.parseInt(parts[i]);
+        }
+        return numbers;
+    }
+
+    /** The tag of Keycloak's image for a version: {@code nightly} for the snapshot {@code 999.0.0-SNAPSHOT} (R-CI-11). */
+    public static String imageTag(String keycloakVersion) {
+        return keycloakVersion.endsWith("-SNAPSHOT") ? "nightly" : keycloakVersion;
     }
 
     /** The time offset provider of the Keycloak test framework for one Keycloak version (D-11). */

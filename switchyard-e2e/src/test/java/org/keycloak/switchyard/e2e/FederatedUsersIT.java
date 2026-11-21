@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
@@ -304,11 +305,16 @@ class FederatedUsersIT {
     }
 
     /**
-     * Step 7, second half, R-APL-27: GREEN on 26.8.2 stores verifiable credentials without the feature, and BLUE on 26.6.4, which does not
-     * store them, applies the rest of each item and logs a {@code WARN} with the user and the source's version.
+     * Step 7, second half, R-APL-27: GREEN on 26.8.0 or later stores verifiable credentials without the feature, and BLUE on an earlier
+     * version, where Switchyard does not reach them, applies the rest of each item and logs a {@code WARN} with the user and the source's
+     * version.
      */
     @Test
     void verifiableCredentialsFromGreenAreSkippedOnBlueWithAWarning() {
+        E2eSettings settings = E2eSettings.load();
+        assumeTrue(E2eSettings.atLeast(settings.greenVersion(), "26.8.0") && !E2eSettings.atLeast(settings.blueVersion(), "26.8.0"),
+                "the warning needs GREEN on Keycloak 26.8.0 or later and BLUE before it, which run " + settings.greenVersion() + " and "
+                        + settings.blueVersion());
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
@@ -326,7 +332,7 @@ class FederatedUsersIT {
         awaitNoBacklog();
 
         for (String userId : List.of(user.id(), federated)) {
-            String warning = "User " + userId + " has verifiable credentials on the source's Keycloak 26.8.2";
+            String warning = "User " + userId + " has verifiable credentials on the source's Keycloak " + settings.greenVersion();
             Await.until(SharedEnvironment.TIMEOUT, "the warning on BLUE for " + userId, () -> blue.logs().contains(warning));
         }
         assertEquals("1", environment.queryGreenDatabase("select count(*) from user_ver_credential where user_id = '" + user.id() + "'").strip());

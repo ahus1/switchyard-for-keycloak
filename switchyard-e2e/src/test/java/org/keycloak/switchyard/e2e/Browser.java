@@ -495,7 +495,7 @@ final class Browser {
         }
     }
 
-    /** Ends the user's sessions of one application in the account console, new in 26.8.2. */
+    /** Ends the user's sessions of one application in the account console, new in 26.8.0. */
     void endApplicationSessions(String accessToken, String clientId) {
         HttpResponse<String> response = send(HttpRequest.newBuilder(uri(accountUrl() + "/applications/" + clientId + "/sessions"))
                 .header("Authorization", "Bearer " + accessToken)
