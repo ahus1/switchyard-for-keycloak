@@ -3,3 +3,4 @@ attic/*_files/
 *.iml
 target/
 dev/.generated/
+node_modules/

@@ -1,0 +1,5 @@
+# relative links and their anchors only; external links fail for reasons outside the change (R-CI-15)
+offline = true
+include_fragments = "anchor-only"
+exclude_path = ["^attic/", "(^|/)node_modules/", "(^|/)target/"]
+hidden = true

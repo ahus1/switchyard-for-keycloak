@@ -24,6 +24,10 @@ while IFS= read -r file; do
     switchyard-*/*.md) markdown=true; code=true ;; # ships in a module, like the README of the ZIP
     *.md) markdown=true ;;
     .spec/* | docs/*) ;;
+    # the tools and settings of the Markdown checks
+    package.json | package-lock.json | .markdownlint-cli2.jsonc | lychee.toml | .github/markdownlint/* | .github/scripts/CheckIds.java) markdown=true ;;
+    # CheckIds compares the default upgrade path with the POM
+    pom.xml | .github/supported-versions.json) markdown=true; code=true ;;
     *) code=true ;;
   esac
   case "$file" in

@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "Pinned tools for the Markdown checks of the CI (R-CI-15)",
+  "devDependencies": {
+    "markdownlint-cli2": "0.24.2",
+    "markdownlint-rule-max-one-sentence-per-line": "0.0.2"
+  }
+}
