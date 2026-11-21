@@ -72,9 +72,9 @@ JDK 21 comes from `actions/setup-java` (Temurin) with its Maven cache.
 
 ### `ci.yml`
 
-On `push` to `main` and on `pull_request`; runs of a pull request cancel the older run of the same pull request.
+On `push` to `main` and on `pull_request`; a newer push to `main`, or to the same pull request, cancels the older run (`D-154`).
 
-- `changes`: compares the pull request with its base, or a push with the previous commit, through `git diff --name-only` in a script, and sets the outputs `code`, `markdown` and `workflows`; on `main`, `code` is always true (`R-CI-3`, `D-146`).
+- `changes`: compares the pull request with its base, or a push with the previous commit, through `git diff --name-only` in a script, and sets the outputs `code`, `markdown` and `workflows`; on `main`, all three are always true, because a cancelled run's changes are not in the next push's diff (`R-CI-3`, `D-146`, `D-154`).
 - `verify`, if `code`: `./mvnw -B verify` (`R-CI-1`, `R-CI-4`).
 - `upgrade-paths`, if `code`: one job per path of `supported-versions.json`, which builds the modules without their unit tests and runs the end-to-end tests with `-Dkeycloak.blue.version` and `-Dkeycloak.green.version` (`R-CI-2`, `R-CI-5`).
 - Both test jobs upload `**/target/surefire-reports` and `**/target/failsafe-reports`, which hold the containers' logs, as an artifact when they fail (`R-CI-7`).
@@ -152,6 +152,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 - `D-149` The release creates the branch `release/<version>` for the commit of `versions:set`, tags it and deletes the branch, as `R-REL-2` requires, and commits as the Actions bot with a sign-off, so the DCO holds; a release without a version commit was rejected, since the JARs would carry `999.0.0-SNAPSHOT`; revisit never.
 - `D-150` A failed scheduled job opens one issue per job with the label `ci-failure` and then comments on it, so repeated failures do not flood the tracker; one issue per run was rejected for that reason; revisit never.
 - `D-151` Dependabot proposes updates of the pinned actions weekly, because SHA pins otherwise keep old versions with known issues; updating them by hand was rejected as forgotten; Maven updates stay manual, since each Keycloak or Quarkus update is a decision (`C-2`); revisit when Renovate or Dependabot covers Maven safely.
+- `D-154` A newer push to `main` cancels the older run, as for a pull request, and on `main` every output of `changes` is true, so no check depends on the diff of a single push; this deviates from `R-CI-1` and `R-CI-2`, which run for every push, because a run takes about ten minutes and only the newest commit matters; running every push to the end was rejected as wasted runner minutes and a longer wait for the newest result; revisit if a release needs the result of each commit.
 
 ## Requirement → verification mapping
 
