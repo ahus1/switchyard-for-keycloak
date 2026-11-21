@@ -75,6 +75,6 @@ Test images, the test release and the issues of forced failures are deleted once
   `dev/sandbox.sh --debug`, the debug port of the proxy, the fixed debug ports and the progress lines of the sandbox, `docs/sandbox.md`, the contributing guide and `AGENTS.md` (`R-SBX-13`, `R-SBX-14`); before T-107, so the squash includes it.
   Done when: `SandboxIT` passes with the progress lines; `dev/sandbox.sh --debug` prints the three ports, and `jdb` attaches to each of them.
 
-- [ ] **T-107 Squash and first CI on the rewritten `main`.**
+- [x] **T-107 Squash and first CI on the rewritten `main`.**
   The task commits squashed into a few focused commits, the maintainer's force-push of `main`, the deletion of the test issues and of the pre-release `nightly` built from a commit that no longer exists.
   Done when: no test release, tag, image tag or issue remains; `ci.yml` on the new head of `main` is green; `nightly.yml` started by hand publishes a snapshot of it; the maintainer has made `summary` a required check of `main` and is ready to start the release of `0.1.0`.
