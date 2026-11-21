@@ -62,7 +62,8 @@ To be turned into EARS requirements once the open questions are settled.
   How does a pause interact with Keycloak's own scheduling, and with steps that are due for hours, such as disabling inactive users?
 
 - Which preflight checks can the proxy run itself, and which need a new read-only endpoint in the extension, such as one that reports its version, the key ID, the cache cluster's name and the node's clock?
-- Can an operator override a failed preflight check, and how? An override would need to name the check and be logged with the caller (`D-128`).
+- Can an operator override a failed preflight check, and how?
+  An override would need to name the check and be logged with the caller (`D-128`).
 - Is there a read-only fit check that runs against a deployment before Switchyard is installed, for example a command that lists custom providers of the types Switchyard wraps, user-managed access in use, and the database, or is that a documented checklist?
 - Does the timeline survive a restart of the proxy, in the state file?
 - Does the age of the oldest pending batch need a timestamp per queued batch, which the queue does not keep today?

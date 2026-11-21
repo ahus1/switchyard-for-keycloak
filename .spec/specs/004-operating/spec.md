@@ -174,7 +174,8 @@ None.
 - `D-71`: the capture record has no epoch; the single proxy (`D-60`) is the only writer.
 - `D-72`: one capture state for both clusters, stored under a key that does not name the cluster, so a cluster started on a cloned database records from its first request if the cluster it was cloned from records.
 - Nodes re-read the capture record every refresh interval in addition to the cluster notification, because a node that starts during a change can read the old record and join after the notification, and cluster events are lost in a network split; the interval bounds when every node records, at the cost of one small database read per node and interval.
-- There is no grace period in the proxy: the cutover gate needs only both clusters to report `RECORDING`, because a clone inherits the record and each node reads it at startup; when to clone after waking is guidance in the operations guide, and the status shows the record's age and the refresh interval for it. The proxy queues every batch it receives from the moment a node records: the batches queued before the clone bring the clone up to date with the changes the database clone does not hold, so none may be discarded.
+- There is no grace period in the proxy: the cutover gate needs only both clusters to report `RECORDING`, because a clone inherits the record and each node reads it at startup; when to clone after waking is guidance in the operations guide, and the status shows the record's age and the refresh interval for it.
+  The proxy queues every batch it receives from the moment a node records: the batches queued before the clone bring the clone up to date with the changes the database clone does not hold, so none may be discarded.
 
 ## Known limitations
 
