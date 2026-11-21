@@ -17,7 +17,7 @@ Test images, the test release and the issues of forced failures are deleted once
 
 ## Phase A: build
 
-- [ ] **T-95 Version on `main` and test versions.**
+- [x] **T-95 Version on `main` and test versions.**
   The version `999.0.0-SNAPSHOT` in all POMs (`R-REL-12`); the properties `keycloak.blue.version` and `keycloak.green.version`, the copy of the remote providers in both versions, and `E2eSettings.blueVersion` and `greenVersion` instead of the baseline and latest version in `SwitchyardEnvironment`, `OperatingIT` and `MultiNodeIT` (`R-CI-5`, `R-CI-6`, `D-140`).
   Done when: a full verify is green; `./mvnw -B verify -pl switchyard-e2e -am -Dkeycloak.green.version=26.7.5` starts `GREEN` on 26.7.5 and installs the remote providers of 26.7.5, whatever the result of the tests.
 

@@ -8,9 +8,9 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 /**
- * Versions and build output locations, filtered in by Maven from the parent POM.
+ * The clusters' Keycloak versions (D-140), images and build output locations, filtered in by Maven from the parent POM.
  */
-public record E2eSettings(String keycloakBaselineVersion, String keycloakLatestVersion, String postgresImage, String jaegerImage, String alpineImage, Path spiJar,
+public record E2eSettings(String blueVersion, String greenVersion, String postgresImage, String jaegerImage, String alpineImage, Path spiJar,
         Path e2eProvidersJar, Path proxyApp, Path testProviders) {
 
     public static E2eSettings load() {
@@ -21,8 +21,8 @@ public record E2eSettings(String keycloakBaselineVersion, String keycloakLatestV
             throw new UncheckedIOException(e);
         }
         return new E2eSettings(
-                properties.getProperty("keycloak.baseline.version"),
-                properties.getProperty("keycloak.latest.version"),
+                properties.getProperty("keycloak.blue.version"),
+                properties.getProperty("keycloak.green.version"),
                 properties.getProperty("postgres.image"),
                 properties.getProperty("jaeger.image"),
                 properties.getProperty("alpine.image"),

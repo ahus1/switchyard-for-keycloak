@@ -147,11 +147,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
             Future<String> blueImage = environment.latestFeatures == null
-                    ? environment.keycloakImage("BLUE", environment.settings.keycloakBaselineVersion())
-                    : environment.keycloakImage("BLUE", environment.settings.keycloakLatestVersion(), environment.latestFeatures);
+                    ? environment.keycloakImage("BLUE", environment.settings.blueVersion())
+                    : environment.keycloakImage("BLUE", environment.settings.greenVersion(), environment.latestFeatures);
             environment.blueImage = blueImage;
             environment.greenImage = environment.latestFeatures == null
-                    ? environment.keycloakImage("GREEN", environment.settings.keycloakLatestVersion())
+                    ? environment.keycloakImage("GREEN", environment.settings.greenVersion())
                     : blueImage;
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
             CompletableFuture<GenericContainer<?>> ldap = CompletableFuture.supplyAsync(environment::startLdap, executor);
@@ -266,7 +266,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             throw new IllegalStateException("Clone the BLUE database first");
         }
         cloned = false;
-        Future<String> image = keycloakImage("GREEN", settings.keycloakLatestVersion(), "--features=stateless");
+        Future<String> image = keycloakImage("GREEN", settings.greenVersion(), "--features=stateless");
         greenNode = startKeycloak("GREEN", "GREEN", "kc-green", image, "db-green", false, env);
         return greenNode;
     }

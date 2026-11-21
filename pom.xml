@@ -7,7 +7,7 @@
 
     <groupId>org.keycloak.switchyard</groupId>
     <artifactId>switchyard-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>999.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>Switchyard - zero-downtime upgrades for Keycloak</name>
@@ -33,9 +33,12 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-        <!-- BLUE in tests and the SPI compile baseline; GREEN in tests (plan, Versions) -->
+        <!-- the SPI compile baseline and the latest supported version (plan, Versions) -->
         <keycloak.baseline.version>26.6.4</keycloak.baseline.version>
         <keycloak.latest.version>26.8.2</keycloak.latest.version>
+        <!-- the clusters in the end-to-end tests; a matrix job overrides them, not the compile baseline (D-140) -->
+        <keycloak.blue.version>${keycloak.baseline.version}</keycloak.blue.version>
+        <keycloak.green.version>${keycloak.latest.version}</keycloak.green.version>
 
         <!-- the version that Keycloak's baseline ships through its Quarkus platform; the SPI compiles against it as provided (D-94) -->
         <micrometer.version>1.16.3</micrometer.version>
