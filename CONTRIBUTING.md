@@ -65,13 +65,14 @@ The profile `keycloak-nightly` upgrades to Keycloak's nightly build.
 
 A failed end-to-end test leaves the logs of its containers in `switchyard-e2e/target/failsafe-reports/*-output.txt`.
 
-## Debug the extension
+## Debug the extension and the proxy
 
-Start the end-to-end tests with `-Dswitchyard.debug=true`, on the Maven command line or in your IDE's run configuration.
-Each Keycloak container then opens a debug port without waiting for a debugger, and the test log names its port on your machine, for example `Debugger of keycloak-BLUE at localhost:33923`.
-Attach your IDE's remote JVM debugger to that port, and set breakpoints in `switchyard-spi`.
+To explore by hand, start the [developer sandbox](docs/sandbox.md#debug) with `dev/sandbox.sh --debug`.
+It opens a debug port in each Keycloak cluster and in the proxy, on fixed ports that it prints with its URLs: `BLUE` on 8086, `GREEN` on 8087 and the proxy on 8088.
+Attach your IDE's remote JVM debugger, and set breakpoints in `switchyard-spi` or `switchyard-proxy`.
 
-To try a change by hand, the [developer sandbox](docs/sandbox.md) starts the same environment and keeps it running.
+To debug an end-to-end test, start it with `-Dswitchyard.debug=true`, on the Maven command line or in your IDE's run configuration.
+The same components then open a debug port without waiting for a debugger, and the test log names each port on your machine, for example `Debugger of keycloak-BLUE at localhost:33923`.
 
 ## Documentation checks
 

@@ -18,6 +18,7 @@ In scope:
 - The test matrix of supported Keycloak versions, with Keycloak 26.7 as a new supported version.
 - The artifacts of a release and of a snapshot, their checksums and their SBOMs.
 - A contributing guide, issue templates and a pull request template, modelled on Keycloak's.
+- Debug ports and startup progress in the developer sandbox, so a contributor can explore the extension and the proxy with a debugger.
 - The user-facing docs that a release changes: download and verification, supported versions, changelog.
 
 Out of scope:
@@ -98,6 +99,8 @@ Out of scope:
 - **R-DOC-10** THE repository SHALL hold a pull request template that asks for the issue it closes and the specification it changes or implements, and whether the change needs a line in the coming release notes.
 - **R-DOC-11** THE README SHALL link `MAINTAINERS.md`, say how Switchyard relates to the Keycloak project, and keep the notice that Keycloak is a trademark of The Linux Foundation.
 - **R-DOC-12** THE operations guide SHALL say how to download and verify the artifacts, and the contributing guide SHALL take over how to build from source.
+- **R-SBX-13** WHEN a contributor starts the sandbox with `--debug`, THE sandbox SHALL open a debug port without suspending in each Keycloak cluster and in the proxy, on fixed host ports after its other ports, `BLUE`, `GREEN`, then the proxy, bound like them, and print them with its URLs, so an IDE keeps one remote debug configuration per component across restarts and for each new `GREEN` (`D-156`).
+- **R-SBX-14** WHILE the sandbox starts, THE sandbox SHALL print a line for each component that is ready, with the seconds since the start, and say that the first start downloads the images, so a contributor sees progress during the minutes before it prints its URLs.
 
 ## Assumptions
 

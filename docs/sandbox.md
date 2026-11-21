@@ -19,6 +19,7 @@ dev/sandbox.sh
 ```
 
 The script builds the project and runs the sandbox in the foreground.
+While it starts, it prints a line with the seconds since the start for each component that is ready; the first start downloads the images and takes a few minutes.
 When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials, the shared secret and the encryption key (`ENCRYPTION_KEY`).
 The file is git-ignored, readable only by you, and removed when the sandbox stops.
 
@@ -62,6 +63,15 @@ Commands in the sandbox console:
 - Enter or `stop` stops the sandbox and removes its containers and network; Ctrl+C does the same.
 
 To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the proxy's management interface the fourth, and the LDAP directory the fifth.
+
+### Debug
+
+`dev/sandbox.sh --debug` also opens a debug port in each Keycloak cluster and in the proxy, after the other ports: `BLUE` on 8086, `GREEN` on 8087 and the proxy on 8088, or the sixth to eighth port after `SANDBOX_PUBLIC_URL`'s.
+Each component starts without waiting for a debugger; the sandbox names its port in the line that reports it ready, so you can attach during the startup, and prints all ports with the URLs.
+Attach your IDE's remote JVM debugger to one of them, and set breakpoints in `switchyard-spi` or `switchyard-proxy`.
+The ports stay the same across restarts and for each new `GREEN`, so one remote debug configuration per component is enough; reattach after `green`.
+
+Your IDE's HotSwap reloads changed method bodies over the debugger without a restart; a changed signature or a new class needs a new start of the sandbox.
 
 Helper scripts, run from another terminal:
 

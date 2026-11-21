@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -54,8 +55,11 @@ public final class SandboxMain {
     }
 
     static void run(SandboxAddress address, Path envFile, BufferedReader console, PrintStream out, Consumer<SwitchyardEnvironment> started) {
-        out.println("Starting the sandbox at " + address.publicUrl() + " …");
-        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address);
+        out.println("Starting the sandbox at " + address.publicUrl() + "; the first start downloads the images and takes a few minutes …");
+        long start = System.nanoTime();
+        // R-SBX-14: one line per component that is ready, also while GREEN starts later
+        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address,
+                line -> out.printf("[%4ds] %s%n", Duration.ofNanos(System.nanoTime() - start).toSeconds(), line));
         AtomicBoolean closed = new AtomicBoolean();
         CountDownLatch stopped = new CountDownLatch(1);
         Runnable stop = () -> {
@@ -76,6 +80,11 @@ public final class SandboxMain {
             out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'green')");
             out.println("Jaeger UI:         " + address.jaegerUrl());
             out.println("Credentials:       " + envFile.toAbsolutePath());
+            if (SwitchyardEnvironment.DEBUG) {
+                out.println("Debug ports:       BLUE " + address.host() + ":" + address.debugPort("BLUE")
+                        + ", GREEN " + address.host() + ":" + address.debugPort("GREEN") + " (after 'green')"
+                        + ", proxy " + address.host() + ":" + address.debugPort("proxy"));
+            }
             out.println("Commands: 'green' clones the BLUE database and starts GREEN; Enter or 'stop' stops the sandbox.");
             if (commands(environment, console, out)) {
                 stopped.await();

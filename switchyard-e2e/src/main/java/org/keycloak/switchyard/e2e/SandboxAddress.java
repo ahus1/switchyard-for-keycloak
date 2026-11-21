@@ -42,6 +42,16 @@ public record SandboxAddress(String host, int publicPort, int blueAdminPort, int
         return url("BLUE".equals(cluster) ? blueAdminPort : greenAdminPort);
     }
 
+    /** The host port of a debugger for {@code BLUE}, {@code GREEN} or the proxy, after the sandbox's other ports (R-SBX-13). */
+    public int debugPort(String component) {
+        return publicPort + switch (component) {
+            case "BLUE" -> 6;
+            case "GREEN" -> 7;
+            case "proxy" -> 8;
+            default -> throw new IllegalArgumentException("No debug port for " + component);
+        };
+    }
+
     /** A Docker port binding; a loopback host binds to the loopback interface only, so the sandbox is not exposed. */
     String binding(int hostPort, int containerPort) {
         String ip = "localhost".equals(host) || host.startsWith("127.") ? "127.0.0.1" : "0.0.0.0";

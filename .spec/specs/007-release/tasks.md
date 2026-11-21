@@ -71,6 +71,10 @@ Test images, the test release and the issues of forced failures are deleted once
   `docs/release-notes/0.1.0.md`, the README, the operations guide, `TM-21` in the threat model, and `AGENTS.md` (`R-REL-8`, `R-REL-13`, `R-REL-14`, `R-DOC-11`, `R-DOC-12`).
   Done when: the docs checks pass; the operations guide names the supported paths of `supported-versions.json`, the download for preview users, the verification with the checksums, the image's state directory, and the upgrade of Switchyard while it sleeps.
 
+- [x] **T-108 Debug and progress in the sandbox.**
+  `dev/sandbox.sh --debug`, the debug port of the proxy, the fixed debug ports and the progress lines of the sandbox, `docs/sandbox.md`, the contributing guide and `AGENTS.md` (`R-SBX-13`, `R-SBX-14`); before T-107, so the squash includes it.
+  Done when: `SandboxIT` passes with the progress lines; `dev/sandbox.sh --debug` prints the three ports, and `jdb` attaches to each of them.
+
 - [ ] **T-107 Squash and first CI on the rewritten `main`.**
   The task commits squashed into a few focused commits, the maintainer's force-push of `main`, the deletion of the test issues and of the pre-release `nightly` built from a commit that no longer exists.
   Done when: no test release, tag, image tag or issue remains; `ci.yml` on the new head of `main` is green; `nightly.yml` started by hand publishes a snapshot of it; the maintainer has made `summary` a required check of `main` and is ready to start the release of `0.1.0`.

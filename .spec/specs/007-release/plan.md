@@ -135,8 +135,12 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 
 ## Contributing and documentation
 
-- `CONTRIBUTING.md`: issues, the spec flow, the build from source moved from the operations guide, the full verify, one test, the extended tests, debugging the extension in the test containers, and the sign-off (`R-DOC-7`, `R-DOC-12`).
+- `CONTRIBUTING.md`: issues, the spec flow, the build from source moved from the operations guide, the full verify, one test, the extended tests, debugging the extension and the proxy in the sandbox and the test containers, and the sign-off (`R-DOC-7`, `R-DOC-12`).
 - `SwitchyardEnvironment` opens Keycloak's debug port in each Keycloak container, without suspending, when the system property `switchyard.debug` is `true`, and logs the port it maps to, so a contributor can attach a debugger to the extension in the test containers (`R-DOC-7`).
+- With `switchyard.debug`, the proxy's container also opens a debug port, through `JAVA_TOOL_OPTIONS` with the JDWP agent, as its image runs `java` directly.
+  `dev/sandbox.sh --debug` passes the property to `exec:java`, which runs in Maven's JVM; the sandbox binds the debug ports of `BLUE`, `GREEN` and the proxy to the sixth, seventh and eighth port after the public port, 8086 to 8088 by default, and prints them with its URLs (`R-SBX-13`, `D-156`).
+- `SwitchyardEnvironment.startSandbox` takes a consumer to which each started component reports, and `SandboxMain` prints each line with the seconds since the start (`R-SBX-14`).
+- `docs/sandbox.md` gets a section Debug, and the contributing guide points to it for exploring by hand.
 - `.github/ISSUE_TEMPLATE/`: `bug.yml`, `feature.yml`, `task.yml` as forms modelled on Keycloak's, with the labels `bug`, `enhancement` and `task`, as issue types need an organization, and `config.yml` with blank issues off and links to `SECURITY.md` and Discussions (`R-DOC-8`, `R-DOC-9`); a change to them alone runs no checks.
 - `.github/pull_request_template.md` (`R-DOC-10`).
 - `docs/release-notes/0.1.0.md` with the three sections (`R-REL-8`).
@@ -161,6 +165,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 - `D-151` Dependabot proposes updates of the pinned actions weekly, because SHA pins otherwise keep old versions with known issues; updating them by hand was rejected as forgotten; Maven updates stay manual, since each Keycloak or Quarkus update is a decision (`C-2`); revisit when Renovate or Dependabot covers Maven safely.
 - `D-154` A push compares with the head of the newest successful run on the branch, not with the previous commit, so the changes of a failed or cancelled run are tested again until a run passes, and a documentation commit after a failed one cannot turn `main` green; a newer push to `main` therefore cancels the older run, as on a pull request, and a push that changes only Markdown files outside the modules, `.spec/` and `docs/` skips the build and tests; a run by hand always builds and tests; the full pipeline for every push was rejected for its cost, as small documentation commits are frequent and each run takes about ten minutes, and a tag on the last green commit was rejected, as moving it needs a token that can write; revisit if a documentation change can break the build.
 - `D-155` The ID check counts a definition once per group: the decision log, the registers, the specs and plans, and the user docs, because the log repeats the plans' decisions, the registers repeat what the specs introduce and the operations guide repeats the limitations; a requirement counts once per file, because a later spec restates the requirements it changes; a list item that starts with an ID and a colon only summarises; marking each restatement was rejected, as the older specs do not; revisit if two specs define the same new requirement by mistake.
+- `D-156` The sandbox binds the debug ports to fixed host ports after its other ports, while the tests keep random ports and log them, because a contributor keeps one remote debug configuration per component in the IDE, and a test environment runs next to other things; the components never wait for a debugger, so the sandbox starts as usual.
 
 ## Requirement → verification mapping
 
@@ -174,6 +179,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-9`, `R-REL-15` | the release workflow on a fork with its own registry repository, then the release of `0.1.0`; `sha256sum -c` of each file |
 | `R-REL-10` | `workflow_dispatch` of `respin.yml` on the fork |
 | `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-CI-18` | review |
+| `R-SBX-13`, `R-SBX-14` | `SandboxIT` for the progress lines; `dev/sandbox.sh --debug` by hand, with `jdb` attached to each of the three ports |
 
 ## Risks
 

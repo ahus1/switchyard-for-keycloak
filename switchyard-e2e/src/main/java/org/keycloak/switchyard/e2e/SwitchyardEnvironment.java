@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -67,6 +70,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
     private static final int JAEGER_UI_PORT = 16686;
     private static final int DEBUG_PORT = 8787;
+    /** {@code -Dswitchyard.debug=true} opens a debug port in the proxy and in each Keycloak container. */
+    static final boolean DEBUG = Boolean.getBoolean("switchyard.debug");
     private static final String STATE_FILE = "/home/build/data/switchyard-state.json";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
@@ -77,6 +82,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private final E2eSettings settings;
     private final Secrets secrets;
     private final SandboxAddress sandbox;
+    /** Where the sandbox reports each component that is ready (R-SBX-14); the tests report nothing. */
+    private Consumer<String> progress = line -> {
+    };
     private String publicUrl;
     private String ingestionUrl;
     private String dispatchTimeout;
@@ -136,11 +144,14 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     /**
      * Starts the same environment for the developer sandbox (R-SBX-1): the proxy's public listener and the clusters'
      * admin consoles bind fixed host ports (R-SBX-7), the SPI keeps its default dispatch timeout, the Keycloak images
-     * have no time offset provider (D-11), and container logs are not forwarded to the console.
+     * have no time offset provider (D-11), and container logs are not forwarded to the console; each component that is
+     * ready is reported to {@code progress} instead (R-SBX-14).
      */
-    public static SwitchyardEnvironment startSandbox(SandboxAddress address) {
+    public static SwitchyardEnvironment startSandbox(SandboxAddress address, Consumer<String> progress) {
         E2eSettings settings = E2eSettings.load();
-        return start(new SwitchyardEnvironment(settings, Secrets.generate(), address));
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(settings, Secrets.generate(), address);
+        environment.progress = progress;
+        return start(environment);
     }
 
     private static SwitchyardEnvironment start(SwitchyardEnvironment environment) {
@@ -161,7 +172,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
             CompletableFuture<Void> images = CompletableFuture.runAsync(() -> {
                 get(blueImage);
+                environment.progress.accept("Keycloak image of BLUE built");
                 get(environment.greenImage);
+                environment.progress.accept("Keycloak image of GREEN built");
             }, executor);
             CompletableFuture.allOf(jaeger, ldap, proxy, blueDatabase, greenDatabase, images).join();
             environment.jaeger = jaeger.join();
@@ -172,6 +185,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.greenDatabase = greenDatabase.join();
             environment.blueNode = environment.startKeycloak("BLUE", "BLUE", "kc-blue", blueImage, "db-blue", true);
             environment.wake();
+            environment.progress.accept("Switchyard records on BLUE");
             return environment;
         } catch (RuntimeException e) {
             environment.close();
@@ -374,8 +388,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private ProxyNode startProxy() {
         // The image that the release publishes, from the build context of switchyard-proxy (D-143)
+        Path dockerfile = settings.proxyImage().resolve("Dockerfile");
+        // Testcontainers pre-fetches the base image without the ARG's default, so it gets the default as a build argument
         proxyImage = new ImageFromDockerfile("switchyard-proxy-e2e", true)
-                .withDockerfile(settings.proxyImage().resolve("Dockerfile"));
+                .withDockerfile(dockerfile)
+                .withBuildArg("BASE_IMAGE", baseImage(dockerfile));
         return startProxy(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.publicPort(), 8080), sandbox.binding(sandbox.managementPort(), 9000)));
     }
 
@@ -394,15 +411,38 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
-        if (bindings != null) {
-            container.setPortBindings(bindings);
+        List<String> ports = bindings == null ? new ArrayList<>() : new ArrayList<>(bindings);
+        if (DEBUG) {
+            // the proxy's image runs java directly, which reads the agent from this variable; a debugger attaches without suspending it
+            container.withEnv("JAVA_TOOL_OPTIONS", "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:" + DEBUG_PORT);
+            container.addExposedPort(DEBUG_PORT);
+            if (sandbox != null) {
+                ports.add(sandbox.binding(sandbox.debugPort("proxy"), DEBUG_PORT));
+            }
+        }
+        if (!ports.isEmpty()) {
+            container.setPortBindings(ports);
         }
         if (state != null) {
             container.withCopyToContainer(Transferable.of(state, 0666), STATE_FILE);
         }
         forwardLogs(container, "proxy");
         start(container);
+        logDebugPort(container, "proxy");
+        progress.accept("Proxy ready" + debugPortNote("proxy"));
         return new ProxyNode(container, secrets.switchyardSecret());
+    }
+
+    private static String baseImage(Path dockerfile) {
+        try {
+            return Files.readAllLines(dockerfile).stream()
+                    .filter(line -> line.startsWith("ARG BASE_IMAGE="))
+                    .map(line -> line.substring("ARG BASE_IMAGE=".length()).strip())
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("No ARG BASE_IMAGE with a default in " + dockerfile));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     // D-82: all-in-one, which keeps the traces in memory
@@ -416,6 +456,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             container.setPortBindings(List.of(sandbox.binding(sandbox.jaegerPort(), JAEGER_UI_PORT)));
         }
         start(container);
+        progress.accept("Jaeger ready");
         return container;
     }
 
@@ -446,6 +487,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
         forwardLogs(container, "ldap");
         start(container);
+        progress.accept("LDAP directory ready");
         return container;
     }
 
@@ -494,6 +536,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withNetwork(network)
                 .withNetworkAliases(alias);
         start(database);
+        progress.accept("Database " + alias + " ready");
         return database;
     }
 
@@ -582,20 +625,23 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
         container.withEnv(env);
+        if (DEBUG) {
+            // kc.sh opens the debug port without suspending; in the tests, a debugger attaches at the mapped port that the log names
+            container.withEnv("DEBUG", "true").withEnv("DEBUG_PORT", "*:" + DEBUG_PORT).withEnv("DEBUG_SUSPEND", "n");
+            container.addExposedPort(DEBUG_PORT);
+        }
         if (sandbox != null) {
             int adminPort = "BLUE".equals(name) ? sandbox.blueAdminPort() : sandbox.greenAdminPort();
-            container.setPortBindings(List.of(sandbox.binding(adminPort, 8080)));
+            List<String> ports = new ArrayList<>(List.of(sandbox.binding(adminPort, 8080)));
+            if (DEBUG) {
+                ports.add(sandbox.binding(sandbox.debugPort(name), DEBUG_PORT));
+            }
+            container.setPortBindings(ports);
             container.withEnv("KC_HOSTNAME_ADMIN", sandbox.adminUrl(name));
         }
         forwardLogs(container, "keycloak-" + name);
         if (dispatchTimeout != null) {
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DISPATCH_TIMEOUT", dispatchTimeout);
-        }
-        boolean debug = Boolean.getBoolean("switchyard.debug");
-        if (debug) {
-            // kc.sh opens the debug port without suspending; a debugger attaches at the mapped port that the log names
-            container.withEnv("DEBUG", "true").withEnv("DEBUG_PORT", "*:" + DEBUG_PORT).withEnv("DEBUG_SUSPEND", "n");
-            container.addExposedPort(DEBUG_PORT);
         }
         if (importRealm) {
             String realm = (sandbox == null ? withTestFederation(readResource("/realm-test.json")) : readResource("/realm-test.json"))
@@ -611,9 +657,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             container.withCommand("start", "--optimized");
         }
         start(container);
-        if (debug) {
-            LoggerFactory.getLogger(SwitchyardEnvironment.class).info("Debugger of keycloak-{} at localhost:{}", name, container.getMappedPort(DEBUG_PORT));
-        }
+        logDebugPort(container, "keycloak-" + name);
         KeycloakNode node = new KeycloakNode(name, container, secrets.adminPassword());
         if (sandbox != null) {
             // The admin console logs in at its realm's frontend URL; without this, it would log in through the proxy.
@@ -624,7 +668,20 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 node.admin().put("/" + LDAP_REALM, Map.of("accountTheme", SANDBOX_THEME));
             }
         }
+        progress.accept(name + " ready" + debugPortNote(name));
         return node;
+    }
+
+    /** The sandbox names a component's fixed debug port as soon as it is ready, so a debugger can attach during the startup (R-SBX-13). */
+    private String debugPortNote(String component) {
+        return DEBUG && sandbox != null ? ", debugger at " + sandbox.host() + ":" + sandbox.debugPort(component) : "";
+    }
+
+    /** The sandbox prints its fixed debug ports instead (R-SBX-13). */
+    private void logDebugPort(GenericContainer<?> container, String name) {
+        if (DEBUG && sandbox == null) {
+            LoggerFactory.getLogger(SwitchyardEnvironment.class).info("Debugger of {} at localhost:{}", name, container.getMappedPort(DEBUG_PORT));
+        }
     }
 
     private void forwardLogs(GenericContainer<?> container, String logger) {
