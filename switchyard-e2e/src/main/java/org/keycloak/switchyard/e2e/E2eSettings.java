@@ -32,6 +32,32 @@ public record E2eSettings(String blueVersion, String greenVersion, String postgr
                 Path.of(properties.getProperty("keycloak.test.providers")).normalize());
     }
 
+    /**
+     * Whether a Keycloak version is at least the given release, for tests that need a newer feature than an upgrade path offers (D-141);
+     * a snapshot such as {@code 999.0.0-SNAPSHOT} counts as newer than any release.
+     */
+    public static boolean atLeast(String version, String minimum) {
+        int[] actual = numbers(version);
+        int[] required = numbers(minimum);
+        for (int i = 0; i < Math.max(actual.length, required.length); i++) {
+            int a = i < actual.length ? actual[i] : 0;
+            int r = i < required.length ? required[i] : 0;
+            if (a != r) {
+                return a > r;
+            }
+        }
+        return true;
+    }
+
+    private static int[] numbers(String version) {
+        String[] parts = version.split("-", 2)[0].split("\\.");
+        int[] numbers = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            numbers[i] = Integer.parseInt(parts[i]);
+        }
+        return numbers;
+    }
+
     /** The time offset provider of the Keycloak test framework for one Keycloak version (D-11). */
     public Path timeOffsetProvider(String keycloakVersion) {
         return testProviders.resolve("keycloak-test-framework-remote-providers-" + keycloakVersion + ".jar");
