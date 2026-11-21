@@ -35,7 +35,7 @@ Facts marked "verified" were checked in the Keycloak source of the named version
 - **D-2** Group ID and base package `org.keycloak.switchyard` (`A-7`), version `0.1.0-SNAPSHOT`, license Apache-2.0 with SPDX headers (`// SPDX-License-Identifier: Apache-2.0`) instead of full license headers.
   Why: the project may become an official Keycloak project, so it uses Keycloak's namespace and license from the start and avoids a later rename; SPDX headers are short and machine-readable.
 
-```
+```text
 pom.xml                          parent: versions, plugins, enforcer, modules
 switchyard-common/               org.keycloak.switchyard.common
 switchyard-spi/                  org.keycloak.switchyard.spi

@@ -55,7 +55,7 @@ Triggers per item (verified in 26.6.4 and 26.8.2; admin paths are relative to `/
 | User event | `REVOKE_GRANT` without `refresh_token_id` | user, `GRANT_REVOKE` for `revoked_client` |
 | User event | `REVOKE_GRANT` with `refresh_token_id` | the event's session, both forms (`R-SPI-26`) |
 | User event | `LOGOUT` with `revoked_client` | the event's session, both forms (`R-SPI-27`) |
-| User event | `CODE_TO_TOKEN`, `REFRESH_TOKEN` with `refresh_token_type` `Offline` offline session in addition to the online one, which becomes a `SESSION_LOGOUT` if Keycloak removed it (`R-SPI-23`, `A-23`) |
+| User event | `CODE_TO_TOKEN`, `REFRESH_TOKEN` with `refresh_token_type` `Offline` | offline session in addition to the online one, which becomes a `SESSION_LOGOUT` if Keycloak removed it (`R-SPI-23`, `A-23`) |
 | Admin event | `USER` `CREATE`, `UPDATE`, `ACTION` on `users/{id}` and below | user `{id}` |
 | Admin event | `USER` `DELETE` on `users/{id}` | `USER_DELETE` |
 | Admin event | `USER` `ACTION` on `users/{id}/logout` | user, `USER_LOGOUT` (`R-SPI-20`) |

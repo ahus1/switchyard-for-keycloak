@@ -35,15 +35,15 @@ Test images, the test release and the issues of forced failures are deleted once
 
 ## Phase B: CI
 
-- [ ] **T-99 CI workflow.**
+- [x] **T-99 CI workflow.**
   `ci.yml` with the jobs `changes`, `verify`, `upgrade-paths` from `supported-versions.json`, the artifacts of a failed run, and `summary` (`R-CI-1` … `R-CI-5`, `R-CI-7`, `R-CI-8`, `R-CI-17`, `D-146`); the first push of the task commits to `origin/main`.
   Done when: the run on `main` is green with all four test jobs, and a throwaway pull request that changes code runs them too; a commit with a failing test, reverted afterwards, keeps the reports and the containers' logs as an artifact; the runtime of each job and the minutes of one run are reported.
 
-- [ ] **T-100 Docs checks.**
+- [x] **T-100 Docs checks.**
   `package.json` with the pinned `markdownlint-cli2` and `markdownlint-rule-max-one-sentence-per-line`, `.markdownlint-cli2.jsonc`, `lychee.toml`, `.github/scripts/CheckIds.java` with the check of `supported-versions.json` against the POM, the job `docs`, and the fixes of the existing findings (`R-CI-15`, `D-147`).
   Done when: the three checks pass locally and in CI; a duplicated ID, a broken anchor and two sentences on one line each fail locally; a commit that changes only Markdown skips the test jobs while `summary` passes.
 
-- [ ] **T-101 Hardening and sign-off.**
+- [x] **T-101 Hardening and sign-off.**
   Actions pinned by SHA with the version as a comment, the permissions of `R-CI-16`, the job `lint` with `actionlint`, `zizmor` and ShellCheck, the job `dco`, and `.github/dependabot.yml` (`R-CI-14`, `R-CI-16`, `R-CI-18`, `D-151`).
   Done when: `lint` and `dco` are green; a throwaway pull request with an unsigned commit fails `dco`; `zizmor` reports nothing.
 

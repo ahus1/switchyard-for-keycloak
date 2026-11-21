@@ -1,0 +1,16 @@
+{
+  "config": {
+    "default": true,
+    // long sentences stay on one line
+    "MD013": false,
+    // tables keep their compact cells and the short delimiter row |---|
+    "MD060": false,
+    // the same heading may repeat under different parents, such as per module
+    "MD024": { "siblings_only": true },
+    // the logo in the README is centred
+    "MD033": { "allowed_elements": ["p", "img"] }
+  },
+  "customRules": ["./.github/markdownlint/max-one-sentence-per-line.cjs"],
+  "globs": ["**/*.md"],
+  "ignores": ["attic/**", "node_modules/**", "**/target/**"]
+}

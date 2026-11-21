@@ -1,0 +1,10 @@
+# Proposes updates of the pinned actions; Maven updates stay manual (R-CI-18, D-151).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # a new release waits a week, so a compromised one is likely found before it is proposed
+    cooldown:
+      default-days: 7

@@ -72,18 +72,19 @@ JDK 21 comes from `actions/setup-java` (Temurin) with its Maven cache.
 
 ### `ci.yml`
 
-On `push` to `main` and on `pull_request`; runs of a pull request cancel the older run of the same pull request.
+On `push` to `main`, on `pull_request` and on `workflow_dispatch`; a newer run of the same event on the same branch or pull request cancels the older one (`D-154`).
 
-- `changes`: compares the pull request with its base, or a push with the previous commit, through `git diff --name-only` in a script, and sets the outputs `code`, `markdown` and `workflows`; on `main`, `code` is always true (`R-CI-3`, `D-146`).
+- `changes`: compares the pull request with its base, or a push with the head of the newest successful run on the branch, read from the Actions API with `actions: read`, through `git diff --name-only` in a script, and sets the outputs `code`, `markdown` and `workflows`; a push to `main` uses the same filter as a pull request, and a Markdown file inside a module, such as the README of the ZIP, counts as code, the tools and settings of the Markdown checks count as Markdown, and the POM and `supported-versions.json` count as both, since the ID check compares them, and a run by hand sets all three to true (`R-CI-1`, `R-CI-3`, `D-146`, `D-154`).
 - `verify`, if `code`: `./mvnw -B verify` (`R-CI-1`, `R-CI-4`).
 - `upgrade-paths`, if `code`: one job per path of `supported-versions.json`, which builds the modules without their unit tests and runs the end-to-end tests with `-Dkeycloak.blue.version` and `-Dkeycloak.green.version` (`R-CI-2`, `R-CI-5`).
 - Both test jobs upload `**/target/surefire-reports` and `**/target/failsafe-reports`, which hold the containers' logs, as an artifact when they fail (`R-CI-7`).
 - `docs`, if `markdown`: `markdownlint-cli2` with `markdownlint-rule-max-one-sentence-per-line`, pinned in `package.json` and run with `npm ci`; `lychee --offline --include-fragments`; `java .github/scripts/CheckIds.java` (`R-CI-15`).
-- `lint`, if `workflows`: `actionlint`, which runs ShellCheck on the `run` steps, `zizmor`, and ShellCheck on `.github/scripts/*.sh`, `dev/*.sh` and the LDAP start script (`R-CI-16`).
+- `lint`, if `workflows`, which a change to `dependabot.yml` sets too: `actionlint` from its release with a pinned checksum, which runs ShellCheck on the `run` steps, `zizmor` with the job's read-only token for its online audits, and ShellCheck on `.github/scripts/*.sh`, `dev/*.sh` and the LDAP start script (`R-CI-16`).
 - `dco`, on pull requests: a script fails on any commit between base and head without a `Signed-off-by` line (`R-CI-14`).
 - `summary`, with `if: always()` and all other jobs as needs: fails if any of them failed or was cancelled, and passes when they passed or were skipped (`R-CI-17`).
 
-`.markdownlint-cli2.jsonc` ignores `attic/` and turns off the line-length rule; `lychee.toml` excludes external links.
+`.markdownlint-cli2.jsonc` ignores `attic/`, turns off the line-length rule and the table style, which would ask for spaces in the delimiter rows, allows a repeated heading under different parents and the centred logo of the README; it loads the sentence rule through `.github/markdownlint/max-one-sentence-per-line.cjs`, which passes `undefined` for the rule's `null` detail, as markdownlint 0.40 otherwise throws instead of reporting the line, until the rule is fixed.
+`lychee.toml` checks offline, with anchors, and includes the hidden `.spec/`.
 A task fixes the existing Markdown findings before the check becomes required.
 
 ### `nightly.yml`
@@ -124,8 +125,8 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 
 ### Other files
 
-- `.github/dependabot.yml`: the `github-actions` ecosystem, weekly (`R-CI-18`, `D-151`).
-- `.github/scripts/CheckIds.java`: a single-file Java program that finds the definitions of `C-*`, `R-*`, `D-*`, `DV-*`, `CA-*`, `A-*`, `L-*`, `KF-*` and `TM-*` in `.spec/` and `docs/`, without `attic/`, and fails on an ID defined twice, so it needs no runtime beyond the JDK (`R-CI-15`, `D-147`).
+- `.github/dependabot.yml`: the `github-actions` ecosystem, weekly, with a cooldown of seven days, so a compromised release is likely found before it is proposed (`R-CI-18`, `D-151`).
+- `.github/scripts/CheckIds.java`: a single-file Java program that finds the definitions of `C-*`, `R-*`, `D-*`, `DV-*`, `CA-*`, `A-*`, `L-*`, `KF-*` and `TM-*` in `.spec/` and `docs/`, without `attic/`, and fails on an ID defined twice in its scope (`D-155`), so it needs no runtime beyond the JDK (`R-CI-15`, `D-147`).
 
 ## Contributing and documentation
 
@@ -152,6 +153,8 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 - `D-149` The release creates the branch `release/<version>` for the commit of `versions:set`, tags it and deletes the branch, as `R-REL-2` requires, and commits as the Actions bot with a sign-off, so the DCO holds; a release without a version commit was rejected, since the JARs would carry `999.0.0-SNAPSHOT`; revisit never.
 - `D-150` A failed scheduled job opens one issue per job with the label `ci-failure` and then comments on it, so repeated failures do not flood the tracker; one issue per run was rejected for that reason; revisit never.
 - `D-151` Dependabot proposes updates of the pinned actions weekly, because SHA pins otherwise keep old versions with known issues; updating them by hand was rejected as forgotten; Maven updates stay manual, since each Keycloak or Quarkus update is a decision (`C-2`); revisit when Renovate or Dependabot covers Maven safely.
+- `D-154` A push compares with the head of the newest successful run on the branch, not with the previous commit, so the changes of a failed or cancelled run are tested again until a run passes, and a documentation commit after a failed one cannot turn `main` green; a newer push to `main` therefore cancels the older run, as on a pull request, and a push that changes only Markdown files outside the modules, `.spec/` and `docs/` skips the build and tests; a run by hand always builds and tests; the full pipeline for every push was rejected for its cost, as small documentation commits are frequent and each run takes about ten minutes, and a tag on the last green commit was rejected, as moving it needs a token that can write; revisit if a documentation change can break the build.
+- `D-155` The ID check counts a definition once per group: the decision log, the registers, the specs and plans, and the user docs, because the log repeats the plans' decisions, the registers repeat what the specs introduce and the operations guide repeats the limitations; a requirement counts once per file, because a later spec restates the requirements it changes; a list item that starts with an ID and a colon only summarises; marking each restatement was rejected, as the older specs do not; revisit if two specs define the same new requirement by mistake.
 
 ## Requirement → verification mapping
 

@@ -56,6 +56,7 @@ class RoutingTest {
         }
     }
 
+    static final String CAPTURE_POLL = "/realms/master/switchyard/capture";
     private static final List<Seen> seen = new CopyOnWriteArrayList<>();
     private static final Map<String, Promise<Void>> gates = new ConcurrentHashMap<>();
     private static Vertx vertx;
@@ -112,7 +113,10 @@ class RoutingTest {
 
     private static void handle(String cluster, HttpServerRequest req) {
         String path = req.path();
-        if (path.equals("/upload")) {
+        if (path.equals(CAPTURE_POLL)) {
+            // CaptureMonitor polls the cluster URL directly; only proxied requests belong in seen
+            req.response().setStatusCode(404).end();
+        } else if (path.equals("/upload")) {
             var received = new AtomicLong();
             req.handler(chunk -> {
                 if (received.getAndAdd(chunk.length()) == 0) {

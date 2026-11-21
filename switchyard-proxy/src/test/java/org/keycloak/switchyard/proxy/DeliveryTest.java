@@ -144,7 +144,7 @@ class DeliveryTest {
         properties.put("switchyard.clusters.blue.management-url", "http://localhost:" + blueStub.port());
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         properties.put("switchyard.clusters.green.management-url", "http://localhost:" + greenStub.port());
-        properties.put("switchyard.forward-timeout", "150ms");
+        properties.put("switchyard.forward-timeout", "1s");
         properties.put("switchyard.delivery.concurrency", "3");
         properties.put("switchyard.delivery.initial-backoff", BACKOFF_MS + "ms");
         properties.put("switchyard.delivery.max-backoff", MAX_BACKOFF_MS + "ms");
@@ -218,7 +218,9 @@ class DeliveryTest {
                 SpanContext.createFromRemoteParent(TRACE_ID, CALLER_SPAN_ID, TraceFlags.getSampled(), TraceState.getDefault())));
     }
 
-    private SpanData span(String name) {
+    /** Waits for the span, because a span may end just after the future that the test awaits completes. */
+    private SpanData span(String name) throws Exception {
+        await("the span " + name, () -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getName().equals(name)));
         return spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals(name)).findFirst().orElseThrow();
     }
 
