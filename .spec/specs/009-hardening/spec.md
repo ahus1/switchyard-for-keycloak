@@ -51,6 +51,8 @@ To be turned into EARS requirements once the open questions are settled.
 - THE proxy SHALL keep in its state file when the capture state last changed, apart from the mode, and the status SHALL show it as recording or sleeping since that time.
   The advice uses it twice: after a wake, it says to clone a cluster's database only once the capture refresh interval has passed; after a sleep, which is also when the last marker was issued, it says when removing the proxy is safe, once Keycloak's login timeout has passed.
 - WHEN an operator forces a rollback while the target's queue is not empty, THE proxy SHALL switch traffic, keep the queue, and report what was not yet applied, so the operator can resync it.
+- THE operations guide SHALL say how to set the extension's dispatch timeout and the proxy's forward timeout when a cluster is far from the proxy, as in a switchover between regions: the dispatch timeout has to exceed the forward timeout plus the round trip between a Keycloak node and the proxy and the wait for the race guard's lock, for each cluster, since a switch reverses the directions.
+- THE extension SHALL send its dispatch timeout with each batch, and THE preflight check SHALL report a cluster whose dispatch timeout leaves too little time over the proxy's forward timeout and the round trips the proxy observed, with the setting to raise (`C-16`).
 
 ## Open questions
 
