@@ -378,6 +378,33 @@ class RoutingTest {
         assertEquals(LARGE, downloaded.get());
     }
 
+    @Test
+    void forwardsTheBodiesOfHttp2RequestsWithoutContentLength() throws Exception {
+        var http2 = vertx.createHttpClient(new io.vertx.core.http.HttpClientOptions()
+                .setProtocolVersion(io.vertx.core.http.HttpVersion.HTTP_2).setHttp2ClearTextUpgrade(false));
+        try {
+            var options = new RequestOptions().setHost("localhost").setPort(publicUrl.getPort());
+            var posted = new CompletableFuture<String>();
+            http2.request(new RequestOptions(options).setMethod(HttpMethod.POST).setURI("/h2-post")).compose(request -> {
+                // an HTTP/2 client may stream a body in DATA frames without announcing its length
+                request.setChunked(true).write("first-");
+                return request.send(Buffer.buffer("second"));
+            }).compose(response -> response.body()).onSuccess(b -> posted.complete(b.toString()))
+                    .onFailure(posted::completeExceptionally);
+            assertEquals("blue", await(posted));
+            assertEquals("first-second", seen.get(0).body());
+
+            var got = new CompletableFuture<String>();
+            http2.request(new RequestOptions(options).setURI("/h2-get")).compose(request -> request.send())
+                    .compose(response -> response.body()).onSuccess(b -> got.complete(b.toString()))
+                    .onFailure(got::completeExceptionally);
+            assertEquals("blue", await(got));
+            assertEquals("", seen.get(1).body());
+        } finally {
+            http2.close();
+        }
+    }
+
     private static void uploadRest(io.vertx.core.http.HttpClientRequest request, AtomicLong sent) {
         while (sent.get() < LARGE) {
             if (request.writeQueueFull()) {
