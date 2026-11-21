@@ -35,7 +35,7 @@ Test images, the test release and the issues of forced failures are deleted once
 
 ## Phase B: CI
 
-- [ ] **T-99 CI workflow.**
+- [x] **T-99 CI workflow.**
   `ci.yml` with the jobs `changes`, `verify`, `upgrade-paths` from `supported-versions.json`, the artifacts of a failed run, and `summary` (`R-CI-1` … `R-CI-5`, `R-CI-7`, `R-CI-8`, `R-CI-17`, `D-146`); the first push of the task commits to `origin/main`.
   Done when: the run on `main` is green with all four test jobs, and a throwaway pull request that changes code runs them too; a commit with a failing test, reverted afterwards, keeps the reports and the containers' logs as an artifact; the runtime of each job and the minutes of one run are reported.
 
