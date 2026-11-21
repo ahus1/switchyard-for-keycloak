@@ -44,6 +44,12 @@ Both clusters run the same Switchyard version.
 You install Switchyard once and leave it asleep between upgrades, where it adds no overhead; you wake it before an upgrade, so patch releases and releases of your own extensions use the same switch.
 While it sleeps, you can run several proxy instances, so a proxy that stays in place is as available as your load balancer; only during the upgrade window does it run as a single instance.
 
+**Can I use it for other changes than an upgrade?**
+Yes, for any change that moves Keycloak to a new cluster with its own database, on the same Keycloak version or a newer one.
+A database upgrade is the closest fit: clone the database to the new database version, start the green cluster on it, and switch.
+The same applies to moving to new infrastructure, such as another database host or another platform.
+A switchover from one region to another works too, with the proxy outside both regions, but the latency between the regions adds to every login and refresh while Switchyard records; for some, that is acceptable for the length of the switchover.
+
 **Will my users be logged out?**
 No.
 Sessions keep their IDs and start times on both clusters, so existing refresh tokens and SSO cookies keep working after the switch and after a rollback.
@@ -66,7 +72,7 @@ The resources of user-managed access (UMA) that users own and the permissions th
 Realm settings, clients, roles, groups and the other structural configuration are not synchronized, which is why they are frozen during an upgrade.
 
 **What is Switchyard not?**
-It is not a multi-region setup: each change reaches the other cluster before the user's request completes, so the latency between regions would slow down every login and refresh.
+It is not a multi-region setup: each change reaches the other cluster before the user's request completes, so the latency between regions would slow down every login and refresh; it suits a planned switchover between regions, not running in both regions concurrently.
 It is temporary, for an upgrade: the freeze on structural edits is too restrictive to run two clusters side by side for long.
 It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
 Background jobs that run on both clusters, such as scheduled tasks of extensions, can still cause conflicts.

@@ -32,6 +32,7 @@ Major friction:
 Major friction:
 
 - **No estimate of the window:** only the queue's size is quantified; the clone, `GREEN`'s schema migration, the drain and the time until the rollback can be given up are not, so a consultant cannot quote the effort.
+- **Only upgrades are described:** the same switch serves other moves to a new cluster with its own database, such as a database upgrade, new infrastructure or a switchover between regions; the docs need to say so, with the latency between regions as the cost of the last.
 - **No reference checklist per platform:** besides the ordered path for a first upgrade, a repeat user needs a short checklist for virtual machines and for the Keycloak Operator.
 
 Minor friction:

@@ -20,6 +20,12 @@ Switchyard turns an upgrade into a traffic switch with an undo button:
 - **One call to roll back.** Sessions created on the new version still work on the old one, so going back is as safe as going forward.
 - **Asleep between upgrades.** Install Switchyard once; it costs nothing until you wake it for the next upgrade.
 
+The same switch works for other planned moves to a new cluster with its own database, on the same Keycloak version or a newer one:
+
+- **Database upgrades.** Clone the database to the new database version, start GREEN on it, and switch.
+- **New infrastructure**, such as another database host or another platform.
+- **A switchover between regions**, with the proxy outside both; the latency between the regions adds to every login and refresh while Switchyard records.
+
 ## Try it on your machine
 
 All you need is JDK 21 or later and Docker or Podman.
@@ -59,7 +65,7 @@ Open an issue with what you tried and what you saw.
 
 ## What Switchyard is not
 
-- **Not multi-region.** Each change reaches the other cluster before the request completes, so the latency between regions would slow down every login.
+- **Not multi-region.** Each change reaches the other cluster before the request completes, so the latency between regions would slow down every login; it suits a planned switchover between regions, not running in both regions concurrently.
 - **Not permanent.** It runs for an upgrade; the freeze on structural edits is too restrictive for longer.
 - **Not active-active.** The proxy sends the requests for a user or a session to one cluster at a time; background jobs on both clusters can still conflict.
 - **Not a merge of operations.** It copies the whole state of a user or session, and the last write wins; concurrent requests are serialized to avoid conflicts and lost writes.
