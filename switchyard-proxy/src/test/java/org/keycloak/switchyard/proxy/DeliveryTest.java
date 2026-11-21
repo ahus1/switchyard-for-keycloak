@@ -218,7 +218,9 @@ class DeliveryTest {
                 SpanContext.createFromRemoteParent(TRACE_ID, CALLER_SPAN_ID, TraceFlags.getSampled(), TraceState.getDefault())));
     }
 
-    private SpanData span(String name) {
+    /** Waits for the span, because a span may end just after the future that the test awaits completes. */
+    private SpanData span(String name) throws Exception {
+        await("the span " + name, () -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getName().equals(name)));
         return spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals(name)).findFirst().orElseThrow();
     }
 
