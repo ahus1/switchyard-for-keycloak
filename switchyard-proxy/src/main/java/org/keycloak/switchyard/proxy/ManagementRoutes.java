@@ -174,7 +174,8 @@ public class ManagementRoutes {
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Management URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th></tr>\n");
         for (ClusterName cluster : ClusterName.values()) {
             CaptureMonitor.Observed observed = captures.observed(cluster);
-            String reported = observed.report() == null ? "unknown" : observed.report().record().state().name();
+            String reported = observed.report() == null ? "unknown"
+                    : observed.reachable() ? observed.report().record().state().name() : "unreachable";
             page.append("<tr><td>").append(escape(cluster.name()))
                     .append("</td><td>").append(escape(config.clusters().of(cluster).url().toString()))
                     .append("</td><td>").append(escape(config.clusters().of(cluster).managementUrl().toString()))
@@ -254,7 +255,7 @@ public class ManagementRoutes {
     private StatusResponse.Capture captureStatus(ClusterName cluster) {
         CaptureMonitor.Observed observed = captures.observed(cluster);
         CaptureReport report = observed.report();
-        if (report == null) {
+        if (report == null || !observed.reachable()) {
             return new StatusResponse.Capture(false, null, null, null, null);
         }
         return new StatusResponse.Capture(observed.reachable(), report.record().state(), report.stored(), report.ageMillis(),

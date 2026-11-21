@@ -15,8 +15,8 @@ import org.keycloak.switchyard.common.ClusterName;
 public record StatusResponse(Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture, Map<ClusterName, Target> targets) {
 
     /**
-     * What a cluster last reported on its capture endpoint (R-STA-1); the report fields are absent until the first answer,
-     * and {@code reachable} tells whether the last attempt succeeded.
+     * What a cluster reports on its capture endpoint (R-STA-1); {@code reachable} tells whether the last attempt succeeded,
+     * and the report fields are present only while it does.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Capture(boolean reachable, CaptureState state, Boolean stored, Long ageMillis, Long refreshIntervalMillis) {
