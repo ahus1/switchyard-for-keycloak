@@ -39,9 +39,16 @@ Log in to the account console through the proxy, switch to GREEN, and reload: yo
 Switch back, and you still are.
 The [sandbox guide](docs/sandbox.md) walks you through it step by step, including the status page and the traces of each change.
 
+## Download
+
+While the repository is private, the [releases](https://github.com/ahus1/switchyard/releases) are visible to preview users with read access to it.
+Each release holds the Switchyard extension for Keycloak's `providers` directory, the proxy as a single JAR, a ZIP with both, and their checksums and SBOMs.
+The proxy is also the public container image `quay.io/ahus1/switchyard`.
+The [operations guide](docs/operations.md#download) says how to verify the files and run the image, and which Keycloak versions each release supports.
+
 ## Status
 
-Switchyard is under active development and not released yet; you [build it from source](docs/operations.md#build).
+Switchyard is under active development, and its first releases go to preview users; see [Download](#download).
 It supports upgrades from Keycloak 26.6 to 26.8, and from one 26.8 patch release to a later one.
 
 What is kept in sync between the two clusters:
@@ -76,6 +83,12 @@ Open an issue with what you tried and what you saw.
 - [Architecture](docs/architecture.md): how it works inside Keycloak and the proxy.
 - [Operations guide](docs/operations.md): preconditions, deployment, configuration and what you observe during an upgrade.
 - [Threat model](docs/threat-model.md) and [security policy](SECURITY.md).
+
+## Switchyard and Keycloak
+
+Switchyard is a separate project from [Keycloak](https://www.keycloak.org/): it extends Keycloak through its provider interfaces and runs next to it, and the Keycloak project does not ship it.
+It is maintained by the people in [`MAINTAINERS.md`](MAINTAINERS.md).
+Report problems with Switchyard here, not in Keycloak's repository; [`CONTRIBUTING.md`](CONTRIBUTING.md) says how.
 
 ## Trademarks
 

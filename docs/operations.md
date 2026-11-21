@@ -9,16 +9,65 @@ Switchyard aims at minor and major upgrades of Keycloak.
 It supports upgrades from Keycloak 26.6 to 26.8, and from one 26.8 patch release to a later one, each with the rollback to the version you started from.
 Between patch releases, Keycloak's own rolling update may already be enough: when `kc.sh update-compatibility check` allows a rolling update and you need no rollback with the sessions kept, you don't need Switchyard.
 
-## Build
+## Supported versions
 
-Switchyard has no release yet, so you build it from source with Java 21 or later:
+Each Switchyard release supports upgrades between these Keycloak versions, with the rollback to the version you started from; its release notes list them too.
+
+| Switchyard | Keycloak |
+|---|---|
+| 0.1 | 26.6, 26.7 and 26.8 |
+
+CI tests these upgrade paths on every change, from the version `BLUE` runs to the version `GREEN` runs:
+
+- 26.6.4 to 26.8.2, the default path of the tests;
+- 26.6.4 to 26.7.5;
+- 26.7.5 to 26.8.2;
+- 26.8.0 to 26.8.2.
+
+Both clusters run the same Switchyard version; to change it, see [Upgrade Switchyard](#upgrade-switchyard).
+
+## Download
+
+Each [release](https://github.com/ahus1/switchyard/releases) holds:
+
+- the Switchyard extension, `switchyard-spi-<version>.jar`, for Keycloak's `providers` directory;
+- the proxy as a single file, `switchyard-proxy-<version>-runner.jar`, which you start with Java 21 or later, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-<version>-runner.jar`, with the [options](#the-proxy) as environment variables;
+- `switchyard-<version>.zip` with both JARs, a short README, the licence and the licences of the libraries the JARs bundle;
+- a CycloneDX SBOM, `.cdx.json`, for each JAR and the ZIP, and a SHA-256 checksum, `.sha256`, for each file.
+
+While the repository is private, a release is visible to the preview users who have read access to it.
+The pre-release [`nightly`](https://github.com/ahus1/switchyard/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI; use it to check whether a bug is fixed, not in production.
+
+Download the files with their checksums into one directory, and verify them before you install them:
 
 ```shell
-./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am
+sha256sum -c *.sha256
 ```
 
-- The Switchyard extension is `switchyard-spi/target/switchyard-spi-<version>.jar`; copy it to Keycloak's `providers` directory.
-- The proxy is the single file `switchyard-proxy/target/switchyard-proxy-<version>-runner.jar`; start it with Java 21 or later, with the [options](#the-proxy) as environment variables, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-<version>-runner.jar`.
+To build Switchyard from source, see the [contributing guide](../CONTRIBUTING.md#build-from-source).
+
+### The container image
+
+The proxy is also a container image, `quay.io/ahus1/switchyard`, public also while the repository is private, for `amd64` and `arm64`:
+
+- `<version>`, such as `0.1.0`, the latest build of that release; it moves when a respin rebuilds the release on a newer base image;
+- `<version>-<n>`, the `n`-th respin of that release, which never moves;
+- `latest`, the highest release;
+- `nightly`, the snapshot of the pre-release `nightly`.
+
+The image runs the proxy JAR of the release on the Red Hat Hardened Image `registry.access.redhat.com/hi/openjdk:21-runtime`, as the user `65532`.
+Its labels name the commit, the version and the digest of the base image it was built on.
+Mount a persistent volume, writable by that user, at the [state directory](#the-state-file) `/home/build/data`, and set the options as environment variables:
+
+```shell
+docker run -d --name switchyard-proxy -p 8080:8080 -p 9000:9000 \
+  -v switchyard-state:/home/build/data \
+  -e SWITCHYARD_SECRET=… -e SWITCHYARD_CLUSTERS_BLUE_URL=… -e SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL=… \
+  -e SWITCHYARD_CLUSTERS_GREEN_URL=… -e SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL=… \
+  quay.io/ahus1/switchyard:<version>
+```
+
+A named volume takes the owner of the image's directory; a directory on the host must belong to the user `65532`.
 
 ## Deployment
 
@@ -328,6 +377,18 @@ Until the next upgrade starts a cluster named `BLUE`, the status shows it as not
 
 For the next upgrade, the roles swap: `GREEN` runs the current version, and the new version starts as `BLUE` on a clone of `GREEN`'s database.
 The clone starts in `GREEN`'s capture state, so it records as soon as `GREEN` does.
+
+### Upgrade Switchyard
+
+Both clusters run the same Switchyard version, so upgrade Switchyard only while it sleeps, between two Keycloak upgrades, and never while it records.
+Read the section Upgrading in the release notes of each release you skip first.
+
+1. Check that the status shows both the desired capture state and every running cluster as `SLEEPING`, with no pending or in-flight batches.
+2. Replace the extension JAR in the `providers` directory of every node of the running cluster, and restart its nodes one at a time, as when you [installed it](#install-asleep); Keycloak loads providers only at startup.
+   A sleeping node captures and sends nothing, so nodes with the old and the new version can run side by side during the restart.
+3. Replace the proxy with the new version on the same state volume, as [Replace the proxy](#replace-the-proxy) describes.
+
+The next Keycloak upgrade then installs the new extension version on the new cluster too.
 
 ### Purge the queue of a cluster that will not return
 

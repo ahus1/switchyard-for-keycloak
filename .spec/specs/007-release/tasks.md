@@ -63,11 +63,11 @@ Test images, the test release and the issues of forced failures are deleted once
 
 ## Phase D: documentation and closing
 
-- [ ] **T-105 Contributing.**
+- [x] **T-105 Contributing.**
   `CONTRIBUTING.md`, the issue forms, the issue chooser and the pull request template (`R-DOC-7` … `R-DOC-10`, `R-DOC-12`).
   Done when: the docs checks pass; the issue chooser on GitHub shows the three forms and the two links.
 
-- [ ] **T-106 User-facing docs.**
+- [x] **T-106 User-facing docs.**
   `docs/release-notes/0.1.0.md`, the README, the operations guide, `TM-21` in the threat model, and `AGENTS.md` (`R-REL-8`, `R-REL-13`, `R-REL-14`, `R-DOC-11`, `R-DOC-12`).
   Done when: the docs checks pass; the operations guide names the supported paths of `supported-versions.json`, the download for preview users, the verification with the checksums, the image's state directory, and the upgrade of Switchyard while it sleeps.
 

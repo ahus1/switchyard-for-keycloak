@@ -94,7 +94,9 @@ Don't implement anything from a later milestone while working on an earlier one.
 
 ## Build and verify
 
-- JDK 25 runs the build; all modules compile with `--release 21`: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
+- JDK 25 runs the build locally and JDK 21 in CI; all modules compile with `--release 21`: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
+- The POM's version stays `999.0.0-SNAPSHOT` on `main`; only the release workflow sets a release version, on a release branch.
+- `-Dkeycloak.blue.version=…` and `-Dkeycloak.green.version=…` choose the Keycloak versions of the end-to-end tests; the supported versions and upgrade paths are in `.github/supported-versions.json`.
 - Full verify, once the build exists: `./mvnw -B verify` from the repository root.
   It includes the Testcontainers end-to-end tests, which need a running Docker or Podman socket.
 - `-Dswitchyard.debug=true` opens a debug port in each Keycloak container of the end-to-end tests; the test log names the mapped port.
