@@ -210,8 +210,10 @@ class ResyncIT {
                 .header("Content-Type", "application/json")
                 .timeout(Duration.ofSeconds(30))
                 .POST(HttpRequest.BodyPublishers.ofString("{\"users\":[\"" + user.id() + "\"]}")).build();
+        // from 26.8.2, Keycloak refuses a token without the Admin API's audience and scope as unauthenticated (CVE-2026-19688)
+        int refused = E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.8.2") ? 401 : 403;
         try (HttpClient http = HttpClient.newHttpClient()) {
-            assertEquals(403, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertEquals(refused, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
         }
     }
 
