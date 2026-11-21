@@ -44,9 +44,9 @@ Out of scope:
 
 ### CI
 
-- **R-CI-1** WHEN a commit is pushed to `main`, THE CI SHALL run the full verify (`./mvnw -B verify`) with JDK 21, including the end-to-end tests from Keycloak 26.6 to 26.8 with the rollback.
-- **R-CI-2** WHEN a commit is pushed to `main`, THE CI SHALL also run the end-to-end tests, with the rollback, for each other supported upgrade path as a test matrix: from Keycloak 26.6 to 26.7, from 26.7 to 26.8, and from the oldest supported 26.8 patch release to the latest (`C-2`).
-- **R-CI-3** WHEN a pull request is opened or updated and changes files other than Markdown files, `.spec/` and `docs/`, THE CI SHALL run as for a commit on `main`; otherwise it SHALL not run.
+- **R-CI-1** WHEN a commit is pushed to `main` and changes files other than Markdown files outside the modules, `.spec/` and `docs/`, or a maintainer starts the CI by hand, THE CI SHALL run the full verify (`./mvnw -B verify`) with JDK 21, including the end-to-end tests from Keycloak 26.6 to 26.8 with the rollback.
+- **R-CI-2** WHEN the CI runs the full verify (`R-CI-1`), THE CI SHALL also run the end-to-end tests, with the rollback, for each other supported upgrade path as a test matrix: from Keycloak 26.6 to 26.7, from 26.7 to 26.8, and from the oldest supported 26.8 patch release to the latest (`C-2`).
+- **R-CI-3** WHEN a pull request is opened or updated and changes files other than Markdown files outside the modules, `.spec/` and `docs/`, THE CI SHALL run as for a commit on `main`; otherwise it SHALL not run.
 - **R-CI-4** THE CI SHALL run the end-to-end tests against PostgreSQL only.
 - **R-CI-5** THE build SHALL take each Keycloak version of the matrix from version properties, so a matrix job sets them on the command line, and the full verify on a developer's machine keeps testing from 26.6 to 26.8 only.
 - **R-CI-6** THE end-to-end tests SHALL install on each cluster the test framework's remote providers, which shift a node's clock (`D-11`), in that cluster's Keycloak version.

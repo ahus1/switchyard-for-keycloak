@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Sets the outputs code, markdown and workflows from the files that changed between two commits (R-CI-3, D-146).
-# Usage: changes.sh <base> <head> <always-code>
+# Usage: changes.sh <base> <head> <always>
+# With <always> true, as for a run by hand, every output is true (D-154).
 set -euo pipefail
 
 base=$1
 head=$2
-always_code=$3
+always=$3
 
 if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   # a new branch or a force push without the old commit: treat everything as changed
@@ -20,6 +21,7 @@ workflows=false
 while IFS= read -r file; do
   [[ -z "$file" ]] && continue
   case "$file" in
+    switchyard-*/*.md) markdown=true; code=true ;; # ships in a module, like the README of the ZIP
     *.md) markdown=true ;;
     .spec/* | docs/*) ;;
     *) code=true ;;
@@ -29,8 +31,10 @@ while IFS= read -r file; do
   esac
 done <<< "$files"
 
-if [[ "$always_code" == "true" ]]; then
+if [[ "$always" == "true" ]]; then
   code=true
+  markdown=true
+  workflows=true
 fi
 
 {
