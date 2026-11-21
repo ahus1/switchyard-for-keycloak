@@ -49,7 +49,7 @@ Test images, the test release and the issues of forced failures are deleted once
 
 ## Phase C: snapshots, scheduled runs and releases
 
-- [ ] **T-102 Snapshot and scheduled runs.**
+- [x] **T-102 Snapshot and scheduled runs.**
   `.github/scripts/report-failure.sh`, `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml` (`R-CI-9` … `R-CI-13`, `R-REL-4`, `R-REL-9`, `R-REL-15`, `D-148`, `D-150`, `D-153`).
   Done when: a run started by hand publishes the pre-release `nightly` with the files, checksums and SBOMs, and pushes the multi-architecture image `nightly` whose labels name the commit and the base image's digest; a second run without a new green commit publishes nothing; a forced failure opens an issue, and a second one comments on it; the extended tests and the test against Keycloak's nightly build run once.
 

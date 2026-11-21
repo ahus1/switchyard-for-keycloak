@@ -91,9 +91,11 @@ A task fixes the existing Markdown findings before the check becomes required.
 
 On a daily schedule and `workflow_dispatch`; it runs no tests, so it costs a few minutes, and none on a day without a new green commit.
 
-- `snapshot`: finds the latest green commit as the head SHA of the newest successful `ci.yml` run on a push to `main`, stops if the tag `nightly` already points to it, builds it with `-DskipTests`, recreates the pre-release `nightly` and its tag with the files, checksums and SBOMs of a release, and pushes the image with the tag `nightly` in the environment `quay` (`R-CI-9`, `R-REL-9`, `D-148`).
+- `find`, with `actions: read`: the latest green commit is the head SHA of the newest successful `ci.yml` run on a push to `main` or a run by hand there; it stops if the tag `nightly` already points to it (`R-CI-9`, `D-148`).
+- `snapshot`, with `contents: write`: builds that commit with `-DskipTests`, recreates the pre-release `nightly` and its tag with the files, checksums and SBOMs of a release, and hands the image's build context to `image` as an artifact (`R-REL-9`).
   Its body is the newest file in `docs/release-notes/` without a tag `v<version>`.
-- `report`, with `issues: write`, if `snapshot` failed: runs `.github/scripts/report-failure.sh`, which opens an issue with the label `ci-failure` and the title `<workflow>: <job> fails`, or comments on the open one with the link to the run (`R-CI-12`, `D-150`).
+- `image`, in the environment `quay`: `.github/scripts/build-image.sh`, which the release and the respin share, builds the image with Buildx for `linux/amd64` and `linux/arm64` on the digest of the current base image, labels it with the commit, the version, the creation time and the base image, and pushes it with the tag `nightly` (`R-REL-4`, `R-REL-15`, `R-REL-16`).
+- `report`, with `issues: write`, if a job failed, also in a run by hand, so the failure report can be tried: runs `.github/scripts/report-failure.sh`, which opens an issue with the label `ci-failure` and the title `<workflow>: <job> fails`, or comments on the open one with the link to the run (`R-CI-12`, `D-150`).
 
 ### `weekly.yml`
 

@@ -1,0 +1,151 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  # a run by hand publishes the latest green commit, unless the snapshot already has it (R-CI-9)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # reads the newest successful CI run on main
+      actions: read
+    outputs:
+      sha: ${{ steps.find.outputs.sha }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # the head of the newest successful CI run on main, unless the snapshot already has it (D-148)
+        run: |
+          sha=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success -L 50 \
+            --json headSha,event -q '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].headSha // ""')
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" -q .object.sha 2>/dev/null || true)
+          if [[ -z "$sha" ]]; then
+            echo "No CI run on main succeeded."
+            sha=""
+          elif [[ "$sha" == "$current" ]]; then
+            echo "The snapshot already has $sha."
+            sha=""
+          else
+            echo "Publishing $sha."
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  snapshot:
+    needs: find
+    if: needs.find.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # recreates the pre-release nightly and its tag
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.find.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: ./mvnw -B package -DskipTests
+      - id: version
+        run: |
+          zip=$(basename switchyard-dist/target/release/switchyard-*.zip .zip)
+          echo "version=${zip#switchyard-}" >> "$GITHUB_OUTPUT"
+      - name: Checksums
+        working-directory: switchyard-dist/target/release
+        run: for file in *; do sha256sum "$file" > "$file.sha256"; done
+      - name: Notes
+        # the newest release notes without a release, so the snapshot shows what the next release brings (R-REL-9)
+        run: |
+          notes=""
+          if [[ -d docs/release-notes ]]; then
+            while IFS= read -r file; do
+              if ! git rev-parse -q --verify "refs/tags/v$(basename "$file" .md)" > /dev/null; then
+                notes=$file
+                break
+              fi
+            done < <(find docs/release-notes -name '*.md' | sort -V -r)
+          fi
+          {
+            echo "A snapshot of $(git rev-parse HEAD), the latest commit on \`main\` whose CI passed; the next snapshot replaces it."
+            echo
+            if [[ -n "$notes" ]]; then cat "$notes"; fi
+          } > "$RUNNER_TEMP/notes.md"
+      - name: Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.find.outputs.sha }}
+        run: |
+          gh release delete nightly -R "$GITHUB_REPOSITORY" --cleanup-tag -y 2>/dev/null || true
+          gh release create nightly -R "$GITHUB_REPOSITORY" --prerelease --target "$SHA" --title nightly \
+            --notes-file "$RUNNER_TEMP/notes.md" switchyard-dist/target/release/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: switchyard-proxy/target/image
+          include-hidden-files: true
+          retention-days: 1
+
+  image:
+    needs: [find, snapshot]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: quay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.find.outputs.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+      - env:
+          SHA: ${{ needs.find.outputs.sha }}
+          VERSION: ${{ needs.snapshot.outputs.version }}
+        run: .github/scripts/build-image.sh image "$SHA" "$VERSION" quay.io/ahus1/switchyard:nightly
+
+  report:
+    needs: [find, snapshot, image]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # opens or comments on the issue of a failed job
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: .github/scripts/report-failure.sh Nightly "$RUN_URL" "$NEEDS"
