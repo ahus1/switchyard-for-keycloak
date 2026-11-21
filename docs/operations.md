@@ -288,7 +288,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 The proxy writes the state to its [state file](#the-state-file), sends it to both clusters, and answers `200` with what each cluster reports.
 A cluster that is not running gets the state when it starts, because the proxy keeps sending it until the cluster confirms it.
 The proxy answers `409` while the mode is draining, and `503` if it cannot write its state file, in which case nothing changes.
-The [status](#cutover) shows the desired capture state as `capture`, and for each cluster what it last reported, under `targets.<cluster>.capture`: `state`, whether the cluster has `stored` a capture state or still uses its default, how long ago it was set in `ageMillis`, and the cluster's `refreshIntervalMillis`.
+The [status](#cutover) shows the desired capture state as `capture`, and for each cluster what it reports, under `targets.<cluster>.capture`: whether it is `reachable`, and only while it answers, its `state`, whether the cluster has `stored` a capture state or still uses its default, how long ago it was set in `ageMillis`, and the cluster's `refreshIntervalMillis`.
 Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state changes.
 
 ### Install asleep

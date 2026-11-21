@@ -147,6 +147,7 @@ class CaptureMonitorTest {
         assertEquals("SLEEPING", body.get("targets").get("BLUE").get("state").asText());
         assertTrue(body.get("targets").get("BLUE").get("reachable").asBoolean());
         assertFalse(body.get("targets").get("GREEN").get("reachable").asBoolean());
+        assertEquals(1, body.get("targets").get("GREEN").size(), "no stale state of a cluster that stopped answering");
         assertEquals(CaptureState.SLEEPING, states.current().capture());
         assertEquals(CaptureState.SLEEPING, blue.state);
 

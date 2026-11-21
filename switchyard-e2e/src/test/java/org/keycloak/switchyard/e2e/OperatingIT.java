@@ -103,11 +103,8 @@ class OperatingIT {
         String userId = environment.blueNode().admin().get(REALM_PATH + "/users?exact=true&username=" + SwitchyardEnvironment.USERNAME)
                 .get(0).get("id").asText();
         Await.until(TIMEOUT, "the session " + sid + " on GREEN", () -> session(greenNode, userId, sid) != null);
-        // the proxy keeps the last report of a stopped cluster, so it must also reach GREEN again for the cutover gate
-        Await.until(TIMEOUT, "the proxy sees GREEN recording", () -> {
-            JsonNode capture = proxy.status().get("targets").get("GREEN").get("capture");
-            return capture.path("reachable").asBoolean() && "RECORDING".equals(capture.path("state").asText());
-        });
+        Await.until(TIMEOUT, "the proxy sees GREEN recording",
+                () -> "RECORDING".equals(proxy.status().get("targets").get("GREEN").get("capture").path("state").asText()));
         awaitNoBacklog();
         proxy.cutover("DRAINING_TO_GREEN");
         proxy.cutover("GREEN");
