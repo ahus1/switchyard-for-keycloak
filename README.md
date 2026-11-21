@@ -77,6 +77,12 @@ Open an issue with what you tried and what you saw.
 - [Operations guide](docs/operations.md): preconditions, deployment, configuration and what you observe during an upgrade.
 - [Threat model](docs/threat-model.md) and [security policy](SECURITY.md).
 
+## Trademarks
+
+Keycloak™ is a trademark of The Linux Foundation®.
+Keycloak is a Cloud Native Computing Foundation incubating project.
+For the trademarks of The Linux Foundation, see its [Trademark Usage](https://www.linuxfoundation.org/legal/trademark-usage) page.
+
 ## License
 
 [Apache License 2.0](LICENSE.txt).
