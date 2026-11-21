@@ -746,6 +746,9 @@ Users:
 
 - **L-25** A cluster on a Keycloak version that does not store verifiable credentials, for example 26.6 after a rollback, does not store those it receives, so users cannot use them there until the next switch to the newer version, see [Verifiable credentials](#verifiable-credentials).
   Accepted.
+- **L-30** After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can show an error, because the other version's console may not accept what the open page loaded; for example, a security fix in Keycloak may make the admin API refuse the open page's tokens.
+  The administrator or user reloads the page and stays logged in; applications are not affected.
+  Accepted.
 - **L-26** User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares, stay on the cluster where they were made, see [User changes](#user-changes).
   A share that the owner revokes on one cluster still grants access on the other after a switch.
   Replicating them is planned.
