@@ -1,6 +1,6 @@
 # 008 Adoption: tasks
 
-Status: draft for review.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold, the docs checks pass and `./mvnw -B verify` is green from the repository root (JDK 25, Docker or Podman socket available); the coordinator then ticks the box and commits.
