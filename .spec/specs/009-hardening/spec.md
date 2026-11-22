@@ -16,7 +16,7 @@ Out of scope:
 
 - Documentation that needs no code change ([008](../008-adoption/spec.md)).
 - CI, release signing and the supply chain ([007](../007-release/spec.md)).
-- Metrics, which stay in Milestone 2g.
+- Metrics, in Milestone 2g ([011](../011-metrics/spec.md)).
 
 ## Draft requirements
 

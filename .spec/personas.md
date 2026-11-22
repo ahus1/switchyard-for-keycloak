@@ -10,7 +10,7 @@ Runs the organization's Keycloak and plans an upgrade with Switchyard, maybe the
 
 - Needs: to judge whether Switchyard fits the deployment, install it without downtime, and run one upgrade and, if needed, a rollback, without reading code, tests or specs.
 - Reads: `README.md`, `docs/operations.md`, `docs/sandbox.md`.
-- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page).
+- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing).
 
 ## On-call SRE
 
@@ -18,7 +18,7 @@ Is on call during the migration window, did not set Switchyard up, and has to de
 
 - Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, and the difference between lost and delayed changes.
 - Reads: the status page and the status JSON, the logs, `docs/operations.md`.
-- Specified in: [008](specs/008-adoption/spec.md) (runbook), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback).
+- Specified in: [008](specs/008-adoption/spec.md) (runbook), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts).
 
 ## Security reviewer
 
