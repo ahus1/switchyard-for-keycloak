@@ -24,7 +24,7 @@ while IFS= read -r file; do
     switchyard-*/*.md) markdown=true; code=true ;; # ships in a module, like the README of the ZIP
     *.md) markdown=true ;;
     */.markdownlint-cli2.jsonc) markdown=true ;; # a directory's own settings of the Markdown checks
-    .spec/* | docs/* | .github/ISSUE_TEMPLATE/*) ;;
+    .spec/* | docs/* | .github/ISSUE_TEMPLATE/* | .github/DISCUSSION_TEMPLATE/*) ;;
     # the tools and settings of the Markdown checks
     package.json | package-lock.json | .markdownlint-cli2.jsonc | lychee.toml | .github/markdownlint/* | .github/scripts/CheckIds.java) markdown=true ;;
     # CheckIds compares the default upgrade path with the POM

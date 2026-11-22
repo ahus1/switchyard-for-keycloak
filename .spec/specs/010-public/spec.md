@@ -67,6 +67,14 @@ From the walkthroughs of [008](../008-adoption/spec.md):
 - The user docs published on GitHub Pages, built with Antora from AsciiDoc, which Keycloak's own docs use, so Keycloak contributors know the format; Antora builds a version of the docs from each release branch.
   It converts `docs/` from Markdown to AsciiDoc, renders the Mermaid diagrams through Kroki or with Mermaid's JavaScript in the browser, which the plan chooses, and replaces markdownlint and lychee for the converted files with checks for AsciiDoc; `.spec/` stays Markdown.
   Alternative: MkDocs Material, which keeps the Markdown and its checks, but differs from Keycloak's docs.
+- A call in the README, in the operations guide after the checklist's last step, and in each release's notes to share experiences, not only bugs and features: successful setups and migrations, rehearsals that failed, rollbacks, and setups nobody foresaw.
+  - The Discussions category "Experience reports" with the form in `.github/DISCUSSION_TEMPLATE/experience-reports.yml`, whose fields apart from the story are optional: Keycloak versions from and to, the Switchyard version, nodes per cluster, rough numbers of users and sessions, the platform and database, custom extensions and user federation, the length of the window, and the outcome; the category exists while the repository is private, so the form is tried before the announcement.
+  - Private reports to the maintainers, by email, for those who cannot post under their GitHub account or name their organisation; GitHub has no anonymous posts.
+    The maintainers publish from a private report only what the reporter agrees to, without naming them, for example as a summary in the category.
+  - Case studies as posts on Keycloak's blog or talks, with the reporter's agreement.
+  - Each channel says not to share realm exports, logs with user data or host names, and points to `SECURITY.md` for anything that touches security.
+  - No telemetry: Switchyard never reports back by itself.
+  - Why: reports show which limitations hurt in practice and feed `.spec/known-limitations.md`, the order of hardening and the persona pages; while the repository is private, the links would have nowhere to point, so 008 leaves it out.
 - The entries in `.spec/keycloak-follow-ups.md` rewritten for upstream readers, with impact and reproduction steps and without internal IDs, and follow-ups for the riskiest internals, once the maintainers engage upstream.
 
 ## Open questions

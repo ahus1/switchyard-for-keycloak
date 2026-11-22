@@ -1,0 +1,56 @@
+title: "Experience: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us how an upgrade with Switchyard went: a successful migration, a rehearsal that failed, a rollback, or a setup we did not foresee.
+        Every field apart from the first is optional; share what you can.
+
+        Do not share realm exports, logs with user data, host names or secrets.
+        Report a vulnerability privately as the [security policy](https://github.com/ahus1/switchyard/blob/main/SECURITY.md) describes, not here.
+        If you cannot post under your GitHub account or name your organisation, send the report privately to a maintainer, to the email address in their GitHub profile; we publish only what you agree to, without naming you.
+  - type: textarea
+    id: story
+    attributes:
+      label: What happened
+      description: What did you upgrade, what went well, what hurt, and what surprised you?
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Keycloak versions
+      description: From and to, for example 26.6.4 to 26.8.2.
+  - type: input
+    id: switchyard
+    attributes:
+      label: Switchyard version
+  - type: input
+    id: size
+    attributes:
+      label: Size
+      description: Nodes per cluster, and rough numbers of users and sessions.
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: For example Kubernetes with the Keycloak Operator or virtual machines, and the database with its version.
+  - type: textarea
+    id: extensions
+    attributes:
+      label: Custom extensions and user federation
+      description: Your own providers and themes, LDAP or Kerberos, identity brokering.
+  - type: input
+    id: window
+    attributes:
+      label: Length of the window
+      description: From waking Switchyard to putting it to sleep again.
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Outcome
+      options:
+        - Upgraded and stayed on the new version
+        - Rolled back
+        - Rehearsal only
+        - Aborted
