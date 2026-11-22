@@ -28,7 +28,9 @@ The same switch works for other planned moves to a new cluster with its own data
 
 ## Try it on your machine
 
-All you need is JDK 21 or later and Docker or Podman.
+With Docker Compose or Podman Compose, the [Compose example](examples/compose/README.md) runs a minimal deployment with TLS and walks you through an upgrade and a rollback with `curl`.
+
+To change Switchyard, the sandbox needs JDK 21 or later and Docker or Podman.
 
 ```shell
 dev/sandbox.sh

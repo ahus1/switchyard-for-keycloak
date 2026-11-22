@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Switchyard Compose example: PostgreSQL, BLUE and GREEN Keycloak with the extension, and the proxy, all with TLS.
+# Guide: README.md. Choose the Keycloak versions and the realm in .env.
+name: switchyard-example
+
+x-keycloak: &keycloak
+  env_file: .generated/keycloak.env
+  depends_on:
+    postgres:
+      condition: service_healthy
+  volumes:
+    - ./.generated/certs:/certs:ro,z
+  environment: &keycloak-environment
+    KC_BOOTSTRAP_ADMIN_USERNAME: admin
+    KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    KC_DB_USERNAME: keycloak
+    KC_HOSTNAME: https://${SWITCHYARD_HOST:-switchyard.localhost}:8443
+    KC_PROXY_HEADERS: forwarded
+    KC_TRUSTSTORE_PATHS: /certs/ca.pem
+    KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL: https://proxy:9000/q/switchyard/events
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:17
+    env_file: .generated/postgres.env
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_DB: blue
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/create-green.sql:/docker-entrypoint-initdb.d/create-green.sql:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d blue"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  kc-blue:
+    <<: *keycloak
+    build:
+      context: ../..
+      dockerfile: examples/compose/keycloak/Dockerfile
+      args:
+        KEYCLOAK_VERSION: ${BLUE_VERSION:-26.6.4}
+        CLUSTER: blue
+    image: switchyard-example/keycloak-blue:${BLUE_VERSION:-26.6.4}
+    command: start --optimized --import-realm
+    environment:
+      <<: *keycloak-environment
+      KC_HTTPS_CERTIFICATE_FILE: /certs/kc-blue.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /certs/kc-blue-key.pem
+      KC_DB_URL: jdbc:postgresql://postgres:5432/blue
+      KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER: BLUE
+    volumes:
+      - ./.generated/certs:/certs:ro,z
+      - ./realm/${REALM_FILE:-realm-demo.json}:/opt/keycloak/data/import/realm.json:ro,z
+
+  kc-green:
+    <<: *keycloak
+    profiles: [green]
+    build:
+      context: ../..
+      dockerfile: examples/compose/keycloak/Dockerfile
+      args:
+        KEYCLOAK_VERSION: ${GREEN_VERSION:-26.8.2}
+        CLUSTER: green
+    image: switchyard-example/keycloak-green:${GREEN_VERSION:-26.8.2}
+    command: start --optimized
+    environment:
+      <<: *keycloak-environment
+      KC_HTTPS_CERTIFICATE_FILE: /certs/kc-green.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /certs/kc-green-key.pem
+      KC_DB_URL: jdbc:postgresql://postgres:5432/green
+      KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER: GREEN
+
+  proxy:
+    env_file: .generated/proxy.env
+    build:
+      context: ../../switchyard-proxy/target/image
+    image: switchyard-example/proxy:dev
+    ports:
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - ./.generated/certs:/certs:ro,z
+      - proxy-state:/home/build/data
+    environment:
+      SWITCHYARD_INITIAL_MODE: BLUE
+      SWITCHYARD_CLUSTERS_BLUE_URL: https://kc-blue:8443
+      SWITCHYARD_CLUSTERS_GREEN_URL: https://kc-green:8443
+      QUARKUS_HTTP_INSECURE_REQUESTS: disabled
+      QUARKUS_HTTP_SSL_CERTIFICATE_FILES: /certs/proxy.pem
+      QUARKUS_HTTP_SSL_CERTIFICATE_KEY_FILES: /certs/proxy-key.pem
+      QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES: /certs/proxy.pem
+      QUARKUS_MANAGEMENT_SSL_CERTIFICATE_KEY_FILES: /certs/proxy-key.pem
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
+
+  clone:
+    image: mirror.gcr.io/library/postgres:17
+    profiles: [clone]
+    env_file: .generated/postgres.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./clone/clone.sh:/clone.sh:ro,z
+    entrypoint: ["/bin/sh", "/clone.sh"]
+
+  setup:
+    profiles: [setup]
+    build: setup
+    image: switchyard-example/setup:latest
+    environment:
+      SWITCHYARD_HOST: ${SWITCHYARD_HOST:-switchyard.localhost}
+    volumes:
+      - ./.generated:/generated:z
+
+volumes:
+  postgres-data:
+  proxy-state:

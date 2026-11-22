@@ -1,0 +1,5 @@
+*
+!switchyard-spi/target/switchyard-spi-*.jar
+!switchyard-spi-*.jar
+!examples/compose/providers
+!examples/compose/keycloak/theme

@@ -11,7 +11,8 @@ import java.util.stream.Stream;
 
 /**
  * Fails when an ID such as {@code R-CI-15}, {@code D-147} or {@code L-24} is defined twice, and when the default
- * upgrade path in {@code .github/supported-versions.json} differs from the POM's (R-CI-15, D-145, D-147), and when
+ * upgrade path in {@code .github/supported-versions.json} differs from the POM's (R-CI-15, D-145, D-147) or from the
+ * defaults of {@code BLUE_VERSION} and {@code GREEN_VERSION} in {@code examples/compose/compose.yaml} (R-CMP-1, D-160), and when
  * {@code README.md}, {@code SECURITY.md} or a file in {@code docs/} names an ID outside an HTML comment (R-DOC-15).
  * The spikes ({@code docs/spike-*.md}) and the release notes are exempt, and {@code docs/threat-model.md} keeps its
  * {@code TM-*} IDs.
@@ -150,6 +151,18 @@ public class CheckIds {
         String pom = Files.readString(Path.of("pom.xml"));
         compare(errors, "blue", defaults.group(1), property(pom, "keycloak.baseline.version"));
         compare(errors, "green", defaults.group(2), property(pom, "keycloak.latest.version"));
+        String compose = Files.readString(Path.of("examples", "compose", "compose.yaml"));
+        compareCompose(errors, "blue", defaults.group(1), compose, "BLUE_VERSION");
+        compareCompose(errors, "green", defaults.group(2), compose, "GREEN_VERSION");
+    }
+
+    private static void compareCompose(List<String> errors, String cluster, String supported, String compose, String variable) {
+        Matcher matcher = Pattern.compile("\\$\\{" + variable + ":-([^}]+)\\}").matcher(compose);
+        if (!matcher.find()) {
+            errors.add("examples/compose/compose.yaml has no default for " + variable + ", as ${" + variable + ":-<version>}");
+        } else if (!supported.equals(matcher.group(1))) {
+            errors.add("The default " + cluster + " version is " + supported + " in .github/supported-versions.json but " + matcher.group(1) + " in examples/compose/compose.yaml");
+        }
     }
 
     private static String property(String pom, String name) {

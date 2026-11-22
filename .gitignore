@@ -4,3 +4,5 @@ attic/*_files/
 target/
 dev/.generated/
 node_modules/
+examples/compose/.generated/*
+!examples/compose/.generated/.gitkeep

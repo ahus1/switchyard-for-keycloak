@@ -39,7 +39,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
 
 ## Phase C: examples and distribution
 
-- [ ] **T-115 Compose example.**
+- [x] **T-115 Compose example.**
   `examples/compose/` with the `setup` helper container and `setup.sh`, `compose.yaml`, the Keycloak `Dockerfile`, the realm, the clone, the theme, `providers/`, and its guide with the quick start, the developer mode, the options and the walkthrough; `CheckIds.java` compares the defaults of the Keycloak versions with the default upgrade path (`R-CMP-1` … `R-CMP-3`, `D-160`, `D-165`, `D-166`).
   Done when: in developer mode, `docker compose run --rm setup` and `docker compose up -d` start the example with Docker and with Podman; the walkthrough by hand logs in, wakes, clones, starts `GREEN`, drains, switches, rolls back and sleeps; the rebuild of `GREEN` works; `CheckIds.java` fails once with a wrong default.
 
