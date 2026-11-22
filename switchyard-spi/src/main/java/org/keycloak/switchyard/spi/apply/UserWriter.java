@@ -59,10 +59,10 @@ final class UserWriter {
         // Only local rows can conflict; a lookup through session.users() would ask the federation, which may import the user under another ID
         UserProvider local = UserStoragePrivateUtil.userLocalStorage(session);
         if (item.username() != null) {
-            checkOwner("username", item.username(), local.getUserByUsername(realm, item.username()), item.userId());
+            checkOwner("username", local.getUserByUsername(realm, item.username()), item.userId());
         }
         if (item.email() != null && !realm.isDuplicateEmailsAllowed()) {
-            checkOwner("email", item.email(), local.getUserByEmail(realm, item.email()), item.userId());
+            checkOwner("email", local.getUserByEmail(realm, item.email()), item.userId());
         }
         UserCache cache = session.getProvider(UserCache.class);
         UserModel user = local.getUserById(realm, item.userId());
@@ -145,9 +145,10 @@ final class UserWriter {
         new UserManager(session).removeUser(realm, user, local);
     }
 
-    private static void checkOwner(String field, String value, UserModel owner, String userId) {
+    // TM-13: names the user IDs, not the username or email, which reach the proxy's status and logs
+    private static void checkOwner(String field, UserModel owner, String userId) {
         if (owner != null && !owner.getId().equals(userId)) {
-            throw new NotApplicableException(field + " " + value + " belongs to another user");
+            throw new NotApplicableException("the " + field + " of user " + userId + " belongs to user " + owner.getId());
         }
     }
 
