@@ -1,6 +1,6 @@
 # Reference
 
-This page lists the options, endpoints, status fields and log messages of Switchyard in one place.
+This page is for administrators and on-call SREs who look up an option, an endpoint, a status field or a log message while they install or run Switchyard: it lists them all in one place.
 The [operations guide](operations.md) explains when and why you use them.
 
 ## Options of the extension
@@ -10,7 +10,7 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 | Option | Value |
 |---|---|
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN`, the name of this cluster. |
-| `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `http://<proxy>:9000/q/switchyard/events`. |
+| `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `https://<proxy>:9000/q/switchyard/events`. |
 | `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's. |
 | `--spi-events-listener--switchyard--encryption-key` | The [encryption key](operations.md#the-encryption-key), a base64-encoded 256-bit key, the same on both clusters and unknown to the proxy. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](operations.md#the-race-guard), and then for the proxy; default `300ms`. |
@@ -25,8 +25,8 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | Property | Environment variable | Value |
 |---|---|---|
 | `switchyard.secret` | `SWITCHYARD_SECRET` | The shared secret; the proxy does not start without it. |
-| `switchyard.clusters.blue.url` | `SWITCHYARD_CLUSTERS_BLUE_URL` | `BLUE`'s public base URL, for example `http://kc-blue:8080`. |
-| `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s public base URL. |
+| `switchyard.clusters.blue.url` | `SWITCHYARD_CLUSTERS_BLUE_URL` | `BLUE`'s URL for the proxy: a load balancer on the internal network that routes only to `BLUE`'s ready nodes, for example `https://keycloak-blue.internal:8443`; see [A load balancer in front of each cluster](operations.md#a-load-balancer-in-front-of-each-cluster). |
+| `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s URL for the proxy, as for `BLUE`, for example `https://keycloak-green.internal:8443`. |
 | `switchyard.clusters.blue.management-url`, `switchyard.clusters.green.management-url` | `SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL`, `SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL` | No longer used: the proxy ignores it and logs a `WARN` at startup, because readiness comes from the capture endpoint on the cluster's URL. Remove it. |
 | `switchyard.initial-mode` | `SWITCHYARD_INITIAL_MODE` | The mode after a start; default `BLUE`. |
 | `switchyard.forward-timeout` | `SWITCHYARD_FORWARD_TIMEOUT` | How long the proxy tries to apply a batch on the peer before it answers the extension; default `200ms`, shorter than the extension's dispatch timeout. |
@@ -47,6 +47,16 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
 | `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The public port; default `8080`. |
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
+
+### Quarkus options Switchyard relies on
+
+The proxy takes its TLS settings from Quarkus; the [TLS section](operations.md#tls) of the operations guide says how to set them.
+
+- `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files` (`QUARKUS_HTTP_SSL_CERTIFICATE_FILES`, `QUARKUS_HTTP_SSL_CERTIFICATE_KEY_FILES`): the certificate and key of the public port, which then serves HTTPS on `8443`, see the [Quarkus HTTP reference](https://quarkus.io/guides/http-reference#ssl).
+- `quarkus.http.insecure-requests` (`QUARKUS_HTTP_INSECURE_REQUESTS`): `disabled` to answer on HTTPS only.
+- `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files` (`QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES`, `QUARKUS_MANAGEMENT_SSL_CERTIFICATE_KEY_FILES`): the certificate and key of the management port, see the [Quarkus management interface reference](https://quarkus.io/guides/management-interface-reference).
+
+The container image sets `SWITCHYARD_STATE_DIRECTORY` to `/home/build/data`, the directory to mount a persistent volume at, see [The state file](operations.md#the-state-file).
 
 ## Endpoints of the proxy
 
@@ -144,7 +154,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | Message | Action |
 |---|---|
 | `Switchyard is not configured, so it captures nothing and rejects every apply request. …` | Set the option that the message names, see [Options of the extension](#options-of-the-extension), and restart the node. |
-| `Keycloak uses the … provider '…' instead of 'switchyard', so the SPI does not see its writes; …` | Remove the `--spi-…--provider` option that selects another provider for this SPI. |
+| `Keycloak uses the … provider '…' instead of 'switchyard', so Switchyard does not see its writes; …` | Remove the `--spi-…--provider` option that selects another provider for this SPI. |
 | `No … provider to wrap` | Keycloak has no provider for this SPI to wrap; check that the node starts with a supported Keycloak version. |
 | `The user provider method … is in none of Switchyard's lists, …` or `The federated storage method … is in none of Switchyard's lists, …` | This Keycloak version has a method that Switchyard does not know; check that the version is supported, and report it. |
 | `Dispatch failed for batch … ; to resync, send …` | [Resync](operations.md#failed-dispatches-and-resync) with the body the line names, from the cluster that logged it. |

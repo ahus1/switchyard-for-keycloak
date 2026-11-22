@@ -236,7 +236,8 @@ sequenceDiagram
 
 The proxy keeps its mode and the desired capture state in a state file in a directory of its own, which an operator mounts from a persistent volume.
 It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted proxy routes to the cluster the operator last chose.
-The queue and the `seqId` counter stay in memory; a persistent queue is planned.
+The queue and the `seqId` counter stay in memory, and a graceful stop logs the batches it discards.
+A planned spill of the queue to files keeps it across a graceful stop, but not a crash; it is cheap storage, not persistence.
 
 ## Routing
 

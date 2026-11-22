@@ -1,6 +1,6 @@
 # Threat model
 
-This document lists the threats that Switchyard adds to a Keycloak deployment during a migration window, and how each is mitigated or which limitation leaves it open.
+This page is for security reviewers who judge whether Switchyard is safe to add to a Keycloak deployment: it lists the threats that Switchyard adds during a migration window, and how each is mitigated or which limitation leaves it open.
 It describes the current state, and changes that add trust paths update it.
 The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) hold the details of the limitations named here.
 
@@ -76,7 +76,7 @@ An attacker on the internal network reads the secret or the replicated credentia
 - Mitigation: the components are on the internal network, and the calls between them use TLS; <!-- C-14, CA-7 --> the operations guide lists the [replicated credential material](operations.md#protect-the-replicated-data) and describes the [TLS configuration](operations.md#tls) of each call.
 - Mitigation: the extension encrypts each item's body end to end with AES-256-GCM and a key that only the clusters hold, never in the database and never given to the proxy. <!-- R-SPI-66, D-97 -->
   The proxy works with the batch header and the items' clear fields only, so its memory, its logs and a persistent queue, once there is one, hold only encrypted bodies. <!-- R-PRX-41 -->
-- Residual: TLS between the components is not tested yet; a test is deferred as low risk, user decision.
+- Residual: the end-to-end tests use plain HTTP between the components; CI runs the smoke test of the Compose and the Kubernetes examples, which use TLS on every hop.
   Without TLS, a reader of the traffic sees the shared secret and the clear fields, which hold only identifiers that the log lines already show, such as user, session and client IDs.
 
 ### TM-3 Bypassing the proxy
@@ -92,7 +92,8 @@ A client reaches a Keycloak node directly and skips the proxy's routing, its mar
 A client sends `Forwarded` or `X-Forwarded-*` headers to make Keycloak log, or rate-limit by, another address.
 
 - Mitigation: the proxy takes the client from these headers only when the peer is a configured [trusted proxy](operations.md#trusted-proxies), matched by IP literal or CIDR range, and otherwise uses the peer; it removes the received headers and sends its own `Forwarded` header. <!-- R-PRX-1, R-PRX-17, R-PRX-18 -->
-- Residual: none.
+- Mitigation: Keycloak trusts a `Forwarded` header from whoever reaches it once it runs with `--proxy-headers=forwarded`, so the operator [sets that option](operations.md#start-keycloak-with-the-extension) only when the proxy goes into the traffic path, or earlier if the load balancer in front already overwrites the header, and sets `--proxy-headers` to match the load balancer when Switchyard is removed. <!-- R-DOC-18 -->
+- Residual: none beyond `TM-3`.
 
 ### TM-5 Forced routing to the drained-from cluster
 
@@ -104,8 +105,8 @@ The client can choose the old version, for example to use a vulnerability that t
 
 ### TM-6 Memory exhaustion of the proxy
 
-Public traffic creates batches with every login, refresh and logout; while the target is not ready, the proxy queues them in memory without a bound.
-An attacker, or simply a long outage of the target, can fill the proxy's memory; a restart then loses the queue. <!-- L-4 -->
+Public traffic creates batches with every login, refresh and logout; while the target is not ready, the proxy queues them in memory, up to `switchyard.queue.max-size` per target, `64M` by default.
+An attacker, or simply a long outage of the target, can fill the queue, and with a bound set too high the proxy's memory; a restart then loses the queue. <!-- L-4 -->
 
 - Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB; <!-- R-PRX-16 --> the queue per target is limited by `switchyard.queue.max-size`, which the operator [sizes](operations.md#size-the-queue), and a full queue rejects further batches, which the extension logs with their resync requests; <!-- R-DLV-10, D-30 --> the status shows the pending and rejected batches.
 - Residual: an attacker who fills the queue makes the proxy reject changes until it drains, and the operator resyncs them; there is no alert threshold beyond the status.
@@ -203,13 +204,6 @@ A reader of the traffic between the components or of the proxy's memory sees the
 - Mitigation: the same transport, secret, encryption and internal network as the other replicated data (`TM-1`, `TM-2`), so the proxy sees only each event's ID, type or operation type, and time; the queue is in memory only; no detail, IP address or representation of a stored event in logs, status, spans or errors, and the log lines name an event only by its ID and time; <!-- R-CFG-4, R-SPI-25 --> the apply writes an event only once per ID, so a repeated batch or resync adds no duplicate; <!-- R-APL-20 --> events that the realm does not store are not replicated.
 - Residual: the other cluster keeps the events for as long as its realm's expiry settings say, which the freeze keeps the same as on the source; a holder of the secret and the encryption key can add forged events to the audit history, as in `TM-19`.
 
-### TM-20 Replay of a client assertion across Keycloak versions
-
-An attacker who captures a signed client assertion or JWT authorization grant, for example from a log or a compromised client host, replays it on the other cluster after a switch between Keycloak 26.6 and 26.7 or later, while it has not expired.
-
-- Mitigation: none yet; client assertions are short-lived, often a minute, and the switch happens once per window.
-- Residual: a client assertion used on one cluster is accepted once more on the other, between Keycloak 26.6 and 26.7 or later, <!-- L-29 --> until the extension translates the keys, as drafted in [009](../.spec/specs/009-hardening/spec.md).
-
 ### TM-19 A leaked or mismatched encryption key
 
 An attacker who learns the encryption key and reads the traffic between the components or the proxy's memory reads the replicated data, and with the shared secret as well forges items that the clusters apply (`TM-1`, `TM-2`).
@@ -219,9 +213,16 @@ A wrong key on one cluster, by mistake or on purpose, makes it reject every batc
 - Mitigation: a cluster with another key rejects each batch as not applicable before it applies any item, with the key ID and the item's index in the rejection and a `WARN` line; the status counts the batches as failed, and the switch to a cluster with failed or pending batches is refused. <!-- R-APL-23, R-PRX-12 -->
 - Residual: the operator [rotates the key](operations.md#rotate-the-encryption-key) only while Switchyard sleeps with empty queues, with a restart of every node, because a cluster accepts only its own key; <!-- R-CFG-3 --> a leaked key stays usable for recorded traffic after the rotation.
 
+### TM-20 Replay of a client assertion across Keycloak versions
+
+An attacker who captures a signed client assertion or JWT authorization grant, for example from a log or a compromised client host, replays it on the other cluster after a switch between Keycloak 26.6 and 26.7 or later, while it has not expired.
+
+- Mitigation: none yet; client assertions are short-lived, often a minute, and the switch happens once per window.
+- Residual: a client assertion used on one cluster is accepted once more on the other, between Keycloak 26.6 and 26.7 or later, <!-- L-29 --> until the extension translates the keys, as drafted in [009](../.spec/specs/009-hardening/spec.md).
+
 ### TM-21 A compromised build or release path
 
 An attacker who changes a workflow, a third-party action or a dependency, or who steals the credentials of the release path, publishes an extension, a proxy JAR or an image that leaks the shared secret, the encryption key or the replicated data, or writes them into the clusters, and operators install it as a release.
 
-- Mitigation: every third-party action is pinned to a commit, each workflow and job has the least permissions it needs,, <!-- R-CI-16 --> and the analysis of the workflows runs on every change to them; the push of an image needs the GitHub environment `quay`, limited to `main`, whose robot account can push only to the repository `quay.io/ahus1/switchyard`; <!-- R-REL-7 --> a release builds only a commit on `main` that passed CI, without the Maven cache, and tags it in the repository; <!-- R-REL-1 --> each file of a release has a SHA-256 checksum and an SBOM, and each image names its commit and base image digest in its labels, so operators can [verify the files](operations.md#download) and trace them to their source. <!-- R-REL-5, R-REL-6 -->
+- Mitigation: every third-party action is pinned to a commit, each workflow and job has the least permissions it needs, <!-- R-CI-16 --> and the analysis of the workflows runs on every change to them; the push of an image needs the GitHub environment `quay`, limited to `main`, whose robot account can push only to the repository `quay.io/ahus1/switchyard`; <!-- R-REL-7 --> a release builds only a commit on `main` that passed CI, without the Maven cache, and tags it in the repository; <!-- R-REL-1 --> each file of a release has a SHA-256 checksum and an SBOM, and each image names its commit and base image digest in its labels, so operators can [verify the files](operations.md#download) and trace them to their source. <!-- R-REL-5, R-REL-6 -->
 - Residual: the checksums sit next to the files in the same release, so they detect a broken download but not a release that the attacker replaced; there are no signed provenance attestations until the repository is public, as drafted in [010](../.spec/specs/010-public/spec.md).

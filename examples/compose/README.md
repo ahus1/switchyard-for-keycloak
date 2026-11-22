@@ -2,14 +2,14 @@
 
 <!-- R-CMP-1, R-CMP-2, R-CMP-3, D-160, D-165, D-166 -->
 
-This example runs a minimal deployment of Switchyard with Docker Compose or Podman Compose, with TLS everywhere:
+This example is for administrators who want to try an upgrade and a rollback by hand before they install Switchyard, and who want a starting point for their own deployment.
+It runs a minimal deployment of Switchyard with Docker Compose or Podman Compose, with TLS everywhere:
 
 - one PostgreSQL server with a database for each cluster, `blue` and `green`,
 - `BLUE` and `GREEN` Keycloak, one node each, with the Switchyard extension,
 - the Switchyard proxy, with TLS on its public port 8443 and on its management port 9000,
 - a realm `demo` with one client and one test user, and a minimal theme that shows which cluster serves the account console.
 
-It is meant for trying an upgrade and a rollback by hand, and as a starting point for your own deployment.
 The ports are published on `127.0.0.1` only, and the passwords you type in a browser are fixed: `admin` with the password `admin` for the admin console, and `test` with the password `password` for the realm `demo`.
 The shared secret, the encryption key, the client secret and the database password are generated.
 Don't expose the example to a network, and don't reuse its settings in production without reading the [operations guide](../../docs/operations.md).
@@ -264,7 +264,13 @@ In production, you promote a read replica of the database instead of the dump an
    curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" -H 'Content-Type: application/json' -d '{"state":"SLEEPING"}' "$MANAGEMENT_URL/q/switchyard/capture"
    ```
 
-   Then stop `GREEN` with `docker compose rm -sf kc-green`, or keep running on it after a switch and stop `BLUE`, wait until the status shows the stopped cluster as not ready, and purge its queue.
+   Then stop `GREEN` with `docker compose rm -sf kc-green`, or keep running on it after a switch and stop `BLUE`, wait until the status shows the stopped cluster as not ready, and [purge its queue](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return), here `GREEN`'s:
+
+   ```shell
+   curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" -H 'Content-Type: application/json' -d '{"target":"GREEN"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
+   ```
+
+   `purge.sh GREEN` does the same.
    The [operations guide](../../docs/operations.md) has the details of each step, and the [reference](../../docs/reference.md) the answers and refusals of the endpoints.
 
 A request the proxy refuses answers `409` with the reason, for example when `GREEN` has pending batches or does not record yet; wait and ask again.
@@ -292,6 +298,8 @@ docker compose up -d --build kc-green
 ```
 
 `BLUE` and the proxy keep running.
+If `status` shows `pending` batches for `GREEN` once it is not ready, they were queued for the old `GREEN`: [purge](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return) them as in step 8, before the clone, not after it.
+If Switchyard sleeps, for example after step 8, wake it as in step 2 before the clone: the clone then records too, and the proxy refuses a switch to `DRAINING_TO_GREEN` unless both clusters record.
 For another version, set `GREEN_VERSION` in `.env` before the last command.
 Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so don't clone over it; see the operations guide.
 

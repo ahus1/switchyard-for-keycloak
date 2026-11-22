@@ -104,13 +104,13 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
 
 1. **Check the preconditions**: one URL per cluster behind a load balancer that routes only to ready nodes, the freeze, TLS, and a queue large enough for the time a clone takes.
    Check: each item of [Preconditions](#preconditions) holds for your deployment.
-2. **Install the extension asleep** on every node of the running cluster, here `BLUE`, with its [start options](#start-keycloak-with-the-extension), and restart the nodes one at a time.
+2. **Block the extension's endpoints** in every load balancer that reaches Keycloak without the proxy, before any node starts with the extension, see [Block the extension's endpoints](#block-the-extensions-endpoints).
+   Check: `/realms/master/switchyard/capture` answers `404` or `403` from outside.
+3. **Install the extension asleep** on every node of the running cluster, here `BLUE`, with its [start options](#start-keycloak-with-the-extension), and restart the nodes one at a time; keep your current `--proxy-headers` setting for now.
    Every node needs the extension before Switchyard wakes, because a node without it does not capture its writes.
-   Check: no node logs a `WARN` or `ERROR` line from `org.keycloak.switchyard` at startup.
-3. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, and [put it in the traffic path](#put-the-proxy-in-the-traffic-path).
+   Check: no node logs a `WARN` or `ERROR` line from `org.keycloak.switchyard` at startup, and `/realms/master/switchyard/capture` answers `401` without the secret on the cluster's URL from the proxy's network.
+4. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, [put it in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers=forwarded`.
    Check: the [status](#cutover) shows `mode` `BLUE`, `BLUE` `ready`, its `switchyardVersion` equal to `proxyVersion`, and its capture `state` `SLEEPING`; a login through the public URL works.
-4. **Block the extension's endpoints** in every load balancer that reaches Keycloak without the proxy, see [Block the extension's endpoints](#block-the-extensions-endpoints).
-   Check: `/realms/master/switchyard/capture` answers `404` or `403` from outside, and `401` without the secret on the cluster's URL from the proxy's network.
 5. **Wake Switchyard** with the capture state `RECORDING`, and wait one capture refresh interval, see [Wake before an upgrade](#wake-before-an-upgrade).
    Check: the status shows `capture` `RECORDING`, and `BLUE`'s capture `state` `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
 6. **Clone `BLUE`'s database and start `GREEN`** on it, with the extension and the cluster name `GREEN`, see step 2 of the [cutover procedure](#cutover).
@@ -269,6 +269,7 @@ bin/kc.sh start --optimized \
 
 - Set `--hostname` to the proxy's public URL, the same on both clusters, so the token issuer and the cookies are the same.
 - Set `--proxy-headers=forwarded`, so Keycloak takes the client's address, protocol and host from the `Forwarded` header that the proxy sends.
+  Keycloak then trusts that header from whoever reaches it, so when you install the extension, keep your current `--proxy-headers` setting, unless the load balancer in front of Keycloak already sets or overwrites `Forwarded`, and switch when you [put the proxy in the traffic path](#put-the-proxy-in-the-traffic-path).
 - `--https-certificate-file` and `--https-certificate-key-file` set the certificate that the proxy checks on the cluster's URL, see [TLS](#tls).
 - `--truststore-paths` adds the authority of the proxy's management port, which the extension calls.
 - `--health-enabled=true`, a build option in the image above, serves `/health/ready` on Keycloak's management port for the cluster's load balancer and Keycloak's own probes; the proxy does not use it.
@@ -286,6 +287,7 @@ Don't select a provider for these with an option such as `--spi-user--provider`;
 
 Restart the nodes one at a time, as for any rolling update; Keycloak loads providers only at startup.
 The nodes sleep, as on every new installation.
+[Block the extension's endpoints](#block-the-extensions-endpoints) before the first node starts with the extension.
 
 ### The shared secret
 
@@ -353,8 +355,9 @@ Expose the management port and the Keycloak instances only on the internal netwo
 1. Start the proxy with a [state file](#the-state-file) on a persistent volume, in mode `BLUE`, the default of `switchyard.initial-mode`.
 2. Point your public load balancer or DNS name at the proxy's public port instead of at `BLUE`'s nodes.
    A load balancer that stays in front keeps clients' addresses, if you list it as a [trusted proxy](#trusted-proxies), and the proxy forwards each request to `BLUE` as before.
+3. Restart `BLUE`'s nodes one at a time with `--proxy-headers=forwarded`, unless they have it already, so Keycloak takes the client's address from the proxy's `Forwarded` header.
 
-Neither step interrupts users.
+None of these steps interrupts users.
 The proxy can now stay in place; `GREEN` does not exist yet, so the status shows it as not ready and unreachable.
 
 ### Block the extension's endpoints
@@ -364,7 +367,7 @@ The proxy's public port answers `404` for them, but a client that reaches Keyclo
 
 In every load balancer or reverse proxy in front of Keycloak's public port that clients can reach without the Switchyard proxy, block `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them.
 Match the path after percent-decoding and normalization, as Keycloak resolves it, and expose Keycloak only through that load balancer or the proxy.
-This covers the time while you install the extension before you add the proxy, and the time after you take the proxy out of the traffic path.
+Add the rule before the first node starts with the extension; it covers the time while you install the extension before you add the proxy, and the time after you take the proxy out of the traffic path.
 Don't block these paths on the cluster's URL that the proxy uses on the internal network: the proxy delivers batches and reads the capture report there, and you send resync requests there.
 
 ### The status page
@@ -555,7 +558,10 @@ The clone starts in `GREEN`'s capture state, so it records as soon as `GREEN` do
 
 The proxy never discards queued batches by itself, not when Switchyard sleeps and not while their cluster is gone.
 Batches left for a cluster that you stopped would reach the next cluster you start under that name, and overwrite its newer state with an older one.
-Purge them before you start a new cluster under that name:
+
+Purge a cluster's queue only when a new cluster replaces it under the same name and the batches were queued for the old one: stop the old cluster, wait until the status shows it as not ready, and purge before you clone the database for the new one.
+Never purge the batches queued since the last wake that the new cluster needs: those queued after the clone bring it up to date with the changes the clone does not hold.
+To purge `BLUE`'s queue:
 
 ```shell
 curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
@@ -564,8 +570,8 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 The proxy removes every batch queued for that cluster that is not being delivered, logs a `WARN` line with their number and `seqId` range, and answers with the same.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
-The purge is an escape hatch, for example when the queue of a stopped cluster fills up before you start cloning its successor.
-The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so purge only the queue of a cluster that you will replace with a fresh clone.
+The purge is also an escape hatch when the queue of a stopped cluster fills up before you clone its successor.
+The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so it cannot apply this rule for you.
 
 ### Hand over the proxy
 
@@ -584,7 +590,7 @@ To remove Switchyard for good:
 
 1. [Put Switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster and purge its queue, so the status shows both the desired capture state and the running cluster as `SLEEPING`, with no pending batches.
 2. Point your public load balancer or DNS name at the running cluster instead of at the proxy, and stop the proxy.
-3. Take the extension and its options out of every node of the running cluster, and restart its nodes one at a time; a sleeping node captures nothing, so nodes with and without the extension can run side by side during the restart.
+3. Take the extension and its options out of every node of the running cluster, set `--proxy-headers` to match the load balancer now in front of it, and restart its nodes one at a time; a sleeping node captures nothing, so nodes with and without the extension can run side by side during the restart.
 4. Remove the rule that [blocks the extension's endpoints](#block-the-extensions-endpoints) once no node runs the extension.
 
 A sleeping cluster sends nothing, so there is nothing left to deliver.
@@ -1072,7 +1078,7 @@ A provider of your own of these types needs an order below `100` and higher than
 Don't select your provider with an option such as `--spi-user--provider`, `--spi-user-federated-storage--provider`, `--spi-events-store--provider`, `--spi-single-use-object--provider` or `--spi-revoked-token--provider`: Keycloak then bypasses the wrapper, Switchyard does not see its writes, and the extension logs at startup:
 
 ```text
-WARN  [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so the SPI does not see its writes; do not select a provider for this SPI
+WARN  [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so Switchyard does not see its writes; do not select a provider for this SPI
 ```
 
 With a bypassed single-use store or revoked token store, the records it keeps, such as pushed authorization requests and revoked tokens, are not replicated.

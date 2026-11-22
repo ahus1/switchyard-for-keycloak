@@ -1,6 +1,7 @@
 # Developer sandbox
 
-The sandbox starts Switchyard with two Keycloak clusters on your machine, so you can log in with a browser, switch modes, watch the queue and roll back.
+This guide is for contributors who change Switchyard, and for anyone who wants to try or show it from a checkout: one command starts Switchyard with two Keycloak clusters on your machine, so you can log in with a browser, switch modes, watch the queue and roll back.
+Unlike production, where Switchyard starts asleep, the sandbox starts recording, so every change reaches `GREEN` from the start.
 It uses the same container environment as the end-to-end tests (`SwitchyardEnvironment` in `switchyard-e2e`).
 
 ## Prerequisites
@@ -99,7 +100,7 @@ To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=ht
 `dev/sandbox.sh --debug` also opens a debug port in each Keycloak cluster and in the proxy, after the other ports: `BLUE` on 8086, `GREEN` on 8087 and the proxy on 8088, or the sixth to eighth port after `SANDBOX_PUBLIC_URL`'s.
 Each component starts without waiting for a debugger; the sandbox names its port in the line that reports it ready, so you can attach during the startup, and prints all ports with the URLs.
 Attach your IDE's remote JVM debugger to one of them, and set breakpoints in `switchyard-spi` or `switchyard-proxy`.
-The ports stay the same across restarts and for each new `GREEN`, so one remote debug configuration per component is enough; reattach after `green`.
+The ports stay the same across restarts and for each new `GREEN`, so one remote debug configuration per component is enough; reattach after `rebuild-green`.
 
 Your IDE's HotSwap reloads changed method bodies over the debugger without a restart; a changed signature or a new class needs a new start of the sandbox.
 
@@ -112,9 +113,9 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
 - `dev/cutover.sh <mode>` requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`.
   The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
-  The sandbox starts awake, and the proxy refuses with `409` while the mode is draining.
+  The proxy refuses with `409` while the mode is draining.
 - `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
-- `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`, for example for `GREEN` before you start it again on a fresh clone.
+- `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`; purge only as the [operations guide](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) says, for example for a `GREEN` that is down before you type `rebuild-green`.
   The proxy refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
 
 ## Walkthrough

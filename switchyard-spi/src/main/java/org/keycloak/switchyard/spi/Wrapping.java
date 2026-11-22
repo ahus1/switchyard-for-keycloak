@@ -45,7 +45,7 @@ public final class Wrapping {
         }
         ProviderFactory<?> selected = factory.getProviderFactory(spi);
         if (selected != wrapper) {
-            LOG.warnf("Keycloak uses the %s provider '%s' instead of '%s', so the SPI does not see its writes; do not select a provider for this SPI",
+            LOG.warnf("Keycloak uses the %s provider '%s' instead of '%s', so Switchyard does not see its writes; do not select a provider for this SPI",
                     spi.getSimpleName(), selected == null ? null : selected.getId(), Switchyard.PROVIDER_ID);
         }
         return delegate;

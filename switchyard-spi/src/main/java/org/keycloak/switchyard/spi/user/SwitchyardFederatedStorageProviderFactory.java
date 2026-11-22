@@ -44,7 +44,7 @@ public final class SwitchyardFederatedStorageProviderFactory implements UserFede
         if (!checked) {
             checked = true;
             for (String method : FederatedStorageProxy.WRITES.unlisted(delegate.getClass())) {
-                LOG.warnf("The federated storage method %s is in none of Switchyard's lists, so the SPI does not capture its writes", method);
+                LOG.warnf("The federated storage method %s is in none of Switchyard's lists, so Switchyard does not capture its writes", method);
             }
         }
     }

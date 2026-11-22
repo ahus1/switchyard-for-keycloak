@@ -2,6 +2,7 @@
 
 <!-- R-K8S-1, R-K8S-2, A-61, D-162 -->
 
+This example is for administrators who run Keycloak on Kubernetes and want to rehearse an upgrade and a rollback on a cluster like theirs, and who want a starting point for their own manifests.
 These manifests run the same minimal deployment as the [Compose example](../compose/README.md) on Kubernetes, with TLS everywhere:
 
 - the Keycloak Operator, one for both clusters, at the version of `GREEN`,
@@ -9,7 +10,6 @@ These manifests run the same minimal deployment as the [Compose example](../comp
 - `BLUE` and `GREEN` as `Keycloak` custom resources of the Operator, one node each, with the Switchyard extension,
 - the Switchyard proxy as a Deployment with one replica, its state file on a PersistentVolumeClaim and its certificate from a Secret.
 
-They are meant for rehearsing an upgrade on a cluster like yours, and as a starting point for your own manifests.
 They are plain YAML with Kustomize, so `kubectl` applies them without another tool.
 The example uses fixed passwords for the realm `demo`: the user `test` with the password `password`.
 Don't reuse the example's settings in production without reading the [operations guide](../../docs/operations.md), which also lists what to check on Kubernetes.

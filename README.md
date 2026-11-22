@@ -30,7 +30,7 @@ The same switch works for other planned moves to a new cluster with its own data
 
 With Docker Compose or Podman Compose, the [Compose example](examples/compose/README.md) runs a minimal deployment with TLS and walks you through an upgrade and a rollback with `curl`.
 
-To change Switchyard, the sandbox needs JDK 21 or later and Docker or Podman.
+To try or show Switchyard from a checkout, or to change it, the sandbox needs JDK 21 or later and Docker or Podman.
 
 ```shell
 dev/sandbox.sh
@@ -51,7 +51,7 @@ The [operations guide](docs/operations.md#download) says how to verify the files
 ## Status
 
 Switchyard is under active development, and its first releases go to preview users; see [Download](#download).
-It supports upgrades from Keycloak 26.6 to 26.8, and from one 26.8 patch release to a later one.
+It supports upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases; see [Supported versions](docs/operations.md#supported-versions).
 
 What is kept in sync between the two clusters:
 
