@@ -213,6 +213,9 @@ jobs:
           "$RUNNER_TEMP/bin/kind" create cluster --wait 120s
       - name: Deploy and smoke test
         run: examples/kubernetes/ci.sh
+      # the memory that the example needs on a runner (A-61)
+      - if: always()
+        run: free -m && docker stats --no-stream
       - if: failure()
         run: examples/kubernetes/ci.sh collect "$RUNNER_TEMP/kubernetes-logs"
       - if: failure()
