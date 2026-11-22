@@ -47,13 +47,15 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   `examples/smoke-test.sh`; the ZIP with `examples/`, `compose.dist.yaml` and `.env`, the helper scripts in `examples/compose/bin/`, `docs/` with the links to files outside the ZIP rewritten to the release's tag, and the README (`R-REL-3`, `D-161`, `D-165`, `D-167`).
   Done when: the smoke test passes against the example in developer mode; from the unpacked ZIP, with the proxy image built locally and tagged as the published one, the quick start and the smoke test pass; lychee offline passes on the unpacked ZIP.
 
-- [ ] **T-117 CI job `compose`.**
+- [x] **T-117 CI job `compose`.**
   The job of the plan in `ci.yml` (`R-CMP-4`).
   Done when: after the maintainer agrees to push, the job is green on a throwaway pull request that changes code, and keeps the logs as an artifact on a forced failure; its runtime is reported.
+  Result: green on pull request #4 in 3 min 11 s; a forced failure of the smoke test uploaded `compose-logs`.
 
-- [ ] **T-118 Kubernetes manifests and CI job `kubernetes`.**
+- [x] **T-118 Kubernetes manifests and CI job `kubernetes`.**
   `examples/kubernetes/` with the Operator, PostgreSQL, both `Keycloak` resources, the clone Job and the proxy, and the job of the plan in `ci.yml` (`R-K8S-1`, `R-K8S-2`, `A-61`, `D-162`).
   Done when: the manifests apply on a local kind cluster and the smoke test passes as a Job; after the maintainer agrees to push, the job is green on a throwaway pull request; its runtime and memory are reported, and so is whether `A-61`'s fallback was needed.
+  Result: green on pull request #4 in 6 min 10 s; the kind node used 3.2 GiB of the runner's 7.7 GiB; one Operator manages both clusters, so `A-61` holds without its fallback; a forced failure uploaded `kubernetes-logs`.
 
 ## Phase D: documentation and closing
 
