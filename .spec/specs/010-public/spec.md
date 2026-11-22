@@ -52,7 +52,6 @@ Out of scope:
 
 - Preview users no longer need read access to the repository to download a release (`D-153`).
 
-- Make the image repository `quay.io/ahus1/switchyard` public at the same time.
 - Announce Switchyard to the Keycloak community, for example in the Keycloak mailing list and in Discussions; no spec plans this yet.
 
 ### Outreach and later documentation
