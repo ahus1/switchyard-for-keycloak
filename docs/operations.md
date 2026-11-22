@@ -417,7 +417,7 @@ While it sleeps, the extension captures nothing, sends no batches and takes no l
 While it records, it captures every change and sends it to the proxy.
 
 You set one capture state for both clusters through the proxy.
-Every running node follows it within seconds, and at the latest within the capture refresh interval.
+Every running node follows it within a second, and at the latest within the capture refresh interval.
 A cluster keeps its capture state across restarts, and a cluster started on a clone of another cluster's database starts in that cluster's capture state, so it records from its first request if the other cluster recorded.
 A new installation sleeps, unless you set `--spi-events-listener--switchyard--default-capture-state` to `RECORDING`.
 

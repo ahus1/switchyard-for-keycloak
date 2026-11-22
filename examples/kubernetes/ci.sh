@@ -91,10 +91,10 @@ kc wait --for=condition=Ready keycloak/kc-blue --timeout=600s
 kc wait --for=condition=Done keycloakrealmimport/demo --timeout=300s
 ready BLUE
 
-echo "Waking Switchyard, and waiting one capture refresh interval so every node records …"
+# one node per cluster, which records once the capture state is stored
+echo "Waking Switchyard …"
 manage -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9000/q/switchyard/capture
 echo
-sleep 65
 
 echo "Cloning the database and starting GREEN …"
 kc delete job clone --ignore-not-found

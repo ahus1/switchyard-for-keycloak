@@ -178,11 +178,14 @@ In production, you promote a read replica of the database instead of the dump an
    `bin/status.sh` shows `BLUE` ready and `GREEN` not ready, which is fine, because `GREEN` does not exist yet.
 
 2. **Wake.**
-   Set the capture state `RECORDING` on both clusters, and wait one capture refresh interval, 60 seconds, so every node knows:
+   Set the capture state `RECORDING` on both clusters:
 
    ```shell
    bin/wake.sh
    ```
+
+   Each cluster here has one node, which records as soon as it stores the state.
+   With several nodes, the others follow within a second through a cluster event, and at the latest after one capture refresh interval, 60 seconds by default, which you wait before you clone in production.
 
    Log in to the account console as `test`, after signing out if you already are, so a session exists that the extension records.
 

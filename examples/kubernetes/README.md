@@ -77,7 +77,8 @@ The public host name is the proxy's Service name inside the cluster, `proxy.swit
      -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9000/q/switchyard/capture
    ```
 
-   Wait one capture refresh interval, 60 seconds by default, so that every node records.
+   Each cluster here has one node, which records as soon as it stores the state.
+   With several nodes, wait one capture refresh interval, 60 seconds by default, so that every node records.
 
 5. Clone the database, and start `GREEN`:
 
