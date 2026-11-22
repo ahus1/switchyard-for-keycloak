@@ -10,11 +10,11 @@ The findings come from the stakeholder walkthroughs after Milestone 2e, by an on
 
 ## Scope
 
-In scope: changes to the extension's and the proxy's behaviour, with their tests and docs.
+In scope: changes to the extension's and the proxy's behaviour, with their tests and docs, and the emergency path when the proxy fails while Switchyard records, a forced rollback or a bypass at the load balancer, moved from [008](../008-adoption/spec.md).
 
 Out of scope:
 
-- Documentation that needs no code change ([008](../008-adoption/spec.md)).
+- Documentation that needs no code change, the readiness check through the extension's endpoint and the status page's self-refresh ([008](../008-adoption/spec.md)).
 - CI, release signing and the supply chain ([007](../007-release/spec.md)).
 - Metrics, in Milestone 2g ([011](../011-metrics/spec.md)).
 
@@ -25,13 +25,8 @@ To be turned into EARS requirements once the open questions are settled.
 - WHEN an operator asks for a preflight check, and before every wake and cutover, THE proxy SHALL check both clusters and report each failed check with the next step: the extension is loaded in the same version on every node, the shared secret and the encryption key ID match, the health endpoint answers, forwarded headers are trusted, `BLUE` and `GREEN` don't share a cache cluster, both Keycloak versions are supported, and the clocks agree; a wake or cutover refuses while a check fails.
 - THE proxy's status page SHALL show, for the current state, what the operator can do next and what is blocking it, with the command for each step: for example "GREEN is ready and 0 batches are pending: you can switch", "BLUE is not ready: check its health endpoint", "3 batches were rejected: read the authenticated status to resync them", or a failed preflight check with its fix.
   The page stays read-only: it shows the commands to copy and has no buttons that act.
-  It refreshes itself and shows when it last read the state, in UTC, so an operator can tell a current page from a stale one: every 2 seconds while draining, every 60 seconds while both clusters sleep, and every 10 seconds otherwise; a link turns the refresh off, so an operator can copy a command.
-  The page needs no JavaScript: the proxy renders it, and an HTML `meta` refresh reloads it.
+  It keeps the self-refresh of [008](../008-adoption/spec.md), and its link to turn the refresh off lets an operator copy a command.
   The page runs no preflight check itself; it shows the result of the last one.
-- THE proxy SHALL consider a cluster ready while the last authenticated `GET` of the extension's capture report on the cluster's URL answered `200` within the readiness timeout, the request it already sends on each readiness tick, and need no management URL of the cluster; THE extension SHALL read its capture record from the database for that answer and respond `503` if the database does not answer in time, so a cluster that has lost its database is not ready, as with `/health/ready`.
-  Why: a deployment may keep Keycloak's management port to a management network or inside its Kubernetes cluster, where the proxy cannot reach `/health/ready`, while the proxy has to reach the cluster's URL anyway.
-  It amends `C-8`, which gates delivery on `/health/ready`, and the precondition of `C-14` that both clusters expose it, and replaces `/health/ready` in `R-DLV-1` and `R-PRX-38`; the preflight check and the status page then speak of the capture endpoint instead of the health endpoint.
-  Alternatives: `/health/ready` unless no management URL is set (two ways to check, to document and test); a separate readiness endpoint in the extension (a second request per tick for the same answer).
 - THE status page SHALL show the counters of each cluster next to its pending batches: delivered, in flight, failed, rejected, dropped items, held requests and hold timeouts, and the age of the oldest pending batch.
   Like today (`D-84`), the page needs no credentials, so it shows no batch or user IDs, realms, reasons, errors or versions; the advice points to the authenticated status JSON for them, which carries the same advice with the details.
 - WHEN the proxy refuses a request with `409` or `503`, THE answer SHALL name the reason and the next step.
@@ -75,11 +70,11 @@ To be turned into EARS requirements once the open questions are settled.
 - Can an operator override a failed preflight check, and how?
   An override would need to name the check and be logged with the caller (`D-128`).
 - Is there a read-only fit check that runs against a deployment before Switchyard is installed, for example a command that lists custom providers of the types Switchyard wraps, user-managed access in use, and the database, or is that a documented checklist?
-- Readiness through the capture endpoint: is one primary-key read per readiness tick and cluster, about one per second, acceptable where `D-78` answers from memory, and does Keycloak answer on a realm endpoint only after its startup and database migration have finished, on every supported version, as `/health/ready` does?
 - Does the timeline survive a restart of the proxy, in the state file?
 - Does the age of the oldest pending batch need a timestamp per queued batch, which the queue does not keep today?
 
-- A forced rollback breaks the guarantee that the target holds all changes before it gets traffic: is it worth it, or is bypassing the proxy at the load balancer, as documented in 008, the emergency path?
+- A forced rollback breaks the guarantee that the target holds all changes before it gets traffic: is it worth it, or is bypassing the proxy at the load balancer the emergency path?
+  A bypass depends on the operator's load balancer, so the guide could only describe what to do around it: block the extension's endpoints, and resync what the queue held; the proxy itself can already be removed between upgrades.
 - How does an operator find the users to resync after a rejected batch, when the proxy cannot read the encrypted items (`D-97`) and the source logged nothing: does the source extension log the user IDs of each batch, and at which level, given that they are personal data?
 - SAML single logout: Keycloak keeps the progress of a front-channel logout chain in the user session while it redirects the browser from one application to the next, and removes the session at the end.
   Does a switch mid-chain work with the replicated notes, given that the session is being removed, or does the proxy have to send the chain's steps back to where it started, like a login?

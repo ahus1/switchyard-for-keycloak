@@ -18,7 +18,7 @@ Is on call during the migration window, did not set Switchyard up, and has to de
 
 - Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, and the difference between lost and delayed changes.
 - Reads: the status page and the status JSON, the logs, `docs/operations.md`.
-- Specified in: [008](specs/008-adoption/spec.md) (runbook), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts).
+- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts).
 
 ## Security reviewer
 
@@ -33,14 +33,14 @@ Approves Switchyard before it may touch production, since it carries password ha
 Owns an application that signs in with this Keycloak and hears that the upgrade happens next week.
 
 - Needs: what the application and its users may notice, what to test, which flows (refresh, offline tokens, logout, SAML) keep working, and what the freeze forbids.
-- Reads: a page written for them, which does not exist yet.
 - Specified in: [008](specs/008-adoption/spec.md).
+- Reads: a page written for them, `docs/applications.md`, which does not exist yet.
 
 ## Team with custom extensions
 
 Runs Keycloak with its own providers: user storage, authenticators, required actions, credential types, event listeners, JPA entities.
 
-- Needs: a compatibility statement, which writes Switchyard misses, provider ordering rules, and a way to test their extensions in the sandbox.
+- Needs: a compatibility statement, which writes Switchyard misses, provider ordering rules, and a way to test their extensions with Switchyard, through the Compose example.
 - Reads: `docs/operations.md`, `docs/architecture.md`.
 - Specified in: [008](specs/008-adoption/spec.md).
 
