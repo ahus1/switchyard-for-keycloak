@@ -184,7 +184,7 @@ public class ManagementRoutes {
             page.append("<meta http-equiv=\"refresh\" content=\"").append(current.mode().draining() ? 2 : 10).append("\">\n");
         }
         page.append("""
-                <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}.logo{float:right;margin:0 0 1em 2em}</style></head>
+                <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}.logo{float:right;margin:0 0 1em 2em}.OK{color:#1a7f37}.Attention{color:#9a6700}.Problem{color:#cf222e}</style></head>
                 <body>
                 """);
         page.append("<a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
@@ -195,18 +195,28 @@ public class ManagementRoutes {
         page.append("<p>Mode: <strong>").append(escape(current.mode().name())).append("</strong></p>\n");
         page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
                 .append("</strong></p>\n");
-        page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th></tr>\n");
+        var rows = new StringBuilder();
+        Verdict overall = new Verdict(Level.OK, "");
         for (ClusterName cluster : ClusterName.values()) {
             CaptureMonitor.Observed observed = captures.observed(cluster);
             String reported = observed.report() == null ? "unknown"
                     : observed.reachable() ? observed.report().record().state().name() : "unreachable";
-            page.append("<tr><td>").append(escape(cluster.name()))
+            long pending = store.stats(cluster).pending();
+            Verdict verdict = verdict(cluster, current, observed, pending);
+            if (verdict.level().compareTo(overall.level()) > 0) {
+                overall = verdict;
+            }
+            rows.append("<tr><td>").append(escape(cluster.name()))
                     .append("</td><td>").append(escape(config.clusters().of(cluster).url().toString()))
                     .append("</td><td>").append(readiness.isReady(cluster) ? "yes" : "no")
                     .append("</td><td>").append(escape(reported))
-                    .append("</td><td>").append(store.stats(cluster).pending())
+                    .append("</td><td>").append(pending)
+                    .append("</td><td>").append(verdict.html())
                     .append("</td></tr>\n");
         }
+        page.append("<p>Overall: ").append(new Verdict(overall.level(), "").html()).append("</p>\n");
+        page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Verdict</th></tr>\n");
+        page.append(rows);
         page.append("</table>\n<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
         ctx.response()
                 .putHeader(HttpHeaders.CONTENT_TYPE, "text/html; charset=utf-8")
@@ -215,6 +225,38 @@ public class ManagementRoutes {
                 .putHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'")
                 .putHeader("X-Content-Type-Options", "nosniff")
                 .end(page.toString());
+    }
+
+    enum Level { OK, Attention, Problem }
+
+    record Verdict(Level level, String reason) {
+        String html() {
+            return "<strong class=\"" + level + "\">" + level + "</strong>" + (reason.isEmpty() ? "" : ": " + escape(reason));
+        }
+    }
+
+    /**
+     * Whether a cluster is fine, in words that need no secret (R-STA-8): no cause, ID or count of anything but batches;
+     * the status JSON and the proxy's log name the details.
+     */
+    private Verdict verdict(ClusterName cluster, StateStore.State current, CaptureMonitor.Observed observed, long pending) {
+        boolean needed = current.capture() == CaptureState.RECORDING || current.mode().draining() || current.mode().name().equals(cluster.name());
+        if (!readiness.isReady(cluster)) {
+            return needed ? new Verdict(Level.Problem, "not ready; the status JSON and the proxy's log name the cause")
+                    : new Verdict(Level.OK, "not ready, not needed while Switchyard sleeps");
+        }
+        int failed = store.failed(cluster).size();
+        if (failed > 0) {
+            return new Verdict(Level.Problem, failed + (failed == 1 ? " batch" : " batches") + " could not be applied; the status JSON names them");
+        }
+        CaptureState reported = observed.report() == null ? null : observed.report().record().state();
+        if (current.capture() != null && reported != null && reported != current.capture()) {
+            return new Verdict(Level.Attention, "capture state " + reported + ", desired " + current.capture());
+        }
+        if (pending > 0) {
+            return new Verdict(Level.Attention, pending + (pending == 1 ? " batch" : " batches") + " pending");
+        }
+        return new Verdict(Level.OK, "");
     }
 
     /** The logo of the status page, cached for a day, so a refresh of the page does not fetch it again (R-STA-5). */

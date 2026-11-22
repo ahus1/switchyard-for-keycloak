@@ -454,6 +454,11 @@ curl -sS --fail-with-body -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGE
 It shows the proxy's version (`proxyVersion`), the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending, in-flight, delivered, failed and rejected batches, and its Keycloak version.
 It also counts, for each cluster, the items that a logout superseded (`droppedItems`) and the logouts sent back to the cluster they came from (`echoedLogouts`), see [Sign-outs while draining](#sign-outs-while-draining), and the requests that [the hold](#the-hold) delayed (`held`), that it forwarded after the hold timeout (`holdTimeouts`), and that it forwarded without a hold because the limit was reached (`holdOverflows`).
 
+The management interface also serves a status page at `/`, which needs no secret and refreshes itself.
+It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
+`OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, or for batches it could not apply.
+The page names no causes, IDs or versions; the status JSON and the proxy's log do.
+
 Request a mode:
 
 ```shell

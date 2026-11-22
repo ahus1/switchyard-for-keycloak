@@ -101,6 +101,16 @@ class StatusPageTest {
     }
 
     @Test
+    void pageGivesAVerdictPerClusterAndOverall() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        String body = get("/").body();
+        assertTrue(body.contains("<th>Verdict</th>"), body);
+        assertTrue(body.contains("<td><strong class=\"Problem\">Problem</strong>: not ready; the status JSON and the proxy&#39;s log name the cause</td>"),
+                "BLUE serves and does not answer: " + body);
+        assertTrue(body.contains("<p>Overall: <strong class=\"Problem\">Problem</strong></p>"), body);
+    }
+
+    @Test
     void pageHasNoVersionErrorOrControls() throws Exception {
         String body = get("/").body().toLowerCase();
         for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "version", "error"}) {
