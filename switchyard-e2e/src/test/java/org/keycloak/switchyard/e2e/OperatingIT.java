@@ -129,6 +129,11 @@ class OperatingIT {
         JsonNode status = restarted.status();
         assertEquals("GREEN", status.get("mode").asText());
         assertEquals("RECORDING", status.get("capture").asText());
+        // R-STA-6: the versions come with the capture reports, before the new proxy carries a batch
+        E2eSettings versions = E2eSettings.load();
+        Await.until(TIMEOUT, "the restarted proxy names both versions",
+                () -> versions.blueVersion().equals(restarted.status().get("targets").get("BLUE").path("keycloakVersion").asText())
+                        && versions.greenVersion().equals(restarted.status().get("targets").get("GREEN").path("keycloakVersion").asText()));
         awaitNoBacklog();
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());

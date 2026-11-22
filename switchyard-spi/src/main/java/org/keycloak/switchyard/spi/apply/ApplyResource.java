@@ -88,7 +88,7 @@ final class ApplyResource implements RealmResourceProvider {
                 case 422 -> "not_applicable";
                 default -> "invalid";
             });
-            return Response.fromResponse(response).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
+            return versioned(response);
         } finally {
             span.end();
         }
@@ -104,7 +104,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!authorized(authorization) || dispatcher.isEmpty()) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
-        return json(200, dispatcher.get().capture().report());
+        return versioned(json(200, dispatcher.get().capture().report()));
     }
 
     /** The body names the state to store, for example {@code {"state":"RECORDING"}}. */
@@ -125,7 +125,7 @@ final class ApplyResource implements RealmResourceProvider {
         } catch (IOException | RuntimeException e) {
             return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING");
         }
-        return json(200, dispatcher.get().capture().store(session, state));
+        return versioned(json(200, dispatcher.get().capture().store(session, state)));
     }
 
     private Response applyBatch(byte[] body) {
@@ -180,6 +180,11 @@ final class ApplyResource implements RealmResourceProvider {
     private Response notApplicable(Integer item, String reason) {
         session.getTransactionManager().setRollbackOnly();
         return error(422, "not_applicable", item, reason);
+    }
+
+    // R-WIRE-6, R-STA-6
+    private static Response versioned(Response response) {
+        return Response.fromResponse(response).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
     }
 
     private static Response json(int status, Object body) {

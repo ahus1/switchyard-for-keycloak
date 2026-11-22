@@ -230,6 +230,10 @@ The user docs are `README.md`, `SECURITY.md` and `docs/`, apart from the spike r
   Why: the Compose walkthrough and the sandbox show draining and catching up as it happens, and an operator can tell a current page from a stale one; two intervals are simple to explain, and the page is cheap to render; moved from [009](../009-hardening/spec.md), whose advice on the page builds on it.
 - **R-STA-5** THE proxy's status page SHALL show the Switchyard logo, floated to the right with the text flowing around it, and link it and a line at the end of the page to the project's repository on GitHub, until the project has a homepage; THE PROXY SHALL serve the page with `Cache-Control: no-store` and the logo from its own JAR at `/switchyard.svg` with a cache time of a day.
   Why: the page is the first thing a newcomer to the Compose example or the sandbox opens, and the logo and link tell them what it belongs to and where to read more; the page is never cached, so a browser shows the current state, and the logo is cached, so the refresh of `R-STA-4` does not fetch it each time; the logo comes from the JAR, so the page needs nothing outside the management interface.
+- **R-STA-6** WHEN a cluster answers the proxy's read of its capture report, THE SPI SHALL send its Keycloak version in the header `Switchyard-Keycloak-Version`, and THE PROXY SHALL record it for the status.
+  Why: the proxy learned the version only from batches, so the status named none for a recording cluster before its first login, which a newcomer to the sandbox meets first; the proxy reads the capture report on every readiness tick (`R-DLV-11`), so the header costs no request.
+- **R-APL-28** WHEN the SPI rejects a user item because its username or email belongs to another user, THE SPI SHALL name both user IDs in the reason, and not the username or email.
+  Why: the reason reaches the proxy's status JSON and logs, which name user IDs for a resync but no personal data (`TM-13`).
 
 ### Applications
 

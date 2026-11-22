@@ -39,6 +39,7 @@ class ReadinessTest {
     private volatile String body = REPORT;
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
     private ReadinessMonitor readiness;
+    private ClusterVersions versions;
     private CaptureMonitor monitor;
 
     @BeforeAll
@@ -58,10 +59,13 @@ class ReadinessTest {
             if (hang) {
                 return;
             }
-            request.response().setStatusCode(status).putHeader("Content-Type", "application/json").end(status == 200 ? body : "");
+            request.response().setStatusCode(status).putHeader("Content-Type", "application/json")
+                    .putHeader("Switchyard-Keycloak-Version", "26.8.0").end(status == 200 ? body : "");
         }).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         readiness = new ReadinessMonitor();
-        monitor = new CaptureMonitor(vertx, config(Map.of()), new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, new ObjectMapper());
+        versions = new ClusterVersions();
+        monitor = new CaptureMonitor(vertx, config(Map.of()), new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, new ObjectMapper(),
+                versions);
     }
 
     @AfterEach
@@ -99,6 +103,7 @@ class ReadinessTest {
         monitor.start();
         await("ready on a 200 report", () -> readiness.isReady(ClusterName.GREEN));
         assertEquals(List.of(ClusterName.GREEN), turnedReady);
+        assertEquals("26.8.0", versions.get(ClusterName.GREEN), "the version comes with the capture answer, before any batch");
         assertEquals("Bearer s3cret", authorizations.get(0));
         assertFalse(readiness.isReady(ClusterName.BLUE), "BLUE does not answer");
         await("BLUE's problem", () -> problem(ClusterName.BLUE).contains("does not answer at "));
@@ -147,7 +152,7 @@ class ReadinessTest {
         java.util.logging.Logger logger = java.util.logging.Logger.getLogger(CaptureMonitor.class.getName());
         logger.addHandler(handler);
         CaptureMonitor withOption = new CaptureMonitor(vertx, config(Map.of("switchyard.clusters.blue.management-url", "http://blue:9000")),
-                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(), new ObjectMapper());
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(), new ObjectMapper(), new ClusterVersions());
         try {
             withOption.start();
         } finally {

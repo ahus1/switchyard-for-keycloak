@@ -159,7 +159,7 @@ class DeliveryTest {
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         readiness = new ReadinessMonitor();
-        captureMonitor = new CaptureMonitor(vertx, config, new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, MAPPER);
+        captureMonitor = new CaptureMonitor(vertx, config, new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, MAPPER, new ClusterVersions());
         spans = InMemorySpanExporter.create();
         tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);

@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.keycloak.switchyard.common.ClusterName;
 
-/** The Keycloak version each cluster last reported on an ingestion request or an apply response (R-STA-1, R-WIRE-6). */
+/** The Keycloak version each cluster last reported on an ingestion request, an apply response or a capture answer (R-STA-1, R-STA-6, R-WIRE-6). */
 @ApplicationScoped
 public class ClusterVersions {
 

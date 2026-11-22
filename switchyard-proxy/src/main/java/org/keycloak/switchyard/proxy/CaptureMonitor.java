@@ -21,6 +21,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * Reads each cluster's capture report on the readiness tick and sends the desired capture state to a cluster that reports another one
@@ -35,7 +36,6 @@ public class CaptureMonitor {
     private static final Logger LOG = Logger.getLogger(CaptureMonitor.class);
     private static final String PATH = "/realms/master/switchyard/capture";
 
-    /** The last answer of a cluster; {@code report} is {@code null} until the first one, and {@code reachable} tells whether the last attempt succeeded. */
     /**
      * The last report that a cluster answered with, whether its last read succeeded and, when it did not, why, in words an operator can act on.
      */
@@ -58,17 +58,20 @@ public class CaptureMonitor {
     private final StateStore states;
     private final ReadinessMonitor readiness;
     private final ObjectMapper mapper;
+    private final ClusterVersions versions;
     private final WebClient client;
     private final Map<ClusterName, Cluster> clusters = new EnumMap<>(ClusterName.class);
     private volatile boolean closed;
 
     @Inject
-    public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ReadinessMonitor readiness, ObjectMapper mapper) {
+    public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ReadinessMonitor readiness, ObjectMapper mapper,
+            ClusterVersions versions) {
         this.vertx = vertx;
         this.config = config;
         this.states = states;
         this.readiness = readiness;
         this.mapper = mapper;
+        this.versions = versions;
         this.client = WebClient.create(vertx);
         for (ClusterName name : ClusterName.values()) {
             clusters.put(name, new Cluster());
@@ -172,6 +175,9 @@ public class CaptureMonitor {
             }
             Observed before = cluster.observed;
             boolean answered = report != null;
+            if (answered) {
+                versions.record(name, result.result().getHeader(WireHeaders.KEYCLOAK_VERSION));
+            }
             readiness.update(name, answered);
             cluster.observed = new Observed(answered ? report : before.report(), answered, problem);
             if (answered != before.reachable()) {
