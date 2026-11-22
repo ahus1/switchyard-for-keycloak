@@ -77,6 +77,8 @@ Don't implement anything from a later milestone while working on an earlier one.
 - Commit regularly and automatically, without waiting to be asked, at each meaningful step: a spec, plan or task list draft or revision, each completed task once the full verify is green, and each fix.
   Keep each commit focused on one logical change with a message that explains why.
   When sub-agents do the work, they prepare the change and report; the coordinator commits.
+- Commit locally, but push only after the maintainer agrees to that push; this includes force-pushes, which also rewrite `main` for everyone else.
+  A task that needs CI runs on `main`, as the release automation of 007 did, asks for that agreement once for the task.
 - Spec work (constitution, spec, plan, tasks, PRFAQ, and reviews of them) may run in the main loop; a sub-agent for spec work uses Opus, currently `claude-opus-5.5`.
   Coding and testing sub-agents always use Sonnet, currently `claude-sonnet-5.5`.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
