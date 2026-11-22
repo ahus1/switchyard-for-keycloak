@@ -7,7 +7,7 @@ It uses the same container environment as the end-to-end tests (`SwitchyardEnvir
 
 - JDK 21 or later, with `JAVA_HOME` set.
 - A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
-- `curl` for the helper scripts.
+- `curl` for the helper scripts, and optionally `jq`, which indents the output of `dev/status.sh`.
 - Free ports 8080 to 8085 on `localhost`.
 
 The Maven wrapper provides Maven; the first start downloads the Keycloak, PostgreSQL, Java and Alpine images.
@@ -73,9 +73,12 @@ The ports stay the same across restarts and for each new `GREEN`, so one remote 
 
 Your IDE's HotSwap reloads changed method bodies over the debugger without a restart; a changed signature or a new class needs a new start of the sandbox.
 
-Helper scripts, run from another terminal:
+Helper scripts, run from another terminal.
+Each script prints the `curl` request it sends before it sends it, with the secret written as `$SWITCHYARD_SECRET`, so you can copy the request into a runbook.
+Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy's management interface uses a private one; the scripts pass it to `curl` as `--cacert`.
 
 - `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
+  It indents the answer when `jq` is installed.
 - `dev/cutover.sh <mode>` requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`.
   The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
