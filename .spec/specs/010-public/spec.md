@@ -64,6 +64,9 @@ From the walkthroughs of [008](../008-adoption/spec.md):
 - One public roadmap section that the README and the PRFAQ link to, and a public part of the PRFAQ that stands alone, without links into `.spec/`.
 - The diagrams exported as SVG for slides, and sample latency numbers from the sandbox's traces.
 - For migration consultants, once real migrations give measurements: an estimate of the migration window (clone, `GREEN`'s schema migration, drain, and the time until a rollback can be given up), other moves to a new cluster with its own database, such as a database upgrade, new infrastructure or a switchover between regions with its latency, and short checklists for virtual machines and the Keycloak Operator.
+- The user docs published on GitHub Pages, built with Antora from AsciiDoc, which Keycloak's own docs use, so Keycloak contributors know the format; Antora builds a version of the docs from each release branch.
+  It converts `docs/` from Markdown to AsciiDoc, renders the Mermaid diagrams through Kroki or with Mermaid's JavaScript in the browser, which the plan chooses, and replaces markdownlint and lychee for the converted files with checks for AsciiDoc; `.spec/` stays Markdown.
+  Alternative: MkDocs Material, which keeps the Markdown and its checks, but differs from Keycloak's docs.
 - The entries in `.spec/keycloak-follow-ups.md` rewritten for upstream readers, with impact and reproduction steps and without internal IDs, and follow-ups for the riskiest internals, once the maintainers engage upstream.
 
 ## Open questions
