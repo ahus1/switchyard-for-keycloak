@@ -15,6 +15,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.WireHeaders;
+import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 
@@ -107,6 +108,7 @@ public final class Dispatcher {
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + config.secret())
                 .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
+                .header(WireHeaders.SWITCHYARD_VERSION, Switchyard.VERSION)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
         Tracing.inject(request);
         return request.build();

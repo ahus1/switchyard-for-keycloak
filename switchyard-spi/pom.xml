@@ -72,6 +72,16 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <!-- R-STA-9: the extension's own version -->
+                <directory>src/main/resources-filtered</directory>
+                <filtering>true</filtering>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <!-- D-41: interfaces of newer Keycloak versions that the SPI compiles against, left out of the JAR -->

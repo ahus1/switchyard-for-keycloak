@@ -60,7 +60,7 @@ class ReadinessTest {
                 return;
             }
             request.response().setStatusCode(status).putHeader("Content-Type", "application/json")
-                    .putHeader("Switchyard-Keycloak-Version", "26.8.0").end(status == 200 ? body : "");
+                    .putHeader("Switchyard-Keycloak-Version", "26.8.0").putHeader("Switchyard-Version", "1.2.3").end(status == 200 ? body : "");
         }).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         readiness = new ReadinessMonitor();
         versions = new ClusterVersions();
@@ -103,7 +103,8 @@ class ReadinessTest {
         monitor.start();
         await("ready on a 200 report", () -> readiness.isReady(ClusterName.GREEN));
         assertEquals(List.of(ClusterName.GREEN), turnedReady);
-        assertEquals("26.8.0", versions.get(ClusterName.GREEN), "the version comes with the capture answer, before any batch");
+        assertEquals("26.8.0", versions.keycloak(ClusterName.GREEN), "the version comes with the capture answer, before any batch");
+        assertEquals("1.2.3", versions.switchyard(ClusterName.GREEN), "and so does the extension's");
         assertEquals("Bearer s3cret", authorizations.get(0));
         assertFalse(readiness.isReady(ClusterName.BLUE), "BLUE does not answer");
         await("BLUE's problem", () -> problem(ClusterName.BLUE).contains("does not answer at "));

@@ -113,6 +113,7 @@ The proxy answers `409` with one of these reasons, and changes nothing.
 | `mode` | The current mode. | The mode you requested. |
 | `capture` | The desired capture state; absent until it is set or adopted from the clusters. | `RECORDING` during an upgrade, `SLEEPING` between upgrades. |
 | `targets.<cluster>.keycloakVersion` | The Keycloak version the cluster last reported; `null` until it answers. | The version you run on it. |
+| `targets.<cluster>.switchyardVersion` | The version of the extension the cluster last reported; `null` until it answers. | The same as `proxyVersion`. |
 | `targets.<cluster>.ready` | Whether the cluster answers on its capture endpoint. | `true` for every running cluster. |
 | `targets.<cluster>.pending` | Batches queued for the cluster. | `0`, or falling; it grows while the cluster is not ready. |
 | `targets.<cluster>.inFlight` | Batches being delivered now. | Low, at most `switchyard.delivery.concurrency`. |

@@ -420,7 +420,7 @@ It shows the mode, the desired capture state and, for each cluster, whether it i
 
 The management interface also serves a status page at `/`, which needs no secret and refreshes itself.
 It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
-`OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, or for batches it could not apply.
+`OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.
 The page names no causes, IDs or versions; the status JSON and the proxy's log do.
 
 Request a mode:

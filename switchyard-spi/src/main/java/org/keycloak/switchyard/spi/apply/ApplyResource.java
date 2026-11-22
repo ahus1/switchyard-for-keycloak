@@ -184,7 +184,8 @@ final class ApplyResource implements RealmResourceProvider {
 
     // R-WIRE-6, R-STA-6
     private static Response versioned(Response response) {
-        return Response.fromResponse(response).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION).build();
+        return Response.fromResponse(response).header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
+                .header(WireHeaders.SWITCHYARD_VERSION, Switchyard.VERSION).build();
     }
 
     private static Response json(int status, Object body) {

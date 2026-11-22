@@ -28,7 +28,6 @@ import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
-import org.keycloak.switchyard.common.WireHeaders;
 
 /** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
 @ApplicationScoped
@@ -133,7 +132,7 @@ public class ManagementRoutes {
                 return;
             }
         }
-        versions.record(batch.sourceCluster(), ctx.request().getHeader(WireHeaders.KEYCLOAK_VERSION));
+        versions.record(batch.sourceCluster(), ctx.request()::getHeader);
         ingestion.ingest(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader)).onSuccess(response -> {
             try {
                 ctx.response().setStatusCode(202)
@@ -158,7 +157,7 @@ public class ManagementRoutes {
             var failures = store.failed(cluster).stream()
                     .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason()))
                     .toList();
-            targets.put(cluster, new StatusResponse.Target(versions.get(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
+            targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
                     hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
@@ -240,6 +239,10 @@ public class ManagementRoutes {
      * the status JSON and the proxy's log name the details.
      */
     private Verdict verdict(ClusterName cluster, StateStore.State current, CaptureMonitor.Observed observed, long pending) {
+        String extension = versions.switchyard(cluster);
+        if (extension != null && !extension.equals(proxyVersion)) {
+            return new Verdict(Level.Problem, "its extension and the proxy come from different Switchyard releases; the status JSON names both");
+        }
         boolean needed = current.capture() == CaptureState.RECORDING || current.mode().draining() || current.mode().name().equals(cluster.name());
         if (!readiness.isReady(cluster)) {
             return needed ? new Verdict(Level.Problem, "not ready; the status JSON and the proxy's log name the cause")

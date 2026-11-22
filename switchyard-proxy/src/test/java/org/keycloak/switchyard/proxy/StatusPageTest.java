@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.util.Map;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
 
 @QuarkusTest
 @TestProfile(StatusPageTest.Profile.class)
@@ -31,8 +32,14 @@ class StatusPageTest {
     @ConfigProperty(name = "quarkus.management.port")
     int managementPort;
 
+    @ConfigProperty(name = "quarkus.application.version")
+    String proxyVersion;
+
     @Inject
     StateStore modes;
+
+    @Inject
+    ClusterVersions versions;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -108,6 +115,19 @@ class StatusPageTest {
         assertTrue(body.contains("<td><strong class=\"Problem\">Problem</strong>: not ready; the status JSON and the proxy&#39;s log name the cause</td>"),
                 "BLUE serves and does not answer: " + body);
         assertTrue(body.contains("<p>Overall: <strong class=\"Problem\">Problem</strong></p>"), body);
+    }
+
+    @Test
+    void pageNamesAnExtensionFromAnotherRelease() throws Exception {
+        try {
+            versions.record(ClusterName.BLUE, Map.of("Switchyard-Version", "0.0.1")::get);
+            String body = get("/").body();
+            assertTrue(body.contains("<td><strong class=\"Problem\">Problem</strong>: its extension and the proxy come from different Switchyard releases;"
+                    + " the status JSON names both</td>"), body);
+            assertFalse(body.toLowerCase().contains("0.0.1"), "the page names no release");
+        } finally {
+            versions.record(ClusterName.BLUE, Map.of("Switchyard-Version", proxyVersion)::get);
+        }
     }
 
     @Test

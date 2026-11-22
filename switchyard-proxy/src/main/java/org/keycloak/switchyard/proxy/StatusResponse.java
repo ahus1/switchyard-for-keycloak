@@ -24,10 +24,12 @@ public record StatusResponse(String proxyVersion, Mode mode, @JsonInclude(JsonIn
 
     /**
      * The state of one cluster and the queue towards it; {@code oldestPendingSeqId} and {@code lastError} are null when there are none,
-     * and {@code keycloakVersion} until the cluster has reported its version.
+     * and {@code keycloakVersion} and {@code switchyardVersion} until the cluster has reported them; {@code switchyardVersion} is the version
+     * of the cluster's extension (R-STA-9).
      */
     public record Target(
             @JsonInclude(JsonInclude.Include.ALWAYS) String keycloakVersion,
+            @JsonInclude(JsonInclude.Include.ALWAYS) String switchyardVersion,
             boolean ready,
             long pending,
             long delivered,

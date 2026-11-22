@@ -29,6 +29,7 @@ To be turned into EARS requirements once the open questions are settled.
   The page runs no preflight check itself; it shows the result of the last one.
 - THE status page SHALL show the counters of each cluster next to its pending batches: delivered, in flight, failed, rejected, dropped items, held requests and hold timeouts, and the age of the oldest pending batch.
   Like today (`D-84`), the page needs no credentials, so it shows no batch or user IDs, realms, reasons, errors or versions; the advice points to the authenticated status JSON for them, which carries the same advice with the details.
+- WHEN a cluster's extension reports a Switchyard version other than the proxy's (`R-STA-9` of [008](../008-adoption/spec.md)), THE proxy SHALL refuse to wake capture and to start a cutover with `409`, naming both versions, and SHALL refuse batches from that extension, so its log names both versions (`D-168`).
 - WHEN the proxy refuses a request with `409` or `503`, THE answer SHALL name the reason and the next step.
 - THE status JSON and every refusal SHALL carry a stable, documented code for each state, piece of advice and refusal reason, and the status JSON a schema version, so automation keeps working across Switchyard releases.
 - THE proxy SHALL keep a timeline of the upgrade, each change of mode and capture state with its time, the duration of each drain and the counters at each switch, and the status JSON SHALL show it, so an operator can hand a report to the sign-off.

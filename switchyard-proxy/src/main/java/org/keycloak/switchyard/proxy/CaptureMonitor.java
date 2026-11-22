@@ -21,7 +21,6 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * Reads each cluster's capture report on the readiness tick and sends the desired capture state to a cluster that reports another one
@@ -176,7 +175,7 @@ public class CaptureMonitor {
             Observed before = cluster.observed;
             boolean answered = report != null;
             if (answered) {
-                versions.record(name, result.result().getHeader(WireHeaders.KEYCLOAK_VERSION));
+                versions.record(name, result.result()::getHeader);
             }
             readiness.update(name, answered);
             cluster.observed = new Observed(answered ? report : before.report(), answered, problem);

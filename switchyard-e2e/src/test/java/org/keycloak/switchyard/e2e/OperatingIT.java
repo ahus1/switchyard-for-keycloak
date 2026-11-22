@@ -158,6 +158,9 @@ class OperatingIT {
         E2eSettings settings = E2eSettings.load();
         assertEquals(settings.blueVersion(), targets.get("BLUE").get("keycloakVersion").asText());
         assertEquals(settings.greenVersion(), targets.get("GREEN").get("keycloakVersion").asText());
+        String proxyVersion = restarted.status().get("proxyVersion").asText();
+        assertEquals(proxyVersion, targets.get("BLUE").get("switchyardVersion").asText(), "the extension comes from the proxy's build");
+        assertEquals(proxyVersion, targets.get("GREEN").get("switchyardVersion").asText());
     }
 
     // leaves the shared environment in mode BLUE with both clusters recording, also after a failure

@@ -25,7 +25,6 @@ import java.util.function.Consumer;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * Sends one claimed batch to the target's apply endpoint and records the result in the store (R-DLV-3 … R-DLV-5).
@@ -134,7 +133,7 @@ public class Deliverer {
         String spanOutcome = "retry";
         try {
             if (response != null && (response.statusCode() == 204 || response.statusCode() == 422)) {
-                versions.record(target, response.getHeader(WireHeaders.KEYCLOAK_VERSION));
+                versions.record(target, response::getHeader);
             }
             if (response != null && response.statusCode() == 204) {
                 store.complete(seqId, DeliveryOutcome.APPLIED, null);
