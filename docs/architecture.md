@@ -128,7 +128,7 @@ Writes while applying a batch capture nothing, so applying never echoes back.
 
 Because the wrappers see every change, events add no user to a batch: a login or a refresh sends only its session, and an administrator's sign-out of all sessions sends a sign-out, while the new not-before time reaches the batch through the user provider.
 Bulk writes that bypass the per-user methods, such as Keycloak's removal of all users of a realm or of a federation, run only in database migrations and frozen edits.
-Writes that bypass Keycloak's user API, for example directly in the database, are not captured (`L-21`).
+Writes that bypass Keycloak's user API, for example directly in the database, are not captured. <!-- L-21 -->
 
 ### The user provider and its user models
 
@@ -155,7 +155,7 @@ A removal of such a user removes the user's local data and sessions on the other
 From Keycloak 26.7, the OID4VC feature stores, for each user, the verifiable credentials the user can get, one per credential scope, and a record of each issuance to a client, such as a wallet, with its expiry.
 The extension sends them with the user and writes them on the other cluster with the same IDs, through Keycloak's entity manager, because Keycloak's own writes generate new IDs.
 It reaches them by reflection, because it compiles against the oldest supported Keycloak version, which lacks them.
-A cluster whose version does not store them applies the rest of the user and logs a `WARN` (`L-25`).
+A cluster whose version does not store them applies the rest of the user and logs a `WARN`. <!-- L-25 -->
 
 ### Stored events
 
@@ -166,7 +166,7 @@ A stored event never changes once written, so a batch that holds only stored eve
 On the other cluster, the apply writes each event directly to the event store, not through Keycloak's event builder, so the realm's event settings do not filter it and no event listener runs.
 It skips an event whose ID is already stored at that time, so a repeated batch or a resync adds no duplicate, and an event whose type it does not know, which it counts.
 
-For Keycloak's JPA event store, the wrapper is a subclass of the JPA store, because Keycloak's expiry of admin events casts the store to that class (`KF-14`); any other event store gets a plain delegating wrapper.
+For Keycloak's JPA event store, the wrapper is a subclass of the JPA store, because Keycloak's expiry of admin events casts the store to that class; <!-- KF-14 --> any other event store gets a plain delegating wrapper.
 
 ### Single-use records
 

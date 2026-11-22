@@ -117,9 +117,9 @@ Start from mode `BLUE` with `GREEN` running.
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
 The account console's logo comes from a sandbox-only theme that each cluster's image provides in its own variant; the realm configuration is the same on both clusters.
 This is so you can see which cluster is currently serving the account console.
-In production, all traffic, including admin traffic, goes through the proxy (`C-14`).
+In production, all traffic, including admin traffic, goes through the proxy. <!-- C-14 -->
 Admin changes to users and their sessions are replicated, even when made directly on one cluster's admin console.
-Changes to the realm configuration, clients or groups are not; the operational preconditions freeze them during a migration window (`C-14`).
+Changes to the realm configuration, clients or groups are not; the operational preconditions freeze them during a migration window. <!-- C-14 -->
 
 ## Troubleshooting
 

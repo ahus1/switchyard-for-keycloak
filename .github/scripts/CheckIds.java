@@ -11,7 +11,10 @@ import java.util.stream.Stream;
 
 /**
  * Fails when an ID such as {@code R-CI-15}, {@code D-147} or {@code L-24} is defined twice, and when the default
- * upgrade path in {@code .github/supported-versions.json} differs from the POM's (R-CI-15, D-145, D-147).
+ * upgrade path in {@code .github/supported-versions.json} differs from the POM's (R-CI-15, D-145, D-147), and when
+ * {@code README.md}, {@code SECURITY.md} or a file in {@code docs/} names an ID outside an HTML comment (R-DOC-15).
+ * The spikes ({@code docs/spike-*.md}) and the release notes are exempt, and {@code docs/threat-model.md} keeps its
+ * {@code TM-*} IDs.
  * <p>
  * The decision log repeats the plans' decisions, the registers repeat the limitations and follow-ups the specs
  * introduce, and the operations guide repeats the limitations, so an ID may be defined once in each group: the
@@ -53,12 +56,54 @@ public class CheckIds {
             }
         });
         checkDefaultPath(errors);
+        checkUserDocs(errors);
 
         errors.forEach(System.err::println);
         if (!errors.isEmpty()) {
             System.exit(1);
         }
-        System.out.println("Checked " + definitions.size() + " definitions and the default upgrade path.");
+        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path and the IDs in the user docs.");
+    }
+
+    private static void checkUserDocs(List<String> errors) throws IOException {
+        Pattern id = Pattern.compile("(?<![\\w-])" + ID + "(?![\\w-])");
+        Path threatModel = Path.of("docs", "threat-model.md");
+        List<Path> files = new ArrayList<>(List.of(Path.of("README.md"), Path.of("SECURITY.md")));
+        try (Stream<Path> docs = Files.list(Path.of("docs"))) {
+            docs.filter(p -> p.toString().endsWith(".md") && !p.getFileName().toString().startsWith("spike-"))
+                    .sorted().forEach(files::add);
+        }
+        for (Path file : files) {
+            if (!Files.exists(file)) {
+                continue;
+            }
+            List<String> lines = Files.readAllLines(file);
+            boolean inComment = false;
+            for (int i = 0; i < lines.size(); i++) {
+                StringBuilder text = new StringBuilder();
+                String rest = lines.get(i);
+                while (!rest.isEmpty()) {
+                    if (inComment) {
+                        int end = rest.indexOf("-->");
+                        inComment = end < 0;
+                        rest = end < 0 ? "" : rest.substring(end + 3);
+                    } else {
+                        int start = rest.indexOf("<!--");
+                        text.append(start < 0 ? rest : rest.substring(0, start));
+                        inComment = start >= 0;
+                        rest = start < 0 ? "" : rest.substring(start + 4);
+                    }
+                }
+                Matcher matcher = id.matcher(text);
+                while (matcher.find()) {
+                    if (file.equals(threatModel) && matcher.group(1).startsWith("TM-")) {
+                        continue;
+                    }
+                    errors.add(file + ":" + (i + 1) + ": " + matcher.group(1)
+                            + " in the rendered text of a user doc; name it in words or put it in an HTML comment (R-DOC-15)");
+                }
+            }
+        }
     }
 
     private static List<Path> markdown(Path... roots) throws IOException {
