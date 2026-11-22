@@ -187,7 +187,7 @@ public class ManagementRoutes {
                 <body>
                 """);
         page.append("<a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
-                .append("\" alt=\"Switchyard\" width=\"240\"></a>\n<h1>Switchyard</h1>\n");
+                .append("\" alt=\"Switchyard\" width=\"480\"></a>\n<h1>Switchyard</h1>\n");
         page.append("<p>Read at ").append(Instant.now().truncatedTo(ChronoUnit.SECONDS)).append(" - ")
                 .append(refreshOff ? "<a href=\"/\">Turn refresh on</a>" : "<a href=\"/?refresh=off\">Turn refresh off</a>")
                 .append("</p>\n");
