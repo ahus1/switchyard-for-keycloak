@@ -207,9 +207,9 @@ Configure TLS for every call between the components:
 - The extension: set `--spi-events-listener--switchyard--ingestion-url` to an `https` URL, and add the CA certificate of the proxy's management port to Keycloak's `--truststore-paths`, which the extension uses.
 - The proxy's management port: set `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files`.
   Your own calls to the status and cutover endpoints then use `https` as well.
-- The proxy's calls to the clusters: set the cluster URLs and management URLs to `https` URLs, and give the proxy a trust store with the clusters' CA certificate through `JAVA_OPTS`, for example `-Djavax.net.ssl.trustStore=/opt/truststore.p12 -Djavax.net.ssl.trustStorePassword=…`.
+- The proxy's calls to the clusters: set the cluster URLs to `https` URLs, and give the proxy a trust store with the clusters' CA certificate through `JAVA_TOOL_OPTIONS`, for example `-Djavax.net.ssl.trustStore=/opt/truststore.p12 -Djavax.net.ssl.trustStorePassword=…`; the proxy's image starts Java directly, so it does not read `JAVA_OPTS`.
 
-Switchyard's tests and the sandbox use plain HTTP; TLS between the components is not tested yet.
+The [Compose example](../examples/compose/README.md) uses TLS for every call between the components; Switchyard's end-to-end tests and the sandbox use plain HTTP.
 
 ### The encryption key
 
