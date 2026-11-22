@@ -21,9 +21,10 @@ import java.util.function.Consumer;
  * The developer sandbox: the end-to-end environment in one foreground process (R-SBX-1 … R-SBX-7).
  * <p>
  * It starts the proxy and {@code BLUE}, writes URLs and credentials to the sandbox file, prints the URLs and the
- * file's path without secrets (C-11), and then reads commands from the console: {@code new} clones the {@code BLUE}
- * database and (re)starts {@code GREEN} on the clone; an empty line, {@code stop} or a signal stops the sandbox and
- * removes its containers.
+ * file's path without secrets (C-11), and then reads commands from the console: {@code rebuild-green} rebuilds
+ * {@code GREEN}'s image from the current extension JAR, clones the {@code BLUE} database and (re)starts {@code GREEN}
+ * on the clone; {@code stop}, {@code exit}, {@code quit} or a signal stops the sandbox and removes its containers;
+ * {@code help}, an empty line or an unknown command lists the commands (R-SBX-15, R-SBX-16).
  * <p>
  * Configuration, from environment variables: {@code SANDBOX_PUBLIC_URL} (default {@code http://localhost:8080}; the
  * admin consoles of {@code BLUE} and {@code GREEN} use the next two ports) and {@code SANDBOX_ENV_FILE} (default
@@ -77,15 +78,18 @@ public final class SandboxMain {
             out.println("Public URL:        " + address.publicUrl());
             out.println("Management URL:    " + address.managementUrl());
             out.println("BLUE admin console: " + address.adminUrl("BLUE") + "/admin/");
-            out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'green')");
+            out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'rebuild-green')");
             out.println("Jaeger UI:         " + address.jaegerUrl());
             out.println("Credentials:       " + envFile.toAbsolutePath());
             if (SwitchyardEnvironment.DEBUG) {
                 out.println("Debug ports:       BLUE " + address.host() + ":" + address.debugPort("BLUE")
-                        + ", GREEN " + address.host() + ":" + address.debugPort("GREEN") + " (after 'green')"
+                        + ", GREEN " + address.host() + ":" + address.debugPort("GREEN") + " (after 'rebuild-green')"
                         + ", proxy " + address.host() + ":" + address.debugPort("proxy"));
             }
-            out.println("Commands: 'green' clones the BLUE database and starts GREEN; Enter or 'stop' stops the sandbox.");
+            if (address.loopback()) {
+                out.println("Passwords:         admin '" + Secrets.SANDBOX_ADMIN_PASSWORD + "', all users '" + Secrets.SANDBOX_USER_PASSWORD + "'");
+            }
+            out.println(COMMANDS);
             if (commands(environment, console, out)) {
                 stopped.await();
             }
@@ -95,6 +99,12 @@ public final class SandboxMain {
             stop.run();
         }
     }
+
+    private static final String COMMANDS = """
+            Commands:
+              rebuild-green     rebuild GREEN's image from switchyard-spi/target/, clone the BLUE database and (re)start GREEN
+              stop, exit, quit  stop the sandbox and remove its containers
+              help              list the commands""";
 
     private static void deleteQuietly(Path file) {
         try {
@@ -110,11 +120,12 @@ public final class SandboxMain {
             String line;
             while ((line = console.readLine()) != null) {
                 switch (line.strip()) {
-                    case "", "stop" -> {
+                    case "stop", "exit", "quit" -> {
                         return false;
                     }
-                    case "green" -> startGreen(environment, out);
-                    default -> out.println("Unknown command '" + line.strip() + "'; use 'green' or 'stop'.");
+                    case "rebuild-green" -> rebuildGreen(environment, out);
+                    case "", "help" -> out.println(COMMANDS);
+                    default -> out.println("Unknown command '" + line.strip() + "'.\n" + COMMANDS);
                 }
             }
             out.println("Console closed; stop the sandbox with a signal (Ctrl+C).");
@@ -124,7 +135,7 @@ public final class SandboxMain {
         }
     }
 
-    private static void startGreen(SwitchyardEnvironment environment, PrintStream out) {
+    private static void rebuildGreen(SwitchyardEnvironment environment, PrintStream out) {
         String mode = environment.proxy().status().path("mode").asText();
         if (!"BLUE".equals(mode)) {
             out.println("The proxy is in mode " + mode + "; switch back to BLUE before replacing GREEN.");
@@ -134,6 +145,10 @@ public final class SandboxMain {
             if (environment.greenNode() != null) {
                 out.println("Stopping GREEN …");
                 environment.stopGreen();
+            }
+            out.println("Building GREEN's image from the current extension JAR …");
+            if (!environment.rebuildGreenImage()) {
+                out.println("The extension JAR is unchanged; GREEN keeps its image.");
             }
             out.println("Cloning the BLUE database and starting GREEN …");
             environment.cloneBlueDatabase();

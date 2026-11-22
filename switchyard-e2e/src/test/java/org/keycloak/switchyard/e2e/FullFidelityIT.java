@@ -47,7 +47,7 @@ class FullFidelityIT {
         ProxyNode proxy = environment.proxy();
         KeycloakNode blueNode = environment.blueNode();
         String clientSecret = environment.secrets().clientSecret();
-        AdminClient admin = new AdminClient(environment.publicUrl(), environment.secrets().adminPassword());
+        AdminClient admin = new AdminClient(environment.publicUrl(), environment.secrets().adminClientSecret());
         assertEquals("BLUE", proxy.status().get("mode").asText());
 
         KeycloakNode greenNode = environment.greenNode();

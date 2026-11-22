@@ -39,8 +39,9 @@ import org.junit.jupiter.api.Test;
 import org.testcontainers.DockerClientFactory;
 
 /**
- * Runs the developer sandbox without interaction: start, check the sandbox file, the scripts, the URLs and the directory user's login, stop,
- * and check that its containers and network are gone (R-SBX-9, R-SBX-12).
+ * Runs the developer sandbox without interaction: start, check the sandbox file, the fixed passwords, the scripts, the URLs, the
+ * directory user's login and the console commands, stop, and check that its containers and network are gone (R-SBX-9, R-SBX-12,
+ * R-SBX-16, R-SBX-17).
  */
 class SandboxIT {
 
@@ -83,13 +84,18 @@ class SandboxIT {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
             assertEquals(environment.get().secrets().encryptionKey(), values.getProperty("ENCRYPTION_KEY"), "the key that both clusters have");
+            // on the loopback interface, the passwords typed in the browser are fixed, and the admin client keeps a generated secret
+            assertEquals(Secrets.SANDBOX_ADMIN_PASSWORD, values.getProperty("ADMIN_PASSWORD"));
+            assertEquals(Secrets.SANDBOX_USER_PASSWORD, values.getProperty("TEST_PASSWORD"));
+            assertEquals(Secrets.SANDBOX_USER_PASSWORD, values.getProperty("LDAP_PASSWORD"));
+            assertFalse(environment.get().secrets().adminClientSecret().equals(Secrets.SANDBOX_ADMIN_PASSWORD));
 
             String statusOutput = runScript("status.sh", envFile);
-            assertTrue(statusOutput.contains("\"mode\":\"BLUE\""), statusOutput);
+            assertTrue(statusOutput.matches("(?s).*\"mode\": ?\"BLUE\".*"), statusOutput);
             String wakeOutput = runScript("wake.sh", envFile);
-            assertTrue(wakeOutput.contains("\"capture\":\"RECORDING\""), wakeOutput);
+            assertTrue(wakeOutput.matches("(?s).*\"capture\": ?\"RECORDING\".*"), wakeOutput);
             String purgeOutput = runScript("purge.sh", envFile, "GREEN");
-            assertTrue(purgeOutput.contains("\"target\":\"GREEN\""), purgeOutput);
+            assertTrue(purgeOutput.matches("(?s).*\"target\": ?\"GREEN\".*"), purgeOutput);
 
             String issuer = address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
             HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");
@@ -100,7 +106,7 @@ class SandboxIT {
             assertTrue(adminConsole.body().contains("\"authServerUrl\": \"" + address.adminUrl("BLUE") + "\""), adminConsole.body());
             HttpResponse<String> account = get(address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/account/");
             String resourceUrl = account.body().replaceAll("(?s).*\"resourceUrl\": \"([^\"]*)\".*", "$1");
-            assertTrue(get(address.publicUrl() + resourceUrl + "/switchyard-cluster.svg").body().contains(">BLUE</text>"), account.body());
+            assertTrue(get(address.publicUrl() + resourceUrl + "/switchyard-cluster.svg").body().contains(">BLUE " + E2eSettings.load().blueVersion() + "</text>"), account.body());
             // the directory user logs in on BLUE through the component without import, and the directory answers on its host port
             JsonNode tokens = new Browser(address.publicUrl(), address.publicUrl()).realm(values.getProperty("LDAP_REALM"))
                     .login(values.getProperty("LDAP_USERNAME"), values.getProperty("LDAP_PASSWORD"), values.getProperty("CLIENT_SECRET"));
@@ -111,14 +117,23 @@ class SandboxIT {
             String proxyLogs = environment.get().proxy().logs();
             assertFalse(proxyLogs.contains("Thread blocked"), proxyLogs);
 
+            // an empty line, help and an unknown command list the commands and leave the sandbox running
+            int listed = output.toString(StandardCharsets.UTF_8).split("rebuild-green  ", -1).length;
+            console.write("\nhelp\nnonsense\n".getBytes(StandardCharsets.UTF_8));
+            console.flush();
+            Await.until(Duration.ofSeconds(10), "the command lists",
+                    () -> output.toString(StandardCharsets.UTF_8).split("rebuild-green  ", -1).length == listed + 3);
+            assertTrue(sandbox.isAlive(), "the sandbox stopped on an empty line");
+
             String printed = output.toString(StandardCharsets.UTF_8);
             assertTrue(printed.contains(envFile.toString()), printed);
             assertTrue(printed.matches("(?s).*\\[ *\\d+s] BLUE ready.*"), printed);
-            for (String key : List.of("ADMIN_PASSWORD", "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_PASSWORD", "ENCRYPTION_KEY")) {
+            assertTrue(printed.contains("Unknown command 'nonsense'"), printed);
+            for (String key : List.of("CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_PASSWORD", "ENCRYPTION_KEY")) {
                 assertFalse(printed.contains(values.getProperty(key)), key + " printed to the console");
             }
         } finally {
-            console.write("stop\n".getBytes(StandardCharsets.UTF_8));
+            console.write("quit\n".getBytes(StandardCharsets.UTF_8));
             console.flush();
             sandbox.join(Duration.ofMinutes(2));
         }

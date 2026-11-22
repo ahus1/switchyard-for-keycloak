@@ -52,9 +52,14 @@ public record SandboxAddress(String host, int publicPort, int blueAdminPort, int
         };
     }
 
+    /** Whether the sandbox binds to the loopback interface only, so no one else reaches it. */
+    public boolean loopback() {
+        return "localhost".equals(host) || host.startsWith("127.");
+    }
+
     /** A Docker port binding; a loopback host binds to the loopback interface only, so the sandbox is not exposed. */
     String binding(int hostPort, int containerPort) {
-        String ip = "localhost".equals(host) || host.startsWith("127.") ? "127.0.0.1" : "0.0.0.0";
+        String ip = loopback() ? "127.0.0.1" : "0.0.0.0";
         return ip + ":" + hostPort + ":" + containerPort;
     }
 

@@ -20,10 +20,10 @@ public final class KeycloakNode {
     private final GenericContainer<?> container;
     private final AdminClient admin;
 
-    KeycloakNode(String name, GenericContainer<?> container, String adminPassword) {
+    KeycloakNode(String name, GenericContainer<?> container, String adminClientSecret) {
         this.name = name;
         this.container = container;
-        this.admin = new AdminClient(baseUrl(), adminPassword);
+        this.admin = new AdminClient(baseUrl(), adminClientSecret);
     }
 
     public String name() {

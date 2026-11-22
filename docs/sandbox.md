@@ -9,8 +9,19 @@ It uses the same container environment as the end-to-end tests (`SwitchyardEnvir
 - A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
 - `curl` for the helper scripts, and optionally `jq`, which indents the output of `dev/status.sh`.
 - Free ports 8080 to 8085 on `localhost`.
+- For the walkthrough with a user from LDAP: `ldapsearch`, from the OpenLDAP client tools, and an authenticator app on your phone.
 
-The Maven wrapper provides Maven; the first start downloads the Keycloak, PostgreSQL, Java and Alpine images.
+The Maven wrapper provides Maven.
+The first start pulls these images and builds the others from them, which takes about five to ten minutes, depending on your connection; later starts take about a minute:
+
+| Image | Pulled from | Used for |
+|---|---|---|
+| `quay.io/keycloak/keycloak`, the versions of `BLUE` and `GREEN` | Quay | Each cluster's image, built with the extension and the sandbox's theme |
+| `mirror.gcr.io/library/postgres:17` | Google's mirror of Docker Hub | The database of each cluster |
+| `mirror.gcr.io/jaegertracing/jaeger:2.11.0` | Google's mirror of Docker Hub | The Jaeger UI |
+| `mirror.gcr.io/library/alpine:3.22` | Google's mirror of Docker Hub | The LDAP directory, built with OpenLDAP |
+| `registry.access.redhat.com/hi/openjdk:21-runtime` | Red Hat | The proxy's image, built from `switchyard-proxy/target/` |
+| `testcontainers/ryuk` | Docker Hub | Testcontainers' cleanup of the containers when the process ends |
 
 ## Start and stop
 
@@ -22,6 +33,17 @@ The script builds the project and runs the sandbox in the foreground.
 While it starts, it prints a line with the seconds since the start for each component that is ready; the first start downloads the images and takes a few minutes.
 When it is ready, it prints the URLs and the path of `dev/.generated/sandbox.env`, which holds the URLs, credentials, the shared secret and the encryption key (`ENCRYPTION_KEY`).
 The file is git-ignored, readable only by you, and removed when the sandbox stops.
+
+The passwords that you type in the browser are fixed, so you don't need to look them up:
+
+| Login | Username | Password |
+|---|---|---|
+| Admin console of `BLUE` and `GREEN` | `admin` | `admin` |
+| User in the realm `switchyard` | `alice` | `password` |
+| User from LDAP in the realm `switchyard-ldap` | `lara` | `password` |
+
+The sandbox generates everything else that only scripts and containers read: the shared secret, the client secret, the secret of the bootstrap admin client, the database and LDAP bind passwords, and the encryption key.
+When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` address, the sandbox is reachable from other machines, and it generates every password.
 
 | What | Where |
 |---|---|
@@ -59,8 +81,16 @@ The proxy routes the browser's traffic and carries the batches between the clust
 
 Commands in the sandbox console:
 
-- `green` clones the `BLUE` database and starts `GREEN` on the clone; run it again, in mode `BLUE`, to replace `GREEN` with a fresh clone.
-- Enter or `stop` stops the sandbox and removes its containers and network; Ctrl+C does the same.
+- `rebuild-green` builds `GREEN`'s image again from the extension JAR in `switchyard-spi/target/` when the JAR changed, clones the `BLUE` database and starts `GREEN` on the clone; `BLUE` and the proxy keep running.
+  The first time, it starts `GREEN`; later, in mode `BLUE`, it replaces `GREEN` with a fresh clone.
+- `stop`, `exit` or `quit` stops the sandbox and removes its containers and network; Ctrl+C does the same.
+- `help`, Enter or an unknown command lists the commands.
+
+To try a change to the extension on `GREEN`, build the JAR in another terminal, then type `rebuild-green` in the sandbox console:
+
+```shell
+./mvnw -B -pl switchyard-spi -am package -DskipTests
+```
 
 To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the proxy's management interface the fourth, and the LDAP directory the fifth.
 
@@ -83,6 +113,7 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
   The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
   The sandbox starts awake, and the proxy refuses with `409` while the mode is draining.
+- `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
 - `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`, for example for `GREEN` before you start it again on a fresh clone.
   The proxy refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
 
@@ -90,16 +121,17 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
 
 This follows the end-to-end scenario by hand.
 Load the values with `. dev/.generated/sandbox.env` to print them with `echo`.
+A browser keeps a login to only one admin console at a time, since both are on `localhost`; open the second admin console in a private window.
 
 1. Run `dev/status.sh`: the mode is `BLUE`, `BLUE` is ready, `GREEN` is not.
 2. Open `ACCOUNT_URL` (`http://localhost:8080/realms/switchyard/account/`) in a private browser window and log in as `TEST_USERNAME` with `TEST_PASSWORD`.
-   `BLUE` serves the login, and the account console's logo shows `BLUE`.
+   `BLUE` serves the login, and the account console's logo shows `BLUE` and its Keycloak version.
 3. Run `dev/status.sh`: `GREEN` has pending batches for the login, which wait, because `GREEN` is not running.
-4. Type `green` in the sandbox console and wait for `GREEN is running.`
+4. Type `rebuild-green` in the sandbox console and wait for `GREEN is running.`
    `GREEN` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
    In `GREEN`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
 5. Run `dev/cutover.sh DRAINING_TO_GREEN`, then `dev/cutover.sh GREEN`.
-6. Reload the account console: you are still logged in, now served by `GREEN`, and the logo shows `GREEN`.
+6. Reload the account console: you are still logged in, now served by `GREEN`, and the logo shows `GREEN` and its Keycloak version.
    Batches now flow from `GREEN` to `BLUE`.
 7. Roll back: run `dev/cutover.sh DRAINING_TO_BLUE`, then `dev/cutover.sh BLUE`, and reload the account console: you are still logged in, served by `BLUE` again.
 8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
@@ -129,3 +161,5 @@ Changes to the realm configuration, clients or groups are not; the operational p
 - Container logs: `docker ps` lists the containers, and `docker logs <id>` shows their output.
 - A port is in use: stop what uses it, or set `SANDBOX_PUBLIC_URL`.
 - The sandbox died without cleaning up: Testcontainers removes its containers shortly after the process ends.
+  A killed sandbox leaves `dev/.generated/sandbox.env` behind, with the secrets of containers that no longer exist; the next start overwrites it.
+- The helper scripts read `dev/.generated/sandbox.env`; set `SANDBOX_ENV_FILE` to point them at the file of another environment, for example `SANDBOX_ENV_FILE=/path/to/sandbox.env dev/status.sh`.

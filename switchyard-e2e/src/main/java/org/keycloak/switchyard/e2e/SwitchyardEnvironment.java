@@ -94,6 +94,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private PostgreSQLContainer blueDatabase;
     private PostgreSQLContainer greenDatabase;
     private Future<String> greenImage;
+    private long greenSpiJarModified;
+    private int greenRebuilds;
     private String stoppedProxyLogs;
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
@@ -149,7 +151,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     public static SwitchyardEnvironment startSandbox(SandboxAddress address, Consumer<String> progress) {
         E2eSettings settings = E2eSettings.load();
-        SwitchyardEnvironment environment = new SwitchyardEnvironment(settings, Secrets.generate(), address);
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(settings, Secrets.sandbox(address.loopback()), address);
         environment.progress = progress;
         return start(environment);
     }
@@ -162,6 +164,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     ? environment.keycloakImage("BLUE", environment.settings.blueVersion())
                     : environment.keycloakImage("BLUE", environment.settings.greenVersion(), environment.latestFeatures);
             environment.blueImage = blueImage;
+            environment.greenSpiJarModified = environment.spiJarModified();
             environment.greenImage = environment.latestFeatures == null
                     ? environment.keycloakImage("GREEN", environment.settings.greenVersion())
                     : blueImage;
@@ -292,6 +295,29 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     public KeycloakNode startSecondBlueNode() {
         return secondBlueNode = startKeycloak("BLUE-2", "BLUE", "kc-blue-2", blueImage, "db-blue", false);
+    }
+
+    /**
+     * Builds {@code GREEN}'s image again from the extension JAR as it is now, when the JAR changed since the last build, so the next
+     * {@link #startGreen()} runs the current build of the extension (R-SBX-15); returns whether it rebuilt the image.
+     */
+    public boolean rebuildGreenImage() {
+        long modified = spiJarModified();
+        if (modified == greenSpiJarModified) {
+            return false;
+        }
+        greenImage = keycloakImage("GREEN", settings.greenVersion(), null, ++greenRebuilds);
+        get(greenImage);
+        greenSpiJarModified = modified;
+        return true;
+    }
+
+    private long spiJarModified() {
+        try {
+            return Files.getLastModifiedTime(settings.spiJar()).toMillis();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** Stops {@code GREEN}; its database stays until the next clone. */
@@ -548,9 +574,15 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     }
 
     private Future<String> keycloakImage(String cluster, String version, String features) {
+        return keycloakImage(cluster, version, features, 0);
+    }
+
+    /** A rebuild gets a tag of its own, so the new container does not start from the image of an earlier build. */
+    private Future<String> keycloakImage(String cluster, String version, String features, int rebuild) {
         String tag = E2eSettings.imageTag(version);
         String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + tag)
-                + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""));
+                + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
+                + (rebuild == 0 ? "" : ":rebuild-" + rebuild);
         ImageFromDockerfile image = new ImageFromDockerfile(name, true)
                 .withFileFromPath("switchyard-spi.jar", settings.spiJar());
         if (!tag.equals(version)) {
@@ -562,7 +594,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             image.withFileFromPath("switchyard-e2e-providers.jar", settings.e2eProvidersJar());
         } else {
             image.withFileFromString("theme/account/theme.properties", "parent=keycloak.v3\nlogo=switchyard-cluster.svg\n")
-                    .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster));
+                    .withFileFromString("theme/account/resources/switchyard-cluster.svg", clusterLogo(cluster, version));
         }
         return image.withDockerfileFromBuilder(builder -> {
             builder.from("quay.io/keycloak/keycloak:" + tag)
@@ -581,14 +613,15 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         });
     }
 
-    private static String clusterLogo(String cluster) {
+    /** The cluster's colour with its name and Keycloak version, so a presenter sees which version serves the page (R-SBX-18). */
+    private static String clusterLogo(String cluster, String version) {
         String color = "BLUE".equals(cluster) ? "#2b9af3" : "#3e8635";
         return """
-                <svg xmlns="http://www.w3.org/2000/svg" width="160" height="36" viewBox="0 0 160 36">
-                  <rect width="160" height="36" rx="6" fill="%s"/>
-                  <text x="80" y="25" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#fff">%s</text>
+                <svg xmlns="http://www.w3.org/2000/svg" width="220" height="36" viewBox="0 0 220 36">
+                  <rect width="220" height="36" rx="6" fill="%s"/>
+                  <text x="110" y="25" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#fff">%s %s</text>
                 </svg>
-                """.formatted(color, cluster);
+                """.formatted(color, cluster, version);
     }
 
     private KeycloakNode startKeycloak(String name, String cluster, String alias, Future<String> image, String databaseAlias, boolean importRealm) {
@@ -603,7 +636,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
                 .withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", secrets.adminPassword())
                 .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_ID", AdminClient.CLIENT_ID)
-                .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_SECRET", secrets.adminPassword())
+                .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_SECRET", secrets.adminClientSecret())
                 .withEnv("KC_DB_URL", "jdbc:postgresql://" + databaseAlias + ":5432/" + DATABASE)
                 .withEnv("KC_DB_USERNAME", DATABASE)
                 .withEnv("KC_DB_PASSWORD", secrets.databasePassword())
@@ -656,7 +689,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
         start(container);
         logDebugPort(container, "keycloak-" + name);
-        KeycloakNode node = new KeycloakNode(name, container, secrets.adminPassword());
+        KeycloakNode node = new KeycloakNode(name, container, secrets.adminClientSecret());
         if (sandbox != null) {
             // The admin console logs in at its realm's frontend URL; without this, it would log in through the proxy.
             node.admin().put("/master", Map.of("attributes", Map.of("frontendUrl", sandbox.adminUrl(name))));
