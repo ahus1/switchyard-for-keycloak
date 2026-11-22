@@ -28,6 +28,10 @@ To be turned into EARS requirements once the open questions are settled.
   It refreshes itself and shows when it last read the state, in UTC, so an operator can tell a current page from a stale one: every 2 seconds while draining, every 60 seconds while both clusters sleep, and every 10 seconds otherwise; a link turns the refresh off, so an operator can copy a command.
   The page needs no JavaScript: the proxy renders it, and an HTML `meta` refresh reloads it.
   The page runs no preflight check itself; it shows the result of the last one.
+- THE proxy SHALL consider a cluster ready while the last authenticated `GET` of the extension's capture report on the cluster's URL answered `200` within the readiness timeout, the request it already sends on each readiness tick, and need no management URL of the cluster; THE extension SHALL read its capture record from the database for that answer and respond `503` if the database does not answer in time, so a cluster that has lost its database is not ready, as with `/health/ready`.
+  Why: a deployment may keep Keycloak's management port to a management network or inside its Kubernetes cluster, where the proxy cannot reach `/health/ready`, while the proxy has to reach the cluster's URL anyway.
+  It amends `C-8`, which gates delivery on `/health/ready`, and the precondition of `C-14` that both clusters expose it, and replaces `/health/ready` in `R-DLV-1` and `R-PRX-38`; the preflight check and the status page then speak of the capture endpoint instead of the health endpoint.
+  Alternatives: `/health/ready` unless no management URL is set (two ways to check, to document and test); a separate readiness endpoint in the extension (a second request per tick for the same answer).
 - THE status page SHALL show the counters of each cluster next to its pending batches: delivered, in flight, failed, rejected, dropped items, held requests and hold timeouts, and the age of the oldest pending batch.
   Like today (`D-84`), the page needs no credentials, so it shows no batch or user IDs, realms, reasons, errors or versions; the advice points to the authenticated status JSON for them, which carries the same advice with the details.
 - WHEN the proxy refuses a request with `409` or `503`, THE answer SHALL name the reason and the next step.
@@ -65,6 +69,7 @@ To be turned into EARS requirements once the open questions are settled.
 - Can an operator override a failed preflight check, and how?
   An override would need to name the check and be logged with the caller (`D-128`).
 - Is there a read-only fit check that runs against a deployment before Switchyard is installed, for example a command that lists custom providers of the types Switchyard wraps, user-managed access in use, and the database, or is that a documented checklist?
+- Readiness through the capture endpoint: is one primary-key read per readiness tick and cluster, about one per second, acceptable where `D-78` answers from memory, and does Keycloak answer on a realm endpoint only after its startup and database migration have finished, on every supported version, as `/health/ready` does?
 - Does the timeline survive a restart of the proxy, in the state file?
 - Does the age of the oldest pending batch need a timestamp per queued batch, which the queue does not keep today?
 
