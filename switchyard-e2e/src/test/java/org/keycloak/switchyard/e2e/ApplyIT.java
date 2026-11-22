@@ -220,7 +220,8 @@ class ApplyIT {
         String userId = UUID.randomUUID().toString();
         String username = "erin-" + userId;
         UserUpsert valid = full(userId, username, 0, List.of(), Map.of(), List.of(), List.of(), List.of(), null, null, null);
-        String foreignEmail = createUser(node).username() + "@example.org";
+        TestUser owner = createUser(node);
+        String foreignEmail = owner.username() + "@example.org";
         Map<String, UserUpsert> rejected = new LinkedHashMap<>();
         rejected.put("no-such-client", with(valid, Map.of("no-such-client", List.of("viewer")), null, null, null, null, null, null, null));
         rejected.put("no-such-role", with(valid, Map.of(SwitchyardEnvironment.CLIENT_ID, List.of("no-such-role")), null, null, null, null, null, null,
@@ -235,12 +236,14 @@ class ApplyIT {
         rejected.put("no-such-idp", with(valid, null, null, null, null, null, List.of(new IdentityProviderLink("no-such-idp", "x", "x", null)), null,
                 null));
         rejected.put("no-such-federation", with(valid, null, null, null, null, null, null, "no-such-federation", null));
-        rejected.put(foreignEmail, with(valid, null, null, null, null, null, null, null, foreignEmail));
+        // R-APL-28: the reason names the user IDs, not the email
+        rejected.put("the email of user " + userId + " belongs to user " + owner.id(), with(valid, null, null, null, null, null, null, null, foreignEmail));
 
         rejected.forEach((reference, upsert) -> {
             HttpResponse<String> response = apply(node, secret, batch(upsert));
             assertEquals(422, response.statusCode(), reference + ": " + response.body());
             assertTrue(read(response.body()).get("reason").asText().contains(reference), response.body());
+            assertFalse(response.body().contains(foreignEmail), reference + ": no email in the reason");
             assertTrue(node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(),
                     reference + ": nothing left behind");
         });
