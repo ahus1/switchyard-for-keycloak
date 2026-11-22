@@ -10,7 +10,7 @@ The findings come from walkthroughs of the docs and the sandbox after Milestone 
 
 ## Scope
 
-In scope: the user-facing docs (`README.md`, `SECURITY.md`, `docs/`), small helper script changes, a Docker Compose example with TLS and a demo kit for the sandbox; the demo kit may later become a spec of its own.
+In scope: the user-facing docs (`README.md`, `SECURITY.md`, `docs/`), small helper script and sandbox changes, and a Docker Compose example with TLS.
 As changes to behaviour: the proxy's readiness check through the extension's endpoint, because each port fewer to configure and draw makes the first installation easier, above all on Kubernetes; and the status page's self-refresh, so a walkthrough shows draining as it happens.
 
 Out of scope:
@@ -19,9 +19,10 @@ Out of scope:
 - Other changes to the extension's or the proxy's behaviour ([009](../009-hardening/spec.md)).
 - Bypassing the proxy in an emergency, which [009](../009-hardening/spec.md) weighs against a forced rollback.
 - How to clone the database: it depends on the operator's database, and in production it is usually a read replica promoted to a writer rather than `pg_dump` and `pg_restore`; the guide already sizes the queue for the time a clone takes.
-- A recording of the demo to fall back on; a presenter's fallback may eventually be slides.
-- Loading a team's own provider JARs into the sandbox; the team uses the Compose example or its own test setup.
 - Testing `GREEN` before the switch, which waits for canary routing ([012](../012-canary/spec.md)); until then, the application owners' page says that applications reach Keycloak only through the proxy (`C-14`).
+- What serves a public launch or needs measurements from real migrations first: a demo kit for a stage, a comparison with other upgrade approaches, a public roadmap, a public PRFAQ, exported diagrams, latency numbers, an estimate of the migration window, moves other than upgrades, checklists per platform, and the follow-ups rewritten for upstream readers ([010](../010-public/spec.md)).
+- A tool that compares the two clusters, which is a feature, not documentation.
+- Loading a team's own provider JARs into the sandbox; the team uses the Compose example or its own test setup.
 - Filing the follow-ups (`KF-*`) upstream, which the maintainers do themselves.
 
 ## Findings
@@ -34,12 +35,6 @@ Major friction:
 - **A rehearsal with the operator's own versions:** the sandbox runs fixed Keycloak versions; a rehearsal with the versions, realm export and extensions the operator will upgrade catches problems before production.
 
 ### Migration consultant
-
-Major friction:
-
-- **No estimate of the window:** only the queue's size is quantified; the clone, `GREEN`'s schema migration, the drain and the time until the rollback can be given up are not, so a consultant cannot quote the effort.
-- **Only upgrades are described:** the same switch serves other moves to a new cluster with its own database, such as a database upgrade, new infrastructure or a switchover between regions; the docs need to say so, with the latency between regions as the cost of the last.
-- **No reference checklist per platform:** besides the ordered path for a first upgrade, a repeat user needs a short checklist for virtual machines and for the Keycloak Operator.
 
 Minor friction:
 
@@ -131,14 +126,12 @@ Minor friction:
 
 - Event listeners don't see changes that Switchyard applies from the other cluster; audit or provisioning listeners need to run on the active cluster.
 - Writes from scheduled tasks and background jobs are captured, but the guide does not say so.
-- No tool compares the two clusters, so a team cannot check that its extension writes nothing outside what Switchyard captures.
 
 ### Keycloak maintainer
 
 Major friction:
 
 - **No list of the Keycloak internals that Switchyard uses:** JPA entities and row locks, Infinispan cache classes, `ClearCacheEvent`, reflection on `ParEndpoint` and on JPA entities, `UserStoragePrivateUtil`, `UserSessionManager`, a subclass of `JpaEventStoreProvider`, each with the guard that protects it across versions; it belongs in the architecture guide.
-- **Follow-ups for upstream readers:** the entries in `.spec/keycloak-follow-ups.md` cite internal IDs and lack impact and reproduction steps; the riskiest internals from the list above have no follow-up yet.
 
 Minor friction:
 
@@ -148,20 +141,13 @@ Minor friction:
 
 Major friction:
 
-- **No demo for a stage:** the sandbox walkthrough is ten manual steps across three terminals, with no timings; a demo kit needs a script that runs the upgrade and the rollback step by step, a probe that keeps a user signed in, refreshes a token every second and counts the errors during each switch, a step that pulls and builds all images ahead of time for poor conference networks.
-  The demo shows the supported path, from 26.6 to 26.8 and back, which production users plan today; an optional preview step upgrades to Keycloak's nightly build, the next major version, labelled as not supported, once the nightly run of 007 passes.
-- **No comparison:** a short table against Keycloak's own rolling update, a blue-green upgrade with a read-only or downtime window, and a multi-site setup, saying when each fits.
-- **No public roadmap:** the PRFAQ's internal FAQ names milestones, the README says only "planned"; one roadmap section that both link to.
-- **The PRFAQ reads as an internal draft:** it calls itself a target state and links into `.spec/`; the public part needs to stand alone.
 - **No short list of limitations:** the operations guide lists them all; a reader needs the five that matter most, in one place.
 - **Passwords nobody remembers:** the sandbox generates the admin, test user and LDAP user passwords on each start, so a presenter has to look them up in `dev/.generated/sandbox.env` before each login, in front of the audience.
 - **The version is invisible in the sandbox:** the account console shows which cluster serves, but not its Keycloak version.
 
 Minor friction:
 
-- The diagrams exist only as Mermaid source; exported SVG files would serve slides.
 - The logo has no note on its use, or on how it relates to Keycloak's mark.
-- The docs claim little added latency, but publish no sample numbers from the sandbox's traces.
 
 ## Draft requirements
 
@@ -194,11 +180,10 @@ To be turned into EARS requirements once the open questions are settled.
   The images come as in `R-CI-8`; the example takes the proxy image by tag, the released version by default, and the extension JAR from a local directory.
 - WHEN a push or pull request changes the Java code, the build or the Compose example, THE CI SHALL run a smoke test of the Compose example with the images of the current build: start it, log in through the proxy over TLS, switch to `GREEN` through `DRAINING_TO_GREEN`, refresh the token on `GREEN`, and switch back; it is the test of TLS on the proxy's public port, and the rest of 008 is documentation and needs no test of its own.
   Why: an example that nobody runs breaks unnoticed, and a first-time administrator who copies a broken example loses trust in Switchyard.
-- WHILE a cluster does not serve, THE sandbox SHALL rebuild that cluster's image from the current build of the extension and start it again on a fresh clone of the serving cluster's database, while the serving cluster keeps running, if its Keycloak version is the same as the serving cluster's or newer, and otherwise refuse and say why; the Compose example's guide SHALL show the same with `docker compose`.
-  Today the sandbox's `green` clones again, but with the image it built at startup, and only for `GREEN`.
-  Why: a developer or a team with custom extensions changes the extension or a provider and tries it again without restarting the serving cluster, its sessions and the proxy.
-  Keycloak migrates a database only forward, so a clone of the newer cluster's database cannot start the older version; with both clusters on the same version, either can be rebuilt.
 - WHILE the mode is `BLUE`, THE sandbox's `rebuild-green` SHALL rebuild `GREEN`'s image from the current build of the extension and start `GREEN` again on a fresh clone of `BLUE`'s database, while `BLUE` and the proxy keep running, and the Compose example's guide SHALL show the same with `docker compose`.
+  Today `green` clones again, but with the image it built at startup.
+  Why: an administrator or an on-call SRE trains the upgrade and the rollback several times in a row and gains confidence before the real window, and a developer tries a changed extension, without restarting `BLUE`, its sessions and the proxy.
+  Only `GREEN` is rebuilt: Keycloak migrates a database only forward, so `BLUE`'s older version cannot start on a clone of `GREEN`'s database.
 - THE sandbox's console SHALL name its commands after what they do: `rebuild-green` instead of `green`, which starts `GREEN` the first time and replaces it after that, and `stop`, `exit` and `quit` to stop the sandbox; `help`, an empty line and an unknown command SHALL list the commands, and an empty line SHALL no longer stop the sandbox.
   Why: "type `green`" names a colour, not an action, which reads oddly in a demo and in the guides; `exit` and `quit` are what people type first; and an Enter pressed by accident, for example while presenting, tears down the whole sandbox today.
 - THE operations guide SHALL hold Kubernetes notes, not a complete example, on what is specific to Switchyard: adding the extension to the Keycloak image and its options to the Keycloak custom resource, `GREEN` as a second custom resource on the cloned database and outside `BLUE`'s cache cluster, the Service pointing at the proxy, and the proxy as a single replica while Switchyard records (`D-60`) with its state file on a persistent volume; each with a small snippet.
@@ -227,6 +212,12 @@ To be turned into EARS requirements once the open questions are settled.
   Why: the Compose walkthrough and the sandbox show draining and catching up on the page as it happens, without reloading; moved from [009](../009-hardening/spec.md), whose advice on the page builds on it.
 - THE repository SHALL hold a page for application owners, `docs/applications.md`, of its own and linked from the README and the operations guide, that says what an application and its users may notice during an upgrade, what to test, which flows keep working, and what the freeze forbids, in the application's terms.
   Why: an application owner hears of the upgrade from the operator and needs one page to forward, without the operators' details.
+- THE operations guide SHALL say how to remove Switchyard for good: take the extension and its options out of each Keycloak node, and what the extension leaves in the database and whether it may stay.
+  Why: dropping "Backing out" left this out, though it does not depend on the load balancer.
+- THE operations guide SHALL name the log categories to raise when something goes wrong, such as `org.keycloak.switchyard`, for the extension and the proxy.
+- THE operations guide SHALL say that every node of a cluster needs the extension before Switchyard wakes, because a node without it does not capture its writes.
+- THE Compose example's guide SHALL list the errors of a first run with their fix: a wrong shared secret, which answers `401`, an untrusted certificate, which fails the TLS handshake, and a different encryption key, which rejects a batch.
+- THE README SHALL say how Switchyard's logo may be used and how it relates to Keycloak's mark.
 - THE helper scripts SHALL print the `curl` request they send before sending it, with the secret shown as `$SWITCHYARD_SECRET`, so an operator learns the request and can copy it into a runbook.
 
 ## Open questions

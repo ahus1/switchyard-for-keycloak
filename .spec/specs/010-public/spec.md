@@ -9,12 +9,12 @@ Each idea names where it comes from; the review turns the ideas into EARS requir
 
 ## Scope
 
-In scope: CI, release and repository settings that GitHub offers only for public repositories, or only with Enterprise Cloud for private ones.
+In scope: CI, release and repository settings that GitHub offers only for public repositories, or only with Enterprise Cloud for private ones; and the documentation and outreach that serve a public launch or need measurements from real migrations, moved from [008](../008-adoption/spec.md).
 
 Out of scope:
 
 - Changes to the extension's or the proxy's behaviour ([009](../009-hardening/spec.md)).
-- Documentation for adopters ([008](../008-adoption/spec.md)).
+- Documentation for adopters of the first releases ([008](../008-adoption/spec.md)).
 - Publishing to Maven Central, which [007](../007-release/spec.md) leaves out for reasons unrelated to visibility.
 
 ## Ideas
@@ -54,6 +54,17 @@ Out of scope:
 
 - Make the image repository `quay.io/ahus1/switchyard` public at the same time.
 - Announce Switchyard to the Keycloak community, for example in the Keycloak mailing list and in Discussions; no spec plans this yet.
+
+### Outreach and later documentation
+
+From the walkthroughs of [008](../008-adoption/spec.md):
+
+- A demo kit for a stage: a script that runs the upgrade and the rollback step by step, a probe that keeps a user signed in, refreshes a token every second and counts the errors during each switch, and a step that pulls and builds all images ahead of time for poor conference networks; it shows the supported path and back, and optionally a preview upgrade to Keycloak's nightly build, labelled as not supported; slides as the fallback.
+- A short comparison with Keycloak's own rolling update, a blue-green upgrade with a read-only or downtime window, and a multi-site setup, saying when each fits.
+- One public roadmap section that the README and the PRFAQ link to, and a public part of the PRFAQ that stands alone, without links into `.spec/`.
+- The diagrams exported as SVG for slides, and sample latency numbers from the sandbox's traces.
+- For migration consultants, once real migrations give measurements: an estimate of the migration window (clone, `GREEN`'s schema migration, drain, and the time until a rollback can be given up), other moves to a new cluster with its own database, such as a database upgrade, new infrastructure or a switchover between regions with its latency, and short checklists for virtual machines and the Keycloak Operator.
+- The entries in `.spec/keycloak-follow-ups.md` rewritten for upstream readers, with impact and reproduction steps and without internal IDs, and follow-ups for the riskiest internals, once the maintainers engage upstream.
 
 ## Open questions
 

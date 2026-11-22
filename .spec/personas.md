@@ -18,7 +18,7 @@ Is on call during the migration window, did not set Switchyard up, and has to de
 
 - Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, and the difference between lost and delayed changes.
 - Reads: the status page and the status JSON, the logs, `docs/operations.md`.
-- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts).
+- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands, rebuilding `GREEN` to train again), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts).
 
 ## Security reviewer
 
@@ -58,7 +58,7 @@ Reviews the requests to Keycloak, judges which internals Switchyard depends on, 
 
 - Needs: one list of the Keycloak internals that Switchyard uses with how each is guarded, follow-ups that read well upstream, and a nightly run against Keycloak's next version.
 - Reads: `docs/architecture.md`, `.spec/keycloak-follow-ups.md`.
-- Specified in: [007](specs/007-release/spec.md) (nightly run), [008](specs/008-adoption/spec.md) (list of internals).
+- Specified in: [007](specs/007-release/spec.md) (nightly run), [008](specs/008-adoption/spec.md) (list of internals), [010](specs/010-public/spec.md) (follow-ups for upstream readers).
   The maintainers file the follow-ups upstream themselves.
 
 ## Community evangelist
@@ -67,7 +67,7 @@ Writes posts, gives talks with a live demo and answers "how do I upgrade Keycloa
 
 - Needs: a stated owner and status, a comparison with the alternatives, a roadmap, a short list of limitations, diagrams for slides, and a demo that works on a stage.
 - Reads: `README.md`, `docs/prfaq.md`, `docs/sandbox.md`.
-- Specified in: [007](specs/007-release/spec.md) (ownership, feedback channel, changelog), [008](specs/008-adoption/spec.md) (demo kit, comparison, roadmap).
+- Specified in: [007](specs/007-release/spec.md) (ownership, feedback channel, changelog), [008](specs/008-adoption/spec.md) (short list of limitations, sandbox passwords and version, logo note), [010](specs/010-public/spec.md) (demo kit, comparison, roadmap).
 
 ## Migration consultant
 
@@ -75,4 +75,4 @@ Upgrades Keycloak for many customers, one after the other, each with a different
 
 - Needs: a fast fit check of a customer's setup before installing anything, an estimate of the effort and the window, automation that keeps working across Switchyard releases, evidence for the customer's sign-off, a handover to the customer's team, and which Switchyard version works with which Keycloak versions.
 - Reads: `docs/operations.md`, the status JSON, the helper scripts.
-- Specified in: [007](specs/007-release/spec.md) (compatibility and support policy, databases), [008](specs/008-adoption/spec.md) (estimates, platform checklists, scripts, handover), [009](specs/009-hardening/spec.md) (machine-readable codes, override, upgrade report, fit check).
+- Specified in: [007](specs/007-release/spec.md) (compatibility and support policy, databases), [008](specs/008-adoption/spec.md) (scripts, handover), [010](specs/010-public/spec.md) (estimates, other moves, platform checklists), [009](specs/009-hardening/spec.md) (machine-readable codes, override, upgrade report, fit check).
