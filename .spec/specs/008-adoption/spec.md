@@ -213,7 +213,7 @@ To be turned into EARS requirements once the open questions are settled.
   Why: the Compose walkthrough and the sandbox show draining and catching up on the page as it happens, without reloading; moved from [009](../009-hardening/spec.md), whose advice on the page builds on it.
 - THE repository SHALL hold a page for application owners, `docs/applications.md`, of its own and linked from the README and the operations guide, that says what an application and its users may notice during an upgrade, what to test, which flows keep working, and what the freeze forbids, in the application's terms.
   Why: an application owner hears of the upgrade from the operator and needs one page to forward, without the operators' details.
-- THE operations guide SHALL say how to remove Switchyard for good: take the extension and its options out of each Keycloak node, and what the extension leaves in the database and whether it may stay.
+- THE operations guide SHALL say how to remove Switchyard for good: let both clusters sleep, then take the extension and its options out of each Keycloak node; a sleeping cluster keeps no capture record in its database ([009](../009-hardening/spec.md)).
   Why: dropping "Backing out" left this out, though it does not depend on the load balancer.
 - THE operations guide SHALL name the log categories to raise when something goes wrong, such as `org.keycloak.switchyard`, for the extension and the proxy.
 - THE operations guide SHALL say that every node of a cluster needs the extension before Switchyard wakes, because a node without it does not capture its writes.

@@ -65,6 +65,14 @@ To be turned into EARS requirements once the open questions are settled.
 - THE proxy's connection pool for deliveries to each cluster SHALL hold as many connections as `switchyard.delivery.concurrency` allows batches in flight.
   Why: the deliverer uses Vert.x's default pool of 5 connections per host, so with the default concurrency of 8 three batches wait in the client's queue, possibly against their timeout, and a concurrency above 5 has no effect.
   A test with a concurrency above 5 checks that as many deliveries reach a slow cluster at once.
+- THE extension SHALL drop the option `--spi-events-listener--switchyard--default-capture-state`: a new installation always sleeps until the proxy sets a capture state.
+  Why: the proxy keeps the desired capture state and sets it on each cluster, so the option is a second source of truth that only applies until then; no test, sandbox or guide relies on it, and one option fewer is one fewer to explain and to get wrong.
+  It amends `R-CFG-7` of [004](../004-operating/spec.md); the option `capture-refresh-interval` stays.
+  Alternative: keep it for a cluster that should record from its very first start, which the proxy already does once it reaches the cluster.
+- WHEN the proxy sets a cluster to sleep, THE extension SHALL remove its capture record from `SERVER_CONFIG` instead of storing `SLEEPING`, and the other nodes SHALL read a missing record as sleeping.
+  Why: with the default capture state gone, a missing record already means sleeping, so a sleeping cluster keeps nothing of Switchyard in its database, and removing Switchyard is to let it sleep and take the extension out.
+  The capture report then shows a sleeping cluster without a record and without its age; the proxy's state file keeps since when it sleeps, as above.
+  Alternative: keep a `SLEEPING` record, which shows its age on the status page, but leaves a row behind that an administrator has to find and delete by hand.
 - WHEN the delivery of a batch keeps failing with an error, a timeout or a status other than `204` and `422` for longer than a maximum retry time, by default 5 minutes, set by an option such as `switchyard.delivery.max-retry-time`, THE proxy SHALL stop retrying it, count it as failed, and log a `WARN` with the resync body of its users and sessions, as for a batch dropped on a graceful stop.
   Only the time while the target is ready counts, so an outage of the target drops nothing.
   Why: today the proxy retries without limit, so a batch that always fails, for example with a `500` from a bug in the apply, blocks the later batches of its users and sessions for good, and a drain never ends; a failed batch shows on the status page and can be resynced once its cause is fixed.
