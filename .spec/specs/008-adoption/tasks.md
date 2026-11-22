@@ -11,11 +11,11 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
 
 ## Phase A: proxy and checks
 
-- [ ] **T-109 Readiness through the capture report.**
+- [x] **T-109 Readiness through the capture report.**
   `CaptureMonitor` reports each result to `ReadinessMonitor`, which drops its own probe; the deprecated `management-url` with its `WARN` line; the cluster's URL on the status page; the end-to-end environment without a management URL; the notes of the next release under Upgrading (`R-DLV-11`, `A-60`, `CA-21`, `D-158`).
   Done when: the unit tests of the plan pass for `200`, `401`, `503`, a timeout and the `WARN` line; a full verify is green, with `GREEN` starting late as before.
 
-- [ ] **T-110 Status page refresh.**
+- [x] **T-110 Status page refresh.**
   The `meta` refresh by mode, the time of the last read and the link that turns the refresh off and on (`R-STA-4`); the logo, the link to the repository and the cache headers (`R-STA-5`).
   Done when: the status page test checks the interval in both modes, the time line, both links, the logo and the cache headers.
 
@@ -23,17 +23,17 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   `docs/reference.md` with the options, endpoints, status fields and log messages, moved from the operations guide; `ReferencePageTest` in the proxy and in the extension, the extension's `OPTIONS`, and `docs/reference.md` as code in `changes.sh` (`R-DOC-14`, `R-CI-19`, `D-159`).
   Done when: both tests pass, and fail naming the option once an option is removed from the page and once the page names one that does not exist.
 
-- [ ] **T-112 IDs out of the user docs.**
+- [x] **T-112 IDs out of the user docs.**
   `CheckIds.java` fails on an ID in the rendered text of the user docs; the existing IDs become hidden comments or words (`R-DOC-15`).
   Done when: `CheckIds.java` passes, and fails once with an ID put into the operations guide.
 
 ## Phase B: sandbox and helper scripts
 
-- [ ] **T-113 Sandbox console, rebuild and passwords.**
+- [x] **T-113 Sandbox console, rebuild and passwords.**
   `rebuild-green`, the console commands and the banner, the fixed passwords on the loopback interface with a generated secret for the bootstrap admin client, the Keycloak version in the logo, and the sandbox guide (`R-SBX-15` … `R-SBX-18`, `R-SBX-21`, `D-163`).
   Done when: `SandboxIT` covers the commands; by hand, `rebuild-green` after a change to the extension starts `GREEN` with the new JAR while `BLUE` and the proxy keep running, and the logo shows the version.
 
-- [ ] **T-114 Helper scripts.**
+- [x] **T-114 Helper scripts.**
   `dev/lib.sh` with `request`, which prints the request with `$SWITCHYARD_SECRET`, `SANDBOX_CACERT`, the default environment file relative to the script, and `status.sh` formatting with `jq` when it is installed (`R-SBX-19`, `D-164`).
   Done when: ShellCheck passes; each script prints its request and runs against the sandbox, with and without `jq`.
 
