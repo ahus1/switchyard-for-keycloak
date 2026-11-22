@@ -36,14 +36,17 @@ public class CaptureMonitor {
     private static final String PATH = "/realms/master/switchyard/capture";
 
     /** The last answer of a cluster; {@code report} is {@code null} until the first one, and {@code reachable} tells whether the last attempt succeeded. */
-    public record Observed(CaptureReport report, boolean reachable) {
+    /**
+     * The last report that a cluster answered with, whether its last read succeeded and, when it did not, why, in words an operator can act on.
+     */
+    public record Observed(CaptureReport report, boolean reachable, String problem) {
         public boolean recording() {
             return reachable && report != null && report.record() != null && report.record().state() == CaptureState.RECORDING;
         }
     }
 
     private static final class Cluster {
-        volatile Observed observed = new Observed(null, false);
+        volatile Observed observed = new Observed(null, false, "it has not answered on its capture endpoint yet");
         // System.nanoTime() may be negative, so a due push is not marked by a zero deadline
         boolean backingOff;
         long nextPushAt;
@@ -140,10 +143,18 @@ public class CaptureMonitor {
         return response.transform(result -> {
             CaptureReport report = null;
             String error = null;
+            String problem = null;
             if (result.failed()) {
                 error = result.cause().toString();
+                problem = "it does not answer at " + url + " (" + result.cause().getMessage() + "); check that it runs and that the proxy reaches its URL";
             } else if (result.result().statusCode() != 200) {
-                error = "HTTP " + result.result().statusCode();
+                int status = result.result().statusCode();
+                error = "HTTP " + status;
+                problem = "its capture endpoint " + url + " answers HTTP " + status + "; " + switch (status) {
+                    case 401 -> "the extension on the cluster has another secret than the proxy";
+                    case 404 -> "the cluster runs without the Switchyard extension, or the URL does not lead to Keycloak";
+                    default -> "Keycloak is starting, or the load balancer in front of it has no ready node";
+                };
             } else {
                 try {
                     report = mapper.readValue(result.result().bodyAsBuffer().getBytes(), CaptureReport.class);
@@ -154,11 +165,15 @@ public class CaptureMonitor {
                 } catch (Exception e) {
                     error = "unreadable report: " + e;
                 }
+                if (report == null) {
+                    problem = "its capture endpoint " + url + " answers with an " + (error.startsWith("unreadable") ? "unreadable report" : error)
+                            + "; the extension's version may not match the proxy's";
+                }
             }
             Observed before = cluster.observed;
             boolean answered = report != null;
             readiness.update(name, answered);
-            cluster.observed = new Observed(answered ? report : before.report(), answered);
+            cluster.observed = new Observed(answered ? report : before.report(), answered, problem);
             if (answered != before.reachable()) {
                 LOG.infof("Cluster %s %s", name, answered ? "answers on its capture endpoint" : "does not answer on its capture endpoint: " + error);
             } else if (!answered) {

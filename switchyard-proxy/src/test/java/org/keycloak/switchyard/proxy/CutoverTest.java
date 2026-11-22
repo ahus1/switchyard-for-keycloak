@@ -234,7 +234,7 @@ class CutoverTest {
         setMode(Mode.DRAINING_TO_GREEN);
         var notReady = cutover(Mode.GREEN);
         assertEquals(409, notReady.statusCode());
-        assertTrue(notReady.body().contains("GREEN is not ready"));
+        assertTrue(notReady.body().contains("GREEN is not ready: its capture endpoint http://localhost:"), notReady.body());
         setReady(false, true);
         assertEquals(409, cutover(Mode.BLUE).statusCode());
         assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
@@ -293,14 +293,14 @@ class CutoverTest {
             setCaptureReports(CaptureState.RECORDING, CaptureState.SLEEPING);
             var response = cutover(Mode.DRAINING_TO_GREEN);
             assertEquals(409, response.statusCode());
-            assertTrue(response.body().contains("GREEN does not report the capture state RECORDING"), response.body());
+            assertTrue(response.body().contains("GREEN reports the capture state SLEEPING, not RECORDING; wake Switchyard"), response.body());
             assertEquals(Mode.BLUE, modes.current().mode());
 
             setMode(Mode.GREEN);
             setCaptureReports(CaptureState.SLEEPING, CaptureState.RECORDING);
             response = cutover(Mode.DRAINING_TO_BLUE);
             assertEquals(409, response.statusCode());
-            assertTrue(response.body().contains("BLUE does not report"), response.body());
+            assertTrue(response.body().contains("BLUE reports the capture state SLEEPING"), response.body());
             assertEquals(Mode.GREEN, modes.current().mode());
         } finally {
             STUBS.values().forEach(stub -> stub.acceptsCapture = true);

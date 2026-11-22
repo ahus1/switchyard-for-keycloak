@@ -79,6 +79,10 @@ class ReadinessTest {
         return ConfigTest.map(properties);
     }
 
+    private String problem(ClusterName cluster) {
+        return monitor.observed(cluster).problem();
+    }
+
     private static void await(String what, BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (!condition.getAsBoolean()) {
@@ -97,13 +101,20 @@ class ReadinessTest {
         assertEquals(List.of(ClusterName.GREEN), turnedReady);
         assertEquals("Bearer s3cret", authorizations.get(0));
         assertFalse(readiness.isReady(ClusterName.BLUE), "BLUE does not answer");
+        await("BLUE's problem", () -> problem(ClusterName.BLUE).contains("does not answer at "));
+        assertTrue(problem(ClusterName.BLUE).contains("check that it runs"), problem(ClusterName.BLUE));
+        assertEquals(null, problem(ClusterName.GREEN));
 
         status = 401;
         await("not ready on 401", () -> !readiness.isReady(ClusterName.GREEN));
+        assertTrue(problem(ClusterName.GREEN).contains("answers HTTP 401; the extension on the cluster has another secret"), problem(ClusterName.GREEN));
+        status = 404;
+        await("the cause of a 404", () -> problem(ClusterName.GREEN).contains("without the Switchyard extension"));
         status = 200;
         await("ready again", () -> readiness.isReady(ClusterName.GREEN));
         status = 503;
         await("not ready on 503", () -> !readiness.isReady(ClusterName.GREEN));
+        assertTrue(problem(ClusterName.GREEN).contains("Keycloak is starting"), problem(ClusterName.GREEN));
         status = 200;
         await("ready again", () -> readiness.isReady(ClusterName.GREEN));
         body = "{\"cluster\":\"GREEN\"}";

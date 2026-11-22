@@ -234,6 +234,11 @@ public class ManagementRoutes {
         }
     }
 
+    private String notReady(ClusterName cluster) {
+        String problem = captures.observed(cluster).problem();
+        return "cluster " + cluster + " is not ready" + (problem == null ? "" : ": " + problem);
+    }
+
     static String escape(String value) {
         return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
@@ -259,15 +264,21 @@ public class ManagementRoutes {
         }
         if (next == Mode.DRAINING_TO_GREEN || next == Mode.DRAINING_TO_BLUE) {
             for (ClusterName cluster : ClusterName.values()) {
-                if (!captures.observed(cluster).recording()) {
-                    conflict(ctx, "cluster " + cluster + " does not report the capture state RECORDING");
+                CaptureMonitor.Observed observed = captures.observed(cluster);
+                if (!observed.reachable()) {
+                    conflict(ctx, notReady(cluster));
+                    return;
+                }
+                if (!observed.recording()) {
+                    conflict(ctx, "cluster " + cluster + " reports the capture state " + observed.report().record().state()
+                            + ", not RECORDING; wake Switchyard and wait one capture refresh interval");
                     return;
                 }
             }
         }
         ClusterName target = Routing.defaultCluster(next);
         if (!readiness.isReady(target)) {
-            conflict(ctx, "cluster " + target + " is not ready");
+            conflict(ctx, notReady(target));
             return;
         }
         long backlog = ingestion.backlog(target);
