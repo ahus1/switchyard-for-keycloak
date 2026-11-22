@@ -130,9 +130,15 @@ The options are the Compose example's, set the Operator's way; its [guide](../co
 
 ### One Operator for both versions
 
-The Operator of the version of `GREEN` manages `BLUE` on an older Keycloak version, because each `Keycloak` resource names its image, and the Operator does not change the version it finds in it.
-The CI job runs it that way on kind on the default path.
-If your Operator cannot run an older version, put each cluster in its own namespace with an Operator of its own version.
+The example keeps it small: the Operator of the version of `GREEN` also manages `BLUE` on an older Keycloak version, because each `Keycloak` resource names its image.
+The CI job checks that this works for the example's two versions, but the Keycloak Operator does not support it: [its guide](https://www.keycloak.org/operator/installation#_installing_multiple_operators) says that one Operator version supports one matching Keycloak version, and recommends several Operators to run different versions in parallel.
+The example keeps one Operator as long as the CI job passes, and moves to an Operator per version once a pair of versions fails.
+
+In production:
+
+- Run each cluster in its own namespace with an Operator of its own version, each watching only its namespace.
+- Install `GREEN`'s Operator after `BLUE`'s.
+  Both share the definitions of the custom resources, which belong to the whole Kubernetes cluster, and the definitions installed last are in use; newer ones accept the resources of older versions, while an older Operator fails on fields that only newer definitions have, so keep the versions close and don't use new fields on `BLUE`.
 
 ### The host name
 

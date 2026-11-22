@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The Keycloak Operator, one for both clusters, at the version of GREEN (A-61); apply it before the rest, so the definitions of
+# The Keycloak Operator, one for both clusters, at the version of GREEN (A-61), which the Operator does not support across versions; production runs one per version, see ../README.md; apply it before the rest, so the definitions of
 # Keycloak and KeycloakRealmImport exist when the rest names them: kubectl apply --server-side -k operator
 # The Operator watches all four kinds, so it needs all four definitions. They are too large for a client-side apply. Guide: ../README.md.
 namespace: switchyard

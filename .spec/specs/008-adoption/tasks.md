@@ -55,7 +55,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
 - [x] **T-118 Kubernetes manifests and CI job `kubernetes`.**
   `examples/kubernetes/` with the Operator, PostgreSQL, both `Keycloak` resources, the clone Job and the proxy, and the job of the plan in `ci.yml` (`R-K8S-1`, `R-K8S-2`, `A-61`, `D-162`).
   Done when: the manifests apply on a local kind cluster and the smoke test passes as a Job; after the maintainer agrees to push, the job is green on a throwaway pull request; its runtime and memory are reported, and so is whether `A-61`'s fallback was needed.
-  Result: green on pull request #4 in 6 min 10 s; the kind node used 3.2 GiB of the runner's 7.7 GiB; one Operator manages both clusters, so `A-61` holds without its fallback; a forced failure uploaded `kubernetes-logs`.
+  Result: green on pull request #4 in 6 min 10 s; the kind node used 3.2 GiB of the runner's 7.7 GiB; one Operator manages both clusters, so `A-61` holds without its fallback for the example, while the Operator's guide supports one Keycloak version per Operator, so the example's guide advises an Operator per version in production; a forced failure uploaded `kubernetes-logs`.
 
 ## Phase D: documentation and closing
 
