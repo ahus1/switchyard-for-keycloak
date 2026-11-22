@@ -1,6 +1,6 @@
 # 008 Adoption
 
-Status: draft for review.
+Status: approved.
 
 ## Goal
 
@@ -227,7 +227,7 @@ The user docs are `README.md`, `SECURITY.md` and `docs/`, apart from the spike r
   The plan verifies that Keycloak answers on a realm endpoint only after its startup and database migration, on every supported version (`A-60`).
   It replaces `/health/ready` in `R-DLV-1` and `R-PRX-38`, and 009's preflight check and status page then speak of the capture endpoint instead of the health endpoint.
   Alternatives: `/health/ready` unless no management URL is set (two ways to check, to document and test); a separate readiness endpoint in the extension (a second request per tick for the same answer); a database read for each capture report (a read per tick and cluster for what the load balancer already checks).
-- **R-STA-4** THE proxy's status page SHALL refresh itself with an HTML `meta` refresh, without JavaScript, every 2 seconds while the mode is draining and every 10 seconds otherwise, show when it last read the state, in UTC, and offer a link that turns the refresh off.
+- **R-STA-4** THE proxy's status page SHALL refresh itself with an HTML `meta` refresh, without JavaScript, every 2 seconds while the mode is draining and every 10 seconds otherwise, show when it last read the state, in UTC, and offer a link that turns the refresh off and, once off, one that turns it on again.
   Why: the Compose walkthrough and the sandbox show draining and catching up as it happens, and an operator can tell a current page from a stale one; two intervals are simple to explain, and the page is cheap to render; moved from [009](../009-hardening/spec.md), whose advice on the page builds on it.
 
 ### Applications
@@ -264,7 +264,7 @@ The user docs are `README.md`, `SECURITY.md` and `docs/`, apart from the spike r
   Only `GREEN` is rebuilt: Keycloak migrates a database only forward, so `BLUE`'s older version cannot start on a clone of `GREEN`'s database.
 - **R-SBX-16** THE sandbox's console SHALL stop the sandbox on `stop`, `exit` and `quit`, and list its commands on `help`, an empty line and an unknown command; an empty line SHALL no longer stop it.
   Why: "type `green`" names a colour, not an action, which reads oddly in a demo; `exit` and `quit` are what people type first; and an Enter pressed by accident, for example while presenting, tears down the whole sandbox today.
-- **R-SBX-17** WHILE the sandbox binds to the loopback interface, its default, THE sandbox SHALL use fixed passwords for the logins a person types, the admin, the test user and the LDAP user, and list them in the sandbox guide; it SHALL keep generating the shared secret, the client secret, the database and LDAP bind passwords and the encryption key, which only scripts and containers read, and generate every password when it binds to another address.
+- **R-SBX-17** WHILE the sandbox binds to the loopback interface, its default, THE sandbox SHALL use fixed passwords for every login a person types in the browser, the admin's and those of all users in the realms and in LDAP, and list them in the sandbox guide; it SHALL keep generating the shared secret, the client secret, the database and LDAP bind passwords and the encryption key, which only scripts and containers read, and generate every password when it binds to another address.
   Why: a presenter and a first-time user can log in without looking up a password, while nothing reachable from the network has a known password; the end-to-end tests keep generating all secrets.
   It amends `R-SBX-1` and `R-SBX-3`, which share the secret generation with the end-to-end tests and write all credentials to `sandbox.env`, which keeps listing them.
   Alternatives: fixed passwords everywhere (a sandbox on a shared network with known admin passwords); an option to set them (one more thing to know before the first login).
