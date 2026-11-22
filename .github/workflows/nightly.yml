@@ -26,10 +26,17 @@ jobs:
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
-        # the head of the newest successful CI run on main, unless the snapshot already has it (D-148)
+        # the head of the newest successful CI run on main that is still in its history, unless the snapshot already has it (D-148)
         run: |
-          sha=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success -L 50 \
-            --json headSha,event -q '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].headSha // ""')
+          sha=""
+          for candidate in $(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success -L 50 \
+            --json headSha,event -q '.[] | select(.event == "push" or .event == "workflow_dispatch") | .headSha'); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$candidate...main" -q .status 2>/dev/null || true)
+            if [[ "$status" == "ahead" || "$status" == "identical" ]]; then
+              sha=$candidate
+              break
+            fi
+          done
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" -q .object.sha 2>/dev/null || true)
           if [[ -z "$sha" ]]; then
             echo "No CI run on main succeeded."
