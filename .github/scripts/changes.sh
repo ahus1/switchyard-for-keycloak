@@ -22,6 +22,7 @@ while IFS= read -r file; do
   [[ -z "$file" ]] && continue
   case "$file" in
     switchyard-*/*.md) markdown=true; code=true ;; # ships in a module, like the README of the ZIP
+    docs/reference.md) markdown=true; code=true ;; # the options tests read it (R-CI-19)
     *.md) markdown=true ;;
     */.markdownlint-cli2.jsonc) markdown=true ;; # a directory's own settings of the Markdown checks
     .spec/* | docs/* | .github/ISSUE_TEMPLATE/* | .github/DISCUSSION_TEMPLATE/*) ;;

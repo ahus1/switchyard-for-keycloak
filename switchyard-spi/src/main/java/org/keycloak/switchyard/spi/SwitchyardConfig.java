@@ -27,6 +27,16 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
     public static final CaptureState DEFAULT_CAPTURE_STATE = CaptureState.SLEEPING;
     public static final Duration DEFAULT_CAPTURE_REFRESH_INTERVAL = Duration.ofSeconds(60);
     static final String OPTION_PREFIX = "--spi-events-listener--switchyard--";
+    private static final String OPT_CLUSTER = "cluster";
+    private static final String OPT_INGESTION_URL = "ingestion-url";
+    private static final String OPT_SECRET = "secret";
+    private static final String OPT_ENCRYPTION_KEY = "encryption-key";
+    private static final String OPT_DISPATCH_TIMEOUT = "dispatch-timeout";
+    private static final String OPT_RESYNC_MAX_ENTRIES = "resync-max-entries";
+    private static final String OPT_DEFAULT_CAPTURE_STATE = "default-capture-state";
+    private static final String OPT_CAPTURE_REFRESH_INTERVAL = "capture-refresh-interval";
+    /** The option names without the prefix, as the reference page lists them. */
+    static final List<String> OPTIONS = List.of(OPT_CLUSTER, OPT_INGESTION_URL, OPT_SECRET, OPT_ENCRYPTION_KEY, OPT_DISPATCH_TIMEOUT, OPT_RESYNC_MAX_ENTRIES, OPT_DEFAULT_CAPTURE_STATE, OPT_CAPTURE_REFRESH_INTERVAL);
 
     private static final Logger LOG = Logger.getLogger(SwitchyardConfig.class);
 
@@ -39,20 +49,20 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
      * or one {@code ERROR} if the encryption key is missing or is not a base64-encoded 256-bit key (R-CFG-8).
      */
     static Optional<SwitchyardConfig> read(UnaryOperator<String> options) {
-        String cluster = blankToNull(options.apply("cluster"));
-        String ingestionUrl = blankToNull(options.apply("ingestion-url"));
-        String secret = blankToNull(options.apply("secret"));
+        String cluster = blankToNull(options.apply(OPT_CLUSTER));
+        String ingestionUrl = blankToNull(options.apply(OPT_INGESTION_URL));
+        String secret = blankToNull(options.apply(OPT_SECRET));
         List<String> missing = new ArrayList<>();
         if (cluster == null) {
-            missing.add(OPTION_PREFIX + "cluster");
+            missing.add(OPTION_PREFIX + OPT_CLUSTER);
         }
         if (ingestionUrl == null) {
-            missing.add(OPTION_PREFIX + "ingestion-url");
+            missing.add(OPTION_PREFIX + OPT_INGESTION_URL);
         }
         if (secret == null) {
-            missing.add(OPTION_PREFIX + "secret");
+            missing.add(OPTION_PREFIX + OPT_SECRET);
         }
-        SecretKey encryptionKey = encryptionKey(options.apply("encryption-key"));
+        SecretKey encryptionKey = encryptionKey(options.apply(OPT_ENCRYPTION_KEY));
         if (!missing.isEmpty()) {
             LOG.warnf("Switchyard is not configured, so it captures nothing and rejects every apply request. Missing options: %s",
                     String.join(", ", missing));
@@ -61,20 +71,20 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
         if (encryptionKey == null) {
             return Optional.empty();
         }
-        String timeout = blankToNull(options.apply("dispatch-timeout"));
-        String maxEntries = blankToNull(options.apply("resync-max-entries"));
-        String captureState = blankToNull(options.apply("default-capture-state"));
-        String refresh = blankToNull(options.apply("capture-refresh-interval"));
+        String timeout = blankToNull(options.apply(OPT_DISPATCH_TIMEOUT));
+        String maxEntries = blankToNull(options.apply(OPT_RESYNC_MAX_ENTRIES));
+        String captureState = blankToNull(options.apply(OPT_DEFAULT_CAPTURE_STATE));
+        String refresh = blankToNull(options.apply(OPT_CAPTURE_REFRESH_INTERVAL));
         return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), URI.create(ingestionUrl), secret,
                 timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
-                maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive("resync-max-entries", maxEntries),
+                maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive(OPT_RESYNC_MAX_ENTRIES, maxEntries),
                 captureState == null ? DEFAULT_CAPTURE_STATE : CaptureState.valueOf(captureState.toUpperCase(Locale.ROOT)),
-                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive("capture-refresh-interval", parseDuration(refresh)), encryptionKey));
+                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive(OPT_CAPTURE_REFRESH_INTERVAL, parseDuration(refresh)), encryptionKey));
     }
 
     /** The key, or {@code null} after an {@code ERROR} line that names the option and never the value. */
     private static SecretKey encryptionKey(String value) {
-        String option = OPTION_PREFIX + "encryption-key";
+        String option = OPTION_PREFIX + OPT_ENCRYPTION_KEY;
         if (blankToNull(value) == null) {
             LOG.errorf("Switchyard is not configured, so it captures nothing and rejects every apply request. Missing option: %s", option);
             return null;

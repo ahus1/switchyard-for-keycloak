@@ -120,20 +120,8 @@ flowchart LR
 
 ### The Switchyard extension in Keycloak
 
-Both clusters run the Switchyard extension, the provider JAR `switchyard-spi`, in Keycloak's `providers` directory, with these options:
-
-| Option | Value |
-|---|---|
-| `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN`, the name of this cluster. |
-| `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `http://<proxy>:9000/q/switchyard/events`. |
-| `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's. |
-| `--spi-events-listener--switchyard--encryption-key` | The [encryption key](#the-encryption-key), a base64-encoded 256-bit key, the same on both clusters and unknown to the proxy. |
-| `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](#the-race-guard), and then for the proxy; default `300ms`. |
-| `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions, revoked tokens and stored events in one resync request; default `100`. |
-| `--spi-events-listener--switchyard--default-capture-state` | `SLEEPING` (default) or `RECORDING`, the [capture state](#sleeping-and-recording) of a new installation until you set one through the proxy. |
-| `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node checks the capture state again, in case it missed a change; default `60s`. |
-
-As environment variables, the options are `KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER` and so on.
+Both clusters run the Switchyard extension, the provider JAR `switchyard-spi`, in Keycloak's `providers` directory.
+Set at least the cluster name, `BLUE` or `GREEN`, the proxy's ingestion URL, the shared secret and the [encryption key](#the-encryption-key); the reference lists [all options of the extension](reference.md#options-of-the-extension) with their defaults.
 Without the cluster, the URL or the secret, the extension logs one `WARN` at startup, captures nothing and rejects every apply request.
 Without a valid encryption key, it logs one `ERROR` that names the option, and does the same.
 
@@ -154,34 +142,11 @@ A custom user provider, user federated storage or event store is wrapped as well
 
 ### The proxy
 
-The proxy is a Quarkus application; each option is a property or an environment variable:
+The proxy is a Quarkus application; each option is a property or an environment variable.
+Set at least the shared secret and the URLs of both clusters; the reference lists [all options of the proxy](reference.md#options-of-the-proxy) with their defaults.
 
-| Property | Environment variable | Value |
-|---|---|---|
-| `switchyard.secret` | `SWITCHYARD_SECRET` | The shared secret; the proxy does not start without it. |
-| `switchyard.clusters.blue.url` | `SWITCHYARD_CLUSTERS_BLUE_URL` | `BLUE`'s public base URL, for example `http://kc-blue:8080`. |
-| `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s public base URL. |
-| `switchyard.initial-mode` | `SWITCHYARD_INITIAL_MODE` | The mode after a start; default `BLUE`. |
-| `switchyard.forward-timeout` | `SWITCHYARD_FORWARD_TIMEOUT` | How long the proxy tries to apply a batch on the peer before it answers the extension; default `200ms`, shorter than the extension's dispatch timeout. |
-| `switchyard.delivery.concurrency` | `SWITCHYARD_DELIVERY_CONCURRENCY` | Concurrent deliveries per target; default `8`. |
-| `switchyard.delivery.request-timeout` | `SWITCHYARD_DELIVERY_REQUEST_TIMEOUT` | How long one delivery of a queued batch may take before the proxy retries it; default `30s`. |
-| `switchyard.delivery.initial-backoff` | `SWITCHYARD_DELIVERY_INITIAL_BACKOFF` | The wait before the first retry of a batch whose delivery failed with an error, a timeout or a status other than `204` and `422`; it doubles with each attempt; default `100ms`. A rejected batch, with `422`, is not retried. |
-| `switchyard.delivery.max-backoff` | `SWITCHYARD_DELIVERY_MAX_BACKOFF` | The longest wait between two retries of a batch; default `10s`. Until the batch applies, later batches of the same users and sessions wait too. |
-| `switchyard.token-body-limit` | `SWITCHYARD_TOKEN_BODY_LIMIT` | The largest token request body the proxy reads to route a code, and while draining the largest token, revocation, introspection or logout request body it reads to [hold](#the-hold) a request; default `64K`. |
-| `switchyard.hold.timeout` | `SWITCHYARD_HOLD_TIMEOUT` | How long the proxy holds a request while draining and a queued batch names its user or session, see [The hold](#the-hold); default `2s`. |
-| `switchyard.hold.max-requests` | `SWITCHYARD_HOLD_MAX_REQUESTS` | The most requests held per target; further requests are forwarded without a hold; default `1000`. |
-| `switchyard.trusted-proxies` | `SWITCHYARD_TRUSTED_PROXIES` | Upstream proxies whose forwarding headers name the client; none by default. |
-| `switchyard.trusted-proxy-headers` | `SWITCHYARD_TRUSTED_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
-| `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](#failed-dispatches-and-resync). |
-| `switchyard.state.directory` | `SWITCHYARD_STATE_DIRECTORY` | The directory of the [state file](#the-state-file), relative to the working directory; default `data`. |
-| `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
-| `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The public port; default `8080`. |
-| `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
-
-The public port serves all traffic to Keycloak, except the extension's own paths: the proxy answers `404` for `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them, without contacting a cluster, in every form Keycloak resolves to them, such as percent-encoded characters, dot segments, repeated slashes and path parameters.
-A path that does not decode as UTF-8 percent-encoding gets `400`.
-The management port serves the ingestion endpoint for the extension and the status, cutover, capture and purge endpoints for you; each call needs the shared secret as a bearer token.
-Open the management URL in a browser to see a read-only Switchyard page with the mode, the desired capture state and, for each cluster, its URLs, its readiness, its capture state and its pending batches; it needs no secret and has no controls.
+The public port serves all traffic to Keycloak, except the extension's own paths, for which it answers `404`.
+The management port serves the ingestion endpoint for the extension, the status, cutover, capture and purge endpoints for you, each with the shared secret as a bearer token, and a [status page](#cutover) for a browser; the reference lists [the endpoints](reference.md#endpoints-of-the-proxy) with their answers.
 Expose the management port and the Keycloak instances only on the internal network.
 
 ### Trusted proxies
@@ -340,7 +305,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 The proxy writes the state to its [state file](#the-state-file), sends it to both clusters, and answers `200` with what each cluster reports.
 A cluster that is not running gets the state when it starts, because the proxy keeps sending it until the cluster confirms it.
 The proxy answers `409` while the mode is draining, and `503` if it cannot write its state file, in which case nothing changes.
-The [status](#cutover) shows the desired capture state as `capture`, and for each cluster what it reports, under `targets.<cluster>.capture`: whether it is `reachable`, and only while it answers, its `state`, whether the cluster has `stored` a capture state or still uses its default, how long ago it was set in `ageMillis`, and the cluster's `refreshIntervalMillis`.
+The [status](#cutover) shows the desired capture state as `capture`, and for each cluster what it reports under `targets.<cluster>.capture`, including its `state` and how long ago it was set in `ageMillis`; see [the status JSON](reference.md#the-status-json).
 Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state changes.
 
 ### Install asleep
@@ -451,8 +416,7 @@ Show the status:
 curl -sS --fail-with-body -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/status"
 ```
 
-It shows the proxy's version (`proxyVersion`), the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending, in-flight, delivered, failed and rejected batches, and its Keycloak version.
-It also counts, for each cluster, the items that a logout superseded (`droppedItems`) and the logouts sent back to the cluster they came from (`echoedLogouts`), see [Sign-outs while draining](#sign-outs-while-draining), and the requests that [the hold](#the-hold) delayed (`held`), that it forwarded after the hold timeout (`holdTimeouts`), and that it forwarded without a hold because the limit was reached (`holdOverflows`).
+It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state and its pending, in-flight, delivered and failed batches; the reference describes [each field](reference.md#the-status-json) and its healthy value.
 
 The management interface also serves a status page at `/`, which needs no secret and refreshes itself.
 It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
@@ -465,8 +429,8 @@ Request a mode:
 curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=DRAINING_TO_GREEN"
 ```
 
-The proxy answers `200` with the new mode, `401` for a wrong secret, `409` with the reason when it refuses, and `503` if it cannot write its [state file](#the-state-file).
-It refuses a transition it doesn't allow, one that would send regular traffic to a cluster that is not ready or has pending batches, and a switch to a draining mode while either cluster does not report `RECORDING`.
+The proxy answers `200` with the new mode, or `409` with the reason when it refuses.
+It refuses a transition it doesn't allow, one that would send regular traffic to a cluster that is not ready or has pending batches, and a switch to a draining mode while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
 
 The procedure:
 
@@ -604,14 +568,7 @@ done < resync.txt
 The second `grep` skips the lines whose batch held only single-use records, which have nothing to resync.
 The `admin-cli` token is valid for one minute by default; for a long list, get a new token in the loop.
 
-| Response | Meaning |
-|---|---|
-| `202` | The proxy accepted the resync; the body shows its `seqId` and its `outcome`: `applied` on the other cluster, `queued` for later delivery, or `failed` as not applicable there. |
-| `400` | The body is not a valid resync request. |
-| `401`, `403` | The token is missing or expired, or the administrator lacks `manage-users` in the realm. |
-| `409` | The proxy refused it: the mode is draining, or the active cluster is not the one that sent it; or, with the error `sleeping`, Switchyard sleeps on this node. |
-| `502` | The extension could not reach the proxy; try again. |
-| `503` | The extension is not configured on this cluster, or, with the error `locked`, the rows of the users or sessions stayed locked for the dispatch timeout; try again. |
+The extension answers `202` with the resync's `outcome`: `applied` on the other cluster, `queued` for later delivery, or `failed` as not applicable there; the reference lists [the other answers](reference.md#endpoints-of-the-extension).
 
 A resync sends the current state, so it heals lost changes but would overwrite a newer change on the other cluster.
 It also makes the other cluster's sessions match: a user's resync sends all the user's sessions and removes the user's other sessions there, and a session's resync removes the client sessions that this cluster no longer has.
