@@ -11,5 +11,5 @@ for arg in "$@"; do
     *) echo "Unknown option $arg; the only option is --debug" >&2; exit 2 ;;
   esac
 done
-echo "Building switchyard and starting the sandbox …"
+echo "Building Switchyard and starting the sandbox …"
 exec ./mvnw -q -B -DskipTests -pl switchyard-e2e -am package exec:java ${options[@]+"${options[@]}"}
