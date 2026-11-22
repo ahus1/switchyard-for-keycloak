@@ -120,6 +120,7 @@ For the trademarks of The Linux Foundation, see its [Trademark Usage](https://ww
 Switchyard's logo, [`switchyard.svg`](switchyard.svg), is not a Keycloak logo, and its tagline names Keycloak only to say what Switchyard upgrades.
 You may use the logo unchanged to refer to Switchyard, for example in posts, talks and slides.
 Don't change it, don't use it for another project or product, and don't use it to suggest that the Keycloak project, the Cloud Native Computing Foundation or The Linux Foundation endorses your product or service.
+The file is under the Apache License 2.0 like the rest of the repository; that license grants no rights to use the name or the logo as a mark, so these terms cover that use.
 
 ## License
 
