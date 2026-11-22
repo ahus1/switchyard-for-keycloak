@@ -116,7 +116,7 @@ Neither module duplicates its contracts.
   Ordering per user and per session therefore preserves every causal dependency that `C-4` establishes.
   Removing a session changes no user, so a batch that removes a session whose user it cannot name is ordered by the session ID alone.
   The writes of one single-use record, for example a device code and its approval, are ordered by the hash of its key, which does not reveal the key (`CA-9`).
-- The proxy delivers to a target only while that target's `/health/ready` returns `200 OK`.
+- The proxy delivers to a target only while that target is ready, as the proxy observes it on the extension's capture report on the cluster's URL (`CA-21`).
   While the target is not ready, batches stay queued.
 - A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
   Delivery then continues with the batches behind it.
@@ -190,7 +190,7 @@ Switchyard assumes the following during a migration window, and its documentatio
 - Removing the imported users of a user federation and unlinking them are frozen (`CA-14`).
 - All traffic to the clusters goes through the proxy: front channel, back channel (token, introspection, userinfo, logout and other client-to-server calls), admin REST and the admin console.
   Tests and the developer sandbox may reach a cluster directly to observe it.
-- Both clusters expose `/health/ready` on their management port.
+- Each cluster's URL, which the proxy calls, is a load balancer that routes only to ready nodes (`CA-21`).
 - The proxy's management interface and the Keycloak instances are reachable only on the internal network.
 - The calls between the components use TLS: the SPI's ingestion calls, the proxy's apply and readiness calls, and the operator's calls to the management interface (`CA-7`).
   Batches carry credential material, and OTP secrets travel in the form Keycloak stores them, which is not hashed.

@@ -80,7 +80,7 @@ Where this spec changes an earlier requirement, it restates it with the same ID;
 
 - **R-PRX-36** THE PROXY SHALL not discard queued batches when the capture state or the mode changes, or while their target cluster is unreachable or gone; it removes a batch only when the target acknowledges it, when `R-PRX-24` drops it, or on an explicit purge (`R-PRX-37`).
 - **R-PRX-37** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, log a `WARN` with the number of batches and their `seqId` range, and respond with the same.
-- **R-PRX-38** IF a purge is requested while the mode is draining, for the cluster that the mode routes to, or for a cluster whose `/health/ready` returns `200` (`R-DLV-1`), THEN THE PROXY SHALL reject it with `409` and the reason.
+- **R-PRX-38** IF a purge is requested while the mode is draining, for the cluster that the mode routes to, or for a cluster that is ready (`R-DLV-1`), THEN THE PROXY SHALL reject it with `409` and the reason.
 
 ### Public listener (proxy)
 

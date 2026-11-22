@@ -135,7 +135,7 @@ Requirements use EARS.
 
 ### Delivery (proxy drain worker)
 
-- **R-DLV-1** WHILE a target cluster's `/health/ready` does not return `200`, THE PROXY SHALL not send batches to that cluster and SHALL keep them queued.
+- **R-DLV-1** WHILE a target cluster is not ready (`R-DLV-11` of [008](../008-adoption/spec.md)), THE PROXY SHALL not send batches to that cluster and SHALL keep them queued.
 - **R-DLV-2** WHILE a target cluster is ready, THE PROXY SHALL send its queued batches to the SPI apply endpoint of the batch's realm such that batches sharing a user ID are delivered one at a time in increasing `seqId` order, while batches with disjoint user IDs are delivered concurrently up to the configured concurrency limit (`C-8`).
 - **R-DLV-3** WHEN the target responds with success, THE PROXY SHALL mark the batch delivered and continue with the next one.
 - **R-DLV-4** WHEN the target responds with a not-applicable rejection, THE PROXY SHALL mark the batch failed with the rejection reason, keep it visible in the status, and continue with the next one.

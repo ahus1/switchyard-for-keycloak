@@ -40,7 +40,6 @@ Minor friction:
 
 - `SANDBOX_ENV_FILE` lets the helper scripts work against any environment, but it is not documented.
 - The helper scripts cannot take a private certificate authority, such as curl's `--cacert`.
-- No helper waits for a condition, such as `GREEN` being ready with no pending batches.
 - The guide does not say who owns the proxy after the handover, while it stays in the traffic path.
 
 ### New administrator
@@ -271,8 +270,7 @@ The user docs are `README.md`, `SECURITY.md` and `docs/`, apart from the spike r
 - **R-SBX-18** THE sandbox's theme SHALL show the serving cluster's Keycloak version next to its colour.
   The Compose example's theme shows only the colour: it would need a build step to put the version into the logo, and the example stays as plain as possible.
 - **R-SBX-19** THE helper scripts SHALL print the `curl` request they send before sending it, with the secret shown as `$SWITCHYARD_SECRET`, so an operator learns the request and can copy it into a runbook; they SHALL take a certificate authority file for a private one, as curl's `--cacert` does; and `dev/status.sh` SHALL print the status JSON indented.
-- **R-SBX-20** THE helper scripts SHALL include one that waits until a named cluster is ready and has no pending batches, and exits with an error after a timeout it takes as an argument.
-  Why: a migration consultant scripts the window, and a script needs to wait for the drain instead of polling the status by hand.
+- **R-SBX-20** (withdrawn): no helper script waits for the drain, since the proxy refuses a switch to a cluster with pending batches, and [009](../009-hardening/spec.md) ends the drain on its own after a drain time.
 - **R-SBX-21** THE sandbox guide SHALL list all the images the sandbox pulls or builds, with a rough first-run time; the tools the LDAP walkthrough needs, `ldapsearch` and an authenticator app; `SANDBOX_ENV_FILE`, which points the helper scripts at another environment; `dev/capture.sh`; that a killed sandbox leaves `dev/.generated/sandbox.env` behind; and that a browser keeps a login to only one admin console at a time, so the second console opens in a private window.
   Why the private window: both consoles log in through the master realm's frontend URL, which is `--hostname`, the proxy's URL, and cookies ignore the port, so a login to one console ends the other's; a test with Keycloak 26.8.2 confirmed that a console on its own host name still logs in on the proxy's.
   Rejected: a host name per console with the master realm's frontend URL set per cluster, which separates the logins, but gives the clusters different issuers for the master realm, which no Switchyard deployment may do.
@@ -289,7 +287,7 @@ None.
 
 ## Constitution amendments
 
-`R-DLV-11` amends `C-8`, which gates delivery on `/health/ready`, and the precondition of `C-14` that both clusters expose it: readiness then comes from the extension's capture report on the cluster's URL; the plan records the amendment.
+`R-DLV-11` amends `C-8`, which gates delivery on `/health/ready`, and the precondition of `C-14` that both clusters expose it: readiness then comes from the extension's capture report on the cluster's URL; recorded as `CA-21`.
 
 ## Known limitations
 
