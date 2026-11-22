@@ -92,7 +92,7 @@ Major friction:
 Minor friction:
 
 - The status page needs no credentials and reveals internal URLs; the guide should say so where it introduces the page.
-- The proxy's trust store is JVM-wide, with its password in `JAVA_OPTS`.
+- The proxy's trust store is JVM-wide, with its password in `JAVA_TOOL_OPTIONS`, as the image does not read `JAVA_OPTS`.
 
 ### Application owner
 
@@ -169,7 +169,7 @@ The user docs are `README.md`, `SECURITY.md` and `docs/`, apart from the spike r
   It SHALL say that every node of a cluster needs the extension before Switchyard wakes, because a node without it does not capture its writes.
 - **R-DOC-17** THE operations guide SHALL say how to remove Switchyard for good: let both clusters sleep, then take the extension and its options out of each Keycloak node; a sleeping cluster keeps no capture record in its database ([009](../009-hardening/spec.md)).
 - **R-DOC-18** THE operations guide SHALL show a complete set of start options for a Keycloak node with the extension, with `--proxy-headers forwarded` as an instruction, and the start options of the proxy, with the shared secret as an environment variable rather than a command-line option, which process listings show, and a command that generates it, as for the encryption key.
-- **R-DOC-19** THE operations guide SHALL say which TLS settings have to agree, and why: the certificate of the proxy's public port with the option that sets it, and the `--hostname` of both clusters, so the issuer is the same; the clusters' certificates and the trust store the proxy checks them with, which is JVM-wide with its password in `JAVA_OPTS`; and the proxy's ingest endpoint that the extension calls.
+- **R-DOC-19** THE operations guide SHALL say which TLS settings have to agree, and why: the certificate of the proxy's public port with the option that sets it, and the `--hostname` of both clusters, so the issuer is the same; the clusters' certificates and the trust store the proxy checks them with, which is JVM-wide with its password in `JAVA_TOOL_OPTIONS`; and the proxy's ingest endpoint that the extension calls.
 - **R-DOC-20** THE operations guide SHALL name as a prerequisite that each cluster's URL, which the proxy calls, is a load balancer that routes only to nodes whose `/health/ready` answers `200`, as Keycloak's own guides set it up; it and its diagrams SHALL show one URL per cluster for the proxy, and name Keycloak's management port only for Keycloak's own probes (`R-DLV-11`).
 - **R-DOC-21** THE install section of the operations guide SHALL hold the rule that blocks the extension's apply endpoint on the load balancer in front of Keycloak's public port, and say where it introduces the status page that it needs no credentials and shows the clusters' internal URLs.
 - **R-DOC-22** THE operations guide SHALL name the log categories to raise when something goes wrong, such as `org.keycloak.switchyard`, for the extension and the proxy.

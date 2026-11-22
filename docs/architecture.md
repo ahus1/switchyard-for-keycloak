@@ -249,6 +249,21 @@ The queue and the `seqId` counter stay in memory; a persistent queue is planned.
 The proxy marks the `AUTH_SESSION_ID` cookie and the authorization code with the cluster that issued them, and while draining routes a request with a marker to that cluster.
 Every other request follows the mode, and works on either cluster because its state is replicated.
 
+### Protocol steps while draining
+
+While draining, each protocol step goes to the cluster where it works:
+
+| Step | Routed by | Works on the drained-to cluster because |
+|---|---|---|
+| Browser authentication flow, broker callback | `AUTH_SESSION_ID` marker | routed to where it started |
+| Authorization code redemption | code marker | routed to where it started |
+| Refresh, revocation, introspection, user info, logout | mode | sessions are replicated |
+| Device authorization: verification and polling | mode | the device and user code records are replicated |
+| CIBA: callback and polling | mode | the request and result records are replicated |
+| Pushed authorization request, then authorization | mode | the request record is replicated; the authorization request starts a browser flow on the drained-to cluster |
+| SAML artifact resolution | mode | the artifact record and the client session note that holds the response are replicated |
+| Action token link from an email | `AUTH_SESSION_ID` marker if the browser has one, otherwise mode | routed to where it started, or the token is signed with the shared keys and its single-use record is replicated; a token bound to a login that only the other cluster has starts a new flow, or fails for an identity provider account link <!-- L-16 --> |
+
 ### The hold
 
 While draining, a request can reach the drained-to cluster before a batch it depends on, for example a refresh of a session whose last update is still queued.

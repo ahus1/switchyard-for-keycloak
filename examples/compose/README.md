@@ -169,7 +169,7 @@ Only the Keycloak nodes hold the key.
 
 ## Walkthrough: an upgrade and a rollback
 
-The walkthrough follows the [checklist of the operations guide](../../docs/operations.md), with `curl`, which macOS, Windows and Linux ship.
+The walkthrough follows the [checklist of the operations guide](../../docs/operations.md#checklist), with `curl`, which macOS, Windows and Linux ship.
 Every request carries the secret as a bearer token and the generated authority, so start with:
 
 ```shell

@@ -57,7 +57,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
 
 ## Phase D: documentation and closing
 
-- [ ] **T-119 Operations guide.**
+- [x] **T-119 Operations guide.**
   The guide restructured for the administrator, the on-call SRE and the migration consultant: the mental model, the checklist, removal, start options, TLS, the load balancer prerequisite, the apply endpoint's rule, log categories, the handover, the image line, the runbook, the Kubernetes notes and the compatibility section (`R-DOC-13`, `R-DOC-16` … `R-DOC-28`, `R-DOC-30`).
   Done when: the docs checks pass; every requirement is found in the guide; the links that specs and the threat model use still resolve.
 
