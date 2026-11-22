@@ -66,6 +66,19 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <!-- the status page's logo, from the one copy at the repository's root -->
+            <resource>
+                <directory>${project.basedir}/..</directory>
+                <includes>
+                    <include>switchyard.svg</include>
+                </includes>
+                <targetPath>META-INF/switchyard</targetPath>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>io.quarkus.platform</groupId>

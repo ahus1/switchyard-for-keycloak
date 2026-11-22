@@ -191,7 +191,7 @@ Someone with write access to the proxy's state directory, or a volume left from 
 
 The status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness and pending batches, and the internal URLs of both clusters, including that an upgrade is underway.
 
-- Mitigation: the page shows no secret, Keycloak version, error message, batch detail or control, escapes every value, and sends headers that forbid scripts and framing (`R-STA-3`); it is read-only, and the endpoints that change anything still need the secret (`R-STA-2`).
+- Mitigation: the page shows no secret, Keycloak version, error message, batch detail or control, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo (`R-STA-3`, `R-STA-5`); it is read-only, and the endpoints that change anything still need the secret (`R-STA-2`).
 - Residual: the management port is exposed only on the internal network, as the operations guide says; whoever reaches it sees the page, and there is no option to turn it off.
 
 ### TM-18 Stored events in batches

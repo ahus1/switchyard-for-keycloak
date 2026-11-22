@@ -16,8 +16,8 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   Done when: the unit tests of the plan pass for `200`, `401`, `503`, a timeout and the `WARN` line; a full verify is green, with `GREEN` starting late as before.
 
 - [ ] **T-110 Status page refresh.**
-  The `meta` refresh by mode, the time of the last read and the link that turns the refresh off and on (`R-STA-4`).
-  Done when: the status page test checks the interval in both modes, the time line and both links.
+  The `meta` refresh by mode, the time of the last read and the link that turns the refresh off and on (`R-STA-4`); the logo, the link to the repository and the cache headers (`R-STA-5`).
+  Done when: the status page test checks the interval in both modes, the time line, both links, the logo and the cache headers.
 
 - [ ] **T-111 Reference page and its check.**
   `docs/reference.md` with the options, endpoints, status fields and log messages, moved from the operations guide; `ReferencePageTest` in the proxy and in the extension, the extension's `OPTIONS`, and `docs/reference.md` as code in `changes.sh` (`R-DOC-14`, `R-CI-19`, `D-159`).

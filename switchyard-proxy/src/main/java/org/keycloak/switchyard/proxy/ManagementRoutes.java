@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.vertx.http.ManagementInterface;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
@@ -11,6 +12,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumMap;
@@ -33,6 +36,9 @@ public class ManagementRoutes {
     private static final Logger LOG = Logger.getLogger(ManagementRoutes.class);
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
     private static final long MAX_PURGE_BODY_BYTES = 1024;
+    private static final String HOMEPAGE = "https://github.com/ahus1/switchyard";
+    private static final String LOGO_PATH = "/switchyard.svg";
+    private static final Buffer LOGO = readLogo();
 
     /** The transition table (R-PRX-11). */
     private static final Map<Mode, Set<Mode>> ALLOWED = Map.of(
@@ -85,6 +91,7 @@ public class ManagementRoutes {
                 .handler(this::ingest);
         router.get("/q/switchyard/status").handler(this::status);
         router.get("/").handler(this::statusPage);
+        router.get(LOGO_PATH).handler(this::logo);
         router.post("/q/switchyard/cutover").blockingHandler(this::cutover, false);
         router.post("/q/switchyard/capture")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
@@ -173,9 +180,11 @@ public class ManagementRoutes {
             page.append("<meta http-equiv=\"refresh\" content=\"").append(current.mode().draining() ? 2 : 10).append("\">\n");
         }
         page.append("""
-                <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}</style></head>
-                <body><h1>Switchyard</h1>
+                <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}.logo{float:right;margin:0 0 1em 2em}</style></head>
+                <body>
                 """);
+        page.append("<a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
+                .append("\" alt=\"Switchyard\" width=\"240\"></a>\n<h1>Switchyard</h1>\n");
         page.append("<p>Read at ").append(Instant.now().truncatedTo(ChronoUnit.SECONDS)).append(" - ")
                 .append(refreshOff ? "<a href=\"/\">Turn refresh on</a>" : "<a href=\"/?refresh=off\">Turn refresh off</a>")
                 .append("</p>\n");
@@ -194,12 +203,35 @@ public class ManagementRoutes {
                     .append("</td><td>").append(store.stats(cluster).pending())
                     .append("</td></tr>\n");
         }
-        page.append("</table>\n</body></html>\n");
+        page.append("</table>\n<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
         ctx.response()
                 .putHeader(HttpHeaders.CONTENT_TYPE, "text/html; charset=utf-8")
-                .putHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+                // the page shows the state as it is now, so no browser or intermediary serves an old copy
+                .putHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+                .putHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'")
                 .putHeader("X-Content-Type-Options", "nosniff")
                 .end(page.toString());
+    }
+
+    /** The logo of the status page, cached for a day, so a refresh of the page does not fetch it again (R-STA-5). */
+    private void logo(RoutingContext ctx) {
+        ctx.response()
+                .putHeader(HttpHeaders.CONTENT_TYPE, "image/svg+xml")
+                .putHeader(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                .putHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+                .putHeader("X-Content-Type-Options", "nosniff")
+                .end(LOGO);
+    }
+
+    private static Buffer readLogo() {
+        try (InputStream in = ManagementRoutes.class.getResourceAsStream("/META-INF/switchyard/switchyard.svg")) {
+            if (in == null) {
+                throw new IllegalStateException("The status page's logo is missing from the proxy's JAR");
+            }
+            return Buffer.buffer(in.readAllBytes());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     static String escape(String value) {

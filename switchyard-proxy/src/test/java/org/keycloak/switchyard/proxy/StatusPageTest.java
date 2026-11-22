@@ -82,9 +82,22 @@ class StatusPageTest {
     @Test
     void headersForbidScriptsAndFraming() throws Exception {
         var headers = get("/").headers();
-        assertEquals("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        assertEquals("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
                 headers.firstValue("Content-Security-Policy").orElseThrow());
         assertEquals("nosniff", headers.firstValue("X-Content-Type-Options").orElseThrow());
+        assertEquals("no-store", headers.firstValue("Cache-Control").orElseThrow());
+    }
+
+    @Test
+    void pageShowsTheCachedLogoAndLinksToTheProject() throws Exception {
+        String body = get("/").body();
+        assertTrue(body.contains("<a class=\"logo\" href=\"https://github.com/ahus1/switchyard\"><img src=\"/switchyard.svg\""), body);
+        assertTrue(body.contains(">Switchyard on GitHub</a>"), body);
+        var logo = get("/switchyard.svg");
+        assertEquals(200, logo.statusCode());
+        assertEquals("image/svg+xml", logo.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("public, max-age=86400", logo.headers().firstValue("Cache-Control").orElseThrow());
+        assertTrue(logo.body().contains("<svg"));
     }
 
     @Test

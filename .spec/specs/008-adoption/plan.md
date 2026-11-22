@@ -34,6 +34,8 @@ Applied with the plan's approval:
 - `ManagementRoutes.statusPage` adds `<meta http-equiv="refresh" content="2">` while the mode is a draining mode and `10` otherwise, a line "Read at 2026-11-22T17:05:03Z", and a link to `/?refresh=off`; with `refresh=off`, the page has no `meta` refresh and links to `/` to turn it on again.
 - The Content Security Policy stays; a `meta` refresh is not a script.
 - Tests: the existing status page test checks the interval in both modes, the time line and the link.
+- The logo (`R-STA-5`): the proxy's build copies `switchyard.svg` from the repository's root into its JAR, and `ManagementRoutes` serves it at `/switchyard.svg` with `Cache-Control: public, max-age=86400`; the page floats it to the right inside a link to `https://github.com/ahus1/switchyard`, ends with the line "Switchyard on GitHub", and is sent with `Cache-Control: no-store`.
+- The Content Security Policy adds `img-src 'self'` for the logo.
 
 ## Reference page and its check
 
@@ -165,6 +167,7 @@ The assembly takes the scripts and examples from the repository as they are, apa
 |---|---|
 | `R-DLV-11`, `A-60` | unit tests of `CaptureMonitor` and `ReadinessMonitor`, and of the `WARN` line for the deprecated `management-url`; the full verify, whose clusters start without a management URL |
 | `R-STA-4` | the status page test |
+| `R-STA-5` | the status page test |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-DOC-15` | `CheckIds.java`, and once with an ID put into the operations guide |
 | `R-CMP-1` … `R-CMP-4` | the `compose` job on a pull request, and the guide's steps by hand |
