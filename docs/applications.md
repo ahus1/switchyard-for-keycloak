@@ -7,7 +7,10 @@ In short: your users stay logged in, tokens stay valid, and your application nee
 
 Your operator runs two Keycloak clusters side by side for a while, `BLUE` on the current version and `GREEN` on the new one, with Switchyard's proxy in front of both.
 The proxy sends all traffic to one of them and copies every change to users and sessions to the other, so the operator can switch to the new version and back without logging anyone out.
-This period is the migration window: it starts when the operator copies `BLUE`'s database, which takes minutes to hours with the start of `GREEN`, and lasts as long as the operator wants to keep the way back, often hours to a few days.
+This period is the migration window: it starts when the operator copies `BLUE`'s database and ends when the operator no longer needs the way back.
+How long it takes depends on your organization.
+A copy is quick when the operator promotes a read replica or restores a storage snapshot, and slower when it dumps and restores the database.
+The window can last only as long as your organization can go without changing clients or realm settings.
 Ask your operator for the dates.
 
 Both clusters use the same public hostname, the same signing keys and the same realm configuration, so a token, a session or a cookie from one cluster works on the other.
