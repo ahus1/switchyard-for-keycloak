@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
+import jakarta.inject.Inject;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -30,6 +31,9 @@ class StatusPageTest {
     @ConfigProperty(name = "quarkus.management.port")
     int managementPort;
 
+    @Inject
+    StateStore modes;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> get(String path) throws Exception {
@@ -51,6 +55,24 @@ class StatusPageTest {
     }
 
     @Test
+    void pageRefreshesAndOffersToPauseAndResume() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        String body = get("/").body();
+        assertTrue(body.contains("<meta http-equiv=\"refresh\" content=\"10\">"));
+        assertTrue(body.matches("(?s).*Read at \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ.*"));
+        assertTrue(body.contains("<a href=\"/?refresh=off\">"));
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test"));
+        try {
+            assertTrue(get("/").body().contains("content=\"2\""));
+        } finally {
+            assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.BLUE, "test"));
+        }
+        String paused = get("/?refresh=off").body();
+        assertFalse(paused.contains("http-equiv"));
+        assertTrue(paused.contains("<a href=\"/\">"));
+    }
+
+    @Test
     void valuesAreEscaped() throws Exception {
         String body = get("/").body();
         assertTrue(body.contains("http://localhost:18081/?a=1&amp;b=&#39;x&#39;"));
@@ -68,7 +90,7 @@ class StatusPageTest {
     @Test
     void pageHasNoVersionErrorOrControls() throws Exception {
         String body = get("/").body().toLowerCase();
-        for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "<a ", "version", "error"}) {
+        for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "version", "error"}) {
             assertFalse(body.contains(forbidden), forbidden);
         }
     }

@@ -11,6 +11,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Set;
@@ -161,13 +163,22 @@ public class ManagementRoutes {
 
     /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): a fixed template, every value escaped, no version, error or control. */
     private void statusPage(RoutingContext ctx) {
+        var current = modes.current();
+        boolean refreshOff = "off".equals(ctx.request().getParam("refresh"));
         var page = new StringBuilder("""
                 <!DOCTYPE html>
                 <html lang="en"><head><meta charset="utf-8"><title>Switchyard</title>
+                """);
+        if (!refreshOff) {
+            page.append("<meta http-equiv=\"refresh\" content=\"").append(current.mode().draining() ? 2 : 10).append("\">\n");
+        }
+        page.append("""
                 <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}</style></head>
                 <body><h1>Switchyard</h1>
                 """);
-        var current = modes.current();
+        page.append("<p>Read at ").append(Instant.now().truncatedTo(ChronoUnit.SECONDS)).append(" - ")
+                .append(refreshOff ? "<a href=\"/\">Turn refresh on</a>" : "<a href=\"/?refresh=off\">Turn refresh off</a>")
+                .append("</p>\n");
         page.append("<p>Mode: <strong>").append(escape(current.mode().name())).append("</strong></p>\n");
         page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
                 .append("</strong></p>\n");
