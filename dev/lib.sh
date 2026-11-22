@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Shared by the helper scripts: loads the environment file and sends a request after printing it.
 # The environment file is SANDBOX_ENV_FILE, else .generated/sandbox.env next to this file (a checkout),
-# else ../.generated/sandbox.env (the distribution ZIP, where the scripts are in examples/compose/bin/).
+# else ../.generated/sandbox.env (the Compose example, whose bin/ links to or, in the ZIP, holds these scripts).
 # SANDBOX_CACERT optionally names a certificate authority file, as curl's --cacert does.
 
 _lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

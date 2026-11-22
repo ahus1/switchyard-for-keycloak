@@ -47,12 +47,11 @@ Keycloak needs a minute to start.
 Check that both the proxy and `BLUE` are ready:
 
 ```shell
-. .generated/sandbox.env
-curl -sS --cacert "$SANDBOX_CACERT" -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/status"
+bin/status.sh
 ```
 
 `targets.BLUE.ready` is `true` once Keycloak runs.
-The management interface also serves a status page for a browser at `$MANAGEMENT_URL/`, which needs no secret.
+The management interface also serves a status page for a browser at <https://switchyard.localhost:9000/>, which needs no secret.
 
 Stop the example with `docker compose --profile '*' down`; add `-v` to delete the databases and the proxy's state as well.
 
@@ -132,7 +131,7 @@ The proxy's image has no shell and its entry point does not read `JAVA_OPTS`, so
 `.generated/keycloak.env`, `.generated/proxy.env` and `.generated/postgres.env` hold the generated values under the variable names that each service reads with `env_file`, and each file holds only what its service needs.
 The proxy never gets the encryption key: it only queues the encrypted bodies of the batches and cannot read them, so a compromised proxy still does not expose the replicated data.
 Only the Keycloak nodes hold the key.
-`.generated/sandbox.env` holds the same for the helper scripts of the repository, with the URLs and the path of the authority.
+`.generated/sandbox.env` holds the same for the helper scripts in `bin/` and the smoke test, with the URLs and the path of the authority.
 
 | What | Where |
 |---|---|
@@ -155,7 +154,7 @@ Only the Keycloak nodes hold the key.
   The answer is `Verification: OK`.
 - The status JSON, shown in the quick start: for each running cluster `ready` is `true`, `keycloakVersion` is the version you chose, `switchyardVersion` equals `proxyVersion`, and `failed` is `0`.
 - The capture report of a cluster, which the proxy reads and which is only reachable inside the network: `targets.<cluster>.capture` in the status JSON shows `reachable`, the `state` and whether it is `stored`.
-- A login whose session the other cluster receives, which the walkthrough shows: after the switch, a refresh token from before it still works.
+- A login whose session the other cluster receives, which the walkthrough shows: after the switch, you are still logged in to the account console, and the smoke test refreshes a token from before it.
 
 ### First-run errors
 
@@ -169,44 +168,23 @@ Only the Keycloak nodes hold the key.
 
 ## Walkthrough: an upgrade and a rollback
 
-The walkthrough follows the [checklist of the operations guide](../../docs/operations.md#checklist), with `curl`, which macOS, Windows and Linux ship.
-Every request carries the secret as a bearer token and the generated authority, so start with:
-
-```shell
-cd examples/compose
-. .generated/sandbox.env
-H="Authorization: Bearer $SWITCHYARD_SECRET"
-```
-
-The helper scripts in [`dev/`](../../dev/) wrap these requests: `status.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
-In the distribution ZIP they are in `bin/` next to this README, and they find the example's settings on their own; in a checkout, run them from `dev/` with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`.
-Each prints the `curl` command it runs.
-In the walkthrough, `status` stands for this request:
-
-```shell
-curl -sS --cacert "$SANDBOX_CACERT" -H "$H" "$MANAGEMENT_URL/q/switchyard/status"
-```
+The walkthrough follows the [checklist of the operations guide](../../docs/operations.md#checklist), in the browser and with the helper scripts in `bin/`, run from this directory: `status.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
+Each script finds the example's settings in `.generated/sandbox.env` and prints the `curl` request it sends to the proxy's management API, with the secret as `$SWITCHYARD_SECRET`, so you learn the requests for your own runbook.
 
 In production, you promote a read replica of the database instead of the dump and restore that the clone service uses here.
 
 1. **Install asleep.**
    `docker compose up -d` started `BLUE` and the proxy with Switchyard asleep: the extension records nothing.
-   `status` shows `BLUE` ready and `GREEN` not ready, which is fine, because `GREEN` does not exist yet.
-   Log in as `test` and keep a token, which you refresh later:
-
-   ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -d grant_type=password -d client_id="$CLIENT_ID" -d client_secret="$CLIENT_SECRET" \
-     -d username="$TEST_USERNAME" -d password="$TEST_PASSWORD" -d scope=openid "$PUBLIC_URL/realms/demo/protocol/openid-connect/token" > .generated/token.json
-   ```
+   `bin/status.sh` shows `BLUE` ready and `GREEN` not ready, which is fine, because `GREEN` does not exist yet.
 
 2. **Wake.**
    Set the capture state `RECORDING` on both clusters, and wait one capture refresh interval, 60 seconds, so every node knows:
 
    ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' "$MANAGEMENT_URL/q/switchyard/capture"
+   bin/wake.sh
    ```
 
-   Log in as `test` again, so a session exists that the extension records.
+   Log in to the account console as `test`, after signing out if you already are, so a session exists that the extension records.
 
 3. **Clone.**
    Copy the database of `BLUE` to `GREEN`, with the discovery rows and the certificate of `BLUE`'s JGroups nodes removed, so `GREEN` does not join `BLUE`'s Infinispan cluster:
@@ -224,60 +202,49 @@ In production, you promote a read replica of the database instead of the dump an
 
    `GREEN` migrates the database, which takes a minute.
    The proxy queues the changes on `BLUE` and delivers them once `GREEN` is ready.
-   Run `status` until both clusters are `ready`, with `pending` `0` and `failed` `0`, and each `keycloakVersion` is the one you chose.
+   Run `bin/status.sh` until both clusters are `ready`, with `pending` `0` and `failed` `0`, and each `keycloakVersion` is the one you chose.
 
 5. **Drain.**
    New requests go to `GREEN`; a login that a user started on `BLUE` finishes there:
 
    ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" "$MANAGEMENT_URL/q/switchyard/cutover?mode=DRAINING_TO_GREEN"
+   bin/cutover.sh DRAINING_TO_GREEN
    ```
 
 6. **Switch.**
    When the logins started on `BLUE` have finished, which takes a few minutes in practice and no time here, request `GREEN`:
 
    ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" "$MANAGEMENT_URL/q/switchyard/cutover?mode=GREEN"
+   bin/cutover.sh GREEN
    ```
 
-   Refresh the token from step 1, which `GREEN` serves with the session it received, and see which cluster serves the account console:
-
-   ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -d grant_type=refresh_token -d client_id="$CLIENT_ID" -d client_secret="$CLIENT_SECRET" \
-     -d refresh_token="$(sed -n 's/.*"refresh_token":"\([^"]*\)".*/\1/p' .generated/token.json)" "$PUBLIC_URL/realms/demo/protocol/openid-connect/token"
-   resources="$(curl -sS --cacert "$SANDBOX_CACERT" "$PUBLIC_URL/realms/demo/account/" | sed -n 's/.*"resourceUrl": "\([^"]*\)".*/\1/p')"
-   curl -sS --cacert "$SANDBOX_CACERT" "$PUBLIC_URL$resources/switchyard-cluster.svg"
-   ```
-
-   The refresh returns new tokens, and the image names `GREEN`.
-   In the browser, reload the account console: you are still logged in, and the logo is green.
+   In the browser, reload the account console: `GREEN` serves it with the session it received, so you are still logged in, and the logo is green.
    Changes on `GREEN` now flow to `BLUE`.
 
 7. **Roll back.**
-   Request `DRAINING_TO_BLUE`, and then `BLUE`, the same way as the two steps before.
+   Run `bin/cutover.sh DRAINING_TO_BLUE`, and then `bin/cutover.sh BLUE`.
    The session is on `BLUE` again, and the logo is blue.
 
 8. **Sleep.**
    When you don't need the rollback any more, put Switchyard to sleep:
 
    ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" -H 'Content-Type: application/json' -d '{"state":"SLEEPING"}' "$MANAGEMENT_URL/q/switchyard/capture"
+   bin/sleep.sh
    ```
 
    Then stop `GREEN` with `docker compose rm -sf kc-green`, or keep running on it after a switch and stop `BLUE`, wait until the status shows the stopped cluster as not ready, and [purge its queue](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return), here `GREEN`'s:
 
    ```shell
-   curl -sS --cacert "$SANDBOX_CACERT" -X POST -H "$H" -H 'Content-Type: application/json' -d '{"target":"GREEN"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
+   bin/purge.sh GREEN
    ```
 
-   `purge.sh GREEN` does the same.
    The [operations guide](../../docs/operations.md) has the details of each step, and the [reference](../../docs/reference.md) the answers and refusals of the endpoints.
 
 A request the proxy refuses answers `409` with the reason, for example when `GREEN` has pending batches or does not record yet; wait and ask again.
 
 ### Smoke test
 
-[`../smoke-test.sh`](../smoke-test.sh) runs the walkthrough's switch automatically, with `curl` and `sed` only: it logs in as the test user through the proxy over TLS with the authorization code flow, refreshes the token, switches to `GREEN` through `DRAINING_TO_GREEN`, refreshes the token on `GREEN`, switches back through `DRAINING_TO_BLUE`, and refreshes once more.
+[`../smoke-test.sh`](../smoke-test.sh) runs the walkthrough's switch automatically, with `curl` and `sed` only: it logs in as the test user through the proxy over TLS with the authorization code flow, reads the account as the account console does, refreshes the token, switches to `GREEN` through `DRAINING_TO_GREEN`, refreshes the token and reads the account on `GREEN`, switches back through `DRAINING_TO_BLUE`, and refreshes once more.
 It stops with a message that names the failed step and a non-zero exit code, and it leaves the proxy in mode `BLUE`.
 
 It needs what steps 1 to 4 of the walkthrough create: Switchyard awake, and `BLUE` and `GREEN` running and ready, with `GREEN` on a clone of `BLUE`.
@@ -298,7 +265,7 @@ docker compose up -d --build kc-green
 ```
 
 `BLUE` and the proxy keep running.
-If `status` shows `pending` batches for `GREEN` once it is not ready, they were queued for the old `GREEN`: [purge](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return) them as in step 8, before the clone, not after it.
+If `bin/status.sh` shows `pending` batches for `GREEN` once it is not ready, they were queued for the old `GREEN`: [purge](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return) them as in step 8, before the clone, not after it.
 If Switchyard sleeps, for example after step 8, wake it as in step 2 before the clone: the clone then records too, and the proxy refuses a switch to `DRAINING_TO_GREEN` unless both clusters record.
 For another version, set `GREEN_VERSION` in `.env` before the last command.
 Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so don't clone over it; see the operations guide.
@@ -310,6 +277,7 @@ Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so d
 | `../smoke-test.sh` | The smoke test, see [Smoke test](#smoke-test). |
 | `compose.yaml` | The services: `postgres`, `kc-blue`, `kc-green` (profile `green`), `proxy`, `clone` (profile `clone`) and `setup` (profile `setup`). |
 | `compose.dist.yaml`, `.env` | In the distribution ZIP only: replace the proxy's build with the published image of the release, and make Compose read both files. |
+| `bin/` | The helper scripts, which call the proxy's management API and print each request; in a checkout, links to the scripts in `dev/`. |
 | `setup/` | The helper container: a Red Hat UBI image with `openssl`, and `setup.sh`, which creates `.generated/`. |
 | `keycloak/` | The Dockerfile of both clusters and the theme. |
 | `realm/realm-demo.json` | The realm `demo` with the client `demo-app` and the user `test`. |

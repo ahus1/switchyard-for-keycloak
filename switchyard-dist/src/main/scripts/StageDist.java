@@ -19,7 +19,6 @@ public class StageDist {
     // docs that need a checkout or are not for the people who run a release
     private static final Set<String> EXCLUDED_DOCS = Set.of("prfaq.md", "sandbox.md", "spike-multi-node-race.md");
     // helper scripts that need a checkout
-    private static final Set<String> EXCLUDED_SCRIPTS = Set.of("sandbox.sh");
     private static final Pattern LINK = Pattern.compile("(\\]\\()([^)\\s]+)((?:\\s+\"[^\"]*\")?\\))");
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");
 
@@ -50,13 +49,6 @@ public class StageDist {
                 boolean generated = rel.toString().contains(".generated/") && !p.getFileName().toString().equals(".gitkeep");
                 if (!generated && !rel.toString().contains("/target/")) {
                     copy(p, out.resolve(rel));
-                }
-            }
-        }
-        try (Stream<Path> scripts = Files.list(repo.resolve("dev"))) {
-            for (Path p : (Iterable<Path>) scripts.filter(f -> f.toString().endsWith(".sh"))::iterator) {
-                if (!EXCLUDED_SCRIPTS.contains(p.getFileName().toString())) {
-                    copy(p, out.resolve("examples/compose/bin").resolve(p.getFileName()));
                 }
             }
         }
@@ -116,14 +108,6 @@ public class StageDist {
         String zipPath = zip.relativize(resolved).toString();
         if (Files.exists(resolved)) {
             return target;
-        }
-        // the helper scripts live in dev/ in the repository and in examples/compose/bin/ in the ZIP
-        if (zipPath.equals("dev") || zipPath.startsWith("dev/")) {
-            Path moved = zip.resolve("examples/compose/bin").resolve(zipPath.equals("dev") ? "" : zipPath.substring(4)).normalize();
-            if (Files.exists(moved)) {
-                String relative = file.getParent().relativize(moved).toString();
-                return (relative.isEmpty() ? "." : relative) + (Files.isDirectory(moved) ? "/" : "") + fragment;
-            }
         }
         if (!Files.exists(repo.resolve(zipPath))) {
             throw new IllegalStateException("The link " + target + " in " + zip.relativize(file) + " points to a file that does not exist: " + zipPath);
