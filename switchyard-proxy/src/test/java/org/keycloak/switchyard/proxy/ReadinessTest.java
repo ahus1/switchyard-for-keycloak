@@ -102,25 +102,28 @@ class ReadinessTest {
         readiness.onReady(turnedReady::add);
         monitor.start();
         await("ready on a 200 report", () -> readiness.isReady(ClusterName.GREEN));
+        // the listeners run just after readiness changes, so wait for them too
+        await("the ready listener", () -> !turnedReady.isEmpty());
         assertEquals(List.of(ClusterName.GREEN), turnedReady);
         assertEquals("26.8.0", versions.keycloak(ClusterName.GREEN), "the version comes with the capture answer, before any batch");
         assertEquals("1.2.3", versions.switchyard(ClusterName.GREEN), "and so does the extension's");
         assertEquals("Bearer s3cret", authorizations.get(0));
         assertFalse(readiness.isReady(ClusterName.BLUE), "BLUE does not answer");
-        await("BLUE's problem", () -> problem(ClusterName.BLUE).contains("does not answer at "));
+        await("BLUE's problem", () -> String.valueOf(problem(ClusterName.BLUE)).contains("does not answer at "));
         assertTrue(problem(ClusterName.BLUE).contains("check that it runs"), problem(ClusterName.BLUE));
         assertEquals(null, problem(ClusterName.GREEN));
 
         status = 401;
         await("not ready on 401", () -> !readiness.isReady(ClusterName.GREEN));
-        assertTrue(problem(ClusterName.GREEN).contains("answers HTTP 401; the extension on the cluster has another secret"), problem(ClusterName.GREEN));
+        // the monitor updates readiness just before the problem, so wait for the problem too
+        await("the cause of a 401", () -> String.valueOf(problem(ClusterName.GREEN)).contains("answers HTTP 401; the extension on the cluster has another secret"));
         status = 404;
-        await("the cause of a 404", () -> problem(ClusterName.GREEN).contains("without the Switchyard extension"));
+        await("the cause of a 404", () -> String.valueOf(problem(ClusterName.GREEN)).contains("without the Switchyard extension"));
         status = 200;
         await("ready again", () -> readiness.isReady(ClusterName.GREEN));
         status = 503;
         await("not ready on 503", () -> !readiness.isReady(ClusterName.GREEN));
-        assertTrue(problem(ClusterName.GREEN).contains("Keycloak is starting"), problem(ClusterName.GREEN));
+        await("the cause of a 503", () -> String.valueOf(problem(ClusterName.GREEN)).contains("Keycloak is starting"));
         status = 200;
         await("ready again", () -> readiness.isReady(ClusterName.GREEN));
         body = "{\"cluster\":\"GREEN\"}";
