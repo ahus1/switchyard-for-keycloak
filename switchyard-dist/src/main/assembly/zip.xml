@@ -9,12 +9,11 @@
     </formats>
     <baseDirectory>switchyard-${project.version}</baseDirectory>
     <fileSets>
-        <!-- staged by StageDist.java: docs, examples, bin, README.md and LICENSE.txt, with the links rewritten -->
+        <!-- staged by StageDist.java: docs, examples with the helper scripts, README.md and LICENSE.txt, with the links rewritten -->
         <fileSet>
             <directory>${project.build.directory}/zip-content</directory>
             <outputDirectory/>
             <excludes>
-                <exclude>bin/*.sh</exclude>
                 <exclude>examples/**/*.sh</exclude>
             </excludes>
         </fileSet>
@@ -22,7 +21,6 @@
             <directory>${project.build.directory}/zip-content</directory>
             <outputDirectory/>
             <includes>
-                <include>bin/*.sh</include>
                 <include>examples/**/*.sh</include>
             </includes>
             <fileMode>0755</fileMode>

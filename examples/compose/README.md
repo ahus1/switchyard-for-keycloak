@@ -179,7 +179,7 @@ H="Authorization: Bearer $SWITCHYARD_SECRET"
 ```
 
 The helper scripts in [`dev/`](../../dev/) wrap these requests: `status.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
-In the distribution ZIP they are in `bin/` instead, and they find the example's settings on their own; in a checkout, run them from `dev/` with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`.
+In the distribution ZIP they are in `bin/` next to this README, and they find the example's settings on their own; in a checkout, run them from `dev/` with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`.
 Each prints the `curl` command it runs.
 In the walkthrough, `status` stands for this request:
 

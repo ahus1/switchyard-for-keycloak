@@ -98,7 +98,7 @@ The ZIP of each release holds what an administrator, an on-call SRE or a migrati
 
 - `switchyard-spi-<version>.jar`, `switchyard-proxy-<version>-runner.jar`, `LICENSE.txt` and `licenses/`, as today;
 - `examples/`, with the Compose example, its `compose.dist.yaml` and `.env`, the Kubernetes manifests and `smoke-test.sh` (`D-165`);
-- `bin/`, with the helper scripts of `R-SBX-19` and `lib.sh`, without `sandbox.sh`, which needs a checkout; `lib.sh` finds its default environment file relative to its own directory, `dev/.generated/sandbox.env` in a checkout and `examples/compose/.generated/sandbox.env` in the ZIP, and `SANDBOX_ENV_FILE` still overrides it;
+- `examples/compose/bin/`, with the helper scripts of `R-SBX-19` and `lib.sh`, without `sandbox.sh`, which needs a checkout; they sit next to the Compose example they serve, as the operations guide shows `curl` for a production proxy; `lib.sh` finds its default environment file relative to its own directory, `dev/.generated/sandbox.env` in a checkout and `examples/compose/.generated/sandbox.env` in the ZIP, and `SANDBOX_ENV_FILE` still overrides it;
 - `docs/`, with the operations guide, the architecture guide, the threat model, the reference page, the applications page and `release-notes/`, as Markdown; the PRFAQ, the sandbox guide, which needs a checkout, and the spike stay out;
   the assembly rewrites each link to a file the ZIP does not hold, such as those into `.spec/` or to the sandbox guide, to the same file at the release's tag, `https://github.com/ahus1/switchyard/blob/v<version>/…`, and links to `examples/` point to the copy in the ZIP;
 - `README.md`, which names these parts, starts with the Compose quick start, and links the guides in `docs/`.

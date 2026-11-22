@@ -56,7 +56,7 @@ public class StageDist {
         try (Stream<Path> scripts = Files.list(repo.resolve("dev"))) {
             for (Path p : (Iterable<Path>) scripts.filter(f -> f.toString().endsWith(".sh"))::iterator) {
                 if (!EXCLUDED_SCRIPTS.contains(p.getFileName().toString())) {
-                    copy(p, out.resolve("bin").resolve(p.getFileName()));
+                    copy(p, out.resolve("examples/compose/bin").resolve(p.getFileName()));
                 }
             }
         }
@@ -117,9 +117,9 @@ public class StageDist {
         if (Files.exists(resolved)) {
             return target;
         }
-        // the helper scripts live in dev/ in the repository and in bin/ in the ZIP
+        // the helper scripts live in dev/ in the repository and in examples/compose/bin/ in the ZIP
         if (zipPath.equals("dev") || zipPath.startsWith("dev/")) {
-            Path moved = zip.resolve("bin").resolve(zipPath.equals("dev") ? "" : zipPath.substring(4)).normalize();
+            Path moved = zip.resolve("examples/compose/bin").resolve(zipPath.equals("dev") ? "" : zipPath.substring(4)).normalize();
             if (Files.exists(moved)) {
                 String relative = file.getParent().relativize(moved).toString();
                 return (relative.isEmpty() ? "." : relative) + (Files.isDirectory(moved) ? "/" : "") + fragment;

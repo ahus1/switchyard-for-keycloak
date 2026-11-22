@@ -166,7 +166,7 @@ jobs:
             return 1
           }
           ready BLUE
-          ../../bin/wake.sh
+          bin/wake.sh
           # one capture refresh interval, so every node records
           sleep 65
           docker compose run --rm clone
