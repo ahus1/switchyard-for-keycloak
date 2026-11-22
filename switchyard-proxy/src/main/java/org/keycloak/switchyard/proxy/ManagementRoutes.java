@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
@@ -82,6 +83,9 @@ public class ManagementRoutes {
 
     @Inject
     SwitchyardConfig config;
+
+    @ConfigProperty(name = "quarkus.application.version")
+    String proxyVersion;
 
     void register(@Observes ManagementInterface management) {
         var router = management.router();
@@ -162,7 +166,7 @@ public class ManagementRoutes {
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new StatusResponse(modes.current().mode(), modes.current().capture(), targets)));
+                    .end(mapper.writeValueAsString(new StatusResponse(proxyVersion, modes.current().mode(), modes.current().capture(), targets)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }

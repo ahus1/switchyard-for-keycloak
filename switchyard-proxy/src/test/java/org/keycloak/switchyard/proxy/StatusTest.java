@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -103,6 +104,7 @@ class StatusTest {
 
         JsonNode root = status();
         assertEquals(modes.current().mode().name(), root.get("mode").asText());
+        assertEquals(ConfigProvider.getConfig().getValue("quarkus.application.version", String.class), root.get("proxyVersion").asText());
         JsonNode target = root.get("targets").get("GREEN");
         assertFalse(target.get("ready").asBoolean());
         assertEquals(pendingBefore + 2, target.get("pending").asLong());

@@ -16,7 +16,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   Done when: the unit tests of the plan pass for `200`, `401`, `503`, a timeout and the `WARN` line; a full verify is green, with `GREEN` starting late as before.
 
 - [x] **T-110 Status page refresh.**
-  The `meta` refresh by mode, the time of the last read and the link that turns the refresh off and on (`R-STA-4`); the logo, the link to the repository and the cache headers (`R-STA-5`); the Keycloak version from each capture answer (`R-STA-6`), and user IDs instead of the username or email in the reason for a user that belongs to another one (`R-APL-28`).
+  The `meta` refresh by mode, the time of the last read and the link that turns the refresh off and on (`R-STA-4`); the logo, the link to the repository and the cache headers (`R-STA-5`); the Keycloak version from each capture answer (`R-STA-6`) and the proxy's version in the status JSON (`R-STA-7`), and user IDs instead of the username or email in the reason for a user that belongs to another one (`R-APL-28`).
   Done when: the status page test checks the interval in both modes, the time line, both links, the logo and the cache headers.
 
 - [ ] **T-111 Reference page and its check.**

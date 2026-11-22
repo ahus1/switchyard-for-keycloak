@@ -10,9 +10,9 @@ import org.keycloak.switchyard.common.ClusterName;
 
 /**
  * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
- * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29).
+ * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  */
-public record StatusResponse(Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture, Map<ClusterName, Target> targets) {
+public record StatusResponse(String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture, Map<ClusterName, Target> targets) {
 
     /**
      * What a cluster reports on its capture endpoint (R-STA-1); {@code reachable} tells whether the last attempt succeeded,

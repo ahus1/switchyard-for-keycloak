@@ -451,7 +451,7 @@ Show the status:
 curl -sS --fail-with-body -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/status"
 ```
 
-It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending, in-flight, delivered, failed and rejected batches, and its Keycloak version.
+It shows the proxy's version (`proxyVersion`), the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending, in-flight, delivered, failed and rejected batches, and its Keycloak version.
 It also counts, for each cluster, the items that a logout superseded (`droppedItems`) and the logouts sent back to the cluster they came from (`echoedLogouts`), see [Sign-outs while draining](#sign-outs-while-draining), and the requests that [the hold](#the-hold) delayed (`held`), that it forwarded after the hold timeout (`holdTimeouts`), and that it forwarded without a hold because the limit was reached (`holdOverflows`).
 
 Request a mode:
