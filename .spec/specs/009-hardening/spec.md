@@ -92,6 +92,10 @@ To be turned into EARS requirements once the open questions are settled.
   Why: a misspelled or outdated option is ignored today and its default applies, so a misconfiguration, such as a cluster URL or a timeout that does not take effect, shows only during the upgrade; refusing to start shows it when the operator sets it.
   The plan checks what SmallRye Config already rejects; environment variables need a check of their own, since a framework cannot map an unknown one back to a property name unambiguously.
   The end-to-end environment and the sandbox set only valid options.
+- THE extension SHALL take the base URL of the proxy's management interface, such as `https://proxy:9000`, in an option such as `--spi-events-listener--switchyard--proxy-url`, and add the path of each endpoint itself, instead of the full URL of the events endpoint in `ingestion-url`.
+  Why: the path `/q/switchyard/events` is fixed by Switchyard, so an operator has to copy it into every cluster's configuration and can get it wrong, and the per-node capture reports above need a second endpoint on the same proxy.
+  It amends `R-CFG-3`; `ingestion-url` is removed, and the extension names its replacement when it finds it, as the check of unknown options below does for the proxy.
+  Alternative: keep `ingestion-url` and derive the other endpoints from it, which keeps a path in the option that no operator can choose.
 - THE extension SHALL report its unknown options `spi-events-listener--switchyard--*` as far as Keycloak lets a provider see them, best effort.
   The plan checks what Keycloak offers, such as the provider's declared configuration metadata; without support, this requirement is dropped rather than worked around.
 
