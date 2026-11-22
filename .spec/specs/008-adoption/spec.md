@@ -142,7 +142,7 @@ Major friction:
 
 Minor friction:
 
-- The Maven group and packages are `org.keycloak.switchyard` for a project that is not part of Keycloak.
+- The Maven group and packages are `org.keycloak.switchyard` for a project that is not part of Keycloak yet; they stay, as Switchyard is meant to become a Keycloak sub-project (`D-157`), and the README says so.
 
 ### Community evangelist
 
@@ -231,5 +231,4 @@ To be turned into EARS requirements once the open questions are settled.
 
 ## Open questions
 
-- Does the Maven group and package name stay `org.keycloak.switchyard`?
 None; the draft requirements are ready to become EARS requirements with IDs.
