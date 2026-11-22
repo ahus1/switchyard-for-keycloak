@@ -20,7 +20,8 @@ For review with this plan; they go into [spec.md](spec.md) once the plan is appr
 - `CaptureMonitor` already reads each cluster's capture report on each readiness tick, with the readiness interval and timeout, and with the secret.
   It now reports each result to `ReadinessMonitor`: a parsed report with `200` makes the cluster ready, anything else makes it not ready (`D-158`).
 - `ReadinessMonitor` keeps its ready flags, `isReady` and `onReady` for `DeliveryWorker`, `Ingestion` and `ManagementRoutes`, and drops its own probe and its `WebClient`.
-- The option `switchyard.clusters.<cluster>.management-url` goes away; no release has shipped it yet, so it needs no deprecation, and the release notes of `0.1.0` do not mention it.
+- The option `switchyard.clusters.<cluster>.management-url`, which `0.1.0` shipped, is deprecated: the proxy still accepts it, ignores it and logs a `WARN` line at startup that names the option and says it is no longer used; the notes of the next release say so under Upgrading, and a later release removes it, after 009's refusal of unknown options, which then names it.
+  Verified: `v0.1.0` documents the option in the operations guide and in its `podman run` example.
 - A wrong secret (`401`) or a cluster without the extension (`404`) now shows as not ready; the existing `INFO` line "does not answer on its capture endpoint" names the status, and the runbook names both causes.
 - The status page shows each cluster's URL instead of its management URL.
 - The end-to-end environment stops setting the management URL; Keycloak's management port stays for Testcontainers' own wait strategy.
@@ -53,7 +54,7 @@ For review with this plan; they go into [spec.md](spec.md) once the plan is appr
   The walkthrough of `R-CMP-3` and the explanations of `R-CMP-2` follow it; the README's "Try it" links this quick start first and the sandbox second, for those with a JDK who change Switchyard.
 - The ports are published on `127.0.0.1` only, so the logins typed in the browser have fixed passwords, as in the sandbox (`R-SBX-17`): `admin` for the admin console and `password` for the test user; the shared secret, the encryption key, the client secret and the database password stay generated.
 - `setup.sh` creates a certificate authority and certificates with `openssl` for `switchyard.localhost`, `kc-blue` and `kc-green`, a shared secret, an encryption key, a client secret and the database password, into the git-ignored `examples/compose/.generated/`, with `.env` for Compose.
-  It pins `SWITCHYARD_VERSION` in `.env` to the latest release, or to the version set in the environment, as the CI job sets `ci`, and downloads that release's extension JAR into `providers/` with its checksum, unless a JAR is there already, so the proxy and the extension always come from the same release; while the repository and the image are private, it downloads with `gh release download`, and the quick start begins with `gh auth login` and `docker login quay.io` for preview users; once they are public, it downloads with `curl`, and both logins go away.
+  It pins `SWITCHYARD_VERSION` in `.env` to the latest release, the one GitHub marks as latest, which the release workflow sets and which never is the pre-release `nightly`, read with `gh release view --json tagName` while the repository is private and from the redirect of `https://github.com/ahus1/switchyard/releases/latest` once it is public, or to the version set in the environment, as the CI job sets `ci`, and downloads that release's extension JAR into `providers/` with its checksum, unless a JAR is there already, so the proxy and the extension always come from the same release; while the repository and the image are private, it downloads with `gh release download`, and the quick start begins with `gh auth login` and `docker login quay.io` for preview users; once they are public, it downloads with `curl`, and both logins go away.
   It also writes `.generated/sandbox.env` with the URLs, the secret and `SANDBOX_CACERT`, so the helper scripts work against the example with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`; the guide shows each request with `curl` and names the scripts as the shortcut.
   Running it again keeps what exists, and `--force` starts over.
 - `compose.yaml` has:
@@ -130,7 +131,7 @@ For review with this plan; they go into [spec.md](spec.md) once the plan is appr
 
 | Requirements | Verification |
 |---|---|
-| `R-DLV-11`, `A-60` | unit tests of `CaptureMonitor` and `ReadinessMonitor`; the full verify, whose clusters start without a management URL |
+| `R-DLV-11`, `A-60` | unit tests of `CaptureMonitor` and `ReadinessMonitor`, and of the `WARN` line for the deprecated `management-url`; the full verify, whose clusters start without a management URL |
 | `R-STA-4` | the status page test |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-DOC-15` | `CheckIds.java`, and once with an ID put into the operations guide |
