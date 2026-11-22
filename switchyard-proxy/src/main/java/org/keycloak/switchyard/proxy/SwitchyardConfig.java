@@ -99,7 +99,7 @@ public interface SwitchyardConfig {
     }
 
     interface Readiness {
-        /** Pause between two {@code /health/ready} probes of a cluster (R-DLV-1). */
+        /** Pause between two reads of a cluster's capture report (R-DLV-1). */
         @WithDefault("1s")
         Duration interval();
 
@@ -123,7 +123,7 @@ public interface SwitchyardConfig {
         /** Base URL of the cluster's public Keycloak endpoint. */
         URI url();
 
-        /** Base URL of the cluster's management interface, where {@code /health/ready} lives. */
-        URI managementUrl();
+        /** Deprecated and ignored: readiness comes from the capture report on {@link #url()}; the proxy logs a warning when it is set. */
+        Optional<URI> managementUrl();
     }
 }

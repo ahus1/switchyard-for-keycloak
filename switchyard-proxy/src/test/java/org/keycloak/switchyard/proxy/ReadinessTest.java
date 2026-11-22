@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpServer;
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
+
+/** A cluster is ready exactly while its capture report answers 200 with a report (R-DLV-1, R-DLV-11). */
+class ReadinessTest {
+
+    private static final String REPORT = "{\"cluster\":\"GREEN\",\"record\":{\"state\":\"SLEEPING\",\"storedAt\":1},"
+            + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}";
+
+    private static Vertx vertx;
+
+    private HttpServer stub;
+    private volatile int status = 200;
+    private volatile boolean hang;
+    private volatile String body = REPORT;
+    private final List<String> authorizations = new CopyOnWriteArrayList<>();
+    private ReadinessMonitor readiness;
+    private CaptureMonitor monitor;
+
+    @BeforeAll
+    static void startVertx() {
+        vertx = Vertx.vertx();
+    }
+
+    @AfterAll
+    static void stopVertx() throws Exception {
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        stub = vertx.createHttpServer().requestHandler(request -> {
+            authorizations.add(request.getHeader("Authorization"));
+            if (hang) {
+                return;
+            }
+            request.response().setStatusCode(status).putHeader("Content-Type", "application/json").end(status == 200 ? body : "");
+        }).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        readiness = new ReadinessMonitor();
+        monitor = new CaptureMonitor(vertx, config(Map.of()), new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, new ObjectMapper());
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        monitor.close();
+        stub.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private SwitchyardConfig config(Map<String, String> extra) {
+        Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.clusters.green.url", "http://localhost:" + stub.actualPort());
+        properties.put("switchyard.readiness.interval", "10ms");
+        properties.put("switchyard.readiness.timeout", "100ms");
+        properties.putAll(extra);
+        return ConfigTest.map(properties);
+    }
+
+    private static void await(String what, BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, what);
+            Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void isReadyOnlyWhileTheCaptureReportAnswers200() throws Exception {
+        assertFalse(readiness.isReady(ClusterName.GREEN));
+        List<ClusterName> turnedReady = new CopyOnWriteArrayList<>();
+        readiness.onReady(turnedReady::add);
+        monitor.start();
+        await("ready on a 200 report", () -> readiness.isReady(ClusterName.GREEN));
+        assertEquals(List.of(ClusterName.GREEN), turnedReady);
+        assertEquals("Bearer s3cret", authorizations.get(0));
+        assertFalse(readiness.isReady(ClusterName.BLUE), "BLUE does not answer");
+
+        status = 401;
+        await("not ready on 401", () -> !readiness.isReady(ClusterName.GREEN));
+        status = 200;
+        await("ready again", () -> readiness.isReady(ClusterName.GREEN));
+        status = 503;
+        await("not ready on 503", () -> !readiness.isReady(ClusterName.GREEN));
+        status = 200;
+        await("ready again", () -> readiness.isReady(ClusterName.GREEN));
+        body = "{\"cluster\":\"GREEN\"}";
+        await("not ready without a state", () -> !readiness.isReady(ClusterName.GREEN));
+        body = REPORT;
+        await("ready again", () -> readiness.isReady(ClusterName.GREEN));
+        hang = true;
+        await("not ready on a timeout", () -> !readiness.isReady(ClusterName.GREEN));
+    }
+
+    @Test
+    void warnsAtStartupForEachClusterThatSetsTheDeprecatedManagementUrl() {
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+                    warnings.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(CaptureMonitor.class.getName());
+        logger.addHandler(handler);
+        CaptureMonitor withOption = new CaptureMonitor(vertx, config(Map.of("switchyard.clusters.blue.management-url", "http://blue:9000")),
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(), new ObjectMapper());
+        try {
+            withOption.start();
+        } finally {
+            withOption.close();
+            logger.removeHandler(handler);
+        }
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0).contains("switchyard.clusters.blue.management-url"), warnings.get(0));
+        assertTrue(warnings.get(0).contains("no longer used"), warnings.get(0));
+    }
+}

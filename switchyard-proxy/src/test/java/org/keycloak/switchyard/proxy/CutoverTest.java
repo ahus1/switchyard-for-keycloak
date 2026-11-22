@@ -54,8 +54,6 @@ class CutoverTest {
                     "switchyard.initial-mode", "GREEN",
                     "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.clusters.blue.management-url", "http://localhost:" + BLUE_PORT,
-                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
                     "switchyard.readiness.interval", "20ms");
         }
     }
@@ -71,8 +69,8 @@ class CutoverTest {
         Stub(Vertx vertx, ClusterName name, int port) throws Exception {
             this.name = name;
             server = vertx.createHttpServer().requestHandler(request -> {
-                if (request.path().equals("/health/ready")) {
-                    request.response().setStatusCode(ready ? 200 : 503).end();
+                if (!ready && request.path().equals("/realms/master/switchyard/capture")) {
+                    request.response().setStatusCode(503).end();
                     return;
                 }
                 request.body().onSuccess(body -> {
@@ -148,7 +146,8 @@ class CutoverTest {
         STUBS.get(ClusterName.BLUE).ready = blueReady;
         STUBS.get(ClusterName.GREEN).ready = greenReady;
         await(() -> readiness.isReady(ClusterName.BLUE) == blueReady && readiness.isReady(ClusterName.GREEN) == greenReady
-                && captures.observed(ClusterName.BLUE).recording() && captures.observed(ClusterName.GREEN).recording());
+                && (!blueReady || captures.observed(ClusterName.BLUE).recording())
+                && (!greenReady || captures.observed(ClusterName.GREEN).recording()));
     }
 
     private void setCaptureReports(CaptureState blue, CaptureState green) throws Exception {
@@ -230,10 +229,12 @@ class CutoverTest {
         setReady(true, false);
         var response = cutover(Mode.DRAINING_TO_GREEN);
         assertEquals(409, response.statusCode());
-        assertTrue(response.body().contains("GREEN is not ready"));
         assertEquals(Mode.BLUE, modes.current().mode());
 
         setMode(Mode.DRAINING_TO_GREEN);
+        var notReady = cutover(Mode.GREEN);
+        assertEquals(409, notReady.statusCode());
+        assertTrue(notReady.body().contains("GREEN is not ready"));
         setReady(false, true);
         assertEquals(409, cutover(Mode.BLUE).statusCode());
         assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());

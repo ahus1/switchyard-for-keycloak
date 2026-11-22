@@ -46,7 +46,7 @@ class StatusPageTest {
         assertTrue(body.contains("<title>Switchyard</title>"));
         assertTrue(body.contains("<strong>BLUE</strong>"));
         assertTrue(body.contains("Desired capture state"));
-        assertTrue(body.contains("http://localhost:19082"));
+        assertTrue(body.contains("http://localhost:18082"));
         assertTrue(body.contains("<th>Ready</th>") && body.contains("<th>Capture state</th>") && body.contains("<th>Pending batches</th>"));
     }
 

@@ -50,7 +50,7 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 
-/** Delivery against in-process Vert.x stubs of each cluster's apply endpoint and {@code /health/ready} (R-DLV-1 … R-DLV-8). */
+/** Delivery against in-process Vert.x stubs of each cluster's apply endpoint and capture endpoint (R-DLV-1 … R-DLV-8). */
 class DeliveryTest {
 
     private static final long BACKOFF_MS = 30;
@@ -75,9 +75,15 @@ class DeliveryTest {
 
         Stub() throws Exception {
             server = vertx.createHttpServer().requestHandler(request -> {
-                if (request.path().equals("/health/ready")) {
+                if (request.path().equals("/realms/master/switchyard/capture")) {
                     probes.incrementAndGet();
-                    request.response().setStatusCode(ready ? 200 : 503).end();
+                    if (ready) {
+                        request.response().putHeader("Content-Type", "application/json").end(
+                                "{\"cluster\":\"GREEN\",\"record\":{\"state\":\"SLEEPING\",\"storedAt\":1},"
+                                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");
+                    } else {
+                        request.response().setStatusCode(503).end();
+                    }
                     return;
                 }
                 request.body().onSuccess(body -> {
@@ -118,6 +124,7 @@ class DeliveryTest {
     private Stub greenStub;
     private SwitchyardEventStore store;
     private ReadinessMonitor readiness;
+    private CaptureMonitor captureMonitor;
     private Deliverer deliverer;
     private DeliveryWorker worker;
     private Ingestion ingestion;
@@ -141,9 +148,7 @@ class DeliveryTest {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.secret", "s3cret");
         properties.put("switchyard.clusters.blue.url", "http://localhost:" + blueStub.port());
-        properties.put("switchyard.clusters.blue.management-url", "http://localhost:" + blueStub.port());
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
-        properties.put("switchyard.clusters.green.management-url", "http://localhost:" + greenStub.port());
         properties.put("switchyard.forward-timeout", "1s");
         properties.put("switchyard.delivery.concurrency", "3");
         properties.put("switchyard.delivery.initial-backoff", BACKOFF_MS + "ms");
@@ -153,21 +158,22 @@ class DeliveryTest {
         SwitchyardConfig config = ConfigTest.map(properties);
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
-        readiness = new ReadinessMonitor(vertx, config);
+        readiness = new ReadinessMonitor();
+        captureMonitor = new CaptureMonitor(vertx, config, new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, MAPPER);
         spans = InMemorySpanExporter.create();
         tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
         deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
         ingestion = new Ingestion(store, readiness, deliverer, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
-        readiness.start();
+        captureMonitor.start();
         worker.start();
     }
 
     @AfterEach
     void tearDown() throws Exception {
         worker.close();
-        readiness.close();
+        captureMonitor.close();
         deliverer.close();
         blueStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         greenStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -297,7 +303,6 @@ class DeliveryTest {
         properties.put("switchyard.secret", "s3cret");
         properties.put("switchyard.forward-timeout", "2s");
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
-        properties.put("switchyard.clusters.green.management-url", "http://localhost:" + greenStub.port());
         SwitchyardConfig config = ConfigTest.map(properties);
         // A store of its own, so the shared worker, which delivers through the traced deliverer, never claims this batch
         InMemoryEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());

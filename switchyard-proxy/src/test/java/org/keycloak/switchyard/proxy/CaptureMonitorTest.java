@@ -46,8 +46,6 @@ class CaptureMonitorTest {
             return Map.of(
                     "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.clusters.blue.management-url", "http://localhost:" + BLUE_PORT,
-                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
                     "switchyard.readiness.interval", "20ms",
                     "switchyard.delivery.initial-backoff", "20ms",
                     "switchyard.delivery.max-backoff", "100ms");

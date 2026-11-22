@@ -37,7 +37,6 @@ class PurgeTest {
         public Map<String, String> getConfigOverrides() {
             return Map.of("switchyard.initial-mode", "BLUE",
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
                     "switchyard.readiness.interval", "20ms");
         }
     }
@@ -50,8 +49,15 @@ class PurgeTest {
     static void startGreenStub() throws Exception {
         vertx = Vertx.vertx();
         vertx.createHttpServer()
-                .requestHandler(request -> request.response().setStatusCode(
-                        request.path().equals("/health/ready") && greenReady ? 200 : 503).end())
+                .requestHandler(request -> {
+                    if (greenReady && request.path().equals("/realms/master/switchyard/capture")) {
+                        request.response().putHeader("Content-Type", "application/json").end(
+                                "{\"cluster\":\"GREEN\",\"record\":{\"state\":\"SLEEPING\",\"storedAt\":1},"
+                                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");
+                    } else {
+                        request.response().setStatusCode(503).end();
+                    }
+                })
                 .listen(GREEN_PORT).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 

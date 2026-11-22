@@ -62,8 +62,8 @@ Mount a persistent volume, writable by that user, at the [state directory](#the-
 ```shell
 docker run -d --name switchyard-proxy -p 8080:8080 -p 9000:9000 \
   -v switchyard-state:/home/build/data \
-  -e SWITCHYARD_SECRET=… -e SWITCHYARD_CLUSTERS_BLUE_URL=… -e SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL=… \
-  -e SWITCHYARD_CLUSTERS_GREEN_URL=… -e SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL=… \
+  -e SWITCHYARD_SECRET=… -e SWITCHYARD_CLUSTERS_BLUE_URL=… \
+  -e SWITCHYARD_CLUSTERS_GREEN_URL=… \
   quay.io/ahus1/switchyard:<version>
 ```
 
@@ -99,14 +99,16 @@ flowchart LR
     proxyPublic -- "traffic" --> greenNodes
     blueNodes -- "batches" --> proxyManagement
     greenNodes -- "batches" --> proxyManagement
-    delivery -- "apply on 8080,<br/>/health/ready on 9000" --> blueNodes
-    delivery -- "apply on 8080,<br/>/health/ready on 9000" --> greenNodes
+    delivery -- "apply and capture report<br/>on the cluster's URL" --> blueNodes
+    delivery -- "apply and capture report<br/>on the cluster's URL" --> greenNodes
     blueNodes -. "no cluster traffic" .- greenNodes
 ```
 
 - Users, applications, administrators and the admin console reach Keycloak only through the proxy's public port.
 - Each Keycloak node sends its changes to the proxy's management port, and the proxy applies them on the other cluster through that cluster's public URL, at `/realms/{realm}/switchyard/apply`.
-- The proxy polls each cluster's `/health/ready` on its management port, and delivers to a cluster and switches to it only while it is ready.
+- The proxy reads each cluster's capture report at `/realms/master/switchyard/capture` on the cluster's URL, and delivers to a cluster and switches to it only while the report answers `200`.
+  Keycloak serves it only after startup and migration, and a wrong secret (`401`) or a cluster without the extension (`404`) shows as not ready.
+  Make each cluster's URL a load balancer that routes only to ready nodes.
 - Calls between the components carry the shared secret as a bearer token; use TLS for all of them, see [Protect the replicated data](#protect-the-replicated-data).
 - `BLUE` and `GREEN` are separate Keycloak clusters, each with its own database and Infinispan; block the cluster traffic between them.
 - The proxy runs as one instance while Switchyard records; it keeps its queue in memory (`L-4`), and its mode and the capture state in a [state file](#the-state-file).
@@ -158,9 +160,7 @@ The proxy is a Quarkus application; each option is a property or an environment 
 |---|---|---|
 | `switchyard.secret` | `SWITCHYARD_SECRET` | The shared secret; the proxy does not start without it. |
 | `switchyard.clusters.blue.url` | `SWITCHYARD_CLUSTERS_BLUE_URL` | `BLUE`'s public base URL, for example `http://kc-blue:8080`. |
-| `switchyard.clusters.blue.management-url` | `SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL` | `BLUE`'s management base URL, where `/health/ready` is, for example `http://kc-blue:9000`. |
 | `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s public base URL. |
-| `switchyard.clusters.green.management-url` | `SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL` | `GREEN`'s management base URL. |
 | `switchyard.initial-mode` | `SWITCHYARD_INITIAL_MODE` | The mode after a start; default `BLUE`. |
 | `switchyard.forward-timeout` | `SWITCHYARD_FORWARD_TIMEOUT` | How long the proxy tries to apply a batch on the peer before it answers the extension; default `200ms`, shorter than the extension's dispatch timeout. |
 | `switchyard.delivery.concurrency` | `SWITCHYARD_DELIVERY_CONCURRENCY` | Concurrent deliveries per target; default `8`. |
@@ -216,7 +216,7 @@ During the migration window, from cloning `BLUE`'s database until you stop the c
   Switchyard replicates users, their memberships and their sessions, not the realm configuration.
 - Don't use **Remove imported users** or **Unlink users** of a user federation; they change users in bulk, without naming them.
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
-- Expose `/health/ready` on both clusters' management port; the proxy delivers to a cluster and switches to it only while it is ready.
+- Give each cluster a URL that is a load balancer routing only to ready nodes; the proxy delivers to a cluster and switches to it only while the extension's capture report on that URL answers `200`.
 - Keep the proxy's management port and the Keycloak instances on the internal network.
 - Use TLS between the components, see [Protect the replicated data](#protect-the-replicated-data).
 - Keep `BLUE` and `GREEN` in separate Keycloak clusters: block the cluster traffic between them with network policies, and clean the clone as step 2 of the cutover describes.

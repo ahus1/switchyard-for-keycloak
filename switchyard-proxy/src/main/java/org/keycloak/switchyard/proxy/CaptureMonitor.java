@@ -15,6 +15,7 @@ import jakarta.inject.Inject;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Map;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
@@ -24,6 +25,7 @@ import org.keycloak.switchyard.common.ClusterName;
 /**
  * Reads each cluster's capture report on the readiness tick and sends the desired capture state to a cluster that reports another one
  * or does not answer, with the delivery's backoff between attempts (R-CAP-8, R-CAP-9, D-78).
+ * It reports each answer to the {@link ReadinessMonitor} (R-DLV-11).
  * While the desired state is unknown, it pushes nothing and adopts the state from the reports (R-PRX-29).
  */
 @ApplicationScoped
@@ -51,16 +53,18 @@ public class CaptureMonitor {
     private final Vertx vertx;
     private final SwitchyardConfig config;
     private final StateStore states;
+    private final ReadinessMonitor readiness;
     private final ObjectMapper mapper;
     private final WebClient client;
     private final Map<ClusterName, Cluster> clusters = new EnumMap<>(ClusterName.class);
     private volatile boolean closed;
 
     @Inject
-    public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ObjectMapper mapper) {
+    public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ReadinessMonitor readiness, ObjectMapper mapper) {
         this.vertx = vertx;
         this.config = config;
         this.states = states;
+        this.readiness = readiness;
         this.mapper = mapper;
         this.client = WebClient.create(vertx);
         for (ClusterName name : ClusterName.values()) {
@@ -70,6 +74,11 @@ public class CaptureMonitor {
 
     @PostConstruct
     void start() {
+        for (ClusterName name : ClusterName.values()) {
+            config.clusters().of(name).managementUrl().ifPresent(url -> LOG.warnf(
+                    "The option switchyard.clusters.%s.management-url is no longer used and the proxy ignores it; readiness comes from the capture report of the extension on the cluster's URL",
+                    name.name().toLowerCase(Locale.ROOT)));
+        }
         for (ClusterName name : ClusterName.values()) {
             tick(name);
         }
@@ -148,6 +157,7 @@ public class CaptureMonitor {
             }
             Observed before = cluster.observed;
             boolean answered = report != null;
+            readiness.update(name, answered);
             cluster.observed = new Observed(answered ? report : before.report(), answered);
             if (answered != before.reachable()) {
                 LOG.infof("Cluster %s %s", name, answered ? "answers on its capture endpoint" : "does not answer on its capture endpoint: " + error);

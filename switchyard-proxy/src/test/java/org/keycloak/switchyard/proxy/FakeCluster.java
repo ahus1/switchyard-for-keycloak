@@ -31,10 +31,6 @@ final class FakeCluster {
 
     void start() throws Exception {
         server = vertx.createHttpServer().requestHandler(request -> {
-            if (request.path().equals("/health/ready")) {
-                request.response().setStatusCode(503).end();
-                return;
-            }
             request.body().onSuccess(body -> {
                 if (!request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(404).end();

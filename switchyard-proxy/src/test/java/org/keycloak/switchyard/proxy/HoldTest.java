@@ -61,8 +61,6 @@ class HoldTest {
             return Map.of(
                     "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.clusters.blue.management-url", "http://localhost:" + BLUE_PORT,
-                    "switchyard.clusters.green.management-url", "http://localhost:" + GREEN_PORT,
                     "switchyard.hold.timeout", HOLD_TIMEOUT.toMillis() + "ms",
                     "switchyard.hold.max-requests", "2",
                     "quarkus.otel.sdk.disabled", "false",
@@ -101,7 +99,7 @@ class HoldTest {
         vertx = Vertx.vertx();
         for (int port : new int[] {BLUE_PORT, GREEN_PORT}) {
             STUBS.add(vertx.createHttpServer().requestHandler(request -> {
-                if (request.path().equals("/health/ready") || request.path().equals("/realms/master/switchyard/capture")) {
+                if (request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(503).end();
                     return;
                 }

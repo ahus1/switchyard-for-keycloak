@@ -16,9 +16,7 @@ class ConfigTest {
     static final Map<String, String> REQUIRED = Map.of(
             "switchyard.secret", "s3cret",
             "switchyard.clusters.blue.url", "http://blue:8080",
-            "switchyard.clusters.blue.management-url", "http://blue:9000",
-            "switchyard.clusters.green.url", "http://green:8080",
-            "switchyard.clusters.green.management-url", "http://green:9000");
+            "switchyard.clusters.green.url", "http://green:8080");
 
     static SwitchyardConfig map(Map<String, String> properties) {
         SmallRyeConfig config = new SmallRyeConfigBuilder()
@@ -40,13 +38,19 @@ class ConfigTest {
         assertEquals(Duration.ofSeconds(2), config.hold().timeout());
         assertEquals(1000, config.hold().maxRequests());
         assertEquals(URI.create("http://blue:8080"), config.clusters().blueCluster().url());
-        assertEquals(URI.create("http://blue:9000"), config.clusters().blueCluster().managementUrl());
         assertEquals(URI.create("http://green:8080"), config.clusters().greenCluster().url());
-        assertEquals(URI.create("http://green:9000"), config.clusters().greenCluster().managementUrl());
         assertTrue(config.trustedProxies().isEmpty());
         assertEquals(SwitchyardConfig.TrustedProxyHeaders.FORWARDED, config.trustedProxyHeaders());
         assertEquals("data", config.state().directory());
         assertTrue(config.state().enabled());
+    }
+
+    @Test
+    void acceptsTheDeprecatedManagementUrl() {
+        assertTrue(map(REQUIRED).clusters().blueCluster().managementUrl().isEmpty());
+        var properties = new java.util.HashMap<>(REQUIRED);
+        properties.put("switchyard.clusters.blue.management-url", "http://blue:9000");
+        assertEquals(URI.create("http://blue:9000"), map(properties).clusters().blueCluster().managementUrl().orElseThrow());
     }
 
     @Test

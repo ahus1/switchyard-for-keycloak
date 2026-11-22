@@ -57,7 +57,6 @@ class StateFileTest {
                     "switchyard.state.directory", DIRECTORY.toString(),
                     "switchyard.initial-mode", "BLUE",
                     "switchyard.clusters.green.url", "http://localhost:" + PORT,
-                    "switchyard.clusters.green.management-url", "http://localhost:" + PORT,
                     "switchyard.readiness.interval", "20ms");
         }
 
@@ -87,7 +86,9 @@ class StateFileTest {
     @BeforeAll
     static void startStub() throws Exception {
         vertx = Vertx.vertx();
-        stub = vertx.createHttpServer().requestHandler(r -> r.response().setStatusCode(200).end())
+        stub = vertx.createHttpServer().requestHandler(r -> r.response().putHeader("Content-Type", "application/json").end(
+                "{\"cluster\":\"GREEN\",\"record\":{\"state\":\"SLEEPING\",\"storedAt\":1},"
+                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}"))
                 .listen(PORT).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 

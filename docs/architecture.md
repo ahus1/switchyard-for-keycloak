@@ -66,7 +66,7 @@ While it records:
    The user's request waits for this at most for the dispatch timeout, and succeeds even if the proxy cannot be reached.
 4. The proxy gives the batch the next `seqId`, the only sequence number in the system, and stores it in the queue of the other cluster.
 5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the extension.
-   Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster reports ready on `/health/ready`.
+   Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster's capture report answers `200`, which Keycloak serves only after startup and migration.
 6. The other cluster decrypts every item and then applies the batch in one transaction through its extension's apply endpoint.
    It marks the Keycloak session as applying a batch, so it captures nothing of it and sends nothing back.
 
