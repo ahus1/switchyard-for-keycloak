@@ -1,6 +1,6 @@
 # 008 Adoption
 
-Status: draft, a conversation starter; not reviewed.
+Status: draft for review.
 
 ## Goal
 
@@ -149,78 +149,157 @@ Minor friction:
 
 - The logo has no note on its use, or on how it relates to Keycloak's mark.
 
-## Draft requirements
+## Requirements
 
-To be turned into EARS requirements once the open questions are settled.
+The user docs are `README.md`, `SECURITY.md` and `docs/`, apart from the spike reports.
 
-- THE user-facing docs SHALL be organized around the tasks of each persona in [personas](../../personas.md): each page or section names whom it serves and the task, states its point first, and keeps to what that reader needs to do the task.
-  Each SHALL explain the few concepts that build the right mental model for the task, such as the two clusters with their own databases, recording and sleeping, draining and why it cannot be skipped, the queue and what a failed batch means, and the reasons behind each step, so a reader can handle a case the guide does not list; option tables, internals and edge cases move to reference sections or the architecture guide.
-  Why: many readers use Switchyard once and under time pressure, so a guide that tells every detail with the same weight hides the steps and the few ideas that make them safe.
+### All user docs
+
+- **R-DOC-13** THE user docs SHALL be organized around the tasks of each persona in [personas](../../personas.md): each page or section SHALL name whom it serves and the task, state its point first, and keep to what that reader needs for the task.
+  Each SHALL explain the few concepts that build the right mental model for the task, such as the two clusters with their own databases, recording and sleeping, draining and why it cannot be skipped, the queue and what a failed batch means, and the reasons behind each step, so a reader can handle a case the guide does not list; option tables, internals and edge cases move to the reference page or the architecture guide.
+  Why: many readers use Switchyard once and under time pressure, so a guide that gives every detail the same weight hides the steps and the few ideas that make them safe.
   A review of each page against its persona checks this, as the walkthroughs of this spec did.
-- THE docs SHALL hold one reference page, `docs/reference.md`, with every option of the extension and the proxy and its default, the endpoints with their status codes, the fields of the status JSON and the log messages that ask for action; the task guides link to its entries instead of repeating them, and the architecture guide keeps the internals.
+- **R-DOC-14** THE docs SHALL hold one reference page, `docs/reference.md`, with every option of the extension and the proxy and its default, the endpoints with their status codes and the reasons for each `409` with its fix, the fields of the status JSON with their healthy range, and the log messages that ask for action with the action; the task guides SHALL link to its entries instead of repeating them, and the architecture guide keeps the internals.
   Why: the task guides keep only what a step needs, so a reader who looks up one fact needs a single place that has all of them.
-- WHEN an option of the extension or the proxy is missing from the reference page, or the page names an option that no longer exists, THE build or CI SHALL fail, naming the option.
-  Why: the page is only useful while it is complete, and options change with code that does not touch the docs.
-- THE proxy SHALL consider a cluster ready while the last authenticated `GET` of the extension's capture report on the cluster's URL answered `200` within the readiness timeout, the request it already sends on each readiness tick, and need no management URL of the cluster; the capture report keeps answering from memory (`D-78`).
-  Why: a deployment may keep Keycloak's management port to a management network or inside its Kubernetes cluster, where the proxy cannot reach `/health/ready`, while the proxy has to reach the cluster's URL anyway; and each port fewer is one URL fewer to configure, one network path fewer to open, above all on Kubernetes, and fewer boxes on the diagrams.
-  The checks of `/health/ready`, such as the database connection, already belong to the load balancer in front of each cluster's nodes, which sends no traffic to a node that is not ready, so the proxy's request reaches only ready nodes; a batch that a node cannot apply fails, and the proxy delivers it again.
-  The plan verifies that Keycloak answers on a realm endpoint only after its startup and database migration, on every supported version.
-  It amends `C-8`, which gates delivery on `/health/ready`, and the precondition of `C-14` that both clusters expose it, and replaces `/health/ready` in `R-DLV-1` and `R-PRX-38`; 009's preflight check and status page then speak of the capture endpoint instead of the health endpoint.
-  Alternatives: `/health/ready` unless no management URL is set (two ways to check, to document and test); a separate readiness endpoint in the extension (a second request per tick for the same answer); a database read for each capture report (a read per tick and cluster for what the load balancer already checks).
-- THE operations guide SHALL name as a prerequisite that each cluster's URL, which the proxy calls, is a load balancer that routes only to nodes whose `/health/ready` answers `200`, as Keycloak's own guides set it up.
-- THE operations guide and its diagrams SHALL then show one URL per cluster for the proxy, and name Keycloak's management port only for Keycloak's own probes.
-- THE repository SHALL hold a Docker Compose example of a minimal deployment with TLS, and leave out everything else the sandbox runs.
-  It holds one PostgreSQL server with a database for each cluster, `BLUE` and `GREEN` Keycloak with one node each and the extension, the proxy with TLS on its public port, a realm with one client and one test user, and the minimal theme that shows which cluster serves a page; a script creates the certificates with `openssl` and the generated secrets and key in a git-ignored file.
-  It leaves out LDAP, Jaeger and tracing, debug ports, more than one node per cluster, the end-to-end tests' realms and the sandbox's console.
-  Its guide walks through every option of the extension and the proxy that the example sets, and says which ones have to match and why, above all for TLS: the proxy's public certificate and the `--hostname` of both clusters, the clusters' certificates and the trust store the proxy checks them with, and the proxy's ingest endpoint that the extension calls; then the shared secret, the encryption key that only the Keycloak nodes hold and that both clusters need, and each URL: the public URL, each cluster's URL for the proxy, and the proxy's URL for the extension.
-  For each part, it says how to verify it before the upgrade, for example with `openssl s_client`, the status JSON, the capture report of each cluster, and a login whose session the other cluster receives.
-  It then walks through an upgrade and a rollback with `curl`, in the order of the operations guide's checklist: install asleep, wake, clone, start `GREEN`, drain, switch, roll back, sleep; so an administrator or an on-call SRE can train the commands and their order before the real window.
-  `GREEN` gets its database from a one-shot service that dumps `BLUE`'s database and restores it into `GREEN`'s, which is enough for a demo; the guide says that production promotes a read replica instead.
-  Why: a new administrator sees in a few files each piece they configure, which the sandbox hides, and can copy it into their own deployment.
-  The images come as in `R-CI-8`; the example takes the proxy image by tag, the released version by default, and the extension JAR from a local directory.
-- WHEN a push or pull request changes the Java code, the build or the Compose example, THE CI SHALL run a smoke test of the Compose example with the images of the current build: start it, log in through the proxy over TLS, switch to `GREEN` through `DRAINING_TO_GREEN`, refresh the token on `GREEN`, and switch back; it is the test of TLS on the proxy's public port, and the rest of 008 is documentation and needs no test of its own.
-  Why: an example that nobody runs breaks unnoticed, and a first-time administrator who copies a broken example loses trust in Switchyard.
-- WHILE the mode is `BLUE`, THE sandbox's `rebuild-green` SHALL rebuild `GREEN`'s image from the current build of the extension and start `GREEN` again on a fresh clone of `BLUE`'s database, while `BLUE` and the proxy keep running, and the Compose example's guide SHALL show the same with `docker compose`.
-  Today `green` clones again, but with the image it built at startup.
-  Why: an administrator or an on-call SRE trains the upgrade and the rollback several times in a row and gains confidence before the real window, and a developer tries a changed extension, without restarting `BLUE`, its sessions and the proxy.
-  Only `GREEN` is rebuilt: Keycloak migrates a database only forward, so `BLUE`'s older version cannot start on a clone of `GREEN`'s database.
-- THE sandbox's console SHALL name its commands after what they do: `rebuild-green` instead of `green`, which starts `GREEN` the first time and replaces it after that, and `stop`, `exit` and `quit` to stop the sandbox; `help`, an empty line and an unknown command SHALL list the commands, and an empty line SHALL no longer stop the sandbox.
-  Why: "type `green`" names a colour, not an action, which reads oddly in a demo and in the guides; `exit` and `quit` are what people type first; and an Enter pressed by accident, for example while presenting, tears down the whole sandbox today.
-- THE operations guide SHALL hold Kubernetes notes, not a complete example, on what is specific to Switchyard: adding the extension to the Keycloak image and its options to the Keycloak custom resource, `GREEN` as a second custom resource on the cloned database and outside `BLUE`'s cache cluster, the Service pointing at the proxy, and the proxy as a single replica while Switchyard records (`D-60`) with its state file on a persistent volume; each with a small snippet.
-  Why: each Kubernetes deployment differs in its Operator or Helm chart, ingress and certificates, so operators adapt a complete example anyway, and the Compose example already shows every piece; the notes cover only what operators cannot know from Keycloak's own docs.
-  The notes carry no "untested" label, which would make them worthless to a reader.
-  They say that a Service balances per connection, and that the proxy's connection lifetime of [009](../009-hardening/spec.md) spreads the load again after a node restarts; an operator who wants balancing per request points each cluster's URL at the Ingress or Gateway in front of Keycloak, at the cost of another hop.
-- THE Kubernetes notes SHALL link to their manifests in `examples/kubernetes/` instead of copying them, and a job of the regular CI SHALL apply these manifests on kind, WHEN a push or pull request changes the Java code, the build or the manifests, with the images of the current build, and run the Compose example's smoke test against them as a Job inside the cluster, with the proxy Service's in-cluster DNS name as the public hostname, Keycloak's `--hostname` and the name in the proxy's certificate.
-  Why: only a real run shows whether one Keycloak Operator manages `BLUE` and `GREEN` on two Keycloak versions, whether the clusters stay apart and whether the Service reaches the proxy; untested notes lose their value, and manifests that the test applies cannot drift from the notes.
-  It runs only for relevant changes, as CI's other jobs do, so a change gets immediate feedback while a documentation change does not wait for kind; it runs in parallel with the end-to-end tests.
-  No Ingress, port-forward or `localhost` hostname: they make Keycloak's hostname depend on the host, and an Ingress is specific to each environment, so the notes say in one sentence that it points at the proxy Service, as for any backend.
-- THE Kubernetes notes and the operations guide SHALL add the extension to a Keycloak image with `ADD --checksum=sha256:<sum> <release URL> /opt/keycloak/providers/`, one pinned line that the build caches, and the Compose example SHALL copy it from a local directory, so it also runs the current build and works while the repository is private.
+- **R-DOC-15** THE user docs SHALL carry no specification IDs such as `C-*`, `D-*`, `L-*` or `R-*` in the rendered text, and name the rule, decision or limitation in words instead; an ID MAY stay as a hidden HTML comment, such as `<!-- C-14 -->`, next to the statement it traces; the threat model keeps its `TM-*` IDs, which it defines itself.
+  Why: a reader of the user docs does not read `.spec/`, so an ID tells them nothing, while a hidden ID keeps the trace from a statement to its spec, and the ID check, which reads the raw Markdown, still reports an ID that no longer exists.
+
+### Operations guide
+
+- **R-DOC-16** THE operations guide SHALL hold one checklist through an upgrade, in the order an operator acts, from installing the extension asleep to removing Switchyard, each step with how to check that it worked and a link to its details.
+  It SHALL say that every node of a cluster needs the extension before Switchyard wakes, because a node without it does not capture its writes.
+- **R-DOC-17** THE operations guide SHALL say how to remove Switchyard for good: let both clusters sleep, then take the extension and its options out of each Keycloak node; a sleeping cluster keeps no capture record in its database ([009](../009-hardening/spec.md)).
+- **R-DOC-18** THE operations guide SHALL show a complete set of start options for a Keycloak node with the extension, with `--proxy-headers forwarded` as an instruction, and the start options of the proxy, with the shared secret as an environment variable rather than a command-line option, which process listings show, and a command that generates it, as for the encryption key.
+- **R-DOC-19** THE operations guide SHALL say which TLS settings have to agree, and why: the certificate of the proxy's public port with the option that sets it, and the `--hostname` of both clusters, so the issuer is the same; the clusters' certificates and the trust store the proxy checks them with, which is JVM-wide with its password in `JAVA_OPTS`; and the proxy's ingest endpoint that the extension calls.
+- **R-DOC-20** THE operations guide SHALL name as a prerequisite that each cluster's URL, which the proxy calls, is a load balancer that routes only to nodes whose `/health/ready` answers `200`, as Keycloak's own guides set it up; it and its diagrams SHALL show one URL per cluster for the proxy, and name Keycloak's management port only for Keycloak's own probes (`R-DLV-11`).
+- **R-DOC-21** THE install section of the operations guide SHALL hold the rule that blocks the extension's apply endpoint on the load balancer in front of Keycloak's public port, and say where it introduces the status page that it needs no credentials and shows the clusters' internal URLs.
+- **R-DOC-22** THE operations guide SHALL name the log categories to raise when something goes wrong, such as `org.keycloak.switchyard`, for the extension and the proxy.
+- **R-DOC-23** THE operations guide SHALL say that the proxy stays in the traffic path after the upgrade until Switchyard is removed, and that the team that operates Keycloak owns it from the handover: its monitoring, its restarts and its removal.
+  Why: a migration consultant hands the upgrade over, and an unowned proxy in the traffic path is a risk nobody watches.
+- **R-DOC-24** THE operations guide and the Kubernetes notes SHALL add the extension to a Keycloak image with `ADD --checksum=sha256:<sum> <release URL> /opt/keycloak/providers/`, one pinned line that the build caches.
   Alternatives: an extension image built `FROM scratch` for `COPY --from=` (one more image to publish for the same one line; it helps only while the repository is private, and with Kubernetes image volumes, which few deployments use yet); the JAR inside the proxy's image (`COPY --from=` pulls the Java runtime for a small JAR, an image volume mounts the proxy's whole file system into the Keycloak pod, and a reviewer has to explain an unused JAR in the proxy).
   Revisit when operators ask for image volumes, or the Keycloak Operator supports them.
-- WHILE the sandbox binds to the loopback interface, its default, THE sandbox SHALL use fixed passwords for the logins a person types, the admin, the test user and the LDAP user, and list them in the sandbox guide; it SHALL keep generating the shared secret, the client secret, the database and LDAP bind passwords and the encryption key, which only scripts and containers read, and generate every password when it binds to another address.
+
+### On-call runbook
+
+- **R-DOC-25** THE operations guide SHALL hold a runbook: a table from each symptom an on-call SRE sees, in the status JSON, on the status page or in the logs, to its action, such as wait, roll back, purge or resync, with a link to the steps.
+- **R-DOC-26** THE runbook SHALL sort the counters of the status JSON into lost unless resynced (`rejected`, `failed`, a batch discarded on shutdown, a guard timeout), delayed (`pending`) and superseded on purpose (`droppedItems`), and say that the proxy's counters and its list of failed batches reset when it restarts, with its queue.
+- **R-DOC-27** THE runbook SHALL say that with a full state volume routing keeps working, while cutover and capture changes are refused, and that a Keycloak node that dies between its commit and its dispatch loses that batch without a log line (`L-31`), so the users it changed need a resync.
+
+### Kubernetes
+
+- **R-DOC-28** THE operations guide SHALL hold Kubernetes notes, not a complete example, on what is specific to Switchyard, each with a small snippet: adding the extension to the Keycloak image and its options to the Keycloak custom resource, `GREEN` as a second custom resource on the cloned database and outside `BLUE`'s cache cluster, the Service pointing at the proxy, and the proxy as a single replica while Switchyard records (`D-60`) with its state file on a persistent volume.
+  The notes SHALL say that a Service balances per connection, and that the proxy's connection lifetime of [009](../009-hardening/spec.md) spreads the load again after a node restarts; an operator who wants balancing per request points each cluster's URL at the Ingress or Gateway in front of Keycloak, at the cost of another hop.
+  Why: each Kubernetes deployment differs in its Operator or Helm chart, ingress and certificates, so operators adapt a complete example anyway, and the Compose example already shows every piece; the notes cover only what operators cannot know from Keycloak's own docs.
+  The notes carry no "untested" label, which would make them worthless to a reader.
+- **R-K8S-1** THE Kubernetes notes SHALL link to their manifests in `examples/kubernetes/` instead of copying them.
+  No Ingress, port-forward or `localhost` hostname: they make Keycloak's hostname depend on the host, and an Ingress is specific to each environment, so the notes say in one sentence that it points at the proxy Service, as for any backend.
+- **R-K8S-2** WHEN a push or pull request changes the Java code, the build or the manifests, THE CI SHALL apply the manifests of `R-K8S-1` on kind with the images of the current build, and run the smoke test of `R-CMP-4` against them as a Job inside the cluster, with the proxy Service's in-cluster DNS name as the public hostname, Keycloak's `--hostname` and the name in the proxy's certificate.
+  Why: only a real run shows whether one Keycloak Operator manages `BLUE` and `GREEN` on two Keycloak versions, whether the clusters stay apart and whether the Service reaches the proxy; manifests that the test applies cannot drift from the notes.
+  It runs in parallel with the end-to-end tests, and only for relevant changes, as CI's other jobs do.
+
+### Docker Compose example
+
+- **R-CMP-1** THE repository SHALL hold a Docker Compose example of a minimal deployment with TLS: one PostgreSQL server with a database for each cluster, `BLUE` and `GREEN` Keycloak with one node each and the extension, the proxy with TLS on its public port, a realm with one client and one test user, and the minimal theme that shows which cluster serves a page; a script SHALL create the certificates with `openssl` and the generated secrets and key in a git-ignored file.
+  It leaves out LDAP, Jaeger and tracing, debug ports, more than one node per cluster, the end-to-end tests' realms and the sandbox's console.
+  The images come as in `R-CI-8`; the example takes the proxy image by tag, the released version by default, the extension JAR from a local directory, so it also runs the current build and works while the repository is private, and the Keycloak versions of `BLUE` and `GREEN` and the realm to import from settings, so an operator rehearses with their own versions and realm export.
+  `GREEN` gets its database from a one-shot service that dumps `BLUE`'s database and restores it into `GREEN`'s, which is enough for a demo; the guide says that production promotes a read replica instead.
+  Why: a new administrator sees in a few files each piece they configure, which the sandbox hides, and can copy it into their own deployment.
+- **R-CMP-2** THE Compose example's guide SHALL walk through every option of the extension and the proxy that the example sets and say which ones have to match and why, as in `R-DOC-19`, then the shared secret, the encryption key that only the Keycloak nodes hold and that both clusters need, and each URL: the public URL, each cluster's URL for the proxy, and the proxy's URL for the extension.
+  For each part, it SHALL say how to verify it before the upgrade, for example with `openssl s_client`, the status JSON, the capture report of each cluster, and a login whose session the other cluster receives.
+  It SHALL show where a team adds its own provider JARs to the Keycloak image, next to the extension, and list the errors of a first run with their fix: a wrong shared secret, which answers `401`, an untrusted certificate, which fails the TLS handshake, and a different encryption key, which rejects a batch.
+- **R-CMP-3** THE Compose example's guide SHALL walk through an upgrade and a rollback with `curl`, in the order of the checklist of `R-DOC-16`: install asleep, wake, clone, start `GREEN`, drain, switch, roll back, sleep; and show how to rebuild `GREEN` on a fresh clone with `docker compose`, as `R-SBX-15` does in the sandbox.
+  Why: an administrator or an on-call SRE trains the commands and their order before the real window.
+- **R-CMP-4** WHEN a push or pull request changes the Java code, the build or the Compose example, THE CI SHALL run a smoke test of the Compose example with the images of the current build: start it, log in through the proxy over TLS, switch to `GREEN` through `DRAINING_TO_GREEN`, refresh the token on `GREEN`, and switch back.
+  It is the test of TLS on the proxy's public port; the rest of 008 is documentation and needs no test of its own.
+  Why: an example that nobody runs breaks unnoticed, and a first-time administrator who copies a broken example loses trust in Switchyard.
+
+### Reference page check
+
+- **R-CI-19** WHEN an option of the extension or the proxy is missing from the reference page, or the page names an option that no longer exists, THE build SHALL fail, naming the option.
+  Why: the page is only useful while it is complete, and options change with code that does not touch the docs.
+
+### Readiness and status page (proxy)
+
+- **R-DLV-11** THE proxy SHALL consider a cluster ready while the last authenticated `GET` of the extension's capture report on the cluster's URL answered `200` within the readiness timeout, the request it already sends on each readiness tick, and SHALL need no management URL of the cluster; the capture report keeps answering from memory (`D-78`).
+  Why: a deployment may keep Keycloak's management port to a management network or inside its Kubernetes cluster, where the proxy cannot reach `/health/ready`, while the proxy has to reach the cluster's URL anyway; each port fewer is one URL fewer to configure, one network path fewer to open, above all on Kubernetes, and fewer boxes on the diagrams.
+  The checks of `/health/ready`, such as the database connection, already belong to the load balancer in front of each cluster's nodes (`R-DOC-20`), which sends no traffic to a node that is not ready, so the proxy's request reaches only ready nodes; a batch that a node cannot apply fails, and the proxy delivers it again.
+  The plan verifies that Keycloak answers on a realm endpoint only after its startup and database migration, on every supported version (`A-60`).
+  It replaces `/health/ready` in `R-DLV-1` and `R-PRX-38`, and 009's preflight check and status page then speak of the capture endpoint instead of the health endpoint.
+  Alternatives: `/health/ready` unless no management URL is set (two ways to check, to document and test); a separate readiness endpoint in the extension (a second request per tick for the same answer); a database read for each capture report (a read per tick and cluster for what the load balancer already checks).
+- **R-STA-4** THE proxy's status page SHALL refresh itself with an HTML `meta` refresh, without JavaScript, every 2 seconds while the mode is draining and every 10 seconds otherwise, show when it last read the state, in UTC, and offer a link that turns the refresh off.
+  Why: the Compose walkthrough and the sandbox show draining and catching up as it happens, and an operator can tell a current page from a stale one; two intervals are simple to explain, and the page is cheap to render; moved from [009](../009-hardening/spec.md), whose advice on the page builds on it.
+
+### Applications
+
+- **R-DOC-29** THE repository SHALL hold a page for application owners, `docs/applications.md`, linked from the README and the operations guide, that says in the application's terms:
+  what an application and its users may notice during an upgrade, including the added latency per request, up to about twice the dispatch timeout plus the hold;
+  which flows keep working and what to test;
+  whether an application receives its back-channel logout once, twice or never across a switch (`D-23`), and what happens to SAML and front-channel logout;
+  how offline tokens and SAML sessions behave across a switch, with their timers;
+  that event listeners and webhooks see each event once, on the cluster where it happens;
+  what the freeze forbids: rotating client secrets, new redirect URIs or clients, dynamic client registration, and admin REST writes other than to users, and how long a window typically lasts;
+  and that applications reach Keycloak only through the proxy until canary routing ([012](../012-canary/spec.md)).
+  Why: an application owner hears of the upgrade from the operator and needs one page to forward, without the operators' details.
+
+### Custom extensions
+
+- **R-DOC-30** THE operations guide SHALL hold a compatibility section for teams with their own Keycloak extensions: which kinds of extension work, which need testing and which do not; that custom JPA entities and tables are not replicated and belong to the freeze or to the team's own migration; that a cast to a concrete class, such as `(UserAdapter) user` or `(JpaUserProvider) session.users()`, fails, because Switchyard wraps the user provider and its user models in proxies that implement only interfaces; that a custom provider of a type that Switchyard wraps needs an order below 100 and different from the others' order; whether replaced session or single-use object providers work; that event listeners do not see changes Switchyard applies from the other cluster, so audit and provisioning listeners run on the active cluster; and that writes from scheduled tasks and background jobs are captured.
+  The plan finds out from the code whether replaced session or single-use object providers work.
+
+### Keycloak maintainers
+
+- **R-DOC-31** THE architecture guide SHALL list the Keycloak internals that Switchyard uses, such as JPA entities and row locks, Infinispan cache classes, `ClearCacheEvent`, reflection on `ParEndpoint` and on JPA entities, `UserStoragePrivateUtil`, `UserSessionManager` and a subclass of `JpaEventStoreProvider`, each with the guard that protects it across Keycloak versions.
+- **R-DOC-32** THE README SHALL say that the Maven group and packages are `org.keycloak.switchyard` because Switchyard is meant to become a Keycloak sub-project (`D-157`), how Switchyard's logo may be used, and how it relates to Keycloak's mark.
+
+### Evaluation and security
+
+- **R-DOC-33** THE README SHALL list the five limitations that matter most when judging Switchyard, with a link to the full list in the operations guide.
+- **R-DOC-34** `SECURITY.md` SHALL say which Switchyard releases get security fixes, at first only the latest release, next to the pointer to Keycloak's policy for reporting a vulnerability.
+
+### Sandbox and helper scripts
+
+- **R-SBX-15** WHILE the mode is `BLUE`, THE sandbox's command `rebuild-green` SHALL rebuild `GREEN`'s image from the current build of the extension and start `GREEN` again on a fresh clone of `BLUE`'s database, while `BLUE` and the proxy keep running; the first time, it starts `GREEN`.
+  Why: an administrator or an on-call SRE trains the upgrade and the rollback several times in a row, and a developer tries a changed extension, without restarting `BLUE`, its sessions and the proxy; today `green` clones again, but with the image it built at startup.
+  Only `GREEN` is rebuilt: Keycloak migrates a database only forward, so `BLUE`'s older version cannot start on a clone of `GREEN`'s database.
+- **R-SBX-16** THE sandbox's console SHALL stop the sandbox on `stop`, `exit` and `quit`, and list its commands on `help`, an empty line and an unknown command; an empty line SHALL no longer stop it.
+  Why: "type `green`" names a colour, not an action, which reads oddly in a demo; `exit` and `quit` are what people type first; and an Enter pressed by accident, for example while presenting, tears down the whole sandbox today.
+- **R-SBX-17** WHILE the sandbox binds to the loopback interface, its default, THE sandbox SHALL use fixed passwords for the logins a person types, the admin, the test user and the LDAP user, and list them in the sandbox guide; it SHALL keep generating the shared secret, the client secret, the database and LDAP bind passwords and the encryption key, which only scripts and containers read, and generate every password when it binds to another address.
   Why: a presenter and a first-time user can log in without looking up a password, while nothing reachable from the network has a known password; the end-to-end tests keep generating all secrets.
   It amends `R-SBX-1` and `R-SBX-3`, which share the secret generation with the end-to-end tests and write all credentials to `sandbox.env`, which keeps listing them.
   Alternatives: fixed passwords everywhere (a sandbox on a shared network with known admin passwords); an option to set them (one more thing to know before the first login).
-- THE sandbox guide SHALL say that a browser keeps a login to only one admin console at a time, and that the second console opens in a private window.
-  Why: both consoles log in through the master realm's frontend URL, which is `--hostname`, the proxy's URL, and cookies ignore the port, so a login to one console ends the other's.
-  A test with Keycloak 26.8.2 confirmed it: a console on its own host name still logs in on the proxy's.
-  Rejected: a host name per console with the master realm's frontend URL set per cluster, which separates the logins, but gives the clusters different issuers for the master realm, which no Switchyard deployment may do, and would teach a setup that production cannot use.
-- THE user docs (`README.md`, `SECURITY.md` and `docs/`, apart from the spike reports) SHALL carry no specification IDs such as `C-*`, `D-*`, `L-*` or `R-*`, in the rendered text, and name the rule, decision or limitation in words instead; an ID MAY stay as a hidden HTML comment, such as `<!-- C-14 -->`, next to the statement it traces; the threat model keeps its `TM-*` IDs, which it defines itself.
-  Why: a reader of the user docs does not read `.spec/`, so an ID tells them nothing, while a hidden ID keeps the trace from a statement to its spec, and the ID check, which reads the raw Markdown, still reports an ID that no longer exists.
-- THE proxy's status page SHALL refresh itself and show when it last read the state, in UTC, so an operator can tell a current page from a stale one: every 2 seconds while draining and every 10 seconds otherwise; a link SHALL turn the refresh off.
-  Why only two intervals: they are simple to explain, and a demo that wakes Switchyard sees the change within 10 seconds; a longer interval while asleep saves little, since the page is cheap to render.
-  The page needs no JavaScript: the proxy renders it, and an HTML `meta` refresh reloads it.
-  Why: the Compose walkthrough and the sandbox show draining and catching up on the page as it happens, without reloading; moved from [009](../009-hardening/spec.md), whose advice on the page builds on it.
-- THE repository SHALL hold a page for application owners, `docs/applications.md`, of its own and linked from the README and the operations guide, that says what an application and its users may notice during an upgrade, what to test, which flows keep working, and what the freeze forbids, in the application's terms.
-  Why: an application owner hears of the upgrade from the operator and needs one page to forward, without the operators' details.
-- THE operations guide SHALL say how to remove Switchyard for good: let both clusters sleep, then take the extension and its options out of each Keycloak node; a sleeping cluster keeps no capture record in its database ([009](../009-hardening/spec.md)).
-  Why: dropping "Backing out" left this out, though it does not depend on the load balancer.
-- THE operations guide SHALL name the log categories to raise when something goes wrong, such as `org.keycloak.switchyard`, for the extension and the proxy.
-- THE operations guide SHALL say that every node of a cluster needs the extension before Switchyard wakes, because a node without it does not capture its writes.
-- THE Compose example's guide SHALL list the errors of a first run with their fix: a wrong shared secret, which answers `401`, an untrusted certificate, which fails the TLS handshake, and a different encryption key, which rejects a batch.
-- THE README SHALL say how Switchyard's logo may be used and how it relates to Keycloak's mark.
-- THE helper scripts SHALL print the `curl` request they send before sending it, with the secret shown as `$SWITCHYARD_SECRET`, so an operator learns the request and can copy it into a runbook.
+- **R-SBX-18** THE sandbox's theme SHALL show the serving cluster's Keycloak version next to its colour.
+  The Compose example's theme shows only the colour: it would need a build step to put the version into the logo, and the example stays as plain as possible.
+- **R-SBX-19** THE helper scripts SHALL print the `curl` request they send before sending it, with the secret shown as `$SWITCHYARD_SECRET`, so an operator learns the request and can copy it into a runbook; they SHALL take a certificate authority file for a private one, as curl's `--cacert` does; and `dev/status.sh` SHALL print the status JSON indented.
+- **R-SBX-20** THE helper scripts SHALL include one that waits until a named cluster is ready and has no pending batches, and exits with an error after a timeout it takes as an argument.
+  Why: a migration consultant scripts the window, and a script needs to wait for the drain instead of polling the status by hand.
+- **R-SBX-21** THE sandbox guide SHALL list all the images the sandbox pulls or builds, with a rough first-run time; the tools the LDAP walkthrough needs, `ldapsearch` and an authenticator app; `SANDBOX_ENV_FILE`, which points the helper scripts at another environment; `dev/capture.sh`; that a killed sandbox leaves `dev/.generated/sandbox.env` behind; and that a browser keeps a login to only one admin console at a time, so the second console opens in a private window.
+  Why the private window: both consoles log in through the master realm's frontend URL, which is `--hostname`, the proxy's URL, and cookies ignore the port, so a login to one console ends the other's; a test with Keycloak 26.8.2 confirmed that a console on its own host name still logs in on the proxy's.
+  Rejected: a host name per console with the master realm's frontend URL set per cluster, which separates the logins, but gives the clusters different issuers for the master realm, which no Switchyard deployment may do.
+
+## Assumptions
+
+- **A-60** Keycloak answers on a realm endpoint, such as the extension's capture report, only after its startup and database migration have finished, on every supported version, as `/health/ready` does; the plan verifies it.
+- **A-61** One Keycloak Operator on kind can manage `BLUE` and `GREEN` on two Keycloak versions within CI's resources; the plan verifies it, and falls back to one Operator per namespace.
+- **A-62** A review of each page against its persona (`R-DOC-13`) is enough to check the docs; apart from `R-CI-19`, `R-CMP-4` and `R-K8S-2`, the docs have no automated test (`C-15`).
 
 ## Open questions
 
-None; the draft requirements are ready to become EARS requirements with IDs.
+None.
+
+## Constitution amendments
+
+`R-DLV-11` amends `C-8`, which gates delivery on `/health/ready`, and the precondition of `C-14` that both clusters expose it: readiness then comes from the extension's capture report on the cluster's URL; the plan records the amendment.
+
+## Known limitations
+
+New: `L-31`, a Keycloak node that dies between its commit and its dispatch loses that batch without a log line.
+
+## Traceability
+
+| Constitution | Requirements |
+|---|---|
+| `C-8` | `R-DLV-11`, `A-60` |
+| `C-14` | `R-DOC-20`, `R-DOC-29`, `R-DLV-11` |
+| `C-15` | `R-CI-19`, `R-CMP-4`, `R-K8S-2`, `A-62` |
+| `C-16` | `R-DOC-13`, `R-DOC-16`, `R-CMP-1` … `R-CMP-3`, `R-SBX-15` |

@@ -78,6 +78,9 @@ Operators plan around a constraint or do extra work.
 - **L-23** A node that misses the cluster notification of a capture change (`R-CAP-1`) and every refresh after it (`R-CAP-2`), for example because its database is unreachable, captures in its previous state until it reads the record again.
   Waiting one capture refresh interval before cloning a cluster's database covers a missed notification, not a longer outage, so the operator clones only while all the cluster's nodes are healthy.
   - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
+- **L-31** A Keycloak node that dies between a transaction's commit and the dispatch of its batch loses that batch without a log line, so the other cluster misses the change until the operator resyncs the users it touched.
+  A dispatch that fails or times out is logged with the users and sessions to resync (`R-SPI-12`); a crash leaves nothing behind to log.
+  - Source: [008 spec](specs/008-adoption/spec.md); status: accepted, inherent in a dispatch after the commit (`C-3`); not planned.
 
 ## Removed
 
