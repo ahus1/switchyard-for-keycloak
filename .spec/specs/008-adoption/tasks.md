@@ -67,6 +67,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   `docs/applications.md`, the internals list in the architecture guide, the README, `SECURITY.md`, and the links from the threat model (`R-DOC-29`, `R-DOC-31` … `R-DOC-34`, `A-62`).
   Done when: the docs checks pass; every requirement is found on its page.
 
-- [ ] **T-121 Persona review and closing.**
+- [x] **T-121 Persona review and closing.**
   A review of each page against its persona by a sub-agent on Opus, the fixes, the extended tests, `AGENTS.md`, the spec's status, and the push of the task commits once the maintainer agrees.
   Done when: the review's findings are fixed or reported; `./mvnw -B verify -Pextended` is green; CI on `main` is green after the push.
+  Result: the 16 findings of the review are fixed; the extended verify passed in 218 s.

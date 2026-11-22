@@ -1,6 +1,8 @@
 # 008 Adoption
 
-Status: approved.
+Status: accepted.
+`A-61` holds for the example on the default upgrade path, though the Keycloak Operator supports one Keycloak version per Operator, so the Kubernetes guide advises an Operator per version in production.
+`R-DOC-17` is met except that a sleeping cluster still keeps its capture record, which [009](../009-hardening/spec.md) removes.
 
 ## Goal
 
