@@ -65,23 +65,33 @@ It answers `404` for `/realms/*/switchyard` and `/admin/realms/*/switchyard` and
 The management port, `9000` by default, serves the endpoints below.
 Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it.
 
+### For operators
+
 | Endpoint | Purpose | Answers |
 |---|---|---|
-| `POST /q/switchyard/events` | The extension sends its batches here. | `202` with the batch's `seqId` and its outcome; `400` for a malformed batch; `409` for a resync batch while the mode is not the steady mode of the cluster that sent it; `413` for a body larger than the limit; `503` when the queue for the other cluster is full. |
 | `GET /q/switchyard/status` | The [status JSON](#the-status-json). | `200`. |
 | `POST /q/switchyard/cutover?mode=<mode>` | Requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`. | `200` with the new mode; `400` for a missing or unknown mode; `409` with the reason, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining; `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
 | `GET /` | The status page, for a browser; it needs no secret. | `200`. |
 
+### Internal to Switchyard
+
+The extension calls this endpoint; don't call it yourself.
+It is listed so you can allow it in network policies and the rules of other proxies, from the Keycloak nodes only.
+
+| Endpoint | Purpose | Answers |
+|---|---|---|
+| `POST /q/switchyard/events` | The extension sends its batches here. | `202` with the batch's `seqId` and its outcome; `400` for a malformed batch; `409` for a resync batch while the mode is not the steady mode of the cluster that sent it; `413` for a body larger than the limit; `503` when the queue for the other cluster is full. |
+
 ## Endpoints of the extension
 
 The extension adds these endpoints to each cluster; reach them on the internal network, not through the proxy's public port.
 
+### For operators
+
 | Endpoint | Purpose | Answers |
 |---|---|---|
-| `POST /realms/<realm>/switchyard/apply` | The proxy delivers a batch, with the shared secret as a bearer token. | `204` when applied; `400` for a malformed batch; `401` for a wrong secret, or when the extension is not configured; `422` with the reason when the batch does not apply, for example because a role it names does not exist. |
-| `GET` and `POST /realms/master/switchyard/capture` | The proxy reads and sets the capture state, with the shared secret as a bearer token. | `200` with the capture report; `400` for a missing or unknown state; `401` for a wrong secret, or when the extension is not configured; `404` in a realm other than `master`. |
 | `POST /admin/realms/<realm>/switchyard/resync` | An administrator resends users, sessions, revoked tokens and stored events, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). | See the next table. |
 
 The resync endpoint answers:
@@ -94,6 +104,16 @@ The resync endpoint answers:
 | `409` | The proxy refused it: the mode is draining, or the active cluster is not the one that sent it; or, with the error `sleeping`, Switchyard sleeps on this node. |
 | `502` | The extension could not reach the proxy; try again. |
 | `503` | The extension is not configured on this cluster, or, with the error `locked`, the rows of the users or sessions stayed locked for the dispatch timeout; try again. |
+
+### Internal to Switchyard
+
+The proxy calls these endpoints; don't call them yourself, and set the capture state through the proxy.
+They are listed so you can allow them in network policies and the rules of other proxies, from the Switchyard proxy only.
+
+| Endpoint | Purpose | Answers |
+|---|---|---|
+| `POST /realms/<realm>/switchyard/apply` | The proxy delivers a batch, with the shared secret as a bearer token. | `204` when applied; `400` for a malformed batch; `401` for a wrong secret, or when the extension is not configured; `422` with the reason when the batch does not apply, for example because a role it names does not exist. |
+| `GET` and `POST /realms/master/switchyard/capture` | The proxy reads and sets the capture state, with the shared secret as a bearer token. | `200` with the capture report; `400` for a missing or unknown state; `401` for a wrong secret, or when the extension is not configured; `404` in a realm other than `master`. |
 
 ## Refusals
 
