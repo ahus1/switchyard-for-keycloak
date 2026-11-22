@@ -43,18 +43,28 @@ For review with this plan; they go into [spec.md](spec.md) once the plan is appr
 
 - `CheckIds.java` also fails when `README.md`, `SECURITY.md` or a file in `docs/`, apart from `docs/spike-*.md` and `docs/release-notes/`, names an ID such as `C-14` outside an HTML comment; `TM-*` stays allowed in `docs/threat-model.md` (`R-DOC-15`).
 - The existing IDs in these files become hidden comments, or words, in the docs tasks.
+- `CheckIds.java` also fails when the defaults of `BLUE_VERSION` and `GREEN_VERSION` in `examples/compose/compose.yaml` differ from the default upgrade path in `.github/supported-versions.json`, so the example moves with the supported versions.
 
 ## Docker Compose example
 
 - Directory `examples/compose/`, with its guide in `examples/compose/README.md` (`D-160`).
-- `setup.sh` creates a certificate authority and certificates with `openssl` for `switchyard.localhost`, `kc-blue` and `kc-green`, a shared secret, an encryption key, a client secret and the passwords, into the git-ignored `examples/compose/.generated/`, with `.env` for Compose.
+- The guide starts with a quick start of three commands, which needs only Docker Compose v2 or Podman Compose, `openssl` and `curl`, and no JDK or build (`D-165`):
+  `./setup.sh`, `docker compose up -d`, and opening `https://switchyard.localhost:8443/realms/demo/account`, accepting the browser's warning for the generated authority, and logging in as `test` with the password `password`.
+  The walkthrough of `R-CMP-3` and the explanations of `R-CMP-2` follow it; the README's "Try it" links this quick start first and the sandbox second, for those with a JDK who change Switchyard.
+- The ports are published on `127.0.0.1` only, so the logins typed in the browser have fixed passwords, as in the sandbox (`R-SBX-17`): `admin` for the admin console and `password` for the test user; the shared secret, the encryption key, the client secret and the database password stay generated.
+- `setup.sh` creates a certificate authority and certificates with `openssl` for `switchyard.localhost`, `kc-blue` and `kc-green`, a shared secret, an encryption key, a client secret and the database password, into the git-ignored `examples/compose/.generated/`, with `.env` for Compose.
+  It pins `SWITCHYARD_VERSION` in `.env` to the latest release, or to the version set in the environment, as the CI job sets `ci`, and downloads that release's extension JAR into `providers/` with its checksum, unless a JAR is there already, so the proxy and the extension always come from the same release; while the repository and the image are private, it downloads with `gh release download`, and the quick start begins with `gh auth login` and `docker login quay.io` for preview users; once they are public, it downloads with `curl`, and both logins go away.
+  It also writes `.generated/sandbox.env` with the URLs, the secret and `SANDBOX_CACERT`, so the helper scripts work against the example with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`; the guide shows each request with `curl` and names the scripts as the shortcut.
+  Running it again keeps what exists, and `--force` starts over.
 - `compose.yaml` has:
   - `postgres` from `mirror.gcr.io/library/postgres`, with the databases `blue` and `green`;
   - `kc-blue` and `kc-green`, built from one `Dockerfile` with the build argument `KEYCLOAK_VERSION`, which copies the extension JAR from `examples/compose/providers/` and runs `kc.sh build`; HTTPS with the generated certificates, `--hostname https://switchyard.localhost:8443`, `--proxy-headers forwarded`, the truststore with the generated authority, `--import-realm` for `BLUE` with the realm from `realm/`, and the extension's options;
   - `proxy` from `quay.io/ahus1/switchyard:${SWITCHYARD_VERSION}`, with TLS on its public port 8443 and on its management port 9000, where the extension posts its batches, the authority in its JVM trust store, and its state file on a volume;
   - `clone`, a one-shot service in the profile `clone` that dumps `blue`, restores it into `green` and removes the JGroups discovery rows and certificate, as the operations guide says;
   - `kc-green` in the profile `green`, so `docker compose up` starts the rest.
-- `BLUE_VERSION`, `GREEN_VERSION`, `SWITCHYARD_VERSION` and `REALM_FILE` in `.env` choose the versions and the realm, so an operator rehearses with their own; a team adds its own provider JARs to `providers/`.
+- `BLUE_VERSION`, `GREEN_VERSION`, `SWITCHYARD_VERSION` and `REALM_FILE` in `.env` choose the versions and the realm, so an operator rehearses with their own.
+  `compose.yaml` has defaults for the Keycloak versions, from the default upgrade path in `.github/supported-versions.json`, `26.6.4` and `26.8.2` today, which `CheckIds.java` compares as it does the POM's, and for the realm, the example's own realm `demo`; `setup.sh` sets `SWITCHYARD_VERSION`.
+  A team adds its own provider JARs to `providers/`.
 - The theme shows the cluster's colour only, as a static logo per cluster from a build argument.
 - Rebuilding `GREEN`: `docker compose rm -sf kc-green`, `docker compose run --rm clone`, `docker compose up -d --build kc-green`.
 - The smoke test is `examples/smoke-test.sh`, Bash with `curl` and `sed`, without `jq`, so the Kubernetes Job can run it in `registry.access.redhat.com/ubi9/ubi-minimal`: an authorization code flow through the proxy with the test user, a token refresh, a switch to `DRAINING_TO_GREEN` and `GREEN` once `GREEN` has no pending batches, a token refresh once the status JSON shows the mode `GREEN`, and the switch back with another refresh; that the proxy then routes to `GREEN` is covered by the end-to-end tests, so the script needs no marker of the serving cluster (`D-161`).
@@ -114,6 +124,7 @@ For review with this plan; they go into [spec.md](spec.md) once the plan is appr
 - `D-162` The Kubernetes manifests are plain YAML with Kustomize, because `kubectl` applies them without another tool; a Helm chart was rejected as a product to maintain; revisit when operators ask for a chart.
 - `D-163` The sandbox's fixed passwords are `admin` and `password`, which presenters type without looking up, and only on the loopback interface; a generated password per run was rejected, since presenters would look it up each time; revisit if a sandbox on the loopback interface becomes reachable from elsewhere, for example in a remote development environment.
 - `D-164` The helper scripts use `jq` to format and to read the status, because parsing JSON in Bash is fragile; printing raw JSON was rejected, since an operator reads one long line badly; revisit if a reader without `jq` asks.
+- `D-165` The Compose example is the first thing to try, with three commands and fixed browser passwords on the loopback interface, and `setup.sh` fetches the extension of the release it pins, because an administrator or an evaluator then needs neither a JDK nor a build, nor a choice before the first login; the sandbox first was rejected, since it needs a JDK and a build, and a manual download of the JAR was rejected, since a proxy and an extension of different releases fail in ways a first-time user cannot read; revisit if the extension is published where a Dockerfile can fetch it by version, such as Maven Central.
 
 ## Requirement → verification mapping
 
