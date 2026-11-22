@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs examples/smoke-test.sh inside the cluster, with the in-cluster names; create the ConfigMap smoke-test from the script first.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke-test
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: smoke-test
+          image: registry.access.redhat.com/ubi9/ubi-minimal
+          command: ["/bin/bash", "/script/smoke-test.sh"]
+          env:
+            - name: PUBLIC_URL
+              value: https://proxy.switchyard.svc.cluster.local:8443
+            - name: MANAGEMENT_URL
+              value: https://proxy.switchyard.svc.cluster.local:9000
+            - name: SANDBOX_CACERT
+              value: /ca/ca.pem
+            - name: CLIENT_ID
+              value: demo-app
+            - name: TEST_USERNAME
+              value: test
+            - name: TEST_PASSWORD
+              value: password
+            - name: CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: switchyard-keycloak
+                  key: client-secret
+            - name: SWITCHYARD_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: switchyard-proxy
+                  key: secret
+          volumeMounts:
+            - name: script
+              mountPath: /script
+            - name: ca
+              mountPath: /ca
+      volumes:
+        - name: script
+          configMap:
+            name: smoke-test
+        - name: ca
+          secret:
+            secretName: ca

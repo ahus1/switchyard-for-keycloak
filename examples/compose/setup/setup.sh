@@ -37,7 +37,9 @@ if [ ! -f "$certs/truststore.p12" ]; then
   for entry in "proxy:DNS:$host,DNS:localhost,DNS:proxy,IP:127.0.0.1" "kc-blue:DNS:kc-blue" "kc-green:DNS:kc-green"; do
     name="${entry%%:*}"
     names="${entry#*:}"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=${names#DNS:}" \
+    # the subject is the first name, as a common name has at most 64 characters
+    cn="${names#DNS:}"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=${cn%%,*}" \
       -CA "$certs/ca.pem" -CAkey "$certs/ca-key.pem" \
       -addext "subjectAltName=$names" -addext "extendedKeyUsage=serverAuth" \
       -keyout "$certs/$name-key.pem" -out "$certs/$name.pem" 2>/dev/null

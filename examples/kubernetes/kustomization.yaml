@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Switchyard Kubernetes example: PostgreSQL, BLUE and the proxy, after the Operator in operator/.
+# GREEN and the clone are applied later. Apply with: kubectl apply -k . Guide: README.md.
+namespace: switchyard
+resources:
+  - postgres.yaml
+  - keycloak-blue.yaml
+  - proxy.yaml
+images:
+  # the release of the proxy; the distribution ZIP sets it to its own, and a checkout builds this tag
+  - name: quay.io/ahus1/switchyard
+    newTag: 999.0.0-SNAPSHOT

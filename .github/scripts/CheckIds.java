@@ -12,7 +12,8 @@ import java.util.stream.Stream;
 /**
  * Fails when an ID such as {@code R-CI-15}, {@code D-147} or {@code L-24} is defined twice, and when the default
  * upgrade path in {@code .github/supported-versions.json} differs from the POM's (R-CI-15, D-145, D-147) or from the
- * defaults of {@code BLUE_VERSION} and {@code GREEN_VERSION} in {@code examples/compose/compose.yaml} (R-CMP-1, D-160), and when
+ * defaults of {@code BLUE_VERSION} and {@code GREEN_VERSION} in {@code examples/compose/compose.yaml} (R-CMP-1, D-160) or the
+ * pins of the Keycloak images and of the Operator in {@code examples/kubernetes/} (R-K8S-1, D-162), and when
  * {@code README.md}, {@code SECURITY.md} or a file in {@code docs/} names an ID outside an HTML comment (R-DOC-15).
  * The spikes ({@code docs/spike-*.md}) and the release notes are exempt, and {@code docs/threat-model.md} keeps its
  * {@code TM-*} IDs.
@@ -154,6 +155,23 @@ public class CheckIds {
         String compose = Files.readString(Path.of("examples", "compose", "compose.yaml"));
         compareCompose(errors, "blue", defaults.group(1), compose, "BLUE_VERSION");
         compareCompose(errors, "green", defaults.group(2), compose, "GREEN_VERSION");
+        compareKubernetes(errors, "blue", defaults.group(1), "keycloak-blue.yaml", "(?m)^  image: \\S+:([^:\\s]+)$");
+        compareKubernetes(errors, "green", defaults.group(2), "keycloak-green.yaml", "(?m)^  image: \\S+:([^:\\s]+)$");
+        compareKubernetes(errors, "green", defaults.group(2), "operator/kustomization.yaml", "keycloak-k8s-resources/([^/]+)/");
+    }
+
+    private static void compareKubernetes(List<String> errors, String cluster, String supported, String file, String pattern) throws IOException {
+        String text = Files.readString(Path.of("examples", "kubernetes", file));
+        Matcher matcher = Pattern.compile(pattern).matcher(text);
+        if (!matcher.find()) {
+            errors.add("examples/kubernetes/" + file + " has no version to compare with the " + cluster + " version");
+        }
+        while (matcher.hasMatch()) {
+            if (!supported.equals(matcher.group(1))) {
+                errors.add("The default " + cluster + " version is " + supported + " in .github/supported-versions.json but " + matcher.group(1) + " in examples/kubernetes/" + file);
+            }
+            matcher.find();
+        }
     }
 
     private static void compareCompose(List<String> errors, String cluster, String supported, String compose, String variable) {

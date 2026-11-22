@@ -185,6 +185,44 @@ jobs:
           path: ${{ runner.temp }}/compose.log
           retention-days: 14
 
+  # the Kubernetes example on kind, with the images of this build, and the smoke test as a Job (R-K8S-2)
+  kubernetes:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: ./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am
+      - name: kind
+        env:
+          VERSION: 0.33.0
+          SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/v${VERSION}/kind-linux-amd64"
+          echo "$SHA256  $RUNNER_TEMP/bin/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/kind"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/kind" create cluster --wait 120s
+      - name: Deploy and smoke test
+        run: examples/kubernetes/ci.sh
+      - if: failure()
+        run: examples/kubernetes/ci.sh collect "$RUNNER_TEMP/kubernetes-logs"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kubernetes-logs
+          path: ${{ runner.temp }}/kubernetes-logs
+          retention-days: 14
+
   docs:
     needs: changes
     if: needs.changes.outputs.markdown == 'true'
@@ -236,7 +274,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pipx run zizmor==1.32.0 .github/
       - name: ShellCheck
-        run: shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose/setup/setup.sh examples/compose/clone/clone.sh switchyard-e2e/src/main/resources/ldap/start.sh
+        run: shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose/setup/setup.sh examples/compose/clone/clone.sh examples/kubernetes/ci.sh switchyard-e2e/src/main/resources/ldap/start.sh
 
   dco:
     if: github.event_name == 'pull_request'
@@ -254,7 +292,7 @@ jobs:
 
   summary:
     if: always()
-    needs: [changes, verify, upgrade-paths, compose, docs, lint, dco]
+    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, lint, dco]
     runs-on: ubuntu-latest
     steps:
       - env:

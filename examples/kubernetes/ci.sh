@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Deploys the Kubernetes example on the cluster of the current kubectl context, a kind cluster, with the images of the
+# current build, and runs the smoke test as a Job (R-K8S-2); the CI job and a developer run the same script.
+# Usage: ci.sh [collect DIRECTORY]
+# Needs a built checkout (./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests), Docker or Podman,
+# kubectl, and kind with the cluster named by KIND_CLUSTER (default kind). "collect" writes the cluster's logs and events.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+ns=switchyard
+host="proxy.$ns.svc.cluster.local"
+generated="$here/.generated"
+kind_cluster="${KIND_CLUSTER:-kind}"
+kc() { kubectl -n "$ns" "$@"; }
+
+if [ "${1:-}" = collect ]; then
+  dir="${2:?Usage: $0 collect DIRECTORY}"
+  mkdir -p "$dir"
+  kc get all,keycloaks,keycloakrealmimports,pvc -o wide > "$dir/resources.txt" 2>&1 || true
+  kc get events --sort-by=.lastTimestamp > "$dir/events.txt" 2>&1 || true
+  kc describe pods > "$dir/describe-pods.txt" 2>&1 || true
+  for pod in $(kc get pods -o name 2>/dev/null); do
+    kc logs --all-containers --prefix "$pod" > "$dir/${pod#pod/}.log" 2>&1 || true
+  done
+  exit 0
+fi
+
+# the images' names and versions come from the manifests, so there is one place to change them
+image_of() { sed -n 's/^  image: //p' "$here/keycloak-$1.yaml"; }
+proxy_tag="$(sed -n 's/^ *newTag: //p' "$here/kustomization.yaml")"
+proxy_image="quay.io/ahus1/switchyard:$proxy_tag"
+
+echo "Building the images …"
+docker build -q -t "$proxy_image" "$repo/switchyard-proxy/target/image"
+for cluster in blue green; do
+  image="$(image_of "$cluster")"
+  docker build -q -f "$repo/examples/compose/keycloak/Dockerfile" -t "$image" \
+    --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" "$repo"
+done
+docker build -q -t switchyard-example/setup:latest "$repo/examples/compose/setup"
+kind load docker-image --name "$kind_cluster" "$proxy_image" "$(image_of blue)" "$(image_of green)"
+
+echo "Creating the certificates and the secrets for $host …"
+mkdir -p "$generated"
+docker run --rm -e "SWITCHYARD_HOST=$host" -v "$generated:/generated:Z" switchyard-example/setup:latest
+value() { grep -h "^$1=" "$generated"/*.env | head -n 1 | cut -d= -f2-; }
+apply() { kubectl apply -f -; }
+kubectl create namespace "$ns" --dry-run=client -o yaml | apply
+kc create secret generic postgres --from-literal=username=keycloak --from-literal=password="$(value KC_DB_PASSWORD)" --dry-run=client -o yaml | apply
+kc create secret generic switchyard-keycloak --from-literal=secret="$(value SWITCHYARD_SECRET)" \
+  --from-literal=encryption-key="$(value KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY)" \
+  --from-literal=client-secret="$(value CLIENT_SECRET)" --dry-run=client -o yaml | apply
+kc create secret generic switchyard-proxy --from-literal=secret="$(value SWITCHYARD_SECRET)" --dry-run=client -o yaml | apply
+kc create secret generic ca --from-file=ca.pem="$generated/certs/ca.pem" --dry-run=client -o yaml | apply
+kc create secret generic proxy-tls --from-file="$generated/certs/proxy.pem" --from-file="$generated/certs/proxy-key.pem" \
+  --from-file="$generated/certs/truststore.p12" --dry-run=client -o yaml | apply
+for cluster in blue green; do
+  kc create secret tls "kc-$cluster-tls" --cert="$generated/certs/kc-$cluster.pem" --key="$generated/certs/kc-$cluster-key.pem" --dry-run=client -o yaml | apply
+done
+
+echo "Applying the manifests …"
+kubectl apply --server-side -k "$here/operator"
+kubectl wait --for=condition=Established crd/keycloaks.k8s.keycloak.org crd/keycloakrealmimports.k8s.keycloak.org crd/keycloakoidcclients.k8s.keycloak.org crd/keycloaksamlclients.k8s.keycloak.org --timeout=60s
+kubectl apply -k "$here"
+kc wait --for=condition=Available deployment/keycloak-operator --timeout=300s
+kc wait --for=condition=Available deployment/proxy --timeout=300s
+kc rollout status statefulset/postgres --timeout=300s
+
+# the management port stays inside the cluster, so the script reaches it through a port forward; the certificate names localhost
+kc port-forward service/proxy 9000:9000 > /dev/null &
+forward=$!
+trap 'kill $forward 2>/dev/null || true' EXIT
+secret="$(value SWITCHYARD_SECRET)"
+manage() {
+  curl -sS --max-time 20 --cacert "$generated/certs/ca.pem" -H @<(printf 'Authorization: Bearer %s\n' "$secret") "$@"
+}
+ready() {
+  for _ in $(seq 120); do
+    if manage "https://localhost:9000/q/switchyard/status" 2>/dev/null | tr -d '\n ' | grep -q "\"$1\":{[^}]*\"ready\":true"; then
+      return 0
+    fi
+    sleep 5
+  done
+  echo "$1 did not become ready" >&2
+  return 1
+}
+
+kc wait --for=condition=Ready keycloak/kc-blue --timeout=600s
+kc wait --for=condition=Done keycloakrealmimport/demo --timeout=300s
+ready BLUE
+
+echo "Waking Switchyard, and waiting one capture refresh interval so every node records …"
+manage -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9000/q/switchyard/capture
+echo
+sleep 65
+
+echo "Cloning the database and starting GREEN …"
+kc delete job clone --ignore-not-found
+kc apply -f "$here/clone-job.yaml"
+kc wait --for=condition=Complete job/clone --timeout=300s
+kc apply -f "$here/keycloak-green.yaml"
+kc wait --for=condition=Ready keycloak/kc-green --timeout=600s
+ready GREEN
+
+echo "Running the smoke test …"
+kc delete job smoke-test --ignore-not-found
+kc create configmap smoke-test --from-file="$repo/examples/smoke-test.sh" --dry-run=client -o yaml | apply
+kc apply -f "$here/smoke-test-job.yaml"
+for _ in $(seq 120); do
+  if [ -n "$(kc get job smoke-test -o jsonpath='{.status.succeeded}')" ] || [ -n "$(kc get job smoke-test -o jsonpath='{.status.failed}')" ]; then
+    break
+  fi
+  sleep 5
+done
+kc logs job/smoke-test
+[ "$(kc get job smoke-test -o jsonpath='{.status.succeeded}')" = 1 ]

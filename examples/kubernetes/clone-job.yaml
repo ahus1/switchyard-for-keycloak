@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Replaces the database green with a copy of blue, as the operations guide describes for a clone.
+# Production promotes a read replica instead; the dump and restore here only stand in for it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: clone
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: clone
+          image: mirror.gcr.io/library/postgres:17
+          env:
+            - name: PGHOST
+              value: postgres
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: password
+          command:
+            - /bin/sh
+            - -ceu
+            - |
+              psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS green WITH (FORCE)" -c "CREATE DATABASE green"
+              pg_dump -Fc blue | pg_restore -d green --no-owner --exit-on-error
+              # Without this, GREEN finds BLUE's nodes in the copied discovery table and may join their Infinispan cluster.
+              psql -d green -v ON_ERROR_STOP=1 -c "DELETE FROM jgroups_ping" -c "DELETE FROM server_config WHERE server_config_key = 'crt_jgroups'"

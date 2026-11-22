@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# GREEN: a Keycloak custom resource for the Operator and the Service kc-green that the proxy and its certificate name.
+# Apply it after the clone job: GREEN starts on a copy of BLUE's database and imports no realm.
+apiVersion: k8s.keycloak.org/v2beta1
+kind: Keycloak
+metadata:
+  name: kc-green
+spec:
+  instances: 1
+  image: switchyard-example/keycloak-green:26.8.2
+  startOptimized: true
+  db:
+    vendor: postgres
+    host: postgres
+    database: green
+    usernameSecret:
+      name: postgres
+      key: username
+    passwordSecret:
+      name: postgres
+      key: password
+  http:
+    tlsSecret: kc-green-tls
+  hostname:
+    hostname: https://proxy.switchyard.svc.cluster.local:8443
+  proxy:
+    headers: forwarded
+  ingress:
+    enabled: false
+  truststores:
+    switchyard:
+      secret:
+        name: ca
+  unsupported:
+    # the Operator pulls a custom image on every start; kind has the loaded image only
+    podTemplate:
+      spec:
+        containers:
+          - imagePullPolicy: IfNotPresent
+  additionalOptions:
+    - name: spi-events-listener--switchyard--cluster
+      value: GREEN
+    - name: spi-events-listener--switchyard--ingestion-url
+      value: https://proxy:9000/q/switchyard/events
+    - name: spi-events-listener--switchyard--secret
+      secret:
+        name: switchyard-keycloak
+        key: secret
+    - name: spi-events-listener--switchyard--encryption-key
+      secret:
+        name: switchyard-keycloak
+        key: encryption-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kc-green
+spec:
+  selector:
+    app: keycloak
+    app.kubernetes.io/instance: kc-green
+  ports:
+    - name: https
+      port: 8443

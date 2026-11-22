@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Switchyard proxy: one replica, its state file on a PersistentVolumeClaim, its TLS from the Secret proxy-tls.
+# Public port 8443, management port 9000; the Service is named proxy, the name in the extension's ingestion URL.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: proxy-state
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proxy
+spec:
+  selector:
+    app: proxy
+  ports:
+    - name: https
+      port: 8443
+    - name: management
+      port: 9000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proxy
+spec:
+  replicas: 1
+  # a single instance holds the queue, so the old pod stops before the new one starts
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: proxy
+  template:
+    metadata:
+      labels:
+        app: proxy
+    spec:
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: proxy
+          image: quay.io/ahus1/switchyard
+          ports:
+            - name: https
+              containerPort: 8443
+            - name: management
+              containerPort: 9000
+          env:
+            - name: SWITCHYARD_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: switchyard-proxy
+                  key: secret
+            - name: SWITCHYARD_INITIAL_MODE
+              value: BLUE
+            - name: SWITCHYARD_CLUSTERS_BLUE_URL
+              value: https://kc-blue:8443
+            - name: SWITCHYARD_CLUSTERS_GREEN_URL
+              value: https://kc-green:8443
+            - name: QUARKUS_HTTP_INSECURE_REQUESTS
+              value: disabled
+            - name: QUARKUS_HTTP_SSL_CERTIFICATE_FILES
+              value: /certs/proxy.pem
+            - name: QUARKUS_HTTP_SSL_CERTIFICATE_KEY_FILES
+              value: /certs/proxy-key.pem
+            - name: QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES
+              value: /certs/proxy.pem
+            - name: QUARKUS_MANAGEMENT_SSL_CERTIFICATE_KEY_FILES
+              value: /certs/proxy-key.pem
+            - name: JAVA_TOOL_OPTIONS
+              value: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
+          readinessProbe:
+            tcpSocket:
+              port: management
+            periodSeconds: 3
+          volumeMounts:
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+            - name: state
+              mountPath: /home/build/data
+      volumes:
+        - name: certs
+          secret:
+            secretName: proxy-tls
+        - name: state
+          persistentVolumeClaim:
+            claimName: proxy-state

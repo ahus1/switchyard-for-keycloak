@@ -64,6 +64,9 @@ public class StageDist {
         write(out.resolve("README.md"), filter(read(assembly.resolve("README.md")), version));
         write(out.resolve("examples/compose/compose.dist.yaml"), filter(read(assembly.resolve("compose.dist.yaml")), version));
         write(out.resolve("examples/compose/.env"), filter(read(assembly.resolve("dist.env")), version));
+        // the checkout's tag is the POM's version, which is the release's version in the ZIP
+        Path kustomization = repo.resolve("examples/kubernetes/kustomization.yaml");
+        write(out.resolve("examples/kubernetes/kustomization.yaml"), read(kustomization).replace("newTag: 999.0.0-SNAPSHOT", "newTag: " + version));
 
         try (Stream<Path> files = Files.walk(out)) {
             for (Path p : (Iterable<Path>) files.filter(f -> f.toString().endsWith(".md"))::iterator) {

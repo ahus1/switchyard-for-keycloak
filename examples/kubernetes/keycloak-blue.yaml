@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# BLUE: a Keycloak custom resource for the Operator, the Service kc-blue that the proxy and its certificate name, and the realm demo.
+# Build the image as the guide says; the Secrets come from the guide's steps.
+apiVersion: k8s.keycloak.org/v2beta1
+kind: Keycloak
+metadata:
+  name: kc-blue
+spec:
+  instances: 1
+  image: switchyard-example/keycloak-blue:26.6.4
+  startOptimized: true
+  db:
+    vendor: postgres
+    host: postgres
+    database: blue
+    usernameSecret:
+      name: postgres
+      key: username
+    passwordSecret:
+      name: postgres
+      key: password
+  http:
+    tlsSecret: kc-blue-tls
+  hostname:
+    hostname: https://proxy.switchyard.svc.cluster.local:8443
+  proxy:
+    headers: forwarded
+  ingress:
+    enabled: false
+  truststores:
+    switchyard:
+      secret:
+        name: ca
+  unsupported:
+    # the Operator pulls a custom image on every start; kind has the loaded image only
+    podTemplate:
+      spec:
+        containers:
+          - imagePullPolicy: IfNotPresent
+  additionalOptions:
+    - name: spi-events-listener--switchyard--cluster
+      value: BLUE
+    - name: spi-events-listener--switchyard--ingestion-url
+      value: https://proxy:9000/q/switchyard/events
+    - name: spi-events-listener--switchyard--secret
+      secret:
+        name: switchyard-keycloak
+        key: secret
+    - name: spi-events-listener--switchyard--encryption-key
+      secret:
+        name: switchyard-keycloak
+        key: encryption-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kc-blue
+spec:
+  selector:
+    app: keycloak
+    app.kubernetes.io/instance: kc-blue
+  ports:
+    - name: https
+      port: 8443
+---
+apiVersion: k8s.keycloak.org/v2beta1
+kind: KeycloakRealmImport
+metadata:
+  name: demo
+spec:
+  keycloakCRName: kc-blue
+  placeholders:
+    CLIENT_SECRET:
+      secret:
+        name: switchyard-keycloak
+        key: client-secret
+  realm:
+    realm: demo
+    enabled: true
+    accountTheme: switchyard
+    users:
+      - username: test
+        enabled: true
+        email: test@example.com
+        emailVerified: true
+        firstName: Test
+        lastName: User
+        credentials:
+          - type: password
+            value: password
+            temporary: false
+    clients:
+      - clientId: demo-app
+        enabled: true
+        publicClient: false
+        secret: ${CLIENT_SECRET}
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: true
+        redirectUris:
+          - https://app.example/callback
+        protocol: openid-connect

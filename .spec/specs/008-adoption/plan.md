@@ -105,7 +105,7 @@ The ZIP of each release holds what an administrator, an on-call SRE or a migrati
 
 The CI job `compose` runs lychee offline on the unpacked ZIP, so a link that the assembly leaves broken fails the build.
 
-The assembly takes the scripts and examples from the repository as they are, apart from the two files it filters and the links it rewrites, so a change to them needs no change to the assembly; the `compose` job runs from the unpacked ZIP and so checks its layout.
+The assembly takes the scripts and examples from the repository as they are, apart from the two files it filters, the proxy image's tag in the Kubernetes example's `kustomization.yaml`, which it sets to the release's version, and the links it rewrites, so a change to them needs no change to the assembly; the `compose` job runs from the unpacked ZIP and so checks its layout.
 A Java source program, `switchyard-dist/src/main/scripts/StageDist.java`, run by the build before the assembly, stages these parts, filters `compose.dist.yaml` and `dist.env` (shipped as `.env`) from `switchyard-dist/src/main/assembly/`, and rewrites the links; a link to a file that does not exist fails the build.
 
 ## Kubernetes manifests
