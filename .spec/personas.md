@@ -33,7 +33,7 @@ Approves Switchyard before it may touch production, since it carries password ha
 Owns an application that signs in with this Keycloak and hears that the upgrade happens next week.
 
 - Needs: what the application and its users may notice, what to test, which flows (refresh, offline tokens, logout, SAML) keep working, and what the freeze forbids.
-- Reads: a page written for them, `docs/applications.md`, which does not exist yet.
+- Reads: [`docs/applications.md`](../docs/applications.md), the page written for them.
 - Specified in: [008](specs/008-adoption/spec.md), [012](specs/012-canary/spec.md) (trying the new version before the switch).
 
 ## Team with custom extensions

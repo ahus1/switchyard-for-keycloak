@@ -1,7 +1,8 @@
 # Architecture guide
 
-This guide gives operators and contributors a mental model of Switchyard and explains how it works inside Keycloak.
-The [operations guide](operations.md) describes how to deploy, configure and run it, and the [constitution](../.spec/constitution.md) and the [specifications](../.spec/specs/) are the source of truth.
+This guide is for contributors who change Switchyard and for Keycloak maintainers who judge what it depends on: it gives a mental model of Switchyard and explains how it works inside Keycloak and the proxy.
+Keycloak maintainers find the [Keycloak internals](#keycloak-internals) that Switchyard uses, each with its guard, at the end.
+Operators find the reasons behind the steps of the [operations guide](operations.md) here, which describes how to deploy, configure and run Switchyard; the [constitution](../.spec/constitution.md) and the [specifications](../.spec/specs/) are the source of truth.
 
 ## Overview
 
@@ -63,7 +64,7 @@ While it records:
 1. A Keycloak request changes a user or a session, for example a login, and Keycloak writes it through a wrapped provider or a wrapped user model, or emits an event.
 2. Inside the Keycloak transaction, the extension records which users, sessions and single-use records changed.
 3. After the transaction has committed, the extension takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, encrypts each item's content, and sends them as one batch to the proxy.
-   The user's request waits for this at most for the dispatch timeout, and succeeds even if the proxy cannot be reached.
+   The user's request waits for this at most about twice the dispatch timeout, once for the lock and once for the proxy's answer, and succeeds even if the proxy cannot be reached.
 4. The proxy gives the batch the next `seqId`, the only sequence number in the system, and stores it in the queue of the other cluster.
 5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the extension.
    Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster's capture report answers `200`, which Keycloak serves only after startup and migration.
@@ -286,3 +287,50 @@ flowchart LR
 The extension uses Keycloak's `TracingProvider`, so it follows Keycloak's `tracing-enabled` option and sampler: the dispatch span is a child of the request that committed the change, and the apply span a child of the span that Keycloak's HTTP server continued from the delivery.
 The proxy uses Quarkus' OpenTelemetry extension, keeps the ingest span's context with the queued batch, and starts each delivery attempt as a child of it, so a batch delivered minutes later still joins its trace.
 The spans name the batch, never the users, sessions or single-use keys in it.
+
+## Keycloak internals
+
+This section is for Keycloak maintainers who judge which changes in Keycloak could break Switchyard, and for contributors who add a Keycloak version.
+Switchyard uses Keycloak's provider interfaces where they suffice, and the internals below where they do not; each entry names the guard that catches a change across Keycloak versions. <!-- C-2 -->
+The [Keycloak follow-ups](../.spec/keycloak-follow-ups.md) propose the changes in Keycloak that would remove the need for an internal.
+
+The guards are:
+
+- **Build**: the extension compiles against the oldest supported Keycloak version, so a class or a signature that changes there fails the build.
+- **Tests**: the end-to-end tests run every supported upgrade path on each change, so a change in a newer version fails them; a maintainer also runs them against Keycloak's nightly build.
+- **Probe**: the extension detects at runtime whether a class or a method exists, and falls back to what the older version does.
+- **Startup line**: the extension logs a `WARN` line at startup for what it cannot see.
+- **Fail open**: an error on the capture path is logged, and Keycloak's request completes. <!-- C-5 -->
+
+Inside Keycloak, the extension uses:
+
+| Internal | What for | Guard |
+|---|---|---|
+| The JPA entities `UserEntity`, `FederatedUser` and `PersistentUserSessionEntity`, with pessimistic row locks that do not wait | The [race guard](#the-race-guard) locks the rows of a batch's users, of users without import and of sessions; Keycloak 26.6 reports a busy lock as `LockTimeoutException`, 26.8 as `PessimisticLockException`, and the extension accepts both. | Build; tests; fail open: a batch whose lock it cannot take is sent unguarded, with a `WARN` line. |
+| The JPA entities of verifiable credentials, `UserVerifiableCredentialEntity`, `IssuedVerifiableCredentialEntity` and their federated forms, through Keycloak's entity manager and by reflection | The apply writes [verifiable credentials](#verifiable-credentials) with the source's IDs, which Keycloak's own methods would replace; the classes exist only from Keycloak 26.7. | Probe: resolved once, and if a class or method is missing or changed, the extension logs a `WARN` line and neither sends nor applies verifiable credentials; tests. |
+| `ParEndpoint.buildCacheKey(String, String)`, by reflection | Whether this version keeps pushed authorization requests under a key with the realm ID, as 26.8 does, so the apply translates the key. | Probe, which also detects a backport; tests on the path from 26.6 to 26.8. |
+| The keys of the single-use store: the prefixes `code:` and `refreshLock:`, and the suffix `.revoked` | The extension skips authorization codes and refresh locks, and keeps revoked tokens in the single-use store on versions without `RevokedTokenProvider`. | Tests. |
+| `RevokedTokenProvider`, compiled against a copy of the interface that the JAR leaves out | The wrapped revoked token store of Keycloak 26.7 and later. | Probe for the interface; tests. |
+| The message `Maximum allowed refresh token reuse exceeded` of the `REFRESH_TOKEN` error event | Keycloak detaches the client session on a reused refresh token and reports it only with this error. <!-- KF-12 --> | Tests. |
+| The resource paths of admin events, such as `users/{id}/logout`, `users/{id}/consents/{client}` and `sessions/{id}`, and the `offline` field of a removed session's representation | The sign-outs, revoked grants and removed sessions that an administrator causes. <!-- KF-1, KF-5 --> | Tests. |
+| `UserSessionPersisterProvider`, and the session provider loading a session from the database | The apply writes sessions with the source's start times through the persister and lets the session provider load them, which needs Keycloak's persistent sessions; the removal of a session reads its user from the stored row. | Tests; the operations guide asks to [keep online sessions in the database](operations.md#keep-online-sessions-in-the-database). |
+| `UserSessionModel` and `AuthenticatedClientSessionModel` implemented by detached models | The persister reads the replicated session from them. | Build; tests. |
+| `UserSessionManager` | The apply revokes offline tokens and removes a client from an offline session as Keycloak does. | Build; tests. |
+| `UserStoragePrivateUtil.userLocalStorage` and `UserManager.removeUser` | The apply and the snapshot read and write the user's local copy, past the user cache and the federation, and remove it with Keycloak's events. | Build; tests. |
+| `UserCache.evict` with a detached user model | The apply evicts users without import, which have no stored model, from the user cache. <!-- KF-15 --> | Tests. |
+| The Infinispan cache classes `UserCacheSession` and `InfinispanOrganizationProvider` | The apply invalidates the cached organization memberships of a user without import, with the cache keys of `InfinispanOrganizationProvider.registerMemberInvalidation`, which is not public; the keys are the same in 26.6 and 26.8. | Build; tests; skipped when the user cache is another class. |
+| `ServerConfigStorageProvider` and its `SERVER_CONFIG` table | The [capture record](#sleeping-and-recording), which a clone inherits. | Build; tests; a failed read logs a `WARN` line and keeps the node's state. |
+| `ClearCacheEvent`, sent through `ClusterProvider` under the task key `switchyard-capture` | The notification of a capture change to the other nodes; Keycloak marshals cluster events with ProtoStream and offers no way to register a schema, and reuses `ClearCacheEvent` the same way. | Build; tests; a lost notification only delays the change until the capture refresh interval. |
+| A subclass of `JpaEventStoreProvider` | The wrapped event store, when the delegate is Keycloak's JPA store, because `JpaEventStoreProviderFactory` casts the store to that class to clear expired admin events. <!-- KF-14 --> | Build; tests. |
+| The interfaces of `UserProvider`, `UserFederatedStorageProvider` and `UserModel`, and which of their methods write | The [dynamic proxies](#the-user-provider-and-its-user-models) implement every interface of the delegate, because Keycloak casts to interfaces such as `UserCredentialStore`, and rely on no Keycloak code casting a user model to a class. <!-- KF-16 --> | Startup line for a provider method in no list, which the tests check on both versions; every unlisted method of a user model counts as a write. |
+| The order of provider factories | The wrappers have the order `100`, above Keycloak's highest, `1`, and delegate to the factory with the next highest order. | Startup line when Keycloak selects another provider, or finds none to wrap. |
+| `AdminRealmResourceProvider` and `AdminPermissionEvaluator` | The resync endpoint under the admin REST API, with Keycloak's check for `manage-users`. | Build; tests. |
+
+The proxy uses no Keycloak class, but it relies on how Keycloak behaves on the wire:
+
+| Behaviour | What for | Guard |
+|---|---|---|
+| The `AUTH_SESSION_ID` cookie and the `code` parameter of an authorization response | The proxy appends its cluster marker to them and strips it before it forwards a request. | Tests. |
+| The paths of login flows, `/realms/{realm}/login-actions/` and `/realms/{realm}/broker/`, and of the token endpoints | The proxy routes a continued login by its marker, and holds token requests while draining. | Tests. |
+| The `KEYCLOAK_IDENTITY` cookie and the tokens, with the claims `sub` and `sid` | The [hold](#the-hold) reads the user and the session from them, without checking signatures. | Tests; a payload it cannot read holds nothing. |
+| How Keycloak resolves a path, with percent-encoded characters, dot segments, repeated slashes and path parameters | The proxy answers `404` to the extension's paths in every form that Keycloak resolves to them. | Tests. |

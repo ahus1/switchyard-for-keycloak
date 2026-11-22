@@ -60,17 +60,28 @@ What is kept in sync between the two clusters:
 - **Single-use records and revoked tokens**, such as device codes and used action tokens.
 - **Stored user and admin events.**
 
-Not yet kept in sync: the resources of user-managed access (UMA) that users own and the permissions they share.
-
-During an upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, because Switchyard does not synchronize them.
-Memberships in groups and organizations are user data and can change.
-The proxy does not yet refuse such edits.
-The [operations guide](docs/operations.md) lists all preconditions.
-
-The proxy keeps its queue in memory, which is enough for an upgrade when you [size it](docs/operations.md#size-the-queue) for the time it takes to clone the database and start the new cluster.
+The [operations guide](docs/operations.md#preconditions) lists all preconditions.
 
 We are looking for Keycloak operators who try it in their test environments with their own realms and upgrade paths, and tell us what breaks.
 Open an issue with what you tried and what you saw.
+
+## Limitations
+
+These five matter most when you judge whether Switchyard fits your deployment; the operations guide lists [all known limitations](docs/operations.md#what-users-and-operators-may-notice).
+
+- **A freeze on structural changes.** <!-- L-27 -->
+  During an upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, because Switchyard does not synchronize them.
+  Memberships in groups and organizations are user data and can change.
+  The proxy does not yet refuse such edits.
+- **One proxy with its queue in memory.** <!-- L-4 -->
+  The proxy runs as a single instance while Switchyard records, and a restart loses the changes queued for the other cluster until you resync them.
+  The queue is enough for an upgrade when you [size it](docs/operations.md#size-the-queue) for the time it takes to clone the database and start the new cluster.
+- **No user-managed access.** <!-- L-26 -->
+  The resources of user-managed access (UMA) that users own and the permissions they share stay on the cluster where they were made.
+- **No workflows.** <!-- L-28 -->
+  Switchyard does not replicate the state of Keycloak's workflows, and their scheduled steps run on both clusters.
+- **Only changes through Keycloak's user API.** <!-- L-21 -->
+  Changes to users made directly in the database reach the other cluster only with a resync, and the tables of custom extensions not at all.
 
 ## What Switchyard is not
 
@@ -81,15 +92,23 @@ Open an issue with what you tried and what you saw.
 
 ## Learn more
 
-- [PRFAQ](docs/prfaq.md): why Switchyard exists and what it promises.
-- [Architecture](docs/architecture.md): how it works inside Keycloak and the proxy.
-- [Operations guide](docs/operations.md): preconditions, deployment, configuration and what you observe during an upgrade.
-- [Threat model](docs/threat-model.md) and [security policy](SECURITY.md).
+Start with the page for your role:
+
+- **Administrators** who install Switchyard and run an upgrade: the [operations guide](docs/operations.md), with its checklist, and the [Compose example](examples/compose/README.md) to try it first.
+- **On-call SREs** who watch the migration window: the [runbook](docs/operations.md#runbook).
+- **Migration consultants** who run upgrades for many customers: the [operations guide](docs/operations.md), its section on [handing over the proxy](docs/operations.md#hand-over-the-proxy), and the [reference](docs/reference.md).
+- **Security reviewers**: the [threat model](docs/threat-model.md) and the [security policy](SECURITY.md).
+- **Application owners** whose applications log in through Keycloak: [what applications notice during an upgrade](docs/applications.md).
+- **Teams with their own Keycloak extensions**: [custom extensions](docs/operations.md#custom-extensions).
+- **Contributors**: [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [architecture guide](docs/architecture.md).
+- **Keycloak maintainers**: the [Keycloak internals](docs/architecture.md#keycloak-internals) that Switchyard uses, and the [Keycloak follow-ups](.spec/keycloak-follow-ups.md) that would remove them.
+- **Anyone who presents Switchyard**: the [PRFAQ](docs/prfaq.md), why Switchyard exists and what it promises, and the [sandbox guide](docs/sandbox.md) for a demo.
 
 ## Switchyard and Keycloak
 
-Switchyard is a separate project from [Keycloak](https://www.keycloak.org/): it extends Keycloak through its provider interfaces and runs next to it, and the Keycloak project does not ship it.
+Switchyard is a separate project from [Keycloak](https://www.keycloak.org/): it extends Keycloak through its provider interfaces and some of its [internals](docs/architecture.md#keycloak-internals), and runs next to it, and the Keycloak project does not ship it.
 It is maintained by the people in [`MAINTAINERS.md`](MAINTAINERS.md).
+Its Maven group and Java packages are `org.keycloak.switchyard`, because Switchyard is meant to become a sub-project of Keycloak; they stay the same before and after, so no reference to them breaks. <!-- D-157 -->
 Report problems with Switchyard here, not in Keycloak's repository; [`CONTRIBUTING.md`](CONTRIBUTING.md) says how.
 
 ## Trademarks
@@ -97,6 +116,10 @@ Report problems with Switchyard here, not in Keycloak's repository; [`CONTRIBUTI
 Keycloak™ is a trademark of The Linux Foundation®.
 Keycloak is a Cloud Native Computing Foundation incubating project.
 For the trademarks of The Linux Foundation, see its [Trademark Usage](https://www.linuxfoundation.org/legal/trademark-usage) page.
+
+Switchyard's logo, [`switchyard.svg`](switchyard.svg), is not a Keycloak logo, and its tagline names Keycloak only to say what Switchyard upgrades.
+You may use the logo unchanged to refer to Switchyard, for example in posts, talks and slides.
+Don't change it, don't use it for another project or product, and don't use it to suggest that the Keycloak project, the Cloud Native Computing Foundation or The Linux Foundation endorses your product or service.
 
 ## License
 

@@ -7,6 +7,7 @@ Read [How Switchyard works](#how-switchyard-works) first, then follow the [check
 On call, start at the [runbook](#runbook).
 To try the procedure before production, run the [Compose example](../examples/compose/README.md), which uses TLS everywhere, or the [developer sandbox](sandbox.md); their helper scripts send the same requests as the commands below.
 The [reference](reference.md) lists every option, endpoint, status field and log message, the [architecture guide](architecture.md) explains how Switchyard works inside Keycloak and the proxy, and the [threat model](threat-model.md) what it protects against.
+Forward the page [for application owners](applications.md) to the teams whose applications log in through Keycloak; it tells them what they may notice and what they must not change during the migration window.
 
 Switchyard aims at minor and major upgrades of Keycloak, with a rollback to the version you started from.
 Between patch releases, Keycloak's own rolling update may already be enough: when `kc.sh update-compatibility check` allows a rolling update and you need no rollback with the sessions kept, you don't need Switchyard.

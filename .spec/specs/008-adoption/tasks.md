@@ -61,7 +61,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   The guide restructured for the administrator, the on-call SRE and the migration consultant: the mental model, the checklist, removal, start options, TLS, the load balancer prerequisite, the apply endpoint's rule, log categories, the handover, the image line, the runbook, the Kubernetes notes and the compatibility section (`R-DOC-13`, `R-DOC-16` … `R-DOC-28`, `R-DOC-30`).
   Done when: the docs checks pass; every requirement is found in the guide; the links that specs and the threat model use still resolve.
 
-- [ ] **T-120 Other pages.**
+- [x] **T-120 Other pages.**
   `docs/applications.md`, the internals list in the architecture guide, the README, `SECURITY.md`, and the links from the threat model (`R-DOC-29`, `R-DOC-31` … `R-DOC-34`, `A-62`).
   Done when: the docs checks pass; every requirement is found on its page.
 

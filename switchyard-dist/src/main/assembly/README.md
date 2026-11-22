@@ -26,7 +26,7 @@ The example takes the proxy from the published image `quay.io/ahus1/switchyard:$
 | `switchyard-proxy-${project.version}-runner.jar` | The proxy: start it with Java 21 or later, with its options as environment variables, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-${project.version}-runner.jar`. The proxy is also available as the container image `quay.io/ahus1/switchyard:${project.version}`. |
 | `examples/` | The [Compose example](examples/compose/README.md) with its `compose.dist.yaml` and `.env`, which take the extension from this ZIP and the published proxy image, and `smoke-test.sh`, which logs in, switches to `GREEN` and back. |
 | `bin/` | The helper scripts `status.sh`, `wake.sh`, `sleep.sh`, `cutover.sh`, `capture.sh` and `purge.sh`, which call the proxy's management API; each prints the `curl` command it runs. They find the Compose example's settings, or take `SANDBOX_ENV_FILE`. |
-| `docs/` | The guides: [operations](docs/operations.md), [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [reference](docs/reference.md) and the release notes. |
+| `docs/` | The guides: [operations](docs/operations.md), [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [reference](docs/reference.md), the page for [application owners](docs/applications.md), to forward to them, and the release notes. |
 | `LICENSE.txt`, `licenses/` | The Apache License 2.0, and the licences of the third-party dependencies that the JARs bundle. |
 
 Read the [operations guide](docs/operations.md) before you start an upgrade.
