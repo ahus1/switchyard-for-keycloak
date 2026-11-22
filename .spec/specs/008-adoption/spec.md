@@ -21,6 +21,7 @@ Out of scope:
 - How to clone the database: it depends on the operator's database, and in production it is usually a read replica promoted to a writer rather than `pg_dump` and `pg_restore`; the guide already sizes the queue for the time a clone takes.
 - A recording of the demo to fall back on; a presenter's fallback may eventually be slides.
 - Loading a team's own provider JARs into the sandbox; the team uses the Compose example or its own test setup.
+- Testing `GREEN` before the switch, which waits for canary routing ([012](../012-canary/spec.md)); until then, the application owners' page says that applications reach Keycloak only through the proxy (`C-14`).
 - Filing the follow-ups (`KF-*`) upstream, which the maintainers do themselves.
 
 ## Findings
@@ -106,7 +107,6 @@ Major friction:
 - **No page for them:** the PRFAQ and the operations guide address operators; an application owner finds no list of what their application and its users may see, what to test and what is frozen.
 - **Logout:** whether an application receives its back-channel logout once, twice or never across a switch is documented only in a plan (`D-23`); SAML and front-channel logout are not mentioned.
 - **The freeze in application terms:** no rotation of client secrets, no new redirect URIs or clients, no dynamic client registration, and how long a window typically lasts.
-- **Testing `GREEN` before the switch:** the guide does not say how an application team can try the new version before the cutover, for example by pointing a test instance of their application at `GREEN`'s own address and calling its endpoints directly; canary routing through the proxy is a later milestone (`D-129`).
 - **Offline tokens and SAML sessions** get one phrase each: their timers and whether they survive a switch.
 - **Event listeners and webhooks** see each event once, on the cluster where it happens; the guide does not frame it that way.
 - **Added latency per request:** up to about twice the dispatch timeout plus the hold, which applications with tight timeouts need to know.
@@ -232,5 +232,4 @@ To be turned into EARS requirements once the open questions are settled.
 ## Open questions
 
 - Does the Maven group and package name stay `org.keycloak.switchyard`?
-- May an application call `GREEN` directly to verify it before the switch, while `C-14` (`CA-2`) requires all traffic to pass the proxy: is it safe when `GREEN` records, so its changes reach `BLUE`, and what happens when the same user is active on both clusters at once?
 None; the draft requirements are ready to become EARS requirements with IDs.
