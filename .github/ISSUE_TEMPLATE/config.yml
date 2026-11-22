@@ -3,6 +3,9 @@ contact_links:
   - name: Security policy
     url: https://github.com/ahus1/switchyard/blob/main/SECURITY.md
     about: Report a vulnerability privately, not in an issue
-  - name: Discussions
-    url: https://github.com/ahus1/switchyard/discussions
-    about: Ask questions, and tell us about upgrades that worked
+  - name: Experience reports
+    url: https://github.com/ahus1/switchyard/discussions/new?category=experience-reports
+    about: Tell us how an upgrade went, whether it worked, rolled back or failed in a rehearsal
+  - name: Questions
+    url: https://github.com/ahus1/switchyard/discussions/categories/q-a
+    about: Ask how to set up or run Switchyard
