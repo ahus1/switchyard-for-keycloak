@@ -27,7 +27,6 @@ The proxy is a Quarkus application; each option is a property or an environment 
 | `switchyard.secret` | `SWITCHYARD_SECRET` | The shared secret; the proxy does not start without it. |
 | `switchyard.clusters.blue.url` | `SWITCHYARD_CLUSTERS_BLUE_URL` | `BLUE`'s URL for the proxy: a load balancer on the internal network that routes only to `BLUE`'s ready nodes, for example `https://keycloak-blue.internal:8443`; see [A load balancer in front of each cluster](operations.md#a-load-balancer-in-front-of-each-cluster). |
 | `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s URL for the proxy, as for `BLUE`, for example `https://keycloak-green.internal:8443`. |
-| `switchyard.clusters.blue.management-url`, `switchyard.clusters.green.management-url` | `SWITCHYARD_CLUSTERS_BLUE_MANAGEMENT_URL`, `SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL` | No longer used: the proxy ignores it and logs a `WARN` at startup, because readiness comes from the capture endpoint on the cluster's URL. Remove it. |
 | `switchyard.initial-mode` | `SWITCHYARD_INITIAL_MODE` | The mode after a start; default `BLUE`. |
 | `switchyard.forward-timeout` | `SWITCHYARD_FORWARD_TIMEOUT` | How long the proxy tries to apply a batch on the peer before it answers the extension; default `200ms`, shorter than the extension's dispatch timeout. |
 | `switchyard.delivery.concurrency` | `SWITCHYARD_DELIVERY_CONCURRENCY` | Concurrent deliveries per target; default `8`. |

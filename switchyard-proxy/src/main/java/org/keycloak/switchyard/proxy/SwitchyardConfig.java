@@ -124,6 +124,7 @@ public interface SwitchyardConfig {
         URI url();
 
         /** Deprecated and ignored: readiness comes from the capture report on {@link #url()}; the proxy logs a warning when it is set. */
+        @Deprecated
         Optional<URI> managementUrl();
     }
 }

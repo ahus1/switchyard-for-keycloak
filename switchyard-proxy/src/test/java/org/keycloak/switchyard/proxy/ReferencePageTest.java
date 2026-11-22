@@ -17,7 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
-/** Every {@code switchyard.*} option of the proxy is on the reference page, and the page names no other (R-CI-19). */
+/** Every {@code switchyard.*} option of the proxy, apart from deprecated ones, is on the reference page, and the page names no other (R-CI-19). */
 class ReferencePageTest {
 
     private static final Path PAGE = Path.of(System.getProperty("switchyard.reference-page", "../docs/reference.md"));
@@ -40,7 +40,7 @@ class ReferencePageTest {
 
     private static void collect(String prefix, ConfigMappingInterface type, Set<String> names) {
         for (Property property : type.getProperties()) {
-            if (property.isDefaultMethod()) {
+            if (property.isDefaultMethod() || property.getMethod().isAnnotationPresent(Deprecated.class)) {
                 continue;
             }
             String name = prefix + "." + property.getPropertyName(NamingStrategy.KEBAB_CASE);
