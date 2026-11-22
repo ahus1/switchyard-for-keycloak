@@ -77,7 +77,7 @@ The proxy and the extension always come from the same release or the same commit
 
 ## Choose the versions and the realm
 
-`.env` in this directory, or the environment, sets:
+`.env` in this directory, or the environment, sets the variables below; the ZIP's `.env` also sets `COMPOSE_FILE`, which adds `compose.dist.yaml`, so keep that line.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -178,8 +178,9 @@ cd examples/compose
 H="Authorization: Bearer $SWITCHYARD_SECRET"
 ```
 
-The scripts in [`dev/`](../../dev/) wrap these requests: `dev/status.sh`, `dev/wake.sh`, `dev/cutover.sh`, `dev/sleep.sh`, `dev/capture.sh` and `dev/purge.sh`.
-They need a checkout, and they find the example with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`; each prints the `curl` command it runs.
+The helper scripts in [`dev/`](../../dev/) wrap these requests: `status.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
+In the distribution ZIP they are in `bin/` instead, and they find the example's settings on their own; in a checkout, run them from `dev/` with `SANDBOX_ENV_FILE=examples/compose/.generated/sandbox.env`.
+Each prints the `curl` command it runs.
 In the walkthrough, `status` stands for this request:
 
 ```shell
@@ -268,6 +269,18 @@ In production, you promote a read replica of the database instead of the dump an
 
 A request the proxy refuses answers `409` with the reason, for example when `GREEN` has pending batches or does not record yet; wait and ask again.
 
+### Smoke test
+
+[`../smoke-test.sh`](../smoke-test.sh) runs the walkthrough's switch automatically, with `curl` and `sed` only: it logs in as the test user through the proxy over TLS with the authorization code flow, refreshes the token, switches to `GREEN` through `DRAINING_TO_GREEN`, refreshes the token on `GREEN`, switches back through `DRAINING_TO_BLUE`, and refreshes once more.
+It stops with a message that names the failed step and a non-zero exit code, and it leaves the proxy in mode `BLUE`.
+
+It needs what steps 1 to 4 of the walkthrough create: Switchyard awake, and `BLUE` and `GREEN` running and ready, with `GREEN` on a clone of `BLUE`.
+It reads the settings from `.generated/sandbox.env`, or from `SANDBOX_ENV_FILE`, or from the environment: `PUBLIC_URL`, `MANAGEMENT_URL`, `SWITCHYARD_SECRET`, `CLIENT_ID`, `CLIENT_SECRET`, `TEST_USERNAME`, `TEST_PASSWORD`, and optionally `SANDBOX_CACERT`.
+
+```shell
+../smoke-test.sh
+```
+
 ### Rebuild GREEN
 
 While the mode is `BLUE`, rebuild `GREEN` from a fresh clone, for example after a change to the extension or to try another version:
@@ -286,7 +299,9 @@ Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so d
 
 | Path | Purpose |
 |---|---|
+| `../smoke-test.sh` | The smoke test, see [Smoke test](#smoke-test). |
 | `compose.yaml` | The services: `postgres`, `kc-blue`, `kc-green` (profile `green`), `proxy`, `clone` (profile `clone`) and `setup` (profile `setup`). |
+| `compose.dist.yaml`, `.env` | In the distribution ZIP only: replace the proxy's build with the published image of the release, and make Compose read both files. |
 | `setup/` | The helper container: a Red Hat UBI image with `openssl`, and `setup.sh`, which creates `.generated/`. |
 | `keycloak/` | The Dockerfile of both clusters and the theme. |
 | `realm/realm-demo.json` | The realm `demo` with the client `demo-app` and the user `test`. |

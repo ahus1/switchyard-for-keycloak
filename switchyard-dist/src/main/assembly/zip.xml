@@ -8,19 +8,32 @@
         <format>zip</format>
     </formats>
     <baseDirectory>switchyard-${project.version}</baseDirectory>
+    <fileSets>
+        <!-- staged by StageDist.java: docs, examples, bin, README.md and LICENSE.txt, with the links rewritten -->
+        <fileSet>
+            <directory>${project.build.directory}/zip-content</directory>
+            <outputDirectory/>
+            <excludes>
+                <exclude>bin/*.sh</exclude>
+                <exclude>examples/**/*.sh</exclude>
+            </excludes>
+        </fileSet>
+        <fileSet>
+            <directory>${project.build.directory}/zip-content</directory>
+            <outputDirectory/>
+            <includes>
+                <include>bin/*.sh</include>
+                <include>examples/**/*.sh</include>
+            </includes>
+            <fileMode>0755</fileMode>
+        </fileSet>
+    </fileSets>
     <files>
         <file>
             <source>../switchyard-spi/target/switchyard-spi-${project.version}.jar</source>
         </file>
         <file>
             <source>../switchyard-proxy/target/switchyard-proxy-${project.version}-runner.jar</source>
-        </file>
-        <file>
-            <source>src/main/assembly/README.md</source>
-            <filtered>true</filtered>
-        </file>
-        <file>
-            <source>../LICENSE.txt</source>
         </file>
         <file>
             <source>../switchyard-spi/target/licenses/THIRD-PARTY.txt</source>

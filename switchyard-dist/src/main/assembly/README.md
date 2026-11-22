@@ -1,17 +1,38 @@
 # Switchyard ${project.version}
 
 Switchyard upgrades Keycloak without downtime, with a rollback that keeps users and sessions.
-Read the [operations guide](https://github.com/ahus1/switchyard/blob/main/docs/operations.md) before you start.
+This ZIP holds everything you run with this release.
 
-## Install
+## Try it with Docker Compose
 
-1. Copy `switchyard-spi-${project.version}.jar`, the Switchyard extension, to the `providers` directory of every Keycloak node in both clusters, and run `kc.sh build` if your nodes start with `--optimized`.
-2. Start the proxy with Java 21 or later, with its options as environment variables, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-${project.version}-runner.jar`.
-3. Configure the extension and the proxy, and point clients to the proxy's public port, as the operations guide describes.
+You need Docker Compose v2 or Podman Compose, and nothing else.
+From the directory of this README:
 
-The proxy is also available as the container image `quay.io/ahus1/switchyard`.
+```shell
+cd examples/compose
+docker compose run --rm setup
+docker compose up -d
+```
+
+Then open <https://switchyard.localhost:8443/realms/demo/account>, accept the browser's warning for the generated certificate authority, and log in as `test` with the password `password`.
+The [Compose guide](examples/compose/README.md) explains the example, walks you through an upgrade and a rollback, and shows how to run the smoke test.
+The example takes the proxy from the published image `quay.io/ahus1/switchyard:${project.version}`.
+
+## What is in this ZIP
+
+| Path | Content |
+|---|---|
+| `switchyard-spi-${project.version}.jar` | The Switchyard extension: copy it to the `providers` directory of every Keycloak node in both clusters, and run `kc.sh build` if your nodes start with `--optimized`. |
+| `switchyard-proxy-${project.version}-runner.jar` | The proxy: start it with Java 21 or later, with its options as environment variables, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-${project.version}-runner.jar`. The proxy is also available as the container image `quay.io/ahus1/switchyard:${project.version}`. |
+| `examples/` | The [Compose example](examples/compose/README.md) with its `compose.dist.yaml` and `.env`, which take the extension from this ZIP and the published proxy image, and `smoke-test.sh`, which logs in, switches to `GREEN` and back. |
+| `bin/` | The helper scripts `status.sh`, `wake.sh`, `sleep.sh`, `cutover.sh`, `capture.sh` and `purge.sh`, which call the proxy's management API; each prints the `curl` command it runs. They find the Compose example's settings, or take `SANDBOX_ENV_FILE`. |
+| `docs/` | The guides: [operations](docs/operations.md), [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [reference](docs/reference.md) and the release notes. |
+| `LICENSE.txt`, `licenses/` | The Apache License 2.0, and the licences of the third-party dependencies that the JARs bundle. |
+
+Read the [operations guide](docs/operations.md) before you start an upgrade.
+Links in the guides to files that this ZIP does not hold lead to the same file at the tag of this release on GitHub.
 
 ## Licence
 
 Switchyard is licensed under the Apache License 2.0, see `LICENSE.txt`.
-The JARs bundle third-party dependencies whose licences are listed in `licenses/`.
+The security policy is in [SECURITY.md](SECURITY.md).

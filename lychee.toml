@@ -1,5 +1,6 @@
 # relative links and their anchors only; external links fail for reasons outside the change (R-CI-15)
 offline = true
 include_fragments = "anchor-only"
-exclude_path = ["^attic/", "(^|/)node_modules/", "(^|/)target/"]
+# the ZIP's README links paths of the ZIP; the CI job compose checks it in the unpacked ZIP
+exclude_path = ["^attic/", "(^|/)node_modules/", "(^|/)target/", "^switchyard-dist/src/main/assembly/README\\.md$"]
 hidden = true

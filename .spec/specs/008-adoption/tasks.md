@@ -43,7 +43,7 @@ The proxy tasks and the scripts go to Sonnet sub-agents where they do not depend
   `examples/compose/` with the `setup` helper container and `setup.sh`, `compose.yaml`, the Keycloak `Dockerfile`, the realm, the clone, the theme, `providers/`, and its guide with the quick start, the developer mode, the options and the walkthrough; `CheckIds.java` compares the defaults of the Keycloak versions with the default upgrade path (`R-CMP-1` … `R-CMP-3`, `D-160`, `D-165`, `D-166`).
   Done when: in developer mode, `docker compose run --rm setup` and `docker compose up -d` start the example with Docker and with Podman; the walkthrough by hand logs in, wakes, clones, starts `GREEN`, drains, switches, rolls back and sleeps; the rebuild of `GREEN` works; `CheckIds.java` fails once with a wrong default.
 
-- [ ] **T-116 Smoke test and distribution ZIP.**
+- [x] **T-116 Smoke test and distribution ZIP.**
   `examples/smoke-test.sh`; the ZIP with `examples/`, `compose.dist.yaml` and `.env`, `bin/`, `docs/` with the links to files outside the ZIP rewritten to the release's tag, and the README (`R-REL-3`, `D-161`, `D-165`, `D-167`).
   Done when: the smoke test passes against the example in developer mode; from the unpacked ZIP, with the proxy image built locally and tagged as the published one, the quick start and the smoke test pass; lychee offline passes on the unpacked ZIP.
 
