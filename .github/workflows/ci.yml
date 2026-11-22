@@ -117,6 +117,74 @@ jobs:
             **/target/failsafe-reports
           retention-days: 14
 
+  # the Compose example from the unpacked ZIP, with the proxy image built here and tagged as the published one (R-CMP-4)
+  compose:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: ./mvnw -B package -DskipTests -pl switchyard-dist -am
+      - name: Proxy image and unpacked ZIP
+        run: |
+          version=$(./mvnw -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          docker build -q -t "quay.io/ahus1/switchyard:$version" switchyard-proxy/target/image
+          mkdir dist
+          unzip -q "switchyard-dist/target/release/switchyard-$version.zip" -d dist
+          echo "EXAMPLE=$PWD/dist/switchyard-$version/examples/compose" >> "$GITHUB_ENV"
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: --no-progress 'dist/**/*.md'
+          jobSummary: false
+      - name: Setup and start
+        working-directory: ${{ env.EXAMPLE }}
+        run: |
+          docker compose run --rm setup
+          docker compose up -d
+      - name: Wake, clone and start GREEN
+        working-directory: ${{ env.EXAMPLE }}
+        run: |
+          . .generated/sandbox.env
+          ready() {
+            for _ in $(seq 120); do
+              if curl -sSf --cacert "$SANDBOX_CACERT" -H @<(printf 'Authorization: Bearer %s\n' "$SWITCHYARD_SECRET") \
+                "$MANAGEMENT_URL/q/switchyard/status" | tr -d '\n ' | grep -q "\"$1\":{[^}]*\"ready\":true"; then
+                return 0
+              fi
+              sleep 5
+            done
+            echo "$1 did not become ready" >&2
+            return 1
+          }
+          ready BLUE
+          ../../bin/wake.sh
+          # one capture refresh interval, so every node records
+          sleep 65
+          docker compose run --rm clone
+          docker compose up -d kc-green
+          ready GREEN
+      - name: Smoke test
+        working-directory: ${{ env.EXAMPLE }}
+        run: ../smoke-test.sh
+      - if: failure()
+        working-directory: ${{ env.EXAMPLE }}
+        run: docker compose --profile '*' logs --no-color > "$RUNNER_TEMP/compose.log" 2>&1 || true
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compose-logs
+          path: ${{ runner.temp }}/compose.log
+          retention-days: 14
+
   docs:
     needs: changes
     if: needs.changes.outputs.markdown == 'true'
@@ -186,7 +254,7 @@ jobs:
 
   summary:
     if: always()
-    needs: [changes, verify, upgrade-paths, docs, lint, dco]
+    needs: [changes, verify, upgrade-paths, compose, docs, lint, dco]
     runs-on: ubuntu-latest
     steps:
       - env:
