@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Smoke test of a Switchyard deployment (R-CMP-4, D-161): a login through the proxy over TLS, a token refresh,
-# the switch to GREEN through DRAINING_TO_GREEN, a refresh on GREEN, and the switch back through DRAINING_TO_BLUE.
+# Smoke test of a Switchyard deployment (R-CMP-4, D-161): a login through the proxy over TLS, a read of the account, a token refresh,
+# the switch to GREEN through DRAINING_TO_GREEN, a refresh and a read of the account on GREEN, and the switch back through DRAINING_TO_BLUE.
 # It needs only bash, curl and sed, so it also runs as a Kubernetes Job in registry.access.redhat.com/ubi9/ubi-minimal.
 #
 # Preconditions, which the caller creates (the Compose guide shows the steps):
@@ -105,7 +105,19 @@ refresh() {
   new="$(json_string refresh_token < "$out")"
   [ -n "$new" ] || fail "refresh $1" "the answer has no refresh token: $(cat "$out")"
   refresh_token="$new"
+  access_token="$(json_string access_token < "$out")"
   echo "ok: refresh $1"
+}
+
+# account LABEL: reads the user's account through the account REST API, which the account console uses;
+# it needs the role manage-account, which the user gets from the realm's default roles
+account() {
+  curl "${curl_args[@]}" -o "$work/account.json" -w '%{http_code}' -H 'Accept: application/json' \
+    -H @<(printf 'Authorization: Bearer %s\n' "$access_token") "$PUBLIC_URL/realms/$REALM/account/" > "$work/code" \
+    || fail "account $1" "the request to $PUBLIC_URL failed"
+  [ "$(cat "$work/code")" = 200 ] \
+    || fail "account $1" "the account REST API answered $(cat "$work/code"); does the user have the realm's default roles? $(cat "$work/account.json")"
+  echo "ok: account $1"
 }
 
 # precondition: Switchyard awake, mode BLUE, both clusters ready
@@ -145,7 +157,9 @@ curl "${curl_args[@]}" -o "$work/token.json" -w '%{http_code}' -d grant_type=aut
 [ "$(cat "$work/code")" = 200 ] || fail "code exchange" "the token endpoint answered $(cat "$work/code"): $(cat "$work/token.json")"
 refresh_token="$(json_string refresh_token < "$work/token.json")"
 [ -n "$refresh_token" ] || fail "code exchange" "the answer has no refresh token: $(cat "$work/token.json")"
+access_token="$(json_string access_token < "$work/token.json")"
 echo "ok: code exchange"
+account "on BLUE"
 
 refresh "on BLUE"
 
@@ -159,6 +173,7 @@ cutover GREEN
 wait_mode GREEN
 echo "ok: mode GREEN"
 refresh "on GREEN"
+account "on GREEN"
 
 # and back
 no_pending BLUE
@@ -171,4 +186,4 @@ wait_mode BLUE
 echo "ok: mode BLUE"
 refresh "on BLUE again"
 
-echo "PASS: login, refresh, switch to GREEN, refresh, switch back, refresh"
+echo "PASS: login, account, refresh, switch to GREEN, refresh, account, switch back, refresh"

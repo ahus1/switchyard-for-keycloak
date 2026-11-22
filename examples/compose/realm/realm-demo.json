@@ -10,6 +10,9 @@
       "emailVerified": true,
       "firstName": "Test",
       "lastName": "User",
+      "realmRoles": [
+        "default-roles-demo"
+      ],
       "credentials": [
         {
           "type": "password",
