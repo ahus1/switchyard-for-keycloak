@@ -36,6 +36,10 @@ To be turned into EARS requirements once the open questions are settled.
 - THE proxy SHALL expose its metrics on its management interface.
 - THE proxy SHALL report per target the number of pending batches and the age of the oldest one, and count the batches it accepts, delivers, fails and retries, and the items it drops because a logout overtook them.
 - THE proxy SHALL measure per target the time from accepting a batch to its apply at the target, the replication lag, which is the main signal once the proxy answers the extension when a batch is queued (`D-67`).
+- THE proxy SHALL count per target the seconds that delivery slots are in use, summed over all slots, such as `switchyard_delivery_slot_seconds_total{target="GREEN"}`, next to the configured concurrency as a gauge, and the time batches wait for a free slot.
+  Why: the rate of this counter is the average number of deliveries in flight; when it reaches `switchyard.delivery.concurrency`, 8 by default, delivery is saturated, and a raised concurrency or a faster target shortens the drain.
+  A counter instead of a gauge of the deliveries in flight: a scrape every 15 or 30 seconds samples a gauge and misses the short peaks between scrapes, while the counter's rate covers every moment of the interval.
+  The proxy adds the time in use when a delivery ends, and for deliveries still running at a scrape, so a long delivery does not show as one jump.
 - THE proxy SHALL count the requests it holds and the holds that time out, per target (`R-PRX-19`).
 - THE proxy SHALL report its mode, the desired capture state, and each cluster's readiness and capture state as gauges, so an alert can tell an expected state from an unexpected one.
 

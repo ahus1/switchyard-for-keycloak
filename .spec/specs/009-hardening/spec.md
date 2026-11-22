@@ -58,6 +58,18 @@ To be turned into EARS requirements once the open questions are settled.
 - WHEN an operator forces a rollback while the target's queue is not empty, THE proxy SHALL switch traffic, keep the queue, and report what was not yet applied, so the operator can resync it.
 - THE operations guide SHALL say how to set the extension's dispatch timeout and the proxy's forward timeout when a cluster is far from the proxy, as in a switchover between regions, for each of the two phases: in modes `BLUE` and `GREEN` the dispatch timeout has to exceed the round trip between a Keycloak node and the proxy and the wait for the race guard's lock; while draining, it also has to exceed the forward timeout, for each cluster, since a switch reverses the directions.
 - THE extension SHALL send its dispatch timeout with each batch, and THE preflight check SHALL report a cluster whose dispatch timeout leaves too little time over the round trips the proxy observed and, for the draining phase, the proxy's forward timeout, with the setting to raise (`C-16`).
+- THE proxy SHALL close each pooled connection to a cluster once it has been open for a maximum lifetime, by default 2 minutes, set by an option such as `switchyard.connection-max-lifetime`, and finish the requests on it first.
+  Why: a Kubernetes Service, like any TCP load balancer, picks a node per connection, and the proxy keeps its connections open, so a node that restarts or joins the cluster gets requests only once the proxy opens new connections; with a lifetime, the load spreads again within minutes.
+  Why 2 minutes: the pool holds up to 256 connections per cluster, so it opens about two new connections per second at most, a negligible cost even with TLS.
+  Alternatives: a headless Service with balancing by requests in flight in the proxy, which needs DNS refresh and health per node, and which a service mesh already offers; no lifetime, which leaves a new node idle under constant load.
+- THE proxy's connection pool for deliveries to each cluster SHALL hold as many connections as `switchyard.delivery.concurrency` allows batches in flight.
+  Why: the deliverer uses Vert.x's default pool of 5 connections per host, so with the default concurrency of 8 three batches wait in the client's queue, possibly against their timeout, and a concurrency above 5 has no effect.
+  A test with a concurrency above 5 checks that as many deliveries reach a slow cluster at once.
+- WHEN the delivery of a batch keeps failing with an error, a timeout or a status other than `204` and `422` for longer than a maximum retry time, by default 5 minutes, set by an option such as `switchyard.delivery.max-retry-time`, THE proxy SHALL stop retrying it, count it as failed, and log a `WARN` with the resync body of its users and sessions, as for a batch dropped on a graceful stop.
+  Only the time while the target is ready counts, so an outage of the target drops nothing.
+  Why: today the proxy retries without limit, so a batch that always fails, for example with a `500` from a bug in the apply, blocks the later batches of its users and sessions for good, and a drain never ends; a failed batch shows on the status page and can be resynced once its cause is fixed.
+  Why 5 minutes: longer than a node's restart behind a ready load balancer, and short enough that a blocked drain shows within one window.
+  Alternative: a maximum number of attempts, which depends on the backoff and says less to an operator than a time.
 
 ## Open questions
 
