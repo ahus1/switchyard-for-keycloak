@@ -121,7 +121,7 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
    Check: the status shows `mode` `GREEN`, and a refresh token issued by `BLUE` works.
 9. **Watch `GREEN`**, and [roll back](#cutover) through `DRAINING_TO_BLUE` to `BLUE` if needed.
    Check: `BLUE` stays `ready` with `pending` near `0` and `failed` `0`, so a rollback is possible at any time.
-10. **Put Switchyard to sleep** when you no longer need the rollback, see [Sleep after an upgrade](#sleep-after-an-upgrade).
+10. **Put Switchyard to sleep** when you [no longer need the rollback](#decide-when-to-give-up-the-rollback), see [Sleep after an upgrade](#sleep-after-an-upgrade).
     Check: the status shows `capture` and every running cluster's capture `state` as `SLEEPING`.
 11. **Stop the old cluster and purge its queue**, see [Purge the queue](#purge-the-queue-of-a-cluster-that-will-not-return).
     Check: the status shows the old cluster not `ready`, with `pending` `0`.
@@ -542,6 +542,19 @@ A session that the user starts at the same moment as a sign-out of all of the us
 ## After the upgrade
 
 Once the new version serves and you no longer need the rollback, the administrator puts Switchyard to sleep, stops the old cluster, and either hands the proxy over or removes Switchyard.
+
+### Decide when to give up the rollback
+
+No fixed time fits every deployment: keep the rollback until the new version has served the traffic that matters to you, and weigh that against the cost of the window.
+Signs that you may give it up:
+
+- The new version has gone through a full cycle of your own traffic: the peak hours, and the scheduled jobs and batch runs of your applications that log in, such as nightly or month-end runs.
+- Each important client has logged in, refreshed its tokens and logged out on the new version, including rarely used clients and those that use offline tokens.
+- Login failures, error responses and latency on the new version look like they did on the old one, in Keycloak's events, logs and metrics.
+- The status shows no failed batches, so the old cluster holds every change, and a rollback would lose nothing.
+
+Each day of the window keeps the freeze on clients and realm settings, and the latency that recording adds.
+A rollback stays as safe on the last day as on the first, because Switchyard keeps replicating until you put it to sleep.
 
 ### Sleep after an upgrade
 
