@@ -78,6 +78,12 @@ To be turned into EARS requirements once the open questions are settled.
   Why: today the proxy retries without limit, so a batch that always fails, for example with a `500` from a bug in the apply, blocks the later batches of its users and sessions for good, and a drain never ends; a failed batch shows on the status page and can be resynced once its cause is fixed.
   Why 5 minutes: longer than a node's restart behind a ready load balancer, and short enough that a blocked drain shows within one window.
   Alternative: a maximum number of attempts, which depends on the backoff and says less to an operator than a time.
+- WHEN the proxy starts with a property `switchyard.*` or an environment variable `SWITCHYARD_*` that maps to no option, THE proxy SHALL refuse to start, name each unknown option and the closest valid one, and for an option that a release removed or renamed, say so and name its replacement.
+  Why: a misspelled or outdated option is ignored today and its default applies, so a misconfiguration, such as a cluster URL or a timeout that does not take effect, shows only during the upgrade; refusing to start shows it when the operator sets it.
+  The plan checks what SmallRye Config already rejects; environment variables need a check of their own, since a framework cannot map an unknown one back to a property name unambiguously.
+  The end-to-end environment and the sandbox set only valid options.
+- THE extension SHALL report its unknown options `spi-events-listener--switchyard--*` as far as Keycloak lets a provider see them, best effort.
+  The plan checks what Keycloak offers, such as the provider's declared configuration metadata; without support, this requirement is dropped rather than worked around.
 
 ## Open questions
 
