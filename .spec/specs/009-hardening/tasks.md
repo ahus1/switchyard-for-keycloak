@@ -17,7 +17,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   Investigation 1 of the plan: the order of commit, after-completion callbacks and the response in Keycloak's Quarkus request handling for 26.6.4, 26.7 and 26.8.2, for the admin REST API, the token endpoint, a redirect and a form post, and any endpoint that answers asynchronously (`A-63`, `D-176`).
   Done when: the plan holds a short note with the source references; a throwaway test that holds the dispatch on a fake proxy shows the client's answer waiting for it on each version, or the task proposes the fallback of `D-176` for review.
 
-- [ ] **T-124 Quarkus and Vert.x facts of the proxy.**
+- [x] **T-124 Quarkus and Vert.x facts of the proxy.**
   Investigations 2 to 4: the shutdown delay and timeout with SmallRye Health and the Vert.x routes on both ports, the HTTP client's maximum lifetime of pooled connections, and the rejection of unknown properties and environment variables for `@ConfigMapping(prefix = "switchyard")` in Quarkus 3.40.
   Done when: the plan holds a short note for each, with the mechanism that T-133, T-136 and T-137 use.
 
@@ -76,7 +76,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 ## Phase D: proxy lifecycle
 
 - [ ] **T-137 Health endpoints and graceful shutdown.**
-  Liveness, readiness and startup endpoints on the management interface without the secret, readiness up once the state file is read, and the shutdown delay and timeout of `D-177` (`R-PRX-49`, `R-PRX-50`).
+  Liveness, readiness and startup endpoints on the management interface without the secret, readiness up once the state file is read, and the shutdown delay and timeout of `D-177`, with a delay of 0 in the tests and the end-to-end environment (`R-PRX-49`, `R-PRX-50`).
   Done when: `LifecycleTest` covers the endpoints without the secret, readiness down during the delay and a request in flight that finishes.
 
 - [ ] **T-138 Rolling update in the Kubernetes example.**

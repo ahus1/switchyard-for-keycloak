@@ -37,6 +37,16 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   With the proxy paused and a dispatch timeout of 2 seconds, a login form post, the code and refresh grants, and an admin `PUT` and `DELETE` on a user each answered after 2.0 to 2.1 seconds on both clusters and each version, while a `GET` without a batch answered in 20 to 400 milliseconds.
   The exception is SAML's artifact binding: it resumes its `AsyncResponse` from an after-completion callback of its own (`AsyncResponseTransaction`), so the answer can precede the dispatch if Keycloak enlists that callback before the extension's; T-126 checks the order, and otherwise names it as a limitation of the closing step.
   `D-176` stays as planned, without the grace period.
+- Investigation 2, Quarkus 3.40.1.2: the build-time option `quarkus.shutdown.delay-enabled=true` and the runtime option `quarkus.shutdown.delay` make Quarkus first run the pre-shutdown listeners, where SmallRye Health's `ShutdownReadinessCheck` turns readiness down, then sleep for the delay while both ports serve as usual.
+  `quarkus.shutdown.timeout` then wraps only the public port's router in `GracefulShutdownFilter`, which answers new requests with `Connection: close` and waits until the requests in flight on its Vert.x routes have ended, at most for the timeout; the management interface has no such filter and stops with the server.
+  Quarkus fires `ShutdownEvent`, which `ShutdownReport` observes, only after both phases, so the report sees the queue after the last public request.
+  Both options do nothing in dev mode.
+  The tests and the end-to-end environment set the delay to 0, so stopping a proxy does not wait 5 seconds; a test of the delay sets its own.
+- Investigation 3, Vert.x 4.5.35: the HTTP client has only an idle timeout (`keepAliveTimeout`), no maximum lifetime.
+  The proxy builds each client with `vertx.httpClientBuilder().withConnectHandler(...)`, which sets a timer for the maximum lifetime on each new connection and then calls `HttpConnection.shutdown(timeout)`: the connection leaves the pool, closes at once when idle, or after its request in flight has ended, at most after the timeout.
+  `PublicRoutes` passes the client to `HttpProxy.reverseProxy`, and `Deliverer` and `CaptureMonitor` wrap theirs with `WebClient.wrap`.
+- Investigation 4, SmallRye Config 3.17.2: an unknown `switchyard.*` property from a system property or a file refuses the start with `SRCFG00050 ... does not map to any root`, without a closest name, while an unknown `SWITCHYARD_*` variable passes, since SmallRye skips the environment for that check.
+  The proxy therefore sets `quarkus.config.mapping.validate-unknown=false`, which leaves Quarkus' own warning for unknown `quarkus.*` properties in place, and checks at startup the names of `Config.getPropertyNames()` under `switchyard.` that do not come from the environment, and the variables of `System.getenv()` under `SWITCHYARD_`, against the names of its options, refusing the start with the closest one or the replacement of a removed one.
 
 ## switchyard-common
 
@@ -87,16 +97,16 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 ### Options
 
 - New options: `switchyard.drain.time` (60 s), `switchyard.delivery.max-retry-time` (5 min), `switchyard.connection.max-lifetime` (2 min), `switchyard.status.require-secret` (false); the reference page and its unit test list them (`R-CFG-7`).
-- Unknown `switchyard.*` properties and `SWITCHYARD_*` variables refuse the start with the closest valid option by edit distance, and for a removed one its replacement (`R-CFG-9`); by SmallRye's own validation if investigation 4 confirms it, else by a startup check over the config sources.
+- Unknown `switchyard.*` properties and `SWITCHYARD_*` variables refuse the start with the closest valid option by edit distance, and for a removed one its replacement (`R-CFG-9`); by a startup check over the config sources and the environment, as investigation 4 found.
 - A secret shorter than 32 bytes in UTF-8 refuses the start (`R-CFG-11`); a cluster URL with `http` logs a `WARN` line (`R-LOG-3`).
 
 ### Lifecycle
 
 - `quarkus-smallrye-health` adds `/q/health/live`, `/q/health/ready` and `/q/health/started` on the management interface, outside the authenticated `/q/switchyard/*`; readiness is up once `FileStateStore.open` has read the state file and the public routes are registered (`R-PRX-49`).
-- Shutdown delay 5 s and shutdown timeout 20 s, within Kubernetes' 30 s grace period, by Quarkus' own settings if investigation 2 confirms them (`R-PRX-50`, `D-177`).
+- Shutdown delay 5 s and shutdown timeout 20 s, within Kubernetes' 30 s grace period, by Quarkus' own settings, as investigation 2 found; the tests and the end-to-end environment set the delay to 0 (`R-PRX-50`, `D-177`).
 - `ShutdownReport` logs the lost batches while a cluster records; at start, `FileStateStore` logs that a recording state file is expected only after a restart of the single instance; `CaptureMonitor` logs a node report or capture report whose state differs from the state file until it has pushed its own (`R-PRX-52`).
 - `FileStateStore` writes through `switchyard-state.json.<instance UUID>.tmp` and probes with the same name; a leftover temporary file of another instance stays, since it may be in use (`R-PRX-51`).
-- Both HTTP clients, of `PublicRoutes` and `Deliverer`, close a pooled connection once it has been open for the maximum lifetime and is idle (`R-PRX-48`); the deliverer's pool size is the delivery concurrency (`R-DLV-14`).
+- Both HTTP clients, of `PublicRoutes` and `Deliverer`, close a pooled connection once it has been open for the maximum lifetime and is idle, by a timer per connection as investigation 3 found (`R-PRX-48`); the deliverer's pool size is the delivery concurrency (`R-DLV-14`).
 
 ### State file
 
