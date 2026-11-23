@@ -8,7 +8,7 @@ These manifests run the same minimal deployment as the [Compose example](../comp
 - the Keycloak Operator, one for both clusters, at the version of `GREEN`,
 - one PostgreSQL server with a database for each cluster, `blue` and `green`,
 - `BLUE` and `GREEN` as `Keycloak` custom resources of the Operator, one node each, with the Switchyard extension,
-- the Switchyard proxy as a Deployment with one replica, its state file on a PersistentVolumeClaim and its certificate from a Secret.
+- the Switchyard proxy as a Deployment with one replica and a rolling update, its state file on a shared PersistentVolumeClaim and its certificate from a Secret.
 
 They are plain YAML with Kustomize, so `kubectl` applies them without another tool.
 The example uses fixed passwords for the realm `demo`: the user `test` with the password `password`.
@@ -113,7 +113,7 @@ Remove everything with `kubectl delete namespace switchyard`; the Operator's def
 | [`keycloak-blue.yaml`](keycloak-blue.yaml) | The `Keycloak` resource `kc-blue`, the Service `kc-blue`, and the realm `demo` as a `KeycloakRealmImport`. |
 | [`keycloak-green.yaml`](keycloak-green.yaml) | The `Keycloak` resource `kc-green` and the Service `kc-green`; apply it after the clone. |
 | [`clone-job.yaml`](clone-job.yaml) | The Job that dumps `blue` into `green`, and removes the discovery rows and the certificate, as the operations guide describes. |
-| [`proxy.yaml`](proxy.yaml) | The proxy as a Deployment with one replica, the PersistentVolumeClaim for its state file, and its Service `proxy`. |
+| [`proxy.yaml`](proxy.yaml) | The proxy as a Deployment with one replica and a rolling update, the PersistentVolumeClaim for its state file, and its Service `proxy`. |
 | [`smoke-test-job.yaml`](smoke-test-job.yaml) | The Job that runs the smoke test. |
 | [`ci.sh`](ci.sh) | The steps above for minikube, which the CI job runs. |
 
@@ -126,7 +126,10 @@ The options are the Compose example's, set the Operator's way; its [guide](../co
 - The Services `kc-blue` and `kc-green` give the proxy the names in the clusters' certificates; the Operator's own Services are named `kc-blue-service` and `kc-green-service`.
 - Each custom resource has its own discovery Service, `kc-blue-discovery` and `kc-green-discovery`, which keeps the cache clusters apart; the clone's cleanup is defence in depth.
 - The proxy keeps its state file on the PersistentVolumeClaim `proxy-state`, so a restarted pod routes to the right cluster.
-  The Deployment recreates the pod instead of rolling, because the proxy runs as a single instance while Switchyard records.
+  The claim is `ReadWriteMany`, because both pods of a rolling update mount it; your storage class has to offer that access mode.
+- The Deployment replaces the proxy with a rolling update: the new pod starts and turns ready before the old one stops, which turns not ready, waits for the Service to drop it and lets its requests finish, so the proxy serves throughout.
+  Two proxies run for a moment, so change the Deployment only while Switchyard sleeps, when the proxy holds no queue; while Switchyard records, the proxy runs as a single instance.
+  The probes use the proxy's health endpoints on the management port, which need no secret.
 
 ### One Operator for both versions
 

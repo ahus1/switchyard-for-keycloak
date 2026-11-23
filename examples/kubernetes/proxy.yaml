@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Switchyard proxy: one replica, its state file on a PersistentVolumeClaim, its TLS from the Secret proxy-tls.
-# Public port 8443, management port 9000; the Service is named proxy, the name in the extension's ingestion URL.
+# Public port 8443, management port 9000; the Service is named proxy, the name in the extension's proxy URL.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: proxy-state
 spec:
-  accessModes: ["ReadWriteOnce"]
+  # both instances of a rolling update mount it
+  accessModes: ["ReadWriteMany"]
   resources:
     requests:
       storage: 100Mi
@@ -30,9 +31,13 @@ metadata:
   name: proxy
 spec:
   replicas: 1
-  # a single instance holds the queue, so the old pod stops before the new one starts
+  # the new pod starts before the old one stops, so the proxy serves throughout; two instances run for a moment, so
+  # change the Deployment only while Switchyard sleeps, when the proxy holds no queue (R-K8S-3, D-130)
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: proxy
@@ -75,10 +80,17 @@ spec:
               value: /certs/proxy-key.pem
             - name: JAVA_TOOL_OPTIONS
               value: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
+          # on the management port without the secret; ready once the state file is read, not when the clusters are
+          startupProbe:
+            httpGet: {path: /q/health/started, port: management, scheme: HTTPS}
+            periodSeconds: 2
+            failureThreshold: 30
           readinessProbe:
-            tcpSocket:
-              port: management
-            periodSeconds: 3
+            httpGet: {path: /q/health/ready, port: management, scheme: HTTPS}
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /q/health/live, port: management, scheme: HTTPS}
+            periodSeconds: 10
           volumeMounts:
             - name: certs
               mountPath: /certs

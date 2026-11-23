@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Deploys the Kubernetes example on the cluster of the current kubectl context, a minikube cluster, with the images of the
-# current build, and runs the smoke test as a Job (R-K8S-2); the CI job and a developer run the same script.
+# current build, runs the smoke test as a Job (R-K8S-2), and replaces the sleeping proxy with a rolling update while requests
+# keep coming (R-K8S-3); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
 # Needs a built checkout (./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests), Docker or Podman,
 # kubectl, and minikube with the profile named by MINIKUBE_PROFILE (default minikube). "collect" writes the cluster's logs and events.
@@ -71,8 +72,19 @@ kc wait --for=condition=Available deployment/proxy --timeout=300s
 kc rollout status statefulset/postgres --timeout=300s
 
 # the management port stays inside the cluster, so the script reaches it through a port forward; the certificate names localhost
-kc port-forward service/proxy 9000:9000 > /dev/null &
-forward=$!
+forward=
+start_forward() {
+  if [ -n "$forward" ]; then
+    kill "$forward" 2>/dev/null || true
+    # the old forward holds the port until it exits
+    wait "$forward" 2>/dev/null || true
+  fi
+  # kubectl itself, not the function kc, so that $! is the process that holds the port
+  kubectl -n "$ns" port-forward service/proxy 9000:9000 > /dev/null &
+  forward=$!
+  sleep 2
+}
+start_forward
 trap 'kill $forward 2>/dev/null || true' EXIT
 secret="$(value SWITCHYARD_SECRET)"
 manage() {
@@ -118,3 +130,71 @@ for _ in $(seq 120); do
 done
 kc logs job/smoke-test
 [ "$(kc get job smoke-test -o jsonpath='{.status.succeeded}')" = 1 ]
+
+# two proxies run during a rolling update, so it is safe only while Switchyard sleeps (D-130)
+echo "Putting Switchyard to sleep and replacing the proxy with a rolling update …"
+manage -X POST -H 'Content-Type: application/json' -d '{"state":"SLEEPING"}' https://localhost:9000/q/switchyard/capture
+echo
+kc delete job rollout-requests --ignore-not-found
+kc apply -f - <<'YAML'
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rollout-requests
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: requests
+          image: registry.access.redhat.com/ubi9/ubi-minimal
+          imagePullPolicy: IfNotPresent
+          # a request every 200 ms for 90 seconds, each on a new connection; any failure fails the Job
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -u
+              failed=0
+              for _ in $(seq 450); do
+                status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /ca/ca.pem \
+                  https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || status=error
+                if [ "$status" != 200 ]; then
+                  echo "request failed: $status"
+                  failed=$((failed + 1))
+                fi
+                sleep 0.2
+              done
+              echo "$failed failed requests"
+              [ "$failed" = 0 ]
+          volumeMounts:
+            - name: ca
+              mountPath: /ca
+      volumes:
+        - name: ca
+          secret:
+            secretName: ca
+YAML
+kc wait --for=condition=Ready pod -l job-name=rollout-requests --timeout=120s
+sleep 5
+kc rollout restart deployment/proxy
+kc rollout status deployment/proxy --timeout=300s
+for _ in $(seq 60); do
+  if [ -n "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" ] || [ -n "$(kc get job rollout-requests -o jsonpath='{.status.failed}')" ]; then
+    break
+  fi
+  sleep 5
+done
+kc logs job/rollout-requests | tail -n 5
+[ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" = 1 ]
+
+# the new pod read the state file that the old one wrote
+start_forward
+status="$(manage https://localhost:9000/q/switchyard/status | tr -d '\n ')"
+if ! grep -q '"mode":"BLUE"' <<< "$status" || ! grep -q '"capture":"SLEEPING"' <<< "$status"; then
+  echo "the new proxy did not keep the mode and capture state: $status" >&2
+  exit 1
+fi
+echo "PASS: rolling update of the proxy without a failed request"

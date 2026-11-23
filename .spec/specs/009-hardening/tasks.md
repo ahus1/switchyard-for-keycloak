@@ -79,7 +79,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   Liveness, readiness and startup endpoints on the management interface without the secret, readiness up once the state file is read, and the shutdown delay and timeout of `D-177`, with a delay of 0 in the tests and the end-to-end environment (`R-PRX-49`, `R-PRX-50`).
   Done when: `LifecycleTest` covers the endpoints without the secret, readiness down during the delay and a request in flight that finishes.
 
-- [ ] **T-138 Rolling update in the Kubernetes example.**
+- [x] **T-138 Rolling update in the Kubernetes example.**
   The proxy as a `Deployment` with a rolling update, a `ReadWriteMany` claim for the state directory and probes on the health endpoints (`R-K8S-3`).
   Done when: the Kubernetes CI job, extended by a rollout restart of the proxy during the smoke test, passes on minikube.
 

@@ -778,7 +778,9 @@ spec:
     - {name: management, port: 9000}
 ```
 
-**The proxy runs as a single replica** while Switchyard records, replaced with `Recreate` so two never run at once, with its state file on a persistent volume: <!-- D-60 -->
+**The proxy runs as a single replica**, with its state file on a persistent volume that both pods of a rolling update mount, so `ReadWriteMany`.
+The rolling update starts the new pod before the old one stops, so the proxy serves throughout; two pods run for a moment, so change the Deployment only while Switchyard sleeps, as [Replace the proxy](#replace-the-proxy) says. <!-- D-60, D-130 -->
+The probes use the [health endpoints](#health-and-shutdown):
 
 ```yaml
 apiVersion: apps/v1
@@ -787,7 +789,9 @@ metadata:
   name: switchyard-proxy
 spec:
   replicas: 1
-  strategy: {type: Recreate}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   selector:
     matchLabels: {app: switchyard-proxy}
   template:
@@ -803,6 +807,14 @@ spec:
               valueFrom: {secretKeyRef: {name: switchyard-proxy, key: secret}}
             - {name: SWITCHYARD_CLUSTERS_BLUE_URL, value: "https://keycloak-blue-service:8443"}
             - {name: SWITCHYARD_CLUSTERS_GREEN_URL, value: "https://keycloak-green-service:8443"}
+          startupProbe:
+            httpGet: {path: /q/health/started, port: 9000, scheme: HTTPS}
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /q/health/ready, port: 9000, scheme: HTTPS}
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /q/health/live, port: 9000, scheme: HTTPS}
           volumeMounts:
             - {name: state, mountPath: /home/build/data}
       volumes:
