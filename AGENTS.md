@@ -50,6 +50,8 @@ Current feature: `.spec/specs/007-release/` (release, tasks approved; in impleme
   Leave room for it, but do not implement it.
 - Future enhancement, not scheduled: markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
 - Future idea, not scheduled: replication of authentication sessions and authorization codes, so a switch needs no draining; a spike decides first (`D-133`).
+- Future idea, not scheduled: routing fields encrypted deterministically under the item key, so single-use records can be resynced and the proxy's log holds no clear IDs (`D-179`).
+- Future idea, not scheduled: an endpoint that marks a proxy instance not ready, so an operator narrows several instances to one at the load balancer before waking Switchyard (`D-180`).
 - Future enhancement, not scheduled: user capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
 - Future enhancement, not scheduled: `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
 

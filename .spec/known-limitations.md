@@ -20,7 +20,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 
 - **L-17** A single-use record of a batch that the SPI or the proxy could not deliver is not resynced: its key can be a bearer secret, for example a device code, so the logs carry only its hash, and the store cannot find a record by its hash (`D-36`); the item encryption does not change this, because the records expire before a resync could help (`D-127`).
   Until the record's short lifespan ends, the other cluster accepts the record's token, code or proof once more, or lacks a device authorization or pushed request that the record held (`R-SPI-25`).
-  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
+  - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now; not planned; a future idea would remove it (`D-179`).
 - **L-29** The single-use records of used client assertions and JWT authorization grants have different keys before and after Keycloak 26.7: 26.6 stores the bare token ID (`jti`), 26.7 and later prefix it with the validator's name, such as `jwtclientvalidator:` (`keycloak/keycloak#50193`).
   Switchyard replicates the records unchanged, so between 26.6 and 26.7 or later, in both directions, a signed client assertion or JWT grant used on one cluster is accepted once more on the other until it expires.
   - Source: search of Keycloak's issues for upgrade topics; status: open, planned to be removed by [009](specs/009-hardening/spec.md) through a translation of the keys like the one for pushed authorization requests (`R-APL-29`), after an investigation.
