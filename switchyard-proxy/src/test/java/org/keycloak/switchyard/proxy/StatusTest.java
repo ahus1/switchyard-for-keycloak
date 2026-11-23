@@ -74,7 +74,7 @@ class StatusTest {
     }
 
     private JsonNode status() throws Exception {
-        var response = get("Bearer test-secret");
+        var response = get("Bearer test-secret-at-least-32-bytes-long");
         assertEquals(200, response.statusCode());
         return mapper.readTree(response.body());
     }
@@ -127,7 +127,7 @@ class StatusTest {
         assertEquals("unknown type", failure.get("reason").asText());
         assertTrue(failure.has("batchId"));
         assertEquals(5, failure.size());
-        assertFalse(get("Bearer test-secret").body().contains("secret-session-id"));
+        assertFalse(get("Bearer test-secret-at-least-32-bytes-long").body().contains("secret-session-id"));
 
         assertTrue(root.get("targets").get("BLUE").has("pending"));
     }

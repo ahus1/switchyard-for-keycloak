@@ -142,7 +142,7 @@ class CaptureContextTest {
         });
         ingestion.start();
         dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "secret", Duration.ofMillis(500),
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "a-shared-secret-of-at-least-32-bytes", Duration.ofMillis(500),
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
                 CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")), new FakeGuard());
     }

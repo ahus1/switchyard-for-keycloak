@@ -15,6 +15,7 @@ import jakarta.inject.Inject;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.jboss.logging.Logger;
@@ -84,9 +85,20 @@ public class CaptureMonitor {
                     "The option switchyard.clusters.%s.management-url is no longer used and the proxy ignores it; readiness comes from the capture report of the extension on the cluster's URL",
                     name.name().toLowerCase(Locale.ROOT)));
         }
+        for (ClusterName name : insecureClusters(config)) {
+            LOG.warnf(
+                    "The URL of cluster %s (switchyard.clusters.%s.url) uses http, so the shared secret crosses the network in clear text; use https outside a test environment",
+                    name, name.name().toLowerCase(Locale.ROOT));
+        }
         for (ClusterName name : ClusterName.values()) {
             tick(name);
         }
+    }
+
+    static List<ClusterName> insecureClusters(SwitchyardConfig config) {
+        return Arrays.stream(ClusterName.values())
+                .filter(name -> "http".equalsIgnoreCase(config.clusters().of(name).url().getScheme()))
+                .toList();
     }
 
     @PreDestroy

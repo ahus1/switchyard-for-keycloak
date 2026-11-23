@@ -23,6 +23,10 @@ public class BearerAuth {
 
     BearerAuth(String secret) {
         this.secret = secret.getBytes(StandardCharsets.UTF_8);
+        if (this.secret.length < SwitchyardConfig.MIN_SECRET_BYTES) {
+            throw new IllegalStateException("switchyard.secret must be at least " + SwitchyardConfig.MIN_SECRET_BYTES
+                    + " bytes in UTF-8; the proxy refuses to start with a shorter secret");
+        }
     }
 
     public boolean matches(String authorizationHeader) {

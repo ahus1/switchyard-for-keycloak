@@ -28,7 +28,7 @@ import org.keycloak.switchyard.common.SwitchyardItem;
 @QuarkusTest
 class IngestionTest {
 
-    private static final String SECRET = "Bearer test-secret";
+    private static final String SECRET = "Bearer test-secret-at-least-32-bytes-long";
 
     @ConfigProperty(name = "quarkus.management.port")
     int managementPort;
@@ -112,7 +112,7 @@ class IngestionTest {
     void rejectsMissingOrWrongSecretAndStoresNothing() throws Exception {
         long blue = pending(ClusterName.BLUE);
         long neu = pending(ClusterName.GREEN);
-        for (String authorization : new String[] {null, "", "Bearer wrong", "test-secret", "Basic dGVzdC1zZWNyZXQ="}) {
+        for (String authorization : new String[] {null, "", "Bearer wrong", "test-secret-at-least-32-bytes-long", "Basic dGVzdC1zZWNyZXQtYXQtbGVhc3QtMzItYnl0ZXMtbG9uZw=="}) {
             assertEquals(401, post(authorization, envelope(ClusterName.BLUE)).statusCode(), String.valueOf(authorization));
         }
         assertEquals(blue, pending(ClusterName.BLUE));

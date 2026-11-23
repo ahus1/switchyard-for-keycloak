@@ -18,6 +18,9 @@ public interface SwitchyardConfig {
     /** Shared secret for machine-to-machine and management calls; there is no default (R-CFG-2). */
     String secret();
 
+    /** Minimum length of the shared secret in bytes of UTF-8 (R-CFG-11), checked when {@link BearerAuth} starts. */
+    int MIN_SECRET_BYTES = 32;
+
     @WithDefault("BLUE")
     Mode initialMode();
 

@@ -168,7 +168,7 @@ class CaptureMonitorTest {
 
     private HttpResponse<String> capture(String state) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
-                .header("Authorization", "Bearer test-secret")
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }

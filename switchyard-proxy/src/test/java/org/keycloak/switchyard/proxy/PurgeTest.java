@@ -103,7 +103,7 @@ class PurgeTest {
     }
 
     private HttpResponse<String> purge(String target) throws Exception {
-        return purge("{\"target\":\"" + target + "\"}", "Bearer test-secret");
+        return purge("{\"target\":\"" + target + "\"}", "Bearer test-secret-at-least-32-bytes-long");
     }
 
     private long store(ClusterName source, String user) {
@@ -150,8 +150,8 @@ class PurgeTest {
     @Test
     void rejectsAMalformedBodyOrAnUnknownTarget() throws Exception {
         setMode(Mode.BLUE);
-        assertEquals(400, purge("not json", "Bearer test-secret").statusCode());
-        assertEquals(400, purge("{}", "Bearer test-secret").statusCode());
+        assertEquals(400, purge("not json", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+        assertEquals(400, purge("{}", "Bearer test-secret-at-least-32-bytes-long").statusCode());
         assertEquals(400, purge("RED").statusCode());
     }
 

@@ -30,16 +30,31 @@ class SecretTest {
     }
 
     @Test
+    void refusesASecretShorterThan32BytesInUtf8() {
+        for (String shortSecret : new String[] {"x".repeat(31), "ä".repeat(15) + "x", ""}) {
+            var e = assertThrows(IllegalStateException.class, () -> new BearerAuth(shortSecret));
+            assertTrue(e.getMessage().contains("switchyard.secret") && e.getMessage().contains("32"), e.getMessage());
+            assertFalse(!shortSecret.isEmpty() && e.getMessage().contains(shortSecret), e.getMessage());
+        }
+    }
+
+    @Test
+    void acceptsASecretOfExactly32BytesInUtf8() {
+        assertTrue(new BearerAuth("x".repeat(32)).matches("Bearer " + "x".repeat(32)));
+        assertTrue(new BearerAuth("ä".repeat(16)).matches("Bearer " + "ä".repeat(16)));
+    }
+
+    @Test
     void acceptsOnlyTheExactBearerSecret() {
-        assertTrue(auth.matches("Bearer test-secret"));
-        assertTrue(auth.matches("bearer test-secret"));
+        assertTrue(auth.matches("Bearer test-secret-at-least-32-bytes-long"));
+        assertTrue(auth.matches("bearer test-secret-at-least-32-bytes-long"));
         assertFalse(auth.matches(null));
         assertFalse(auth.matches(""));
-        assertFalse(auth.matches("test-secret"));
+        assertFalse(auth.matches("test-secret-at-least-32-bytes-long"));
         assertFalse(auth.matches("Bearer "));
-        assertFalse(auth.matches("Bearer test-secre"));
-        assertFalse(auth.matches("Bearer test-secret "));
-        assertFalse(auth.matches("Basic test-secret"));
+        assertFalse(auth.matches("Bearer test-secret-at-least-32-bytes-lon"));
+        assertFalse(auth.matches("Bearer test-secret-at-least-32-bytes-long "));
+        assertFalse(auth.matches("Basic test-secret-at-least-32-bytes-long"));
     }
 
     @Test

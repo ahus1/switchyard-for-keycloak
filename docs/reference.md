@@ -11,7 +11,7 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 |---|---|
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN`, the name of this cluster. |
 | `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `https://<proxy>:9000/q/switchyard/events`. |
-| `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's. |
+| `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's, at least 32 bytes in UTF-8. |
 | `--spi-events-listener--switchyard--encryption-key` | The [encryption key](operations.md#the-encryption-key), a base64-encoded 256-bit key, the same on both clusters and unknown to the proxy. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](operations.md#the-race-guard), and then for the proxy; default `300ms`. |
 | `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions, revoked tokens and stored events in one resync request; default `100`. |
@@ -24,7 +24,7 @@ The proxy is a Quarkus application; each option is a property or an environment 
 
 | Property | Environment variable | Value |
 |---|---|---|
-| `switchyard.secret` | `SWITCHYARD_SECRET` | The shared secret; the proxy does not start without it. |
+| `switchyard.secret` | `SWITCHYARD_SECRET` | The shared secret, at least 32 bytes in UTF-8; the proxy does not start without it. |
 | `switchyard.clusters.blue.url` | `SWITCHYARD_CLUSTERS_BLUE_URL` | `BLUE`'s URL for the proxy: a load balancer on the internal network that routes only to `BLUE`'s ready nodes, for example `https://keycloak-blue.internal:8443`; see [A load balancer in front of each cluster](operations.md#a-load-balancer-in-front-of-each-cluster). |
 | `switchyard.clusters.green.url` | `SWITCHYARD_CLUSTERS_GREEN_URL` | `GREEN`'s URL for the proxy, as for `BLUE`, for example `https://keycloak-green.internal:8443`. |
 | `switchyard.initial-mode` | `SWITCHYARD_INITIAL_MODE` | The mode after a start; default `BLUE`. |

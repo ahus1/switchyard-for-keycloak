@@ -41,8 +41,8 @@ import org.keycloak.switchyard.spi.capture.Dispatcher;
  */
 class CaptureStateTest {
 
-    private static final Map<String, String> REQUIRED = Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest", "secret", "s",
-            "encryption-key", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    private static final Map<String, String> REQUIRED = Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest",
+            "secret", "a-shared-secret-of-at-least-32-bytes", "encryption-key", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 
     private final Map<String, String> serverConfig = new HashMap<>();
     private final List<KeycloakTransaction> afterCompletion = new ArrayList<>();

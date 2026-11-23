@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class ConfigTest {
 
     static final Map<String, String> REQUIRED = Map.of(
-            "switchyard.secret", "s3cret",
+            "switchyard.secret", "s3cret-s3cret-s3cret-s3cret-s3cret",
             "switchyard.clusters.blue.url", "http://blue:8080",
             "switchyard.clusters.green.url", "http://green:8080");
 
@@ -26,6 +26,15 @@ class ConfigTest {
                 .withSources(new io.smallrye.config.PropertiesConfigSource(properties, "test", 100))
                 .build();
         return config.getConfigMapping(SwitchyardConfig.class);
+    }
+
+    @Test
+    void selectsTheClustersWithAnHttpUrl() {
+        assertEquals(java.util.List.of(org.keycloak.switchyard.common.ClusterName.BLUE, org.keycloak.switchyard.common.ClusterName.GREEN),
+                CaptureMonitor.insecureClusters(map(REQUIRED)));
+        var properties = new java.util.HashMap<>(REQUIRED);
+        properties.put("switchyard.clusters.blue.url", "https://blue:8443");
+        assertEquals(java.util.List.of(org.keycloak.switchyard.common.ClusterName.GREEN), CaptureMonitor.insecureClusters(map(properties)));
     }
 
     @Test

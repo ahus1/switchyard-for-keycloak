@@ -50,7 +50,7 @@ class TracingTest {
 
         var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
                 .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer test-secret")
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .header("traceparent", "00-" + TRACE_ID + "-" + CALLER_SPAN_ID + "-01")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch))).build(), HttpResponse.BodyHandlers.ofString());
 

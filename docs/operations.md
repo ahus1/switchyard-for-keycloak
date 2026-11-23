@@ -292,6 +292,7 @@ The nodes sleep, as on every new installation.
 ### The shared secret
 
 One shared secret guards the calls between the extension and the proxy in both directions, and your calls to the proxy's management endpoints.
+It has at least 32 bytes in UTF-8, or the proxy and Keycloak refuse to start.
 Generate it, for example with `openssl rand -hex 32`, and give the same value to the proxy as `SWITCHYARD_SECRET` and to every node of both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET`.
 Keep it in your secret store, and pass it as an environment variable, never as a command-line option, which process listings show.
 Changing it needs a restart of the proxy and of every Keycloak node. <!-- L-15 -->
@@ -644,7 +645,8 @@ Rotate the key between upgrades, while Switchyard sleeps and the status shows no
 
 ## TLS
 
-Use TLS for every call between the components; the administrator sets up these certificates, and these settings have to agree:
+Use TLS for every call between the components; the administrator sets up these certificates, and these settings have to agree.
+The proxy and the extension log a `WARN` line at startup for each of their URLs that uses `http`:
 
 | Call | Server side | Client side | Must agree because |
 |---|---|---|---|

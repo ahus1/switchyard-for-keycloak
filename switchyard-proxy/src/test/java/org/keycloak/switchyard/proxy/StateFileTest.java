@@ -99,7 +99,7 @@ class StateFileTest {
 
     private HttpResponse<String> cutover(Mode mode) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover?mode=" + mode))
-                .header("Authorization", "Bearer test-secret")
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }

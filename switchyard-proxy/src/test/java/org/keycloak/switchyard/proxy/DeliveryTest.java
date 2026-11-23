@@ -146,7 +146,7 @@ class DeliveryTest {
         blueStub = new Stub();
         greenStub = new Stub();
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
-        properties.put("switchyard.secret", "s3cret");
+        properties.put("switchyard.secret", "s3cret-s3cret-s3cret-s3cret-s3cret");
         properties.put("switchyard.clusters.blue.url", "http://localhost:" + blueStub.port());
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         properties.put("switchyard.forward-timeout", "1s");
@@ -300,7 +300,7 @@ class DeliveryTest {
     void recordsNoSpanAndSendsNoTraceparentWhileTracingIsDisabled() throws Exception {
         Tracing off = new Tracing(OpenTelemetry.noop(), true);
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
-        properties.put("switchyard.secret", "s3cret");
+        properties.put("switchyard.secret", "s3cret-s3cret-s3cret-s3cret-s3cret");
         properties.put("switchyard.forward-timeout", "2s");
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         SwitchyardConfig config = ConfigTest.map(properties);
@@ -358,7 +358,7 @@ class DeliveryTest {
         assertTrue(greenStub.arrivals.indexOf("a1") < greenStub.arrivals.indexOf("a2"));
         assertEquals(0, store.stats(ClusterName.GREEN).pending());
         assertEquals(List.of("POST /realms/my%20realm/switchyard/apply"), greenStub.requestLines.stream().distinct().toList());
-        assertEquals(List.of("Bearer s3cret"), greenStub.authorizations.stream().distinct().toList());
+        assertEquals(List.of("Bearer s3cret-s3cret-s3cret-s3cret-s3cret"), greenStub.authorizations.stream().distinct().toList());
     }
 
     @Test

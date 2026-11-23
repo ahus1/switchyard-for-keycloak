@@ -139,7 +139,7 @@ class CutoverTest {
     }
 
     private HttpResponse<String> cutover(Mode mode) throws Exception {
-        return cutover("?mode=" + mode, "Bearer test-secret");
+        return cutover("?mode=" + mode, "Bearer test-secret-at-least-32-bytes-long");
     }
 
     private void setReady(boolean blueReady, boolean greenReady) throws Exception {
@@ -163,7 +163,7 @@ class CutoverTest {
 
     private HttpResponse<String> capture(CaptureState state) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
-                .header("Authorization", "Bearer test-secret")
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -344,7 +344,7 @@ class CutoverTest {
 
     @Test
     void rejectsAMissingOrUnknownMode() throws Exception {
-        assertEquals(400, cutover("", "Bearer test-secret").statusCode());
-        assertEquals(400, cutover("?mode=SIDEWAYS", "Bearer test-secret").statusCode());
+        assertEquals(400, cutover("", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+        assertEquals(400, cutover("?mode=SIDEWAYS", "Bearer test-secret-at-least-32-bytes-long").statusCode());
     }
 }

@@ -107,7 +107,7 @@ class ReadinessTest {
         assertEquals(List.of(ClusterName.GREEN), turnedReady);
         assertEquals("26.8.0", versions.keycloak(ClusterName.GREEN), "the version comes with the capture answer, before any batch");
         assertEquals("1.2.3", versions.switchyard(ClusterName.GREEN), "and so does the extension's");
-        assertEquals("Bearer s3cret", authorizations.get(0));
+        assertEquals("Bearer s3cret-s3cret-s3cret-s3cret-s3cret", authorizations.get(0));
         assertFalse(readiness.isReady(ClusterName.BLUE), "BLUE does not answer");
         await("BLUE's problem", () -> String.valueOf(problem(ClusterName.BLUE)).contains("does not answer at "));
         assertTrue(problem(ClusterName.BLUE).contains("check that it runs"), problem(ClusterName.BLUE));
@@ -163,8 +163,12 @@ class ReadinessTest {
             withOption.close();
             logger.removeHandler(handler);
         }
-        assertEquals(1, warnings.size(), warnings.toString());
-        assertTrue(warnings.get(0).contains("switchyard.clusters.blue.management-url"), warnings.get(0));
-        assertTrue(warnings.get(0).contains("no longer used"), warnings.get(0));
+        var deprecated = warnings.stream().filter(w -> w.contains("no longer used")).toList();
+        assertEquals(1, deprecated.size(), warnings.toString());
+        assertTrue(deprecated.get(0).contains("switchyard.clusters.blue.management-url"), deprecated.get(0));
+        var insecure = warnings.stream().filter(w -> w.contains("uses http")).toList();
+        assertEquals(2, insecure.size(), warnings.toString());
+        assertTrue(insecure.get(0).contains("cluster BLUE (switchyard.clusters.blue.url)"), insecure.get(0));
+        assertTrue(insecure.get(1).contains("cluster GREEN (switchyard.clusters.green.url)"), insecure.get(1));
     }
 }

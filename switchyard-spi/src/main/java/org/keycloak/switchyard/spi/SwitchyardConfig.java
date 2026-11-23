@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.spi;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +28,8 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
     public static final CaptureState DEFAULT_CAPTURE_STATE = CaptureState.SLEEPING;
     public static final Duration DEFAULT_CAPTURE_REFRESH_INTERVAL = Duration.ofSeconds(60);
     static final String OPTION_PREFIX = "--spi-events-listener--switchyard--";
+    /** The shortest shared secret, in UTF-8 bytes (R-CFG-11). */
+    static final int MIN_SECRET_BYTES = 32;
     private static final String OPT_CLUSTER = "cluster";
     private static final String OPT_INGESTION_URL = "ingestion-url";
     private static final String OPT_SECRET = "secret";
@@ -70,6 +73,13 @@ public record SwitchyardConfig(ClusterName cluster, URI ingestionUrl, String sec
         }
         if (encryptionKey == null) {
             return Optional.empty();
+        }
+        if (secret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+            throw new IllegalArgumentException(OPTION_PREFIX + OPT_SECRET + " must be at least " + MIN_SECRET_BYTES + " bytes in UTF-8");
+        }
+        if ("http".equalsIgnoreCase(URI.create(ingestionUrl).getScheme())) {
+            LOG.warnf("The option %s uses http, so the shared secret crosses the network in clear text; use https outside a test environment",
+                    OPTION_PREFIX + OPT_INGESTION_URL);
         }
         String timeout = blankToNull(options.apply(OPT_DISPATCH_TIMEOUT));
         String maxEntries = blankToNull(options.apply(OPT_RESYNC_MAX_ENTRIES));

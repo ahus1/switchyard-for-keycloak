@@ -31,6 +31,8 @@ class SwitchyardConfigTest {
     private static final String KEY = Base64.getEncoder().encodeToString(new byte[] {
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32 });
 
+    private static final String SECRET = "a-shared-secret-of-at-least-32-bytes";
+
     private final List<String> lines = new ArrayList<>();
     private final Logger logger = Logger.getLogger(SwitchyardConfig.class.getName());
     private final Handler handler = new Handler() {
@@ -59,11 +61,28 @@ class SwitchyardConfigTest {
     }
 
     private static Map<String, String> options(String... extra) {
-        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest", "secret", "s", "encryption-key", KEY));
+        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "ingestion-url", "https://proxy/ingest", "secret", SECRET, "encryption-key", KEY));
         for (int i = 0; i < extra.length; i += 2) {
             options.put(extra[i], extra[i + 1]);
         }
         return options;
+    }
+
+    @Test
+    void secretShorterThan32BytesRefusesTheStart() {
+        // 16 umlauts are 32 bytes in UTF-8, 15 and an ASCII letter are 31
+        assertTrue(SwitchyardConfig.read(options("secret", "ä".repeat(16))::get).isPresent());
+        var e = assertThrows(IllegalArgumentException.class, () -> SwitchyardConfig.read(options("secret", "ä".repeat(15) + "a")::get));
+        assertEquals("--spi-events-listener--switchyard--secret must be at least 32 bytes in UTF-8", e.getMessage());
+    }
+
+    @Test
+    void httpProxyUrlLogsWarning() {
+        SwitchyardConfig.read(options("ingestion-url", "http://proxy/ingest")::get).orElseThrow();
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("WARN The option --spi-events-listener--switchyard--ingestion-url uses http")), lines.toString());
+        lines.clear();
+        SwitchyardConfig.read(options()::get).orElseThrow();
+        assertTrue(lines.stream().noneMatch(line -> line.contains("uses http")), lines.toString());
     }
 
     @Test

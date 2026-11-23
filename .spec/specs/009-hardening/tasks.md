@@ -35,7 +35,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   `SharedEnvironment.awaitDelivered()`, which waits until both queues are empty, used wherever a test reads the other cluster outside draining (`R-TST-1`).
   Done when: every end-to-end test that reads a replicated change outside draining awaits it first; the full verify is green, before the answer changes in T-152.
 
-- [ ] **T-128 Secret length and plain HTTP.**
+- [x] **T-128 Secret length and plain HTTP.**
   The minimum of 32 UTF-8 bytes for the shared secret in the extension and in the proxy, each with its own constant, and the startup `WARN` for an `http` URL on either side (`R-CFG-11`, `R-LOG-3`).
   Done when: `SecretTest` and `SwitchyardConfigTest` cover a short secret and an `http` URL; the examples' and tests' secrets meet the minimum.
 
