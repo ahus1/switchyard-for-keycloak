@@ -34,9 +34,9 @@ class StatelessIT {
         // 26.8.2 requires a cluster name with stateless and embedded Infinispan (SC-3)
         environment.startStatelessGreen(Map.of("KC_CACHE_EMBEDDED_CLUSTER_NAME", "switchyard-green"));
         clientSecret = environment.secrets().clientSecret();
-        awaitNoBacklog();
+        awaitDelivered();
         environment.proxy().cutover("DRAINING_TO_GREEN");
-        awaitNoBacklog();
+        awaitDelivered();
         environment.proxy().cutover("GREEN");
     }
 
@@ -47,8 +47,8 @@ class StatelessIT {
         }
     }
 
-    private static void awaitNoBacklog() {
-        SharedEnvironment.awaitNoBacklog(environment);
+    private static void awaitDelivered() {
+        SharedEnvironment.awaitDelivered(environment);
     }
 
     private static Browser browser(KeycloakNode node) {
@@ -60,11 +60,11 @@ class StatelessIT {
     void accessTokenRevokedOnGreenIsInactiveOnBlue() {
         TestUser user = createUser(environment.greenNode());
         String accessToken = browser(environment.greenNode()).login(user.username(), user.password(), clientSecret).get("access_token").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertTrue(browser(environment.blueNode()).active(accessToken, clientSecret), "the token on BLUE before the revocation");
 
         new Browser(environment.publicUrl(), environment.publicUrl()).revokeAccessToken(accessToken, clientSecret);
-        awaitNoBacklog();
+        awaitDelivered();
         assertFalse(browser(environment.greenNode()).active(accessToken, clientSecret), "the token on GREEN");
         assertFalse(browser(environment.blueNode()).active(accessToken, clientSecret), "the token on BLUE");
     }

@@ -51,7 +51,7 @@ class VerifiableCredentialsIT {
         assertEquals(201, scope.statusCode(), scope.body());
         environment.cloneBlueDatabase();
         environment.startGreen();
-        awaitNoBacklog();
+        awaitDelivered();
     }
 
     @AfterAll
@@ -73,13 +73,13 @@ class VerifiableCredentialsIT {
             Tables tables = Tables.of(userId);
             String credentialId = addCredential(blue, userId);
             String issuedOnBlue = addIssued(blue, userId, credentialId, System.currentTimeMillis() + 3_600_000);
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(credentialId + "|" + SCOPE_ID, environment.queryGreenDatabase(
                     "select id, client_scope_id from " + tables.credentials + " where user_id = '" + userId + "'").strip(), "on GREEN");
             assertEquals(issuedOnBlue, issued(environment::queryGreenDatabase, tables, userId), "on GREEN");
 
             String issuedOnGreen = addIssued(green, userId, credentialId, System.currentTimeMillis() + 3_600_000);
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(sorted(issuedOnBlue, issuedOnGreen), issued(environment::queryBlueDatabase, tables, userId), "on BLUE");
         }
     }
@@ -93,16 +93,16 @@ class VerifiableCredentialsIT {
             String credentialId = addCredential(blue, userId);
             String first = addIssued(blue, userId, credentialId, null);
             String second = addIssued(blue, userId, credentialId, null);
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(sorted(first, second), issued(environment::queryGreenDatabase, tables, userId), "on GREEN");
 
             String vc = REALM_PATH + "/users/" + userId + "/vc";
             assertEquals(204, blue.admin().send("DELETE", vc + "/issued-credentials/" + first, "").statusCode());
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(second, issued(environment::queryGreenDatabase, tables, userId), "the issued credential is gone on GREEN");
 
             assertEquals(204, blue.admin().send("DELETE", vc + "/credentials/" + SCOPE_NAME, "").statusCode());
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals("", environment.queryGreenDatabase("select id from " + tables.credentials + " where user_id = '" + userId + "'").strip(),
                     "the verifiable credential is gone on GREEN");
             assertEquals("", issued(environment::queryGreenDatabase, tables, userId), "with its issued credentials");
@@ -118,11 +118,11 @@ class VerifiableCredentialsIT {
             Tables tables = Tables.of(userId);
             String credentialId = addCredential(blue, userId);
             String issued = addIssued(blue, userId, credentialId, null);
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(issued, issued(environment::queryGreenDatabase, tables, userId), "on GREEN");
 
             assertEquals(204, green.admin().send("DELETE", REALM_PATH + "/switchyard-test/issued-verifiable-credentials/" + issued, "").statusCode());
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals("", issued(environment::queryBlueDatabase, tables, userId), "the issued credential is gone on BLUE");
         }
     }
@@ -136,7 +136,7 @@ class VerifiableCredentialsIT {
         String credentialId = addCredential(blue, userId);
         String valid = addIssued(blue, userId, credentialId, System.currentTimeMillis() + 3_600_000);
         String expired = addIssued(blue, userId, credentialId, System.currentTimeMillis() - 1_000);
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(sorted(valid, expired), issued(environment::queryBlueDatabase, tables, userId), "both on BLUE");
         assertEquals(valid, issued(environment::queryGreenDatabase, tables, userId), "only the valid one on GREEN");
     }
@@ -206,8 +206,8 @@ class VerifiableCredentialsIT {
         return String.join("\n", List.of(ids).stream().sorted().toList());
     }
 
-    private static void awaitNoBacklog() {
-        SharedEnvironment.awaitNoBacklog(environment);
+    private static void awaitDelivered() {
+        SharedEnvironment.awaitDelivered(environment);
     }
 
     private static String json(Object value) {

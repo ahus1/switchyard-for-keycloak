@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.io.IOException;
@@ -66,7 +66,7 @@ class OperatingIT {
         // Step 2: asleep, a login creates no batch.
         ProxyNode proxy = environment.proxy();
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
-        awaitNoBacklog();
+        awaitDelivered();
         JsonNode slept = proxy.capture("SLEEPING");
         assertEquals("SLEEPING", slept.get("capture").asText());
         awaitState(environment.blueNode(), "SLEEPING");
@@ -82,7 +82,7 @@ class OperatingIT {
         awaitState(environment.greenNode(), "RECORDING");
 
         // Step 3: GREEN does not run, and its database is a fresh clone; awake, a login is queued for GREEN before it completes (R-E2E-1 steps 1 to 4).
-        awaitNoBacklog();
+        awaitDelivered();
         environment.stopGreen();
         Await.until(TIMEOUT, "the proxy sees GREEN as not ready", () -> !proxy.status().get("targets").get("GREEN").get("ready").asBoolean());
         environment.cloneBlueDatabase();
@@ -105,7 +105,7 @@ class OperatingIT {
         Await.until(TIMEOUT, "the session " + sid + " on GREEN", () -> session(greenNode, userId, sid) != null);
         Await.until(TIMEOUT, "the proxy sees GREEN recording",
                 () -> "RECORDING".equals(proxy.status().get("targets").get("GREEN").get("capture").path("state").asText()));
-        awaitNoBacklog();
+        awaitDelivered();
         proxy.cutover("DRAINING_TO_GREEN");
         proxy.cutover("GREEN");
         // GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
@@ -115,15 +115,16 @@ class OperatingIT {
             tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
             assertEquals(sid, Browser.claims(tokens.get("access_token").asText()).get("sid").asText());
             assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
+            awaitDelivered();
             assertTrue(session(environment.blueNode(), userId, sid).get("lastAccess").asLong() > lastAccessBefore,
-                    "BLUE has the later last refresh time when the response arrives");
+                    "BLUE has the later last refresh time");
             assertNotNull(Browser.codeOf(browser.authorizeWithSso()), "GREEN issues a code without a login form");
         } finally {
             greenNode.setTimeOffset(0);
         }
 
         // Step 6: a new proxy with the state file keeps mode GREEN.
-        awaitNoBacklog();
+        awaitDelivered();
         ProxyNode restarted = environment.restartProxy();
         assertEquals(proxy.publicUrl(), restarted.publicUrl(), "the same host port, so the clusters' hostname still matches");
         JsonNode status = restarted.status();
@@ -134,7 +135,7 @@ class OperatingIT {
         Await.until(TIMEOUT, "the restarted proxy names both versions",
                 () -> versions.blueVersion().equals(restarted.status().get("targets").get("BLUE").path("keycloakVersion").asText())
                         && versions.greenVersion().equals(restarted.status().get("targets").get("GREEN").path("keycloakVersion").asText()));
-        awaitNoBacklog();
+        awaitDelivered();
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
 
@@ -143,14 +144,14 @@ class OperatingIT {
         assertEquals(409, restarted.purge("BLUE").statusCode());
 
         // Step 8: back to BLUE, where the session still works, and its logout reaches GREEN (R-E2E-1 steps 10 to 13).
-        awaitNoBacklog();
+        awaitDelivered();
         restarted.cutover("DRAINING_TO_BLUE");
         restarted.cutover("BLUE");
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
         browser.logout(tokens.get("refresh_token").asText(), clientSecret);
         Await.until(TIMEOUT, "the session " + sid + " gone from GREEN", () -> session(greenNode, userId, sid) == null);
-        awaitNoBacklog();
+        awaitDelivered();
         JsonNode targets = restarted.status().get("targets");
         for (String target : new String[] {"BLUE", "GREEN"}) {
             assertEquals(0, targets.get(target).get("failed").asLong(), "failed batches for " + target);

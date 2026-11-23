@@ -164,13 +164,16 @@ final class SharedEnvironment {
         return stats.get("pending").asLong() + stats.get("inFlight").asLong() + stats.get("delivered").asLong() + stats.get("failed").asLong();
     }
 
-    /** Waits until both clusters are ready and the proxy has no pending or in-flight batches. */
-    static void awaitNoBacklog() {
-        awaitNoBacklog(environment);
+    /**
+     * Waits until both clusters are ready and the proxy has no pending or in-flight batches, so the changes made so far are replicated.
+     * Outside draining the proxy's answer to the extension does not imply it (R-TST-1).
+     */
+    static void awaitDelivered() {
+        awaitDelivered(environment);
     }
 
     /** Waits until both clusters of an environment are ready and its proxy has no pending or in-flight batches. */
-    static void awaitNoBacklog(SwitchyardEnvironment environment) {
+    static void awaitDelivered(SwitchyardEnvironment environment) {
         Await.until(TIMEOUT, "no pending or in-flight batches", () -> {
             JsonNode targets = environment.proxy().status().get("targets");
             for (String target : new String[] {"BLUE", "GREEN"}) {

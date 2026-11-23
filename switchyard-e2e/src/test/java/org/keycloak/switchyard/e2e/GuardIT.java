@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
@@ -39,7 +39,7 @@ class GuardIT {
     void lockReleasedBeforeTheTimeoutSendsTheBatchGuardedAfterRetries() {
         KeycloakNode blue = environment.blueNode();
         TestUser user = createUser(blue);
-        awaitNoBacklog();
+        awaitDelivered();
 
         CompletableFuture<String> lock = holdUser(user, "1.1");
         String sid;
@@ -48,7 +48,7 @@ class GuardIT {
         } finally {
             lock.join();
         }
-        awaitNoBacklog();
+        awaitDelivered();
 
         List<String> lines = guardLines(blue, user);
         assertTrue(lines.stream().anyMatch(line -> line.contains("Guard attempt")), "a failed attempt: " + lines);
@@ -61,7 +61,7 @@ class GuardIT {
     void lockHeldPastTheTimeoutSendsTheBatchUnguardedWithAWarning() {
         KeycloakNode blue = environment.blueNode();
         TestUser user = createUser(blue);
-        awaitNoBacklog();
+        awaitDelivered();
 
         CompletableFuture<String> lock = holdUser(user, "4.1");
         String sid;
@@ -70,7 +70,7 @@ class GuardIT {
         } finally {
             lock.join();
         }
-        awaitNoBacklog();
+        awaitDelivered();
 
         List<String> warnings = guardLines(blue, user).stream().filter(line -> line.contains("Guard timed out")).toList();
         assertFalse(warnings.isEmpty(), "the WARN line of the unguarded send");
@@ -88,7 +88,7 @@ class GuardIT {
         // a first name in federated storage creates the federated user row
         assertEquals(204, blue.admin().send("PUT", "/" + SwitchyardEnvironment.REALM + "/switchyard-test/users/" + userId + "/attributes/firstName",
                 "Flynn").statusCode());
-        awaitNoBacklog();
+        awaitDelivered();
 
         CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
                 "SELECT 1 FROM federated_user WHERE id = '" + userId + "' FOR NO KEY UPDATE", "1.1");
@@ -98,7 +98,7 @@ class GuardIT {
         } finally {
             lock.join();
         }
-        awaitNoBacklog();
+        awaitDelivered();
 
         List<String> lines = blue.logs().lines().filter(line -> line.contains("Guard") && line.contains(userId)).toList();
         assertTrue(lines.stream().anyMatch(line -> line.contains("Guard attempt")), "a failed attempt: " + lines);

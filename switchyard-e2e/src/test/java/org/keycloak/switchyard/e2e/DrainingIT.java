@@ -4,7 +4,7 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
@@ -44,7 +44,7 @@ class DrainingIT {
         Browser stale = new Browser(proxy.publicUrl(), proxy.publicUrl());
         stale.openLoginForm();
 
-        awaitNoBacklog();
+        awaitDelivered();
         proxy.cutover("DRAINING_TO_GREEN");
         try {
             String location = browser.submitLoginForm(user.username(), user.password());
@@ -65,7 +65,7 @@ class DrainingIT {
             stale.openLoginForm();
             assertTrue(stale.cookie(AUTH_SESSION_ID).endsWith("~sy-green"), "a new flow reaches GREEN: " + stale.cookie(AUTH_SESSION_ID));
         } finally {
-            awaitNoBacklog();
+            awaitDelivered();
             proxy.cutover("BLUE");
         }
     }

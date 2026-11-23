@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.credential;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.remainingRecoveryCodes;
@@ -113,7 +113,7 @@ class FederatedUsersIT {
         setUp.login(username, password, clientSecret);
         usedPeriods.add(Browser.period(System.currentTimeMillis()));
         String secret = setUp.otpSecret();
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(credential(blue, userId, "otp").get("id").asText(), credential(green, userId, "otp").get("id").asText(), "the OTP credential");
         assertEquals(0, green.admin().get(REALM_PATH + "/users/" + userId).get("requiredActions").size(), "the required action is done on GREEN");
         try {
@@ -123,6 +123,7 @@ class FederatedUsersIT {
                     .login(username, password, clientSecret);
             assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
 
+            awaitDelivered();
             proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
             JsonNode onBlue = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
@@ -148,7 +149,7 @@ class FederatedUsersIT {
         blue.admin().put(path, representation);
         assertEquals(204, blue.admin().send("DELETE", path + "/role-mappings/realm",
                 "[" + blue.admin().get(REALM_PATH + "/roles/switchyard-user") + "]").statusCode(), "the removed role mapping");
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(List.of("VERIFY_EMAIL"), texts(green.admin().get(path).get("requiredActions")), "the required actions on GREEN");
         assertFalse(realmRoles(green, userId).contains("switchyard-user"), "the role mapping is gone on GREEN");
         assertEquals(realmRoles(blue, userId), realmRoles(green, userId), "the role mappings");
@@ -168,11 +169,11 @@ class FederatedUsersIT {
         String clientSecret = environment.secrets().clientSecret();
         List<String> codes = List.of("FEDERATED1AAAA", "FEDERATED2BBBB", "FEDERATED3CCCC");
         createCredential(blue, userId, SharedEnvironment.recoveryCodes(codes));
-        awaitNoBacklog();
+        awaitDelivered();
         offerRecoveryCodes(true);
         try {
             new Browser(environment.publicUrl(), blue.baseUrl()).recoveryCode(codes.get(0)).login(username, password, clientSecret);
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(2, remainingRecoveryCodes(green, userId), "the remaining codes on GREEN");
             assertThrows(IllegalStateException.class,
                     () -> new Browser(environment.publicUrl(), green.baseUrl()).recoveryCode(codes.get(0)).login(username, password, clientSecret),
@@ -182,7 +183,7 @@ class FederatedUsersIT {
         }
 
         String otpId = createCredential(blue, userId, SharedEnvironment.otp("federated-otp-secret", "totp", "First"));
-        awaitNoBacklog();
+        awaitDelivered();
         blue.admin().putText(REALM_PATH + "/users/" + userId + "/credentials/" + otpId + "/userLabel", "Second");
         Await.until(SharedEnvironment.TIMEOUT, "the label on GREEN", () -> "Second".equals(credential(green, userId, "otp").path("userLabel").asText()));
         assertEquals(credentialIds(blue, userId), credentialIds(green, userId), "the credentials in order");
@@ -198,12 +199,12 @@ class FederatedUsersIT {
         String sid = Browser.claims(login(blue, 5).get("refresh_token").asText()).get("sid").asText();
         setFirstName(blue, userId, "Frank");
         createCredential(blue, userId, SharedEnvironment.otp("removed-otp-secret", "totp", "Removed"));
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals("Frank", green.admin().get(path).path("firstName").asText());
         assertNotNull(session(green, userId, sid), "the session on GREEN");
 
         blue.admin().delete(path);
-        awaitNoBacklog();
+        awaitDelivered();
         String removal = "The test federation removes the user " + userId;
         assertTrue(blue.logs().contains(removal), "BLUE's administrator removes the user from the federation");
         assertFalse(green.logs().contains(removal), "GREEN's apply never calls the federation's removal");
@@ -225,7 +226,7 @@ class FederatedUsersIT {
         String path = REALM_PATH + "/users/" + userId;
         String sid = Browser.claims(login(blue, 6).get("refresh_token").asText()).get("sid").asText();
         setFirstName(blue, userId, "Fritz");
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals("Fritz", green.admin().get(path).path("firstName").asText());
 
         int now = (int) (System.currentTimeMillis() / 1000);
@@ -242,7 +243,7 @@ class FederatedUsersIT {
 
         HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", "{\"users\":[\"" + userId + "\"]}");
         assertEquals(202, response.statusCode(), response.body());
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals("Fritz", green.admin().get(path).path("firstName").asText(), "the attribute from BLUE");
         assertTrue(green.admin().get(path).get("requiredActions").isEmpty(), "the required actions from BLUE");
         assertNull(session(green, userId, leftover), "the resync removes the session BLUE does not have");
@@ -285,13 +286,13 @@ class FederatedUsersIT {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
-        awaitNoBacklog();
+        awaitDelivered();
         String firstName = "SQL";
         environment.queryGreenDatabase("UPDATE user_entity SET first_name = '" + firstName + "' WHERE id = '" + user.id() + "'");
 
         JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), environment.secrets().clientSecret());
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertNotNull(session(green, user.id(), sid), "the login's session on GREEN");
         assertEquals(firstName, greenFirstName(user), "a user item from the login overwrote GREEN's first name");
 
@@ -329,7 +330,7 @@ class FederatedUsersIT {
             post(green, "/users/" + userId + "/issued-verifiable-credentials", Map.of("verifiableCredentialId", credentialId,
                     "clientId", SwitchyardEnvironment.CLIENT_ID, "expiresAt", System.currentTimeMillis() + 3_600_000));
         }
-        awaitNoBacklog();
+        awaitDelivered();
 
         for (String userId : List.of(user.id(), federated)) {
             String warning = "User " + userId + " has verifiable credentials on the source's Keycloak " + settings.greenVersion();
@@ -369,7 +370,7 @@ class FederatedUsersIT {
         KeycloakNode blue = environment.blueNode();
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(blue);
-        awaitNoBacklog();
+        awaitDelivered();
         String password = "pw-" + UUID.randomUUID();
         green.pause();
         try {
@@ -391,13 +392,13 @@ class FederatedUsersIT {
                     .orElseThrow(() -> new AssertionError("no shutdown line for " + user.id() + "\n" + environment.stoppedProxyLogs()));
             assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
-            awaitNoBacklog();
+            awaitDelivered();
             assertThrows(IllegalStateException.class, () -> new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password,
                     environment.secrets().clientSecret()), "GREEN missed the discarded batch");
 
             HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", line.substring(line.indexOf("to resync, send ") + 16));
             assertEquals(202, response.statusCode(), response.body());
-            awaitNoBacklog();
+            awaitDelivered();
             new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password, environment.secrets().clientSecret());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
@@ -414,7 +415,7 @@ class FederatedUsersIT {
     void batchOfAnotherKeyOrWithAMovedItemAppliesNothing() {
         KeycloakNode green = environment.greenNode();
         TestUser user = createUser(environment.blueNode());
-        awaitNoBacklog();
+        awaitDelivered();
         String path = REALM_PATH + "/users/" + user.id();
         List<SwitchyardPayload> items = List.of(
                 new UserUpsert(user.id(), null, null, null, "Changed", null, null, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -483,7 +484,7 @@ class FederatedUsersIT {
 
     private static void restoreBlue() {
         ProxyNode proxy = environment.proxy();
-        awaitNoBacklog();
+        awaitDelivered();
         String mode = proxy.status().get("mode").asText();
         if (mode.equals("GREEN")) {
             proxy.cutover("DRAINING_TO_BLUE");

@@ -76,7 +76,7 @@ class CompletenessIT {
         JsonNode tokens = client.clientCredentials(secret);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
         String userId = Browser.claims(tokens.get("access_token").asText()).get("sub").asText();
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         assertNotNull(SharedEnvironment.session(environment.greenNode(), userId, sid), "the session on GREEN");
         try {
             proxy.cutover("DRAINING_TO_GREEN");
@@ -101,12 +101,12 @@ class CompletenessIT {
     /** Step 4, R-SPI-52: a client without refresh tokens for the grant gets a transient session, which sends nothing. */
     @Test
     void transientServiceAccountSessionSendsNothing() {
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         long before = SharedEnvironment.accepted("GREEN");
         JsonNode tokens = new Browser(environment.publicUrl(), environment.blueNode().baseUrl()).client(SERVICE_CLIENT)
                 .clientCredentials(environment.secrets().clientSecret());
         assertNull(tokens.get("refresh_token"), "no refresh token");
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         assertEquals(before, SharedEnvironment.accepted("GREEN"), "batches GREEN's queue accepted");
     }
 
@@ -129,7 +129,7 @@ class CompletenessIT {
         } finally {
             blue.admin().put(REALM_PATH, Map.of("eventsEnabled", false, "adminEventsEnabled", false, "adminEventsDetailsEnabled", false));
         }
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
 
         JsonNode events = events(blue, user.id());
         assertTrue(texts(events, "type").containsAll(List.of("LOGIN", "LOGIN_ERROR")), events.toString());
@@ -160,7 +160,7 @@ class CompletenessIT {
         } finally {
             blue.admin().put(REALM_PATH, Map.of("eventsEnabled", false));
         }
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         JsonNode login = null;
         for (JsonNode event : events(blue, user.id())) {
             login = "LOGIN".equals(event.get("type").asText()) ? event : login;
@@ -173,7 +173,7 @@ class CompletenessIT {
                 + UUID.randomUUID() + "\",\"time\":" + login.get("time").asLong() + "}]}";
         HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", body);
         assertEquals(202, response.statusCode(), response.body());
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         assertEquals(JSON.createArrayNode().add(login), events(green, user.id()), "the event back on GREEN, and nothing for the one BLUE does not hold");
     }
 
@@ -203,11 +203,11 @@ class CompletenessIT {
 
     static void labelChangeReaches(SwitchyardEnvironment environment, KeycloakNode source, KeycloakNode target) {
         TestUser user = createUser(source, otp(OTP_SECRET, "totp", "phone"));
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         String credentialId = credential(target, user.id(), "otp").get("id").asText();
 
         source.admin().putText(REALM_PATH + "/users/" + user.id() + "/credentials/" + credentialId + "/userLabel", "tablet");
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
 
         assertEquals("tablet", credential(target, user.id(), "otp").get("userLabel").asText(), "the label on " + target.name());
     }
@@ -215,11 +215,11 @@ class CompletenessIT {
     static void usedHotpCodeFailsOn(SwitchyardEnvironment environment, KeycloakNode source, KeycloakNode target) {
         TestUser user = createUser(source, otp(OTP_SECRET, "hotp", "token"));
         source.admin().put(REALM_PATH + "/users/" + user.id(), Map.of("requiredActions", List.of("UPDATE_PASSWORD")));
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
         String code = Browser.hotp(OTP_SECRET, 0);
 
         new Browser(environment.publicUrl(), source.baseUrl()).otpCode(code).loginUntilPasswordUpdate(user.username(), user.password());
-        SharedEnvironment.awaitNoBacklog(environment);
+        SharedEnvironment.awaitDelivered(environment);
 
         assertEquals(1, otpCounter(target, user.id()), "the counter on " + target.name());
         IllegalStateException rejected = assertThrows(IllegalStateException.class,

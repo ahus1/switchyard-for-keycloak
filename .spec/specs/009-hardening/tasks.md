@@ -31,7 +31,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase B: small, local changes
 
-- [ ] **T-127 Awaiting replication in the end-to-end tests.**
+- [x] **T-127 Awaiting replication in the end-to-end tests.**
   `SharedEnvironment.awaitDelivered()`, which waits until both queues are empty, used wherever a test reads the other cluster outside draining (`R-TST-1`).
   Done when: every end-to-end test that reads a replicated change outside draining awaits it first; the full verify is green, before the answer changes in T-152.
 

@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,7 +59,7 @@ class FullFidelityIT {
         for (KeycloakNode node : List.of(blueNode, greenNode)) {
             node.admin().put(profilePath, profile);
         }
-        awaitNoBacklog();
+        awaitDelivered();
         try {
             // Step 1
             String username = "full-" + UUID.randomUUID();
@@ -118,20 +118,20 @@ class FullFidelityIT {
                 greenNode.setTimeOffset(0);
             }
             assertEquals(sid, Browser.claims(refreshed.get("refresh_token").asText()).get("sid").asText());
-            awaitNoBacklog();
+            awaitDelivered();
             assertTrue(offlineSession(blueNode, userId, sid).get("lastAccess").asLong() > refreshedBefore, "BLUE has the later refresh time");
             assertSameState(userId, "step 4");
 
             // Step 5
             browser.revokeConsent(refreshed.get("access_token").asText(), CONSENT_CLIENT);
-            awaitNoBacklog();
+            awaitDelivered();
             assertNull(offlineSession(blueNode, userId, sid), "no offline session on BLUE");
             assertEquals("", state(blueNode, userId).get("consents"), "no consent on BLUE");
             assertSameState(userId, "step 5");
 
             // Step 6
             admin.post(path + "/logout", Map.of());
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals("", state(blueNode, userId).get("sessions"), "no session on BLUE");
             assertSameState(userId, "step 6");
 
@@ -139,10 +139,10 @@ class FullFidelityIT {
             proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
             admin.delete(path);
-            awaitNoBacklog();
+            awaitDelivered();
             assertNull(greenNode.admin().get(path), "no user on GREEN");
         } finally {
-            awaitNoBacklog();
+            awaitDelivered();
             String mode = proxy.status().get("mode").asText();
             if (mode.equals("GREEN")) {
                 proxy.cutover("DRAINING_TO_BLUE");
@@ -158,7 +158,7 @@ class FullFidelityIT {
 
     /** Asserts that both clusters' admin API shows the same state of the user, once the queue has drained. */
     private static void assertSameState(String userId, String step) {
-        awaitNoBacklog();
+        awaitDelivered();
         Map<String, String> blue = state(environment.blueNode(), userId);
         Map<String, String> green = state(environment.greenNode(), userId);
         assertEquals(blue, green, step);

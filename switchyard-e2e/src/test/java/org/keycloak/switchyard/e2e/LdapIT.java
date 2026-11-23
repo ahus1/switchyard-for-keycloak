@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -64,7 +64,7 @@ class LdapIT {
         usedPeriods.add(Browser.period(System.currentTimeMillis()));
         String secret = setUp.otpSecret();
         assertNotNull(secret, "the OTP set up on BLUE");
-        awaitNoBacklog();
+        awaitDelivered();
         List<String> otp = credentialIds(blue, userId, "otp");
         assertEquals(1, otp.size(), "the OTP credential on BLUE");
         assertEquals(otp, credentialIds(green, userId, "otp"), "the OTP credential on GREEN");
@@ -77,7 +77,7 @@ class LdapIT {
             JsonNode onGreen = browser().kcAction("UPDATE_PASSWORD").otpCode(Browser.unusedTotp(secret, usedPeriods)).newPassword(newPassword)
                     .login(username, password, clientSecret);
             assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
-            awaitNoBacklog();
+            awaitDelivered();
             for (KeycloakNode node : List.of(blue, green)) {
                 assertTrue(credentialIds(node, userId, "password").isEmpty(), "the new password is in the directory, not in federated storage of " + node.name());
             }
@@ -95,7 +95,7 @@ class LdapIT {
 
         blue.admin().delete(path);
         assertFalse(environment.inDirectory(username), "BLUE's removal deletes the user from the directory");
-        awaitNoBacklog();
+        awaitDelivered();
         // a call of LDAP's removal on GREEN would fail for the deleted entry, and the batch would not drain
         assertEquals(0, localData(userId), "GREEN holds none of the user's local data");
         assertEquals(404, green.admin().send("GET", path, "").statusCode(), "the user on GREEN");
@@ -131,7 +131,7 @@ class LdapIT {
                 .findFirst().orElseThrow(() -> new AssertionError("no batch with the session " + sid + " on " + source.name()));
         int user = batch.indexOf("USER_UPSERT " + userId);
         assertTrue(user >= 0 && user < batch.indexOf("SESSION_SYNC " + sid), "the user before its session on " + source.name() + ": " + batch);
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(SwitchyardEnvironment.LDAP_WITH_IMPORT_ID, target.admin().get(PATH + "/users/" + userId).path("federationLink").asText(),
                 "the imported user on " + target.name());
         assertNotNull(session(target, userId, sid), "the session on " + target.name());
@@ -179,7 +179,7 @@ class LdapIT {
 
     private static void restoreBlue() {
         ProxyNode proxy = environment.proxy();
-        awaitNoBacklog();
+        awaitDelivered();
         String mode = proxy.status().get("mode").asText();
         if (mode.equals("GREEN")) {
             proxy.cutover("DRAINING_TO_BLUE");

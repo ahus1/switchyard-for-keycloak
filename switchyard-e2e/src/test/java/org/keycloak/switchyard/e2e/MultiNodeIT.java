@@ -57,7 +57,7 @@ class MultiNodeIT {
         environment.cloneBlueDatabase();
         environment.startGreen();
         clientSecret = environment.secrets().clientSecret();
-        awaitNoBacklog();
+        awaitDelivered();
     }
 
     @AfterAll
@@ -146,7 +146,7 @@ class MultiNodeIT {
         } catch (Exception e) {
             throw new IllegalStateException(name, e);
         }
-        awaitNoBacklog();
+        awaitDelivered();
 
         Map<String, Integer> differences = new TreeMap<>();
         int differing = 0;
@@ -270,8 +270,8 @@ class MultiNodeIT {
         return environment.proxy().status().get("targets").get("GREEN").get("failed").asLong();
     }
 
-    private static void awaitNoBacklog() {
-        SharedEnvironment.awaitNoBacklog(environment);
+    private static void awaitDelivered() {
+        SharedEnvironment.awaitDelivered(environment);
     }
 
     private static void write(String report) {

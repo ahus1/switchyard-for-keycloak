@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
@@ -70,7 +70,7 @@ class CaptureIT {
         JsonNode tokens = browser.login(user.username(), user.password(), clientSecret);
         assertEquals(2, accepted("GREEN") - before, "one batch each for LOGIN and CODE_TO_TOKEN when the login completes");
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         JsonNode copied = greenNode.admin().get(REALM_PATH + "/users/" + user.id());
         assertNotNull(copied, "the user on GREEN");
         JsonNode original = blueNode.admin().get(REALM_PATH + "/users/" + user.id());
@@ -91,7 +91,7 @@ class CaptureIT {
         before = accepted("GREEN");
         browser.logout(refreshed.get("refresh_token").asText(), clientSecret);
         assertEquals(1, accepted("GREEN") - before, "logout");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(session(greenNode, user.id(), sid), "the session is gone from GREEN");
     }
 
@@ -106,7 +106,7 @@ class CaptureIT {
         JsonNode claims = Browser.claims(tokens.get("refresh_token").asText());
         assertEquals("Offline", claims.get("typ").asText());
         String sid = claims.get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         JsonNode source = offlineSession(blueNode, user.id(), sid);
         JsonNode copied = offlineSession(greenNode, user.id(), sid);
         assertNotNull(copied, "the offline session on GREEN");
@@ -121,7 +121,7 @@ class CaptureIT {
         } finally {
             blueNode.setTimeOffset(0);
         }
-        awaitNoBacklog();
+        awaitDelivered();
         JsonNode refreshed = offlineSession(blueNode, user.id(), sid);
         assertTrue(refreshed.get("lastAccess").asLong() > source.get("lastAccess").asLong(), "the refresh on BLUE");
         assertEquals(refreshed.get("lastAccess"), offlineSession(greenNode, user.id(), sid).get("lastAccess"), "the refresh time on GREEN");
@@ -133,13 +133,13 @@ class CaptureIT {
         TestUser user = createUser(environment.blueNode());
         assertTrue(passwordCredential(user).contains("argon2"), "BLUE's default hash");
         new Browser(environment.publicUrl(), environment.blueNode().baseUrl()).login(user.username(), user.password(), clientSecret);
-        awaitNoBacklog();
+        awaitDelivered();
 
         long before = accepted("BLUE");
         new Browser(environment.publicUrl(), environment.greenNode().baseUrl()).login(user.username(), user.password(), clientSecret);
 
         assertEquals(2, accepted("BLUE") - before, "a user that an apply created is captured on GREEN like any other");
-        awaitNoBacklog();
+        awaitDelivered();
     }
 
     @Test
@@ -156,7 +156,7 @@ class CaptureIT {
             environment.proxy().unpause();
         }
         assertTrue(elapsed.compareTo(Duration.ofSeconds(6)) < 0, "two dispatches of at most 2 s each, took " + elapsed);
-        awaitNoBacklog();
+        awaitDelivered();
 
         String logs = environment.blueNode().logs();
         assertTrue(logs.contains("Dispatch failed for batch"), "one WARN per failed dispatch");
@@ -187,7 +187,7 @@ class CaptureIT {
         }
 
         assertEquals(refreshes, accepted("GREEN") - before);
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(session(environment.blueNode(), user.id(), sid).get("lastAccess"), session(environment.greenNode(), user.id(), sid).get("lastAccess"));
     }
 
@@ -208,7 +208,7 @@ class CaptureIT {
         blueNode.admin().post(path + "/federated-identity/" + IDP, Map.of("identityProvider", IDP, "userId", "idp-" + user.id(), "userName", user.username()));
         String organization = organizationId(blueNode);
         blueNode.admin().post(REALM_PATH + "/organizations/" + organization + "/members", user.id());
-        awaitNoBacklog();
+        awaitDelivered();
 
         JsonNode copied = greenNode.admin().get(path);
         assertNotNull(copied, "the user on GREEN");
@@ -222,7 +222,7 @@ class CaptureIT {
         blueNode.admin().delete(REALM_PATH + "/organizations/" + organization + "/members/" + user.id());
         blueNode.admin().delete(path + "/groups/" + groupId(blueNode, "staff"));
         blueNode.admin().delete(path + "/federated-identity/" + IDP);
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(greenNode.admin().get(REALM_PATH + "/organizations/" + organizationId(greenNode) + "/members/" + user.id()), "the member left");
         assertEquals(List.of(), texts(greenNode.admin().get(path + "/groups"), "path"));
         assertEquals(List.of(), texts(greenNode.admin().get(path + "/federated-identity"), "identityProvider"));
@@ -243,13 +243,13 @@ class CaptureIT {
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
 
         browser.updateFirstName(tokens.get("access_token").asText(), "Renamed");
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals("Renamed", greenNode.admin().get(REALM_PATH + "/users/" + user.id()).get("firstName").asText());
         assertTrue(clientSessionIds(greenNode).contains(sid), "the session on GREEN");
 
         browser.deleteAccount(user.username(), user.password());
         assertNull(blueNode.admin().get(REALM_PATH + "/users/" + user.id()), "the user is gone from BLUE");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(greenNode.admin().get(REALM_PATH + "/users/" + user.id()), "the user is gone from GREEN");
         assertFalse(clientSessionIds(greenNode).contains(sid), "the session is gone from GREEN");
     }
@@ -260,11 +260,11 @@ class CaptureIT {
         TestUser user = createUser(environment.blueNode());
         String sid = Browser.claims(new Browser(environment.publicUrl(), environment.blueNode().baseUrl())
                 .login(user.username(), user.password(), environment.secrets().clientSecret()).get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertTrue(clientSessionIds(greenNode).contains(sid), "the session on GREEN");
 
         environment.blueNode().admin().delete(REALM_PATH + "/users/" + user.id());
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(greenNode.admin().get(REALM_PATH + "/users/" + user.id()), "the user is gone from GREEN");
         assertFalse(clientSessionIds(greenNode).contains(sid), "the session is gone from GREEN");
     }
@@ -285,7 +285,7 @@ class CaptureIT {
 
         environment.blueNode().admin().delete(REALM_PATH + "/organizations/" + organizationId(environment.blueNode()) + "/members/" + userId);
         assertNull(environment.blueNode().admin().get(REALM_PATH + "/users/" + userId), "Keycloak deletes a managed member it removes");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(environment.greenNode().admin().get(REALM_PATH + "/users/" + userId), "the user is gone from GREEN");
     }
 
@@ -297,17 +297,17 @@ class CaptureIT {
         TestUser user = createUser(sourceNode);
         String sid = Browser.claims(offlineLogin(new Browser(environment.publicUrl(), sourceNode.baseUrl()), user).get("refresh_token").asText())
                 .get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertNotNull(session(targetNode, user.id(), sid), "the online session on " + targetNode.name());
         assertNotNull(offlineSession(targetNode, user.id(), sid), "the offline session on " + targetNode.name());
 
         sourceNode.admin().delete(REALM_PATH + "/sessions/" + sid);
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(session(targetNode, user.id(), sid), "the online session is gone");
         assertNotNull(offlineSession(targetNode, user.id(), sid), "the offline session stays");
 
         sourceNode.admin().delete(REALM_PATH + "/sessions/" + sid + "?isOffline=true");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(offlineSession(targetNode, user.id(), sid), "the offline session is gone");
         String logs = sourceNode.logs();
         assertTrue(logs.contains("SESSION_LOGOUT " + sid + " of " + user.id()), "the user of the online session in the batch");
@@ -322,11 +322,11 @@ class CaptureIT {
         String path = REALM_PATH + "/users/" + user.id();
         String sid = Browser.claims(new Browser(environment.publicUrl(), blueNode.baseUrl())
                 .login(user.username(), user.password(), environment.secrets().clientSecret()).get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertNotNull(session(greenNode, user.id(), sid), "the session on GREEN");
 
         blueNode.admin().post(path + "/logout", Map.of());
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(session(greenNode, user.id(), sid), "the session is gone from GREEN");
         JsonNode notBefore = blueNode.admin().get(path).get("notBefore");
         assertTrue(notBefore.asInt() > 0, "the sign-out sets not-before on BLUE");
@@ -342,13 +342,13 @@ class CaptureIT {
         Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl());
         String refreshToken = offlineLogin(browser, user).get("refresh_token").asText();
         String sid = Browser.claims(refreshToken).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertNotNull(offlineSession(greenNode, user.id(), sid), "the offline session on GREEN");
 
         browser.revoke(refreshToken, clientSecret);
         assertNull(offlineSession(blueNode, user.id(), sid), "the revocation removes the offline session on BLUE");
         assertNull(session(blueNode, user.id(), sid), "and the online session it no longer needs");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
         assertNull(session(greenNode, user.id(), sid), "the online session is gone from GREEN");
     }
@@ -361,12 +361,12 @@ class CaptureIT {
         Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl());
         JsonNode tokens = offlineLogin(browser, user);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertNotNull(offlineSession(greenNode, user.id(), sid), "the offline session on GREEN");
 
         browser.revokeConsent(tokens.get("access_token").asText(), SwitchyardEnvironment.CLIENT_ID);
         assertNull(offlineSession(blueNode, user.id(), sid), "the revocation removes the offline session on BLUE");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
         assertNotNull(session(greenNode, user.id(), sid), "without a consent, the online session stays");
         assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the online client sessions");
@@ -380,7 +380,7 @@ class CaptureIT {
         String path = REALM_PATH + "/users/" + user.id();
         String sid = Browser.claims(offlineLogin(new Browser(environment.publicUrl(), blueNode.baseUrl()), user).get("refresh_token").asText())
                 .get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         UserUpsert consent = new UserUpsert(user.id(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, List.of(new ConsentSnapshot(SwitchyardEnvironment.CLIENT_ID, List.of("profile"))), null, null);
         SwitchyardBatch batch = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, List.of(consent), null, null);
@@ -390,7 +390,7 @@ class CaptureIT {
 
         blueNode.admin().delete(path + "/consents/" + SwitchyardEnvironment.CLIENT_ID);
         assertFalse(clients(blueNode, user.id(), sid).contains(SwitchyardEnvironment.CLIENT_ID), "the revoked consent detaches the client on BLUE");
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(List.of(), texts(greenNode.admin().get(path + "/consents"), "clientId"), "no consent and no offline token on GREEN");
         assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
         assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the online client sessions");
@@ -406,14 +406,14 @@ class CaptureIT {
         TestUser user = createUser(greenNode);
         JsonNode tokens = offlineLogin(new Browser(environment.publicUrl(), greenNode.baseUrl()), user);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertNotNull(session(blueNode, user.id(), sid), "the online session on BLUE");
         assertNotNull(offlineSession(blueNode, user.id(), sid), "the offline session on BLUE");
 
         new Browser(environment.publicUrl(), greenNode.baseUrl()).endApplicationSessions(tokens.get("access_token").asText(), SwitchyardEnvironment.CLIENT_ID);
         assertNull(session(greenNode, user.id(), sid), "the online session is gone from GREEN");
         assertNull(offlineSession(greenNode, user.id(), sid), "the offline session is gone from GREEN");
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(session(blueNode, user.id(), sid), "the online session is gone from BLUE");
         assertNull(offlineSession(blueNode, user.id(), sid), "the offline session is gone from BLUE");
     }

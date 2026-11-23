@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
@@ -65,14 +65,14 @@ class FlowsIT {
             String refreshToken = browser.login(user.username(), user.password(), clientSecret).get("refresh_token").asText();
             browser.client(CONSENT_CLIENT).redeem(Browser.codeOf(browser.authorizeWithSso()), clientSecret);
             String sid = Browser.claims(refreshToken).get("sid").asText();
-            awaitNoBacklog();
+            awaitDelivered();
             List<String> both = List.of(SwitchyardEnvironment.CLIENT_ID, CONSENT_CLIENT).stream().sorted().toList();
             assertEquals(both, clients(green, user.id(), sid), "the client sessions on GREEN before the reuse");
 
             Browser app = browser(blue);
             app.refresh(refreshToken, clientSecret);
             assertThrows(IllegalStateException.class, () -> app.refresh(refreshToken, clientSecret), "the reuse beyond the allowed reuse");
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(List.of(CONSENT_CLIENT), clients(blue, user.id(), sid), "the client sessions on BLUE");
             assertEquals(List.of(CONSENT_CLIENT), clients(green, user.id(), sid), "the client sessions on GREEN");
         } finally {
@@ -95,7 +95,7 @@ class FlowsIT {
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blue);
         JsonNode device = browser(blue).client(DEVICE_CLIENT).deviceAuthorization(clientSecret);
-        awaitNoBacklog();
+        awaitDelivered();
 
         proxy.cutover("DRAINING_TO_GREEN");
         try {
@@ -106,7 +106,7 @@ class FlowsIT {
             String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the device's session on GREEN");
         } finally {
-            awaitNoBacklog();
+            awaitDelivered();
             proxy.cutover("BLUE");
         }
     }
@@ -119,11 +119,11 @@ class FlowsIT {
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(blue);
         String accessToken = browser(blue).login(user.username(), user.password(), clientSecret).get("access_token").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         assertTrue(browser(green).active(accessToken, clientSecret), "the token on GREEN before the revocation");
 
         new Browser(environment.publicUrl(), environment.publicUrl()).revokeAccessToken(accessToken, clientSecret);
-        awaitNoBacklog();
+        awaitDelivered();
         assertFalse(browser(blue).active(accessToken, clientSecret), "the token on BLUE");
         assertFalse(browser(green).active(accessToken, clientSecret), "the token on GREEN");
     }
@@ -136,11 +136,11 @@ class FlowsIT {
         String clientSecret = environment.secrets().clientSecret();
         List<String> codes = List.of("RECOVERY1AAAA", "RECOVERY2BBBB", "RECOVERY3CCCC");
         TestUser user = createUser(blue, SharedEnvironment.recoveryCodes(codes));
-        awaitNoBacklog();
+        awaitDelivered();
         offerRecoveryCodes(true);
         try {
             browser(blue).recoveryCode(codes.get(0)).login(user.username(), user.password(), clientSecret);
-            awaitNoBacklog();
+            awaitDelivered();
             assertEquals(2, remainingRecoveryCodes(blue, user.id()), "the remaining codes on BLUE");
             assertEquals(2, remainingRecoveryCodes(green, user.id()), "the remaining codes on GREEN");
             assertThrows(IllegalStateException.class,
@@ -163,7 +163,7 @@ class FlowsIT {
         TestUser user = createUser(blue);
         JsonNode tokens = browser(blue).login(user.username(), user.password(), clientSecret);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         Thread.sleep(1100); // the session's last refresh is in seconds, so the apply must change it
 
         proxy.cutover("DRAINING_TO_GREEN");
@@ -176,7 +176,7 @@ class FlowsIT {
             assertNotNull(refreshed.get("access_token"));
         } finally {
             lock.join();
-            awaitNoBacklog();
+            awaitDelivered();
             proxy.cutover("BLUE");
         }
         JsonNode after = proxy.status().get("targets").get("GREEN");
@@ -201,7 +201,7 @@ class FlowsIT {
             String refreshToken = tokens.get("refresh_token").asText();
             logins.add(new Login(Browser.claims(refreshToken).get("sid").asText(), refreshToken));
         }
-        awaitNoBacklog();
+        awaitDelivered();
 
         proxy.cutover("DRAINING_TO_GREEN");
         try {
@@ -216,13 +216,13 @@ class FlowsIT {
                 CompletableFuture<Void> logout = CompletableFuture.runAsync(() -> browser(blue).logout(login.refreshToken(), clientSecret));
                 CompletableFuture.allOf(refresh, logout).join();
             }
-            awaitNoBacklog();
+            awaitDelivered();
             for (Login login : logins) {
                 assertNull(session(blue, user.id(), login.sid()), "the session " + login.sid() + " on BLUE");
                 assertNull(session(green, user.id(), login.sid()), "the session " + login.sid() + " on GREEN");
             }
         } finally {
-            awaitNoBacklog();
+            awaitDelivered();
             proxy.cutover("BLUE");
         }
     }

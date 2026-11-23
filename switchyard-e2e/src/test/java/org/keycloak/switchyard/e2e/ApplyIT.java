@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.post;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.accepted;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
@@ -117,7 +117,7 @@ class ApplyIT {
         String userId = user.id();
         JsonNode source = session(environment.blueNode(), userId, sid);
         // The proxy has copied the session to GREEN already; remove it there, so the apply below creates it.
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new SessionLogout(sid, userId))).statusCode());
         assertFalse(hasSession(userId, sid));
         int started = (int) (source.get("start").asLong() / 1000);
@@ -164,7 +164,7 @@ class ApplyIT {
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(withoutRoles)).statusCode());
         assertEquals(List.of(), roleNames(userId), "role mappings are exactly the listed ones");
 
-        awaitNoBacklog();
+        awaitDelivered();
         long fromGreenBefore = accepted("BLUE");
         assertEquals(204, apply(target, secrets.switchyardSecret(), batch(new UserDelete(userId))).statusCode());
         assertEquals(404, target.admin().send("GET", "/" + SwitchyardEnvironment.REALM + "/users/" + userId, "").statusCode());
@@ -178,7 +178,7 @@ class ApplyIT {
         String secret = environment.secrets().switchyardSecret();
         // R-SPI-59: the apply writes through the wrapped user provider and its user models, which capture nothing while applying
         String peer = cluster == ClusterName.BLUE ? "GREEN" : "BLUE";
-        awaitNoBacklog();
+        awaitDelivered();
         long fromNodeBefore = accepted(peer);
         String userId = UUID.randomUUID().toString();
         String username = "dora-" + userId;

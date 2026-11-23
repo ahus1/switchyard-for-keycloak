@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitNoBacklog;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
@@ -67,7 +67,7 @@ class ResyncIT {
         KeycloakNode blueNode = environment.blueNode();
         KeycloakNode greenNode = environment.greenNode();
         TestUser user = createUser(blueNode);
-        awaitNoBacklog();
+        awaitDelivered();
         String path = REALM_PATH + "/users/" + user.id();
         assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
 
@@ -82,7 +82,7 @@ class ResyncIT {
             environment.proxy().unpause();
         }
         assertEquals("{\"users\":[\"" + user.id() + "\"],\"sessions\":[]}", body);
-        awaitNoBacklog();
+        awaitDelivered();
         // The proxy may still read the timed-out request after the pause, so put GREEN back to the state that missed the update.
         apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null,
                 List.of(new UserUpsert(user.id(), null, null, null, "Test", null, null, null, null, null, null, null, null, null, null, null, null,
@@ -92,7 +92,7 @@ class ResyncIT {
         // D-85: the administrator sends the resync to the cluster that sent the batch, not through the proxy.
         HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, body);
         assertEquals(202, response.statusCode(), response.body());
-        awaitNoBacklog();
+        awaitDelivered();
         assertEquals("Healed", greenNode.admin().get(path).get("firstName").asText());
     }
 
@@ -107,7 +107,7 @@ class ResyncIT {
                 .get("access_token").asText();
         String kept = new Browser(environment.publicUrl(), blueNode.baseUrl()).login(user.username(), user.password(), clientSecret)
                 .get("access_token").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         String revokedId = Browser.claims(revoked).get("jti").asText();
         long expiresAt = Browser.claims(revoked).get("exp").asLong() * 1000;
         apply(blueNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.GREEN, "26.6.4", List.of(), List.of(), null,
@@ -120,7 +120,7 @@ class ResyncIT {
                 + Browser.claims(kept).get("jti").asText() + "\",\"expiresAt\":" + expiresAt + "}]}";
         HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, body);
         assertEquals(202, response.statusCode(), response.body());
-        awaitNoBacklog();
+        awaitDelivered();
         assertFalse(onGreen.active(revoked, clientSecret), "the healed revocation on GREEN");
         assertTrue(onGreen.active(kept, clientSecret), "a token that BLUE has not revoked");
     }
@@ -133,7 +133,7 @@ class ResyncIT {
         TestUser user = createUser(blueNode);
         String sid = Browser.claims(new Browser(environment.publicUrl(), blueNode.baseUrl())
                 .login(user.username(), user.password(), environment.secrets().clientSecret()).get("refresh_token").asText()).get("sid").asText();
-        awaitNoBacklog();
+        awaitDelivered();
         int now = (int) (System.currentTimeMillis() / 1000);
         String signedOut = UUID.randomUUID().toString();
         String offline = UUID.randomUUID().toString();
@@ -150,7 +150,7 @@ class ResyncIT {
 
         HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
         assertEquals(202, response.statusCode(), response.body());
-        awaitNoBacklog();
+        awaitDelivered();
         assertNull(session(greenNode, user.id(), signedOut), "the resync removes the online session BLUE does not have");
         assertNull(offlineSession(greenNode, user.id(), offline), "the resync removes the offline session BLUE does not have");
         assertEquals(clients(blueNode, user.id(), sid), clients(greenNode, user.id(), sid), "the resync removes the client session BLUE does not have");
@@ -164,7 +164,7 @@ class ResyncIT {
     @Test
     void proxyRejectsAResyncFromTheInactiveClusterAndWhileDraining() {
         TestUser user = createUser(environment.blueNode());
-        awaitNoBacklog();
+        awaitDelivered();
         String body = "{\"users\":[\"" + user.id() + "\"]}";
 
         HttpResponse<String> fromGreen = environment.greenNode().admin().send("POST", RESYNC, body);
@@ -184,7 +184,7 @@ class ResyncIT {
     void resyncFailsWhileTheUsersRowStaysLocked() {
         KeycloakNode blueNode = environment.blueNode();
         TestUser user = createUser(blueNode);
-        awaitNoBacklog();
+        awaitDelivered();
         CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
                 "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "4.2");
         try {
