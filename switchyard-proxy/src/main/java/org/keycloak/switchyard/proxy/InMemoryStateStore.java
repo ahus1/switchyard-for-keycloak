@@ -28,22 +28,22 @@ public final class InMemoryStateStore implements StateStore {
 
     @Override
     public synchronized boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters,
-            Instant drainDeadline) {
+            Instant drainDeadline, Long forcedPending) {
         State before = state.get();
         if (before.mode() != Objects.requireNonNull(expected)) {
             return false;
         }
-        state.set(before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters, drainDeadline));
+        state.set(before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters, drainDeadline, forcedPending));
         return true;
     }
 
     @Override
-    public synchronized boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by) {
+    public synchronized boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by, Long forcedPending) {
         State before = state.get();
         if (before.mode() != Objects.requireNonNull(expected) || !before.mode().draining()) {
             return false;
         }
-        state.set(before.withDeadline(clock.instant(), Objects.requireNonNull(deadline), source, by));
+        state.set(before.withDeadline(clock.instant(), Objects.requireNonNull(deadline), source, by, forcedPending));
         return true;
     }
 

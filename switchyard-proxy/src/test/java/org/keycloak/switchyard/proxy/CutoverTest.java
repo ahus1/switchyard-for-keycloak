@@ -438,6 +438,82 @@ class CutoverTest {
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
+    private HttpResponse<String> forced(Mode mode, String drain) throws Exception {
+        return cutover("?mode=" + mode + "&drain=" + drain + "&force=true", "Bearer test-secret-at-least-32-bytes-long");
+    }
+
+    @Test
+    void aForcedCutoverSkipsTheBacklogRefusalAndTheClosingStepsWaitForTheQueueAndKeepsTheResyncBody() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            store.store(batchFrom(ClusterName.BLUE));
+            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
+            Refusals.assertRefusal(cutover(Mode.GREEN, "0s"), 409, StatusCode.BACKLOG, "backlog", "wait until the queue of GREEN is empty");
+            assertEquals(400, cutover("?mode=GREEN&force=maybe", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+
+            assertEquals(200, forced(Mode.GREEN, "0s").statusCode());
+            await(() -> modes.current().mode() == Mode.GREEN);
+            assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+            var entry = modes.current().timeline().entries().stream().filter(e -> e.forcedPending() != null).findFirst().orElseThrow();
+            assertEquals(1L, entry.forcedPending());
+            var forcedCutover = status().get("forcedCutover");
+            assertEquals("GREEN", forcedCutover.get("to").asText());
+            assertEquals(1, forcedCutover.get("pendingBatches").asInt());
+            assertEquals("cutover-session", forcedCutover.get("resync").get("sessions").get(0).get("id").asText());
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+        }
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+    }
+
+    @Test
+    void aForcedClosingStepStillWaitsForRequestsInFlightAndARequestDuringTheDrainForcesIt() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+        assertFalse(modes.current().forced());
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        try {
+            store.store(batchFrom(ClusterName.BLUE));
+            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
+            assertEquals(200, forced(Mode.GREEN, "0s").statusCode());
+            assertTrue(modes.current().forced());
+            await(() -> kinds().contains(Timeline.Kind.CLOSING));
+            Thread.sleep(300);
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            assertEquals("[CLOSING,REQUESTS_IN_FLIGHT]", status().get("cutover").get("codes").toString().replace("\"", ""));
+        } finally {
+            held.release();
+        }
+        await(() -> modes.current().mode() == Mode.GREEN);
+        STUBS.get(ClusterName.GREEN).gate = null;
+        gate.complete();
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+    }
+
+    @Test
+    void aForcedRequestSurvivesARestartAndANormalOneEndsTheForce() throws Exception {
+        var directory = Path.of("target", "cutover-forced").toAbsolutePath();
+        if (Files.exists(directory)) {
+            try (var files = Files.walk(directory)) {
+                files.sorted(Comparator.reverseOrder()).forEach(f -> f.toFile().delete());
+            }
+        }
+        var clock = Clock.systemUTC();
+        var first = FileStateStore.open(directory, Mode.BLUE, clock);
+        var deadline = clock.instant().plusSeconds(600);
+        assertTrue(first.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover", "test", Map.of(), deadline, 3L));
+        assertTrue(FileStateStore.open(directory, Mode.BLUE, clock).current().forced());
+        assertTrue(first.moveDrainDeadline(Mode.DRAINING_TO_GREEN, deadline, "cutover", "test"));
+        assertFalse(FileStateStore.open(directory, Mode.BLUE, clock).current().forced());
+    }
+
     @Test
     void aBatchUnderSynchronousDeliveryIsNoBacklog() throws Exception {
         setMode(Mode.BLUE);

@@ -16,13 +16,14 @@ import org.keycloak.switchyard.common.ResyncRequest;
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
  * {@code cutover} describes the drain or the closing step in progress and is absent otherwise (R-PRX-42, R-PRX-45).
+ * {@code forcedCutover} is the latest forced cutover with the resync body of its pending batches, kept until the next cutover that is not forced or a restart (R-PRX-46).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
-        Timeline timeline, Map<ClusterName, Target> targets,
+        @JsonInclude(JsonInclude.Include.NON_NULL) ForcedCutover forcedCutover, Timeline timeline, Map<ClusterName, Target> targets,
         List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight) {
 
     public static final int SCHEMA_VERSION = 1;
@@ -36,6 +37,10 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Cutover(ClusterName from, ClusterName to, String step, Instant deadline, Long millisLeft, long requestsInFlight,
             long pendingBatches, List<StatusCode> codes) {
+    }
+
+    /** A forced cutover: when and by whom, the target cluster, the batches pending toward it then and the resync body for their users and sessions (L-32). */
+    public record ForcedCutover(Instant at, String by, ClusterName to, long pendingBatches, ResyncRequest resync) {
     }
 
     /**

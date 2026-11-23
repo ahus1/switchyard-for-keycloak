@@ -6,6 +6,8 @@ import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,7 +20,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.ResyncRequest;
 
 /**
  * The state machine of a cutover (D-173, R-PRX-42 … R-PRX-45).
@@ -33,6 +37,7 @@ public class CutoverRun {
 
     private static final Logger LOG = Logger.getLogger(CutoverRun.class);
     private static final long TICK_MILLIS = 50;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Decides the cluster of a request from the state at the moment it is counted. */
     @FunctionalInterface
@@ -91,6 +96,7 @@ public class CutoverRun {
     private final Object routing = new Object();
     private final Map<ClusterName, Long> inFlight = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
+    private volatile StatusResponse.ForcedCutover forcedCutover;
     private ScheduledExecutorService ticker;
 
     void start(@Observes StartupEvent event) {
@@ -161,6 +167,35 @@ public class CutoverRun {
         return clock.instant().plus(drain);
     }
 
+    /** The batches queued toward the target now, which a forced request skips the wait for (R-PRX-46). */
+    List<QueuedBatch> pendingBatches(ClusterName target) {
+        return store.open(target);
+    }
+
+    /** Keeps the forced cutover for the status and logs the resync body of its pending batches; call it under {@link #stateChange()} once the request succeeded. */
+    void recordForced(String by, ClusterName target, List<QueuedBatch> pending) {
+        var items = pending.stream().flatMap(queued -> queued.batch().items().stream()).toList();
+        ResyncRequest resync = BatchSummary.of(null, null, items).resync();
+        forcedCutover = new StatusResponse.ForcedCutover(clock.instant(), by, target, pending.size(), resync);
+        String body;
+        try {
+            body = MAPPER.writeValueAsString(resync);
+        } catch (JsonProcessingException e) {
+            body = "{}";
+        }
+        LOG.warnf("Forced cutover by %s to %s with %d pending batches; their changes can overwrite later ones of the same users, so to resync, send %s",
+                by, target, pending.size(), body);
+    }
+
+    /** A cutover that is not forced drops what the previous forced one kept. */
+    void clearForced() {
+        forcedCutover = null;
+    }
+
+    StatusResponse.ForcedCutover forcedCutover() {
+        return forcedCutover;
+    }
+
     Map<ClusterName, Timeline.Counters> counters() {
         var counters = new EnumMap<ClusterName, Timeline.Counters>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
@@ -179,7 +214,7 @@ public class CutoverRun {
             waiting.add(StatusCode.REQUESTS_IN_FLIGHT);
         }
         TargetStats stats = store.stats(target);
-        if (stats.pending() + stats.inFlight() > 0) {
+        if (!state.forced() && stats.pending() + stats.inFlight() > 0) {
             waiting.add(StatusCode.PENDING_BATCHES);
         }
         if (!readiness.isReady(target)) {

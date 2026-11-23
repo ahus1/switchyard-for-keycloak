@@ -139,7 +139,8 @@ public final class FileStateStore implements StateStore {
             entries.add(new Timeline.Entry(Instant.parse(requiredText(e, "at")), Timeline.Kind.valueOf(requiredText(e, "kind")),
                     optional(e, "from"), optional(e, "to"), optional(e, "by"),
                     e.hasNonNull("drainMillis") ? e.get("drainMillis").asLong() : null, counters,
-                    optional(e, "deadline") == null ? null : Instant.parse(optional(e, "deadline"))));
+                    optional(e, "deadline") == null ? null : Instant.parse(optional(e, "deadline")),
+                    e.hasNonNull("forcedPending") ? e.get("forcedPending").asLong() : null));
         }
         return new Timeline(entries, node.path("dropped").asLong());
     }
@@ -159,24 +160,24 @@ public final class FileStateStore implements StateStore {
 
     @Override
     public synchronized boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters,
-            Instant drainDeadline) {
+            Instant drainDeadline, Long forcedPending) {
         State before = state;
         if (before.mode() != Objects.requireNonNull(expected)) {
             return false;
         }
-        State after = before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters, drainDeadline);
+        State after = before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters, drainDeadline, forcedPending);
         write(after);
         state = after;
         return true;
     }
 
     @Override
-    public synchronized boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by) {
+    public synchronized boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by, Long forcedPending) {
         State before = state;
         if (before.mode() != Objects.requireNonNull(expected) || !before.mode().draining()) {
             return false;
         }
-        State after = before.withDeadline(clock.instant(), Objects.requireNonNull(deadline), source, by);
+        State after = before.withDeadline(clock.instant(), Objects.requireNonNull(deadline), source, by, forcedPending);
         write(after);
         state = after;
         return true;
@@ -246,6 +247,9 @@ public final class FileStateStore implements StateStore {
             }
             if (entry.deadline() != null) {
                 e.put("deadline", entry.deadline().toString());
+            }
+            if (entry.forcedPending() != null) {
+                e.put("forcedPending", entry.forcedPending());
             }
             if (entry.counters() != null) {
                 var counters = e.putObject("counters");

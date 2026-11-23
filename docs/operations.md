@@ -549,6 +549,27 @@ The procedure:
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.
 
+### Force a cutover
+
+Add `force=true` when a batch queued for the new cluster blocks a switch that you need now, for example a rollback while the cluster you leave is failing and the batches it queued for the other cluster cannot be delivered:
+
+```shell
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=BLUE&drain=0s&force=true"
+```
+
+A forced request skips only the waits for pending batches: the refusal for a backlog when it starts the switch, and the closing step's wait for the new cluster's queue.
+It still refuses a cluster that is not ready or does not record, and the closing step still waits for the requests in flight to the cluster you leave.
+The drain lasts the request's drain time, and the proxy keeps delivering the queue in the background.
+A forced request for the same mode during a drain or the closing step makes that switch forced; a later request without `force` makes it wait again.
+
+The proxy logs a `WARN` with the pending batches and a resync body for their users and sessions, keeps the body in `forcedCutover` of the [status](reference.md#the-status-json), and records the pending count in the timeline.
+The status page shows none of it.
+Once the queue is empty, check the users and sessions of the body on the new cluster: a batch that failed, or one that overwrote a newer change, leaves them wrong there or on the other cluster.
+Sending the body to the new cluster as [Failed dispatches and resync](#failed-dispatches-and-resync) describes makes the other cluster hold the new cluster's current state of them.
+
+A batch that is still delivered after the switch can overwrite a change that the new cluster made to the same user since. <!-- L-32 -->
+Force a cutover only when that is better than waiting.
+
 ### The hold
 
 While the proxy is draining, a request can reach the drained-to cluster before a batch it depends on, for example a refresh of a session whose last update is still queued.
@@ -1239,7 +1260,6 @@ Single-use records:
 - Single-use records of a batch that could not be delivered are not resynced, because the logs show only the hash of their keys. <!-- L-17 -->
   Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
   Not planned.
-- Between Keycloak 26.6 and 26.7 or later, a signed client assertion or JWT authorization grant used on one cluster is accepted once more on the other until it expires, because the two versions store its token ID under different keys. <!-- L-29 -->
 
 Users:
 
@@ -1247,6 +1267,10 @@ Users:
   Accepted.
 - After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can show an error, because the other version's console may not accept what the open page loaded; for example, a security fix in Keycloak may make the admin API refuse the open page's tokens. <!-- L-30 -->
   The administrator or user reloads the page and stays logged in; applications are not affected.
+  Accepted.
+- Between Keycloak 26.6 and 26.7 or later, a signed client assertion or JWT authorization grant used on one cluster is accepted once more on the other until it expires, because the two versions store its token ID under different keys. <!-- L-29 -->
+- After a forced cutover, a batch that the proxy delivers to the new cluster after the switch can overwrite a change that this cluster made to the same user since, see [Force a cutover](#force-a-cutover). <!-- L-32 -->
+  The status and the log keep the users and sessions of those batches for you to check.
   Accepted.
 - User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares, stay on the cluster where they were made, see [User changes](#user-changes). <!-- L-26 -->
   A share that the owner revokes on one cluster still grants access on the other after a switch.

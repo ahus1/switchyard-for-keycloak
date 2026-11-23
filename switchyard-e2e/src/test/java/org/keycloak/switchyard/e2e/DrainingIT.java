@@ -190,6 +190,45 @@ class DrainingIT {
         }
     }
 
+    // scenario step 8: a forced cutover does not wait for the batch pending toward the target, logs its resync body and records it (R-PRX-46, L-32)
+    @Test
+    void aForcedCutoverSwitchesWithABatchPendingAndKeepsItsResyncBody() {
+        ProxyNode proxy = environment.proxy();
+        TestUser user = createUser(environment.blueNode());
+        awaitDelivered();
+        proxy.cutover("GREEN");
+        CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
+                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "12");
+        try {
+            environment.greenNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Forced"));
+            Await.until(Duration.ofSeconds(10), "the batch queued for BLUE", () -> proxy.status().get("targets").get("BLUE").get("pending").asLong()
+                    + proxy.status().get("targets").get("BLUE").get("inFlight").asLong() > 0);
+
+            proxy.cutover("BLUE", Duration.ofMinutes(10));
+            HttpResponse<String> forced = proxy.requestForcedCutover("BLUE");
+            assertEquals(200, forced.statusCode(), forced.body());
+            proxy.awaitMode("BLUE");
+            JsonNode status = proxy.status();
+            assertTrue(status.get("forcedCutover").get("pendingBatches").asLong() >= 1, status.get("forcedCutover").toString());
+            assertTrue(status.get("forcedCutover").get("resync").get("users").toString().contains(user.id()), status.get("forcedCutover").toString());
+            assertTrue(proxy.logs().contains("Forced cutover by") && proxy.logs().contains(user.id()), "the WARN line with the resync body");
+            JsonNode entry = null;
+            for (JsonNode e : status.get("timeline").get("entries")) {
+                if (e.has("forcedPending")) {
+                    entry = e;
+                }
+            }
+            assertNotNull(entry, "the timeline entry of the forced cutover");
+            assertTrue(entry.get("forcedPending").asLong() >= 1, entry.toString());
+        } finally {
+            lock.join();
+            awaitDelivered();
+            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
+                proxy.cutover("BLUE");
+            }
+        }
+    }
+
     private static java.util.List<String> timelineKinds(ProxyNode proxy) {
         java.util.List<String> kinds = new java.util.ArrayList<>();
         proxy.status().get("timeline").get("entries").forEach(entry -> kinds.add(entry.get("kind").asText()));

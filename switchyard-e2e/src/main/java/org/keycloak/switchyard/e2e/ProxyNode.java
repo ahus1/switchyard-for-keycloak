@@ -100,6 +100,11 @@ public final class ProxyNode {
         return send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));
     }
 
+    /** Requests a mode with {@code force=true} and {@code drain=0s} and returns the response, which a test reads for a refusal. */
+    public HttpResponse<String> requestForcedCutover(String mode) {
+        return send(authorized("/q/switchyard/cutover?mode=" + mode + "&drain=0s&force=true").POST(HttpRequest.BodyPublishers.noBody()));
+    }
+
     /** Waits until the proxy is in {@code mode}. */
     public void awaitMode(String mode) {
         Await.until(Duration.ofSeconds(60), "the proxy in mode " + mode, () -> mode.equals(status().get("mode").asText()));

@@ -133,7 +133,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The first failure and the ready time per batch, and the batch dropped as failed after the maximum retry time with its resync body (`R-DLV-5`, `CA-22`).
   Done when: `DeliveryTest` covers the time counted only while the target is ready; `DrainingIT` covers scenario step 7.
 
-- [ ] **T-150 Forced cutover.**
+- [x] **T-150 Forced cutover.**
   `force=true` skipping the waits for pending batches, the resync body logged and kept, and the timeline entry (`R-PRX-46`, `L-32`).
   Done when: `CutoverTest` covers a forced cutover in each step; `DrainingIT` covers scenario step 8; `./mvnw -B verify -Pextended` is green.
 

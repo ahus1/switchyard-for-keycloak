@@ -33,7 +33,20 @@ public interface StateStore {
             return mode.draining() && drainDeadline != null && !now.isBefore(drainDeadline);
         }
 
-        State withMode(Mode next, Instant now, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant deadline) {
+        /** Whether the latest request of the drain in progress forced the cutover, so its waits for pending batches are skipped (R-PRX-46). */
+        boolean forced() {
+            List<Timeline.Entry> entries = timeline.entries();
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                Timeline.Entry entry = entries.get(i);
+                if (entry.kind() == Timeline.Kind.MODE || entry.kind() == Timeline.Kind.DEADLINE) {
+                    return mode.draining() && entry.forcedPending() != null;
+                }
+            }
+            return false;
+        }
+
+        State withMode(Mode next, Instant now, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant deadline,
+                Long forcedPending) {
             Long drainMillis = null;
             if (mode.draining()) {
                 Instant started = changedAt;
@@ -48,12 +61,13 @@ public interface StateStore {
                 drainMillis = started == null ? null : Math.max(0, now.toEpochMilli() - started.toEpochMilli());
             }
             Instant nextDeadline = next.draining() ? deadline : null;
-            var entry = new Timeline.Entry(now, Timeline.Kind.MODE, mode.name(), next.name(), by, drainMillis, counters, nextDeadline);
+            var entry = new Timeline.Entry(now, Timeline.Kind.MODE, mode.name(), next.name(), by, drainMillis, counters, nextDeadline,
+                    next.draining() ? forcedPending : null);
             return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry));
         }
 
-        State withDeadline(Instant now, Instant deadline, String source, String by) {
-            var entry = new Timeline.Entry(now, Timeline.Kind.DEADLINE, null, mode.name(), by, null, null, deadline);
+        State withDeadline(Instant now, Instant deadline, String source, String by, Long forcedPending) {
+            var entry = new Timeline.Entry(now, Timeline.Kind.DEADLINE, null, mode.name(), by, null, null, deadline, forcedPending);
             return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry));
         }
 
@@ -114,7 +128,16 @@ public interface StateStore {
     /**
      * As above; {@code drainDeadline} is when the drain ends if {@code next} is a draining mode, and ignored otherwise (R-PRX-42).
      */
-    boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant drainDeadline);
+    default boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant drainDeadline) {
+        return compareAndSet(expected, next, source, by, counters, drainDeadline, null);
+    }
+
+    /**
+     * As above; {@code forcedPending} is the number of batches pending toward the target when the request forced the cutover, and {@code null} for one that did not;
+     * it is kept in the timeline entry and ignored unless {@code next} is a draining mode (R-PRX-46).
+     */
+    boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant drainDeadline,
+            Long forcedPending);
 
     /**
      * Moves the deadline of the drain in progress to {@code deadline} only if the mode is still {@code expected}; returns whether it did.
@@ -122,7 +145,12 @@ public interface StateStore {
      *
      * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
      */
-    boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by);
+    default boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by) {
+        return moveDrainDeadline(expected, deadline, source, by, null);
+    }
+
+    /** As above; {@code forcedPending} is as for {@code compareAndSet}, and the request that moves the deadline decides whether the drain is forced from now on. */
+    boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by, Long forcedPending);
 
     /**
      * Records in the timeline that the closing step of the drain began, once per drain, only if the mode is still {@code expected};

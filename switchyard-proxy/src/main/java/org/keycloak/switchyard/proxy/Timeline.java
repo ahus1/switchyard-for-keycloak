@@ -30,13 +30,19 @@ public record Timeline(List<Entry> entries, long dropped) {
      * {@code drainMillis} is on a change of mode out of a draining mode, and {@code counters} on every change of mode.
      * {@code deadline} is the drain's deadline on a change of mode into a draining mode and on a {@code DEADLINE} entry, which records a new request
      * that moved it; a {@code CLOSING} entry records that the drain ended and the closing step began, and both name the draining mode in {@code to}.
+     * {@code forcedPending} is on a request that forced the cutover (R-PRX-46): the batches pending toward the target at that moment.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
-            Instant deadline) {
+            Instant deadline, Long forcedPending) {
+
+        public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
+                Instant deadline) {
+            this(at, kind, from, to, by, drainMillis, counters, deadline, null);
+        }
 
         public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters) {
-            this(at, kind, from, to, by, drainMillis, counters, null);
+            this(at, kind, from, to, by, drainMillis, counters, null, null);
         }
     }
 

@@ -230,7 +230,7 @@ public class ManagementRoutes {
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
-                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), state.timeline(), targets, advice(state, Instant.now()), preflight.last())));
+                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -550,10 +550,17 @@ public class ManagementRoutes {
             reject(ctx, "invalid drain time, give a duration such as 300s or 0s");
             return;
         }
+        String forceParam = ctx.request().getParam("force");
+        if (forceParam != null && !forceParam.equals("true") && !forceParam.equals("false")) {
+            reject(ctx, "invalid force, give true or false");
+            return;
+        }
+        boolean force = "true".equals(forceParam);
         Mode current = modes.current().mode();
         boolean starts = !current.draining();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
-        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, ingestion::backlog, nodeReports::summary);
+        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, force ? cluster -> 0L : ingestion::backlog,
+                nodeReports::summary);
         boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
         if (starts && allowed && refuseVersionMismatch(refusal, preflight.run())) {
             return;
@@ -580,16 +587,19 @@ public class ManagementRoutes {
         }
         Mode result;
         Instant deadline = null;
+        boolean drains = starts || Routing.defaultCluster(current).name().equals(next.name());
+        List<QueuedBatch> forcedBatches = force && drains ? cutoverRun.pendingBatches(Routing.defaultCluster(next)) : null;
+        Long forcedPending = forcedBatches == null ? null : (long) forcedBatches.size();
         try {
             boolean done;
             if (starts) {
                 result = Mode.valueOf("DRAINING_TO_" + next.name());
                 deadline = cutoverRun.deadlineIn(drain);
-                done = modes.compareAndSet(current, result, "cutover", caller, cutoverRun.counters(), deadline);
+                done = modes.compareAndSet(current, result, "cutover", caller, cutoverRun.counters(), deadline, forcedPending);
             } else if (Routing.defaultCluster(current).name().equals(next.name())) {
                 result = current;
                 deadline = cutoverRun.deadlineIn(drain);
-                done = modes.moveDrainDeadline(current, deadline, "cutover", caller);
+                done = modes.moveDrainDeadline(current, deadline, "cutover", caller, forcedPending);
             } else {
                 result = next;
                 done = modes.compareAndSet(current, next, "cutover", caller, cutoverRun.counters());
@@ -602,6 +612,11 @@ public class ManagementRoutes {
             LOG.warnf("Cutover by %s refused: %s -> %s: %s; the previous mode stays", caller, current, next, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
+        }
+        if (forcedBatches != null) {
+            cutoverRun.recordForced(caller, Routing.defaultCluster(next), forcedBatches);
+        } else if (drains) {
+            cutoverRun.clearForced();
         }
         if (starts) {
             LOG.infof("Cutover by %s: %s -> %s, the drain ends at %s", caller, current, result, deadline);
