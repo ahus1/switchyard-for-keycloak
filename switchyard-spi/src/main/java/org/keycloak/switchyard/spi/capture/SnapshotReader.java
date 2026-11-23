@@ -40,7 +40,7 @@ import org.keycloak.switchyard.spi.user.FederatedStorageProxy;
 import org.keycloak.switchyard.spi.user.VerifiableCredentials;
 
 /**
- * Reads the wire snapshots from the model inside the triggering transaction (R-SPI-6, R-SPI-7, R-SPI-8).
+ * Reads the wire snapshots from the model after the commit, in the race guard's transaction (R-SPI-6, R-SPI-7, R-SPI-8).
  */
 final class SnapshotReader {
 

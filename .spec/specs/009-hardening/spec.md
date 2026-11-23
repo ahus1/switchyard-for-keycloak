@@ -184,6 +184,25 @@ Breaking changes to options, endpoints and modes are allowed until Milestone 2 i
 - **R-K8S-3** THE Kubernetes example SHALL replace the proxy with a rolling update instead of `Recreate`, with a `ReadWriteMany` state volume that both instances mount, and probe the proxy's health endpoints instead of its management port.
   Why: with `Recreate`, every replacement of the proxy, such as its own upgrade between Keycloak upgrades, is a short outage of Keycloak; the CI job runs on a single-node minikube, whose default storage class binds a claim for `ReadWriteMany` to a directory of its node (`D-170`).
 
+### Restated and withdrawn from earlier specs
+
+Later decisions changed these requirements of earlier specs without restating them; a withdrawn requirement no longer applies.
+
+- **R-SPI-8** (restated) THE SPI SHALL only record capture targets during the triggering transaction, and read the model data and serialize the batch after the commit, in the transaction of the race guard (`R-SPI-28`, `CA-8`).
+- **R-SPI-14** and **R-SPI-15** (withdrawn): the row locks of the race guard replace the lock per user on one node, and `R-SPI-31` covers a lock that times out (`D-31`).
+- **R-SPI-16** (restated) IF the extension has no shared secret, no cluster name or no proxy URL configured, THEN THE extension SHALL capture nothing, reject every apply request and log one `WARN` at startup that names the missing options (`C-11`, `R-CFG-3`); `R-CFG-8` covers the encryption key.
+- **R-SPI-50** (restated) THE SPI SHALL wrap the user provider that Keycloak would otherwise select also when it does not implement `UserCredentialStore`, because every user capture goes through the wrapper (`D-100`).
+- **R-SPI-65** (withdrawn): the check ran until the withdrawn paths were removed, and went with them.
+- **R-PRX-10** (restated) WHEN the proxy accepts a cutover request (`R-PRX-11`), THE proxy SHALL respond `200` with the mode and, when the request starts or moves a drain, the drain's deadline.
+- **R-PRX-23** (restated) WHILE the mode is draining, THE proxy SHALL route the protocol steps of the 003 spec's routing table as it states, a SAML `LogoutResponse` and the confirmation of an OIDC logout by the `AUTH_SESSION_ID` marker (`R-SML-2`, `D-182`, `D-183`), and every other request under `R-PRX-7`.
+- **R-PRX-36** (restated) THE proxy SHALL not discard queued batches when the capture state or the mode changes, or while their target cluster is unreachable or gone; it removes a batch only when the target acknowledges it, when `R-PRX-24` drops it, when `R-DLV-5` gives it up after the maximum retry time and counts it as failed, or on an explicit purge (`R-PRX-37`).
+- **R-CFG-1** (restated) THE proxy SHALL take the configuration of the 003 spec, with one base URL per cluster and no management base URL (`D-158`).
+- **R-STA-2** (restated) WHEN the proxy receives `GET /` on its management port, THE proxy SHALL respond with a minimal HTML page titled "Switchyard" that shows the current mode, the desired capture state and, for each cluster, its URL, its readiness, its reported capture state, its number of pending batches, its nodes and its verdict, without the secret unless `R-STA-12` asks for it.
+- **R-DOC-1** (restated) as in the 002 spec, with what happens with refresh token rotation on instead of a hint to pause it (`CA-13`).
+- **R-DOC-2** (restated) as in the 003 spec, with the capture through the wrapped user provider and its limits (`L-21`) instead of the tracking of user changes without events and the larger refreshes of the withdrawn `R-SPI-42`.
+- **R-DOC-3** (restated) as in the 004 spec, with waiting until the status shows that every node of the running cluster records (`R-CAP-12` … `R-CAP-16`) instead of one capture refresh interval before cloning its database.
+- The scenarios of the 001 to 003 specs that switch through a draining mode read as a request for the cluster's mode, which drains on its own (`R-PRX-43`).
+
 ## Delivery order
 
 1. Small, local changes: `R-LOG-1` … `R-LOG-3`, `R-CFG-11`, `R-PRX-51`, `R-PRX-52`, `R-DLV-14` … `R-DLV-16`, `R-STA-14`, `R-PRX-47`, `R-PRX-48`.

@@ -56,9 +56,9 @@ Users see an error, log in again, or see outdated data.
 
 Operators plan around a constraint or do extra work.
 
-- **L-1** Synchronous delivery (`R-DLV-8`) applies one user's batches one at a time, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
-  Batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies.
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: accepted, inherent in synchronous per-user delivery; not planned.
+- **L-1** The proxy applies one user's batches one at a time, in order, so a single user's capture rate is bounded by the target's apply latency, and total throughput by the concurrency limit.
+  Outside a switch the proxy answers once a batch is queued; while a switch drains, batches that exceed the forward timeout queue up and are delivered later, with the freshness gap that queueing implies (`R-DLV-8`).
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: accepted, inherent in ordered per-user delivery; not planned.
 - **L-4** The proxy runs as a single instance and is not stateless: it keeps the `seqId` counter, the queue and in-flight deliveries in memory, and its mode and the desired capture state in its state file (`R-PRX-28`).
   It cannot run as a cluster, so it is a single point of failure for public traffic during the migration window.
   A restart loses queued batches; it keeps the mode from the state file, and starts in the configured initial mode (`R-PRX-15`) only without one.

@@ -11,6 +11,7 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 None yet; the investigations below can change `R-CFG-10`, `R-APL-29` and `R-SML-2`, and their tasks then propose the change for review before any code.
 
 - `R-SML-3` added after T-154, approved: the extension replicates the user session's logout state, which narrows `L-34` to user sessions that Keycloak keeps only in memory (`D-184`).
+- The section "Restated and withdrawn from earlier specs" added in T-155, approved: it restates or withdraws the requirements of earlier specs that later decisions changed, and makes the user provider's wrapper unconditional (`R-SPI-50`).
 
 ## Versions
 
@@ -247,9 +248,11 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 | `R-CFG-3`, `R-CFG-7`, `R-CFG-9` … `R-CFG-11` | `ConfigTest`, `SecretTest`, `ReferencePageTest` (proxy and extension), `SwitchyardConfigTest` (extension, unit) |
 | `R-APL-29` | `ApplyIT` step 9 |
 | `R-SML-1`, `R-SML-2` | `SamlIT` |
-| `R-SML-3` | `SamlIT` (a front-channel logout started on `BLUE` and finished on `GREEN` after the drain), `CaptureIT` (a state change without an event is sent) |
+| `R-SML-3` | `SamlIT` (a front-channel logout started on `GREEN` and finished on `BLUE` after the rollback), `CaptureIT` (a state change without an event is sent) |
+| `R-SPI-50` (restated) | `UserProviderProxyTest` (a provider without `UserCredentialStore`) |
+| `R-SPI-8`, `R-SPI-16`, `R-PRX-10`, `R-PRX-23`, `R-PRX-36`, `R-CFG-1`, `R-STA-2` (restated) | the tests that cover them already: `CaptureContextTest`, `SwitchyardConfigTest`, `CutoverTest`, `RoutingTest`, `DeliveryTest`, `ConfigTest`, `StatusPageTest` |
 | `R-TST-1` | the full suite green after the helper and again after `R-DLV-8` |
-| `R-DOC-35` … `R-DOC-38`, `R-K8S-3` | review, markdownlint, lychee, CheckIds, the Compose and Kubernetes CI jobs |
+| `R-DOC-1` … `R-DOC-3` (restated), `R-DOC-35` … `R-DOC-38`, `R-K8S-3` | review, markdownlint, lychee, CheckIds, the Compose and Kubernetes CI jobs |
 
 The extended tests run after the cutover changes, after the answer after queueing and at the end.
 
