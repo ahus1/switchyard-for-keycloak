@@ -26,7 +26,7 @@ Approves Switchyard before it may touch production, since it carries password ha
 
 - Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key, audit attribution, and a supply chain they can verify.
 - Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
-- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, TLS tests, authentication and audit logging).
+- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging).
 
 ## Application owner
 
