@@ -32,6 +32,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
 /** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
@@ -41,6 +42,7 @@ public class ManagementRoutes {
     private static final Logger LOG = Logger.getLogger(ManagementRoutes.class);
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
     private static final long MAX_PURGE_BODY_BYTES = 1024;
+    private static final long MAX_NODE_REPORT_BYTES = 64L * 1024;
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard";
     private static final String LOGO_PATH = "/switchyard.svg";
     private static final Buffer LOGO = readLogo();
@@ -76,6 +78,9 @@ public class ManagementRoutes {
     RequestHold hold;
 
     @Inject
+    NodeReports nodeReports;
+
+    @Inject
     ClusterVersions versions;
 
     @Inject
@@ -92,6 +97,9 @@ public class ManagementRoutes {
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
+        router.post("/q/switchyard/nodes")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_NODE_REPORT_BYTES))
+                .handler(this::nodeReport);
         router.get("/q/switchyard/status").handler(this::status);
         router.get("/").handler(this::statusPage);
         router.get(LOGO_PATH).handler(this::logo);
@@ -118,6 +126,23 @@ public class ManagementRoutes {
     private static String caller(RoutingContext ctx) {
         var address = ctx.request().remoteAddress();
         return address == null ? "unknown" : address.hostAddress() != null ? address.hostAddress() : address.host();
+    }
+
+    private void nodeReport(RoutingContext ctx) {
+        NodeReport report;
+        try {
+            report = mapper.readValue(ctx.body().buffer().getBytes(), NodeReport.class);
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "malformed node report");
+            return;
+        }
+        if (report == null || report.cluster() == null || report.nodeName() == null || report.nodeName().isBlank()
+                || report.captureState() == null || report.refreshIntervalMillis() <= 0) {
+            reject(ctx, "a node report needs a cluster, a node name, a capture state and a positive refresh interval");
+            return;
+        }
+        nodeReports.put(report);
+        ctx.response().setStatusCode(204).end();
     }
 
     private void ingest(RoutingContext ctx) {

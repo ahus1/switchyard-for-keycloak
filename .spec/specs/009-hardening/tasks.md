@@ -103,7 +103,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase F: per-node reports and the preflight check
 
-- [ ] **T-143 Node report contract and the proxy's endpoint.**
+- [x] **T-143 Node report contract and the proxy's endpoint.**
   `NodeReport` in `switchyard-common`, `POST /q/switchyard/nodes` with the secret, and `NodeReports` with silence after two refresh intervals (`R-CAP-15`, `D-171`).
   Done when: `WireContractTest` covers the round trip and unknown fields; `NodeReportsTest` covers storing, replacing, silence and `401`.
 

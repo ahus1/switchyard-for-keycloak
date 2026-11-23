@@ -342,4 +342,42 @@ class WireContractTest {
 
         assertFalse(upsert.toString().contains("secret-"), upsert.toString());
     }
+
+    private static NodeReport fullNodeReport() {
+        return new NodeReport(ClusterName.BLUE, "node-1", CaptureState.RECORDING, 60_000L, "kc-blue",
+                new NodeReport.View("v7", List.of("node-1", "node-2")),
+                List.of(new NodeReport.CacheCluster("kc-blue", List.of("node-1", "node-2")), new NodeReport.CacheCluster("kc-green", List.of("node-3"))),
+                new NodeReport.Facts("1.0.0", "26.6.4", "0123456789abcdef", 300L,
+                        Map.of("user", List.of("switchyard"), "events-store", List.of("switchyard")), List.of("single-use-objects")),
+                1_700_000_000_000L);
+    }
+
+    @Test
+    void nodeReportRoundTrips() throws Exception {
+        NodeReport report = fullNodeReport();
+        assertEquals(report, mapper.readValue(mapper.writeValueAsString(report), NodeReport.class));
+    }
+
+    @Test
+    void nodeReportWithoutTransportRoundTrips() throws Exception {
+        NodeReport report = new NodeReport(ClusterName.GREEN, "node-1", CaptureState.SLEEPING, 60_000L, null,
+                new NodeReport.View(null, List.of("node-1")), List.of(),
+                new NodeReport.Facts("1.0.0", "26.6.4", "0123456789abcdef", 300L, Map.of(), List.of()), 1L);
+        NodeReport read = mapper.readValue(mapper.writeValueAsString(report), NodeReport.class);
+
+        assertEquals(report, read);
+        assertNull(read.cacheCluster());
+        assertNull(read.view().id());
+    }
+
+    @Test
+    void nodeReportIgnoresUnknownFields() throws Exception {
+        var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(fullNodeReport());
+        tree.put("future", 1);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.get("view")).put("future", 1);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.get("sharedDatabase").get(0)).put("future", 1);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.get("facts")).put("future", 1);
+
+        assertEquals(fullNodeReport(), mapper.readValue(tree.toString(), NodeReport.class));
+    }
 }

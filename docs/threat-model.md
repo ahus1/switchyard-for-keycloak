@@ -9,7 +9,7 @@ The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-
 In scope:
 
 - the proxy's public listener, which carries all Keycloak traffic;
-- the proxy's management interface, with the ingestion, status, cutover, capture, purge and timeline endpoints, the status page and the health endpoints;
+- the proxy's management interface, with the ingestion, node reports, status, cutover, capture, purge and timeline endpoints, the status page and the health endpoints;
 - the proxy's state file;
 - the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture and resync endpoints, and its capture record;
 - the trace data that the extension and the proxy export;
@@ -69,6 +69,7 @@ An attacker with the shared secret posts batches to the ingestion endpoint or to
 - Residual: one secret guards all paths and both directions, and changing it needs a restart of the proxy and of every node. <!-- L-15 -->
   A holder of the secret who also recorded batches, from the proxy's memory or from the traffic between the components, can post a recorded item again in a batch of the same realm and key, and so restore an older state of a user or session, because the authenticated data leaves out the batch ID and the item's position, which the proxy rewrites by design. <!-- D-107 -->
   A holder of the secret alone can drop, delay or reorder batches, as the proxy can, <!-- C-8 --> and abuse the management endpoints (`TM-7`).
+  A holder of the secret can also send false node reports, which change only what the status and the advice show.
 
 ### TM-2 Eavesdropping between the components
 

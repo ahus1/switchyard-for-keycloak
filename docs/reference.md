@@ -84,12 +84,13 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 
 ### Internal to Switchyard
 
-The extension calls this endpoint; don't call it yourself.
-It is listed so you can allow it in network policies and the rules of other proxies, from the Keycloak nodes only.
+The extension calls these endpoints; don't call them yourself.
+They are listed so you can allow them in network policies and the rules of other proxies, from the Keycloak nodes only.
 
 | Endpoint | Purpose | Answers |
 |---|---|---|
 | `POST /q/switchyard/events` | The extension sends its batches here. | `202` with the batch's `seqId` and its outcome; `400` for a malformed batch; `409` for a resync batch while the mode is not the steady mode of the cluster that sent it; `413` for a body larger than the limit; `503` when the queue for the other cluster is full. |
+| `POST /q/switchyard/nodes` | Each node sends its report here every capture refresh interval; the proxy keeps the latest report of each node in memory. | `204`; `400` for a report that lacks its cluster, node name, capture state or a positive refresh interval; `401` without the secret; `413` for a body larger than 64 KiB. |
 
 ## Endpoints of the extension
 
