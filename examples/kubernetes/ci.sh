@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Deploys the Kubernetes example on the cluster of the current kubectl context, a kind cluster, with the images of the
+# Deploys the Kubernetes example on the cluster of the current kubectl context, a minikube cluster, with the images of the
 # current build, and runs the smoke test as a Job (R-K8S-2); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
 # Needs a built checkout (./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests), Docker or Podman,
-# kubectl, and kind with the cluster named by KIND_CLUSTER (default kind). "collect" writes the cluster's logs and events.
+# kubectl, and minikube with the profile named by MINIKUBE_PROFILE (default minikube). "collect" writes the cluster's logs and events.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,7 @@ repo="$(cd "$here/../.." && pwd)"
 ns=switchyard
 host="proxy.$ns.svc.cluster.local"
 generated="$here/.generated"
-kind_cluster="${KIND_CLUSTER:-kind}"
+profile="${MINIKUBE_PROFILE:-minikube}"
 kc() { kubectl -n "$ns" "$@"; }
 
 if [ "${1:-}" = collect ]; then
@@ -40,7 +40,9 @@ for cluster in blue green; do
     --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" "$repo"
 done
 docker build -q -t switchyard-example/setup:latest "$repo/examples/compose/setup"
-kind load docker-image --name "$kind_cluster" "$proxy_image" "$(image_of blue)" "$(image_of green)"
+for image in "$proxy_image" "$(image_of blue)" "$(image_of green)"; do
+  minikube -p "$profile" image load "$image"
+done
 
 echo "Creating the certificates and the secrets for $host …"
 mkdir -p "$generated"

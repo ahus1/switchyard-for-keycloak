@@ -204,7 +204,7 @@ jobs:
           path: ${{ runner.temp }}/compose.log
           retention-days: 14
 
-  # the Kubernetes example on kind, with the images of this build, and the smoke test as a Job (R-K8S-2)
+  # the Kubernetes example on a single-node minikube with the Docker driver (D-170), with the images of this build, and the smoke test as a Job (R-K8S-2)
   kubernetes:
     needs: changes
     if: needs.changes.outputs.kubernetes == 'true'
@@ -220,17 +220,17 @@ jobs:
           java-version: '21'
           cache: maven
       - run: ./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am
-      - name: kind
+      - name: minikube
         env:
-          VERSION: 0.33.0
-          SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+          VERSION: 1.39.0
+          SHA256: b738496da01be06bbaf80c688f57ce25acd3849fbb518155f3a88e03ef555aa4
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -sSfL -o "$RUNNER_TEMP/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/v${VERSION}/kind-linux-amd64"
-          echo "$SHA256  $RUNNER_TEMP/bin/kind" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/bin/kind"
+          curl -sSfL -o "$RUNNER_TEMP/bin/minikube" "https://github.com/kubernetes/minikube/releases/download/v${VERSION}/minikube-linux-amd64"
+          echo "$SHA256  $RUNNER_TEMP/bin/minikube" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/minikube"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bin/kind" create cluster --wait 120s
+          "$RUNNER_TEMP/bin/minikube" start --driver=docker --memory=no-limit --cpus=no-limit --wait=all
       - name: Deploy and smoke test
         run: examples/kubernetes/ci.sh
       # the memory that the example needs on a runner (A-61)

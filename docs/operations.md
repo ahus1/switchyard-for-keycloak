@@ -685,7 +685,7 @@ TLS protects these and the shared secret, so configure it for every call in the 
 ## Kubernetes notes
 
 These notes are for the administrator who runs Keycloak on Kubernetes, for example with the Keycloak Operator; they cover only what is specific to Switchyard, each with a small snippet.
-The [Kubernetes example](../examples/kubernetes/README.md) holds complete manifests that CI applies on a kind cluster.
+The [Kubernetes example](../examples/kubernetes/README.md) holds complete manifests that CI applies on a minikube cluster.
 
 **The Keycloak image** adds the extension with the same pinned line as [above](#add-the-extension-to-the-keycloak-image):
 

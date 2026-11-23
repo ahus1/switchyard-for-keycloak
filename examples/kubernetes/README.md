@@ -14,8 +14,8 @@ They are plain YAML with Kustomize, so `kubectl` applies them without another to
 The example uses fixed passwords for the realm `demo`: the user `test` with the password `password`.
 Don't reuse the example's settings in production without reading the [operations guide](../../docs/operations.md), which also lists what to check on Kubernetes.
 
-The CI of the repository runs these manifests on a kind cluster with the images it builds and the [smoke test](../smoke-test.sh), every night and on each change to the example, so they stay current.
-It runs the steps below with [`ci.sh`](ci.sh), which you can run on a kind cluster of your own.
+The CI of the repository runs these manifests on a single-node minikube cluster with the Docker driver with the images it builds and the [smoke test](../smoke-test.sh), every night and on each change to the example, so they stay current.
+It runs the steps below with [`ci.sh`](ci.sh), which you can run on a minikube cluster of your own.
 
 ## Steps
 
@@ -30,7 +30,7 @@ The public host name is the proxy's Service name inside the cluster, `proxy.swit
    docker build -f examples/compose/keycloak/Dockerfile --build-arg KEYCLOAK_VERSION=26.8.2 --build-arg CLUSTER=green -t switchyard-example/keycloak-green:26.8.2 .
    ```
 
-   On kind, run `kind load docker-image` for these two images; on another cluster, push them to a registry it reads, and change `spec.image` in [`keycloak-blue.yaml`](keycloak-blue.yaml) and [`keycloak-green.yaml`](keycloak-green.yaml).
+   On minikube, run `minikube image load` for these two images; on another cluster, push them to a registry it reads, and change `spec.image` in [`keycloak-blue.yaml`](keycloak-blue.yaml) and [`keycloak-green.yaml`](keycloak-green.yaml).
    In a checkout, build the extension and the proxy first, as in the [Compose example's developer mode](../compose/README.md#developer-mode), and use `switchyard-proxy/target/image` for the proxy's image.
    The release's ZIP sets the proxy image's tag in [`kustomization.yaml`](kustomization.yaml) to its own release, which is the published image `quay.io/ahus1/switchyard`.
 
@@ -115,7 +115,7 @@ Remove everything with `kubectl delete namespace switchyard`; the Operator's def
 | [`clone-job.yaml`](clone-job.yaml) | The Job that dumps `blue` into `green`, and removes the discovery rows and the certificate, as the operations guide describes. |
 | [`proxy.yaml`](proxy.yaml) | The proxy as a Deployment with one replica, the PersistentVolumeClaim for its state file, and its Service `proxy`. |
 | [`smoke-test-job.yaml`](smoke-test-job.yaml) | The Job that runs the smoke test. |
-| [`ci.sh`](ci.sh) | The steps above for kind, which the CI job runs. |
+| [`ci.sh`](ci.sh) | The steps above for minikube, which the CI job runs. |
 
 The options are the Compose example's, set the Operator's way; its [guide](../compose/README.md#what-the-example-sets) explains each, and the [reference](../../docs/reference.md) lists them all.
 
@@ -148,6 +148,6 @@ To serve users outside the cluster, pick the name users resolve, run the setup w
 ## Developer mode
 
 `ci.sh` is the developer mode too.
-In a checkout, build the extension and the proxy with `./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests`, create a kind cluster, and run `KIND_CLUSTER=<name> examples/kubernetes/ci.sh`.
+In a checkout, build the extension and the proxy with `./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests`, start minikube, for example with `minikube start -p <name> --driver=docker`, and run `MINIKUBE_PROFILE=<name> examples/kubernetes/ci.sh`.
 It builds the three images, loads them into the cluster, and runs steps 2 to 6.
 `ci.sh collect <directory>` writes the logs and the events of the namespace into the directory.
