@@ -4,15 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
-  # a run by hand builds and tests whatever changed (R-CI-1, D-154)
+  # a run by hand builds and tests everything (R-CI-1, D-154)
   workflow_dispatch:
+  # the nightly workflow runs every job, with every upgrade path and both examples (R-CI-9, D-169)
+  workflow_call:
+    inputs:
+      all:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# a newer run of the same event and branch or pull request cancels the older one; changes covers what it did not test (D-154)
+# a newer run of the same event and branch or pull request cancels the older one; changes covers what it did not test (D-154);
+# a call from the nightly workflow has that workflow's name and event, so it keeps a group of its own
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,10 +29,15 @@ jobs:
       contents: read
       # reads the newest successful run on the branch
       actions: read
+      # reads the labels of the pull request
+      pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
       markdown: ${{ steps.filter.outputs.markdown }}
       workflows: ${{ steps.filter.outputs.workflows }}
+      compose: ${{ steps.filter.outputs.compose }}
+      kubernetes: ${{ steps.filter.outputs.kubernetes }}
+      matrix: ${{ steps.filter.outputs.matrix }}
       paths: ${{ steps.paths.outputs.paths }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,12 +61,20 @@ jobs:
           done
           echo "Comparing with ${sha:-every file, as no run on the branch succeeded}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - id: label
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        # read now, not from the event, so a re-run after adding the label runs the examples and the matrix (D-169)
+        run: echo "full=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json labels -q '[.labels[].name] | any(. == "full-ci")')" >> "$GITHUB_OUTPUT"
       - id: filter
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || steps.base.outputs.sha }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          ALWAYS: ${{ github.event_name == 'workflow_dispatch' }}
-        run: .github/scripts/changes.sh "$BASE" "$HEAD" "$ALWAYS"
+          ALWAYS: ${{ github.event_name == 'workflow_dispatch' || inputs.all == true }}
+          FULL: ${{ steps.label.outputs.full == 'true' }}
+        run: .github/scripts/changes.sh "$BASE" "$HEAD" "$ALWAYS" "$FULL"
       - id: paths
         run: echo "paths=$(jq -c .paths .github/supported-versions.json)" >> "$GITHUB_OUTPUT"
 
@@ -84,7 +104,7 @@ jobs:
 
   upgrade-paths:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.matrix == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -120,7 +140,7 @@ jobs:
   # the Compose example from the unpacked ZIP, with the proxy image built here and tagged as the published one (R-CMP-4)
   compose:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.compose == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -187,7 +207,7 @@ jobs:
   # the Kubernetes example on kind, with the images of this build, and the smoke test as a Job (R-K8S-2)
   kubernetes:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.kubernetes == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

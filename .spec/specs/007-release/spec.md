@@ -46,7 +46,7 @@ Out of scope:
 ### CI
 
 - **R-CI-1** WHEN a commit is pushed to `main` and changes files other than Markdown files outside the modules, `.spec/` and `docs/`, or a maintainer starts the CI by hand, THE CI SHALL run the full verify (`./mvnw -B verify`) with JDK 21, including the end-to-end tests from Keycloak 26.6 to 26.8 with the rollback.
-- **R-CI-2** WHEN the CI runs the full verify (`R-CI-1`), THE CI SHALL also run the end-to-end tests, with the rollback, for each other supported upgrade path as a test matrix: from Keycloak 26.6 to 26.7, from 26.7 to 26.8, and from the oldest supported 26.8 patch release to the latest (`C-2`).
+- **R-CI-2** WHEN the nightly workflow runs (`R-CI-9`), a push or pull request changes `.github/supported-versions.json` or the CI workflow, a pull request has the label `full-ci`, or a maintainer starts the CI by hand, THE CI SHALL also run the end-to-end tests, with the rollback, for each other supported upgrade path as a test matrix: from Keycloak 26.6 to 26.7, from 26.7 to 26.8, and from the oldest supported 26.8 patch release to the latest (`C-2`).
 - **R-CI-3** WHEN a pull request is opened or updated and changes files other than Markdown files outside the modules, `.spec/` and `docs/`, THE CI SHALL run as for a commit on `main`; otherwise it SHALL not run.
 - **R-CI-4** THE CI SHALL run the end-to-end tests against PostgreSQL only.
 - **R-CI-5** THE build SHALL take each Keycloak version of the matrix from version properties, so a matrix job sets them on the command line, and the full verify on a developer's machine keeps testing from 26.6 to 26.8 only.
@@ -61,7 +61,7 @@ Out of scope:
 
 ### Scheduled runs
 
-- **R-CI-9** WHEN scheduled once a day, or started by a maintainer, THE nightly workflow SHALL publish a snapshot of the latest green commit, unless the previous snapshot was built from the same commit.
+- **R-CI-9** WHEN scheduled once a day, or started by a maintainer, THE nightly workflow SHALL run every job of the CI on the latest commit on `main`, with every upgrade path of `R-CI-2` and both examples, and publish a snapshot of that commit when they pass, unless the previous snapshot was built from the same commit, or, when scheduled, the previous nightly run tested the same commit, whatever its result.
 - **R-CI-10** WHEN scheduled once a week, or started by a maintainer, THE weekly workflow SHALL run the extended tests (`-Pextended`, `C-15`) on the latest commit on `main`.
 - **R-CI-11** WHEN started by a maintainer, THE Keycloak nightly workflow SHALL run the end-to-end tests from the latest supported Keycloak version to Keycloak's nightly build and back, so a change in the Keycloak internals that Switchyard uses, and the next major version, show up before Keycloak releases them; it SHALL take the nightly image from `quay.io/keycloak/keycloak:nightly`, and the test framework's remote providers of version `999.0.0-SNAPSHOT` from the Maven Central snapshot repository (`https://central.sonatype.com/repository/maven-snapshots/`), which only this run adds to the build.
 - **R-CI-12** WHEN a job of the nightly or the weekly workflow fails on a schedule, and no open issue for that job exists, THE workflow SHALL open an issue that names the job and links the run; WHEN such an issue is open, it SHALL add a comment with the link instead.

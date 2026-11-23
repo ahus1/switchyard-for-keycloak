@@ -14,7 +14,7 @@ They are plain YAML with Kustomize, so `kubectl` applies them without another to
 The example uses fixed passwords for the realm `demo`: the user `test` with the password `password`.
 Don't reuse the example's settings in production without reading the [operations guide](../../docs/operations.md), which also lists what to check on Kubernetes.
 
-The CI of the repository runs these manifests on a kind cluster with the images of each build and the [smoke test](../smoke-test.sh), so they stay current.
+The CI of the repository runs these manifests on a kind cluster with the images it builds and the [smoke test](../smoke-test.sh), every night and on each change to the example, so they stay current.
 It runs the steps below with [`ci.sh`](ci.sh), which you can run on a kind cluster of your own.
 
 ## Steps

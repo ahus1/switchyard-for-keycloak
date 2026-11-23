@@ -87,7 +87,7 @@ Each Switchyard release supports upgrades between these Keycloak versions, with 
 |---|---|
 | 0.1 | 26.6, 26.7 and 26.8 |
 
-CI tests these upgrade paths on every change, from the version `BLUE` runs to the version `GREEN` runs:
+CI tests these upgrade paths every night, from the version `BLUE` runs to the version `GREEN` runs:
 
 - 26.6.4 to 26.8.2, the default path of the tests;
 - 26.6.4 to 26.7.5;
@@ -210,7 +210,7 @@ Each [release](https://github.com/ahus1/switchyard/releases) holds:
 - a CycloneDX SBOM, `.cdx.json`, for each JAR and the ZIP, and a SHA-256 checksum, `.sha256`, for each file.
 
 While the repository is private, a release is visible to the preview users who have read access to it.
-The pre-release [`nightly`](https://github.com/ahus1/switchyard/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI; use it to check whether a bug is fixed, not in production.
+The pre-release [`nightly`](https://github.com/ahus1/switchyard/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI with every upgrade path and both examples; use it to check whether a bug is fixed, not in production.
 
 Download the files with their checksums into one directory, and verify them before you install them:
 

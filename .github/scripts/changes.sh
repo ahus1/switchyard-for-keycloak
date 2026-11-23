@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Sets the outputs code, markdown and workflows from the files that changed between two commits (R-CI-3, D-146).
-# Usage: changes.sh <base> <head> <always>
-# With <always> true, as for a run by hand, every output is true (D-154).
+# Sets the outputs code, markdown, workflows, compose, kubernetes and matrix from the files that changed between two commits
+# (R-CI-3, D-146, D-169).
+# Usage: changes.sh <base> <head> <always> [<examples-and-matrix>]
+# With <always> true, as for a run by hand or the nightly run, every output is true (D-154); with <examples-and-matrix> true,
+# as for a pull request with the label full-ci, compose, kubernetes and matrix are true.
 set -euo pipefail
 
 base=$1
 head=$2
 always=$3
+full=${4:-false}
 
 if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   # no successful run yet, or its commit is gone: treat everything as changed
@@ -18,6 +21,9 @@ fi
 code=false
 markdown=false
 workflows=false
+compose=false
+kubernetes=false
+matrix=false
 while IFS= read -r file; do
   [[ -z "$file" ]] && continue
   case "$file" in
@@ -35,16 +41,35 @@ while IFS= read -r file; do
   case "$file" in
     .github/workflows/* | .github/dependabot.yml | *.sh) workflows=true ;;
   esac
+  case "$file" in
+    # the jobs themselves and this filter
+    .github/workflows/ci.yml | .github/scripts/changes.sh) compose=true; kubernetes=true; matrix=true ;;
+    # the Kubernetes example reuses the Compose example's setup and the smoke test
+    examples/compose/* | examples/*.sh) compose=true; kubernetes=true ;;
+    # the ZIP that the Compose job unpacks, and the helper scripts that its bin/ links to
+    switchyard-dist/* | dev/*) compose=true ;;
+    examples/kubernetes/*) kubernetes=true ;;
+    .github/supported-versions.json) matrix=true ;;
+  esac
 done <<< "$files"
 
 if [[ "$always" == "true" ]]; then
   code=true
   markdown=true
   workflows=true
+  full=true
+fi
+if [[ "$full" == "true" ]]; then
+  compose=true
+  kubernetes=true
+  matrix=true
 fi
 
 {
   echo "code=$code"
   echo "markdown=$markdown"
   echo "workflows=$workflows"
+  echo "compose=$compose"
+  echo "kubernetes=$kubernetes"
+  echo "matrix=$matrix"
 } >> "${GITHUB_OUTPUT:-/dev/stdout}"

@@ -3,7 +3,7 @@ name: Nightly
 on:
   schedule:
     - cron: '23 3 * * *'
-  # a run by hand publishes the latest green commit, unless the snapshot already has it (R-CI-9)
+  # a run by hand tests and publishes the head of main, unless the snapshot already has it (R-CI-9)
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # reads the newest successful CI run on main
+      # reads the previous nightly run
       actions: read
     outputs:
       sha: ${{ steps.find.outputs.sha }}
@@ -26,31 +26,42 @@ jobs:
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
-        # the head of the newest successful CI run on main that is still in its history, unless the snapshot already has it (D-148)
+          EVENT: ${{ github.event_name }}
+        # the head of main, unless the snapshot already has it, or, on the schedule, the previous nightly run tested it,
+        # whatever its result, so an unchanged main costs nothing; a run by hand tests it again (D-148, D-169)
         run: |
-          sha=""
-          for candidate in $(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success -L 50 \
-            --json headSha,event -q '.[] | select(.event == "push" or .event == "workflow_dispatch") | .headSha'); do
-            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$candidate...main" -q .status 2>/dev/null || true)
-            if [[ "$status" == "ahead" || "$status" == "identical" ]]; then
-              sha=$candidate
-              break
-            fi
-          done
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" -q .object.sha 2>/dev/null || true)
-          if [[ -z "$sha" ]]; then
-            echo "No CI run on main succeeded."
-            sha=""
-          elif [[ "$sha" == "$current" ]]; then
-            echo "The snapshot already has $sha."
-            sha=""
-          else
-            echo "Publishing $sha."
+          previous=""
+          if [[ "$EVENT" == "schedule" ]]; then
+            previous=$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main -L 10 --json databaseId,headSha,status,conclusion \
+              -q "[.[] | select(.databaseId != $GITHUB_RUN_ID and .status == \"completed\" and .conclusion != \"cancelled\")][0].headSha // empty")
           fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_SHA" == "$current" ]]; then
+            echo "The snapshot already has $GITHUB_SHA."
+            echo "sha=" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_SHA" == "$previous" ]]; then
+            echo "The previous nightly run tested $GITHUB_SHA, and main has not changed since."
+            echo "sha=" >> "$GITHUB_OUTPUT"
+          else
+            echo "Testing $GITHUB_SHA."
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+  # every job of the CI, with every upgrade path and both examples, which pushes and pull requests run only on their changes (D-169)
+  test:
+    needs: find
+    if: needs.find.outputs.sha != ''
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    # the self-repository form $/ waits for actionlint to support it (rhysd/actionlint#711)
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      all: true
 
   snapshot:
-    needs: find
+    needs: [find, test]
     if: needs.find.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -138,7 +149,7 @@ jobs:
         run: .github/scripts/build-image.sh image "$SHA" "$VERSION" quay.io/ahus1/switchyard:nightly
 
   report:
-    needs: [find, snapshot, image]
+    needs: [find, test, snapshot, image]
     if: failure()
     runs-on: ubuntu-latest
     permissions:

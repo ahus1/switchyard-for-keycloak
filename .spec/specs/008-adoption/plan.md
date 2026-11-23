@@ -88,7 +88,7 @@ Applied with the plan's approval:
 - The theme shows the cluster's colour only, as a static logo per cluster from a build argument.
 - Rebuilding `GREEN`: `docker compose rm -sf kc-green`, `docker compose run --rm clone`, `docker compose up -d --build kc-green`.
 - The smoke test is `examples/smoke-test.sh`, Bash with `curl` and `sed`, without `jq`, so the Kubernetes Job can run it in `registry.access.redhat.com/ubi9/ubi-minimal`: an authorization code flow through the proxy with the test user, a token refresh, a switch to `DRAINING_TO_GREEN` and `GREEN` once `GREEN` has no pending batches, a token refresh once the status JSON shows the mode `GREEN`, and the switch back with another refresh; that the proxy then routes to `GREEN` is covered by the end-to-end tests, so the script needs no marker of the serving cluster (`D-161`).
-- CI job `compose` in `ci.yml`, when `code` changed: builds the modules and the ZIP with Maven as the other jobs do, builds the proxy image and tags it as the published image of the ZIP's version, so nothing is pulled, unpacks the ZIP and runs, there, `setup`, `docker compose up`, clone, `GREEN`, and the smoke test, and uploads the logs on failure; it runs in parallel with `verify`.
+- CI job `compose` in `ci.yml`, when `compose` changed (`D-169`): builds the modules and the ZIP with Maven as the other jobs do, builds the proxy image and tags it as the published image of the ZIP's version, so nothing is pulled, unpacks the ZIP and runs, there, `setup`, `docker compose up`, clone, `GREEN`, and the smoke test, and uploads the logs on failure; it runs in parallel with `verify`.
   It tests the ZIP, which users run; a checkout differs only in where the JARs come from, which the guide's section is checked for by hand.
 - `changes.sh` already counts `examples/` as code, so a change to the example runs the job; the ZIP's `README.md` points to `examples/compose/README.md`.
 
@@ -117,7 +117,7 @@ A Java source program, `switchyard-dist/src/main/scripts/StageDist.java`, run by
   - a Job `clone` that dumps `blue` into `green` and removes the discovery rows and certificate;
   - the proxy as a Deployment with one replica, its state file on a PersistentVolumeClaim, its TLS from a Secret, and a Service.
 - The Operator's discovery Service per custom resource keeps the cache clusters apart; the clone's cleanup is defence in depth, as in the operations guide.
-- CI job `kubernetes` in `ci.yml`, when `code` changed: creates a kind cluster with `kind` from its release binary, pinned by checksum, loads the images built in the job with `kind load docker-image`, creates the certificates with the Compose example's `setup/setup.sh` in a container, with the proxy Service's in-cluster DNS name as the public hostname, Keycloak's `--hostname` and the name in the proxy's certificate, applies the manifests, waits for both clusters, and runs `examples/smoke-test.sh` as a Job with the in-cluster names; it uploads `kubectl` logs and events on failure, and runs in parallel with `verify`.
+- CI job `kubernetes` in `ci.yml`, when `kubernetes` changed (`D-169`): creates a kind cluster with `kind` from its release binary, pinned by checksum, loads the images built in the job with `kind load docker-image`, creates the certificates with the Compose example's `setup/setup.sh` in a container, with the proxy Service's in-cluster DNS name as the public hostname, Keycloak's `--hostname` and the name in the proxy's certificate, applies the manifests, waits for both clusters, and runs `examples/smoke-test.sh` as a Job with the in-cluster names; it uploads `kubectl` logs and events on failure, and runs in parallel with `verify`.
 - If one Operator cannot run both versions, the fallback of `A-61` puts each cluster in its own namespace with its own Operator; the task reports it.
 
 ## Sandbox and helper scripts
@@ -182,8 +182,8 @@ A Java source program, `switchyard-dist/src/main/scripts/StageDist.java`, run by
 | `R-APL-28` | review; the reason text is not asserted by a test |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
 | `R-DOC-15` | `CheckIds.java`, and once with an ID put into the operations guide |
-| `R-CMP-1` … `R-CMP-4` | the `compose` job on a pull request, and the guide's steps by hand |
-| `R-K8S-1`, `R-K8S-2`, `A-61` | the `kubernetes` job on a pull request |
+| `R-CMP-1` … `R-CMP-4` | the `compose` job, nightly and on a pull request that changes the example, and the guide's steps by hand |
+| `R-K8S-1`, `R-K8S-2`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example |
 | `R-SBX-15` … `R-SBX-17` | `SandboxIT`; `rebuild-green` by hand after a change to the extension |
 | `R-SBX-18` | the sandbox by hand |
 | `R-SBX-19` | ShellCheck; the scripts by hand against the sandbox, once with `SANDBOX_CACERT` against the Compose example |
