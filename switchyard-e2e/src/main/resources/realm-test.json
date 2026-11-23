@@ -47,6 +47,40 @@
   ],
   "clients": [
     {
+      "clientId": "switchyard-saml-a",
+      "enabled": true,
+      "protocol": "saml",
+      "frontchannelLogout": true,
+      "redirectUris": [
+        "https://saml-a.example/*"
+      ],
+      "attributes": {
+        "saml_idp_initiated_sso_url_name": "saml-a",
+        "saml_assertion_consumer_url_post": "https://saml-a.example/acs",
+        "saml_single_logout_service_url_redirect": "https://saml-a.example/logout",
+        "saml.authnstatement": "true",
+        "saml.client.signature": "false",
+        "saml.server.signature": "false"
+      }
+    },
+    {
+      "clientId": "switchyard-saml-b",
+      "enabled": true,
+      "protocol": "saml",
+      "frontchannelLogout": true,
+      "redirectUris": [
+        "https://saml-b.example/*"
+      ],
+      "attributes": {
+        "saml_idp_initiated_sso_url_name": "saml-b",
+        "saml_assertion_consumer_url_post": "https://saml-b.example/acs",
+        "saml_single_logout_service_url_redirect": "https://saml-b.example/logout",
+        "saml.authnstatement": "true",
+        "saml.client.signature": "false",
+        "saml.server.signature": "false"
+      }
+    },
+    {
       "clientId": "switchyard-device",
       "enabled": true,
       "publicClient": false,

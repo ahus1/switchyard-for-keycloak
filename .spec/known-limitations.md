@@ -85,6 +85,11 @@ Operators plan around a constraint or do extra work.
 - **L-33** Two proxy instances during a rolling update of the proxy each write the whole state file, so one can drop the other's timeline entry (`R-PRX-51`).
   The operator updates the proxy only while Switchyard sleeps and changes neither the mode nor the capture state during the update (`R-DOC-37`).
   - Source: [009 spec](specs/009-hardening/spec.md); status: accepted; not planned.
+- **L-34** A SAML single logout through the front channel that is still open when draining ends fails at its next application, because Keycloak keeps the logout's progress only on the cluster that started it, in the user session's state and an authentication session (`D-182`).
+  While draining, the proxy routes each application's `LogoutResponse` to that cluster by the `AUTH_SESSION_ID` marker, as it does for a login (`R-SML-2`), so only a logout that outlasts the whole drain is affected.
+  A back-channel logout completes within one request and is not affected; a chain with at least one front-channel application is.
+  The user stays signed in to Keycloak on the new cluster, and the applications not yet reached keep their sessions until the user signs out again.
+  - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, as for an open login, because only a logout longer than the drain is affected; revisit with the replication of authentication sessions (`D-133`).
 
 ## Removed
 

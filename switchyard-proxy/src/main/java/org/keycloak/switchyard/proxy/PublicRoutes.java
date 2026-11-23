@@ -26,6 +26,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -52,6 +53,7 @@ public class PublicRoutes {
     private static final Pattern HOLD_FORM_PATH = Pattern
             .compile("/realms/[^/]+/protocol/openid-connect/(?:token(?:/introspect)?|revoke|logout)");
     private static final Pattern LOGOUT_PATH = Pattern.compile("/realms/[^/]+/protocol/openid-connect/logout");
+    private static final String SAML_RESPONSE = "SAMLResponse";
 
     @Inject
     Vertx vertx;
@@ -137,7 +139,10 @@ public class PublicRoutes {
         List<String> cookies = request.headers().getAll("Cookie");
         return readForm(request, modes.current().mode().draining()).compose(form -> {
             String path = pathOf(request.getURI());
-            CutoverRun.Admission admission = cutover.admit((state, closing) -> Routing.route(state.mode(), closing, path, cookieMarker, form.marker()));
+            boolean samlResponse = Routing.isSamlEndpoint(path)
+                    && (hasParameter(queryOf(request.getURI()), SAML_RESPONSE) || hasParameter(form.body(), SAML_RESPONSE));
+            CutoverRun.Admission admission = cutover.admit(
+                    (state, closing) -> Routing.route(state.mode(), closing, path, samlResponse, cookieMarker, form.marker()));
             HttpServerRequest incoming = request.proxiedRequest();
             admitted.put(incoming, admission);
             if (incoming.response().ended() || incoming.response().closed()) {
@@ -198,14 +203,15 @@ public class PublicRoutes {
 
     /**
      * Buffers the form body of a small token request, and while draining that of a revocation, introspection or logout request,
-     * for the hold (R-PRX-20); every other body streams untouched (R-PRX-16).
+     * for the hold (R-PRX-20), and that of a request to the SAML endpoint, to route a {@code LogoutResponse} (D-182);
+     * every other body streams untouched (R-PRX-16).
      */
     private Future<Form> readForm(ProxyRequest request, boolean draining) {
         String contentType = request.headers().get("Content-Type");
         String length = request.headers().get("Content-Length");
         String path = pathOf(request.getURI());
         boolean token = TOKEN_PATH.matcher(path).matches();
-        if (request.getMethod() != HttpMethod.POST || !(token || draining && HOLD_FORM_PATH.matcher(path).matches())
+        if (request.getMethod() != HttpMethod.POST || !(token || draining && (HOLD_FORM_PATH.matcher(path).matches() || Routing.isSamlEndpoint(path)))
                 || contentType == null || !contentType.regionMatches(true, 0, FORM, 0, FORM.length()) || length == null) {
             return Future.succeededFuture(Form.NONE);
         }
@@ -232,6 +238,24 @@ public class PublicRoutes {
             request.setBody(Body.body(Buffer.buffer(stripped.value(), "UTF-8")));
             return new Form(stripped.marker(), stripped.value());
         });
+    }
+
+    /** Whether a query or a form body names the parameter, with any value. */
+    static boolean hasParameter(String encoded, String name) {
+        if (encoded == null) {
+            return false;
+        }
+        for (String pair : encoded.split("&")) {
+            int equals = pair.indexOf('=');
+            try {
+                if (URLDecoder.decode(equals < 0 ? pair : pair.substring(0, equals), StandardCharsets.UTF_8).equals(name)) {
+                    return true;
+                }
+            } catch (IllegalArgumentException e) {
+                // a malformed escape names no parameter
+            }
+        }
+        return false;
     }
 
     private static String pathOf(String uri) {

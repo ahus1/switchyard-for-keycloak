@@ -13,11 +13,15 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -420,6 +424,63 @@ final class Browser {
         if (response.statusCode() != 204) {
             throw new IllegalStateException("Credential removal returned " + response.statusCode() + ": " + response.body());
         }
+    }
+
+    /**
+     * Opens the IdP-initiated SSO URL of a SAML client with the cookies of an earlier login and returns the XML of the
+     * {@code SAMLResponse} that Keycloak's auto-post form holds.
+     */
+    String samlIdpInitiated(String urlName) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(samlUrl() + "/clients/" + urlName)).GET());
+        for (int hops = 0; response.statusCode() == 302 && hops < 5; hops++) {
+            String location = response.uri().resolve(response.headers().firstValue("Location").orElseThrow()).toString();
+            response = send(HttpRequest.newBuilder(uri(location)).GET());
+        }
+        Element value = response.statusCode() == 200 ? Jsoup.parse(response.body()).selectFirst("input[name=SAMLResponse]") : null;
+        if (value == null) {
+            throw new IllegalStateException("IdP-initiated SSO returned " + response.statusCode() + ": " + response.body());
+        }
+        return new String(Base64.getDecoder().decode(value.attr("value")), StandardCharsets.UTF_8);
+    }
+
+    /** Posts a SAML message with the POST binding to the realm's SAML endpoint, without following a redirect. */
+    HttpResponse<String> samlPost(String parameter, String xml) {
+        String encoded = Base64.getEncoder().encodeToString(xml.getBytes(StandardCharsets.UTF_8));
+        return send(HttpRequest.newBuilder(uri(samlUrl()))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of(parameter, encoded)))));
+    }
+
+    /** Sends a SAML message with the redirect binding, deflated in the query, to the realm's SAML endpoint, without following a redirect. */
+    HttpResponse<String> samlRedirect(String parameter, String xml) {
+        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        deflater.setInput(xml.getBytes(StandardCharsets.UTF_8));
+        deflater.finish();
+        byte[] buffer = new byte[64 * 1024];
+        int length = deflater.deflate(buffer);
+        deflater.end();
+        String encoded = Base64.getEncoder().encodeToString(Arrays.copyOf(buffer, length));
+        return send(HttpRequest.newBuilder(uri(samlUrl() + "?" + form(Map.of(parameter, encoded)))).GET());
+    }
+
+    /** The XML of a SAML message that a redirect {@code Location} carries with the redirect binding, deflated. */
+    static String samlRedirectMessage(String location, String parameter) {
+        byte[] deflated = Base64.getDecoder().decode(query(URI.create(location)).get(parameter));
+        Inflater inflater = new Inflater(true);
+        inflater.setInput(deflated);
+        byte[] buffer = new byte[64 * 1024];
+        try {
+            int length = inflater.inflate(buffer);
+            return new String(buffer, 0, length, StandardCharsets.UTF_8);
+        } catch (DataFormatException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private String samlUrl() {
+        return publicUrl + "/realms/" + realm + "/protocol/saml";
     }
 
     private String accountUrl() {

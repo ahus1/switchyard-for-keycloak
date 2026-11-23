@@ -103,7 +103,7 @@ A client sends `Forwarded` or `X-Forwarded-*` headers to make Keycloak log, or r
 During a draining mode, a client puts the drained-from cluster's marker on its `AUTH_SESSION_ID` cookie or on an authorization code, and the proxy routes the request to that cluster. <!-- R-PRX-7 -->
 The client can choose the old version, for example to use a vulnerability that the new version fixes.
 
-- Mitigation: the markers route only flow continuations and token requests, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode; <!-- R-PRX-2, R-PRX-4, R-PRX-6 --> the drain ends by itself after its drain time, and the operator can end it earlier.
+- Mitigation: the markers route only flow continuations, token requests and the `LogoutResponse` of a SAML single logout, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode; <!-- R-PRX-2, R-PRX-4, R-PRX-6, R-SML-2 --> the drain ends by itself after its drain time, and the operator can end it earlier.
 - Residual: the window is as long as the drain time the operator chose; accepted, user decision; signed markers, a future enhancement, would limit it to clients that started a login on the drained-from cluster before the drain. <!-- D-132 -->
 
 ### TM-6 Memory exhaustion of the proxy

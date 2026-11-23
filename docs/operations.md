@@ -593,6 +593,7 @@ Raise the timeout if the status shows `holdTimeouts`, for example while the drai
 While draining, the proxy sends a login that started on the drained-from cluster back to it, by a marker on the `AUTH_SESSION_ID` cookie or on the authorization code.
 While Switchyard sleeps, the proxy adds no markers and still strips them, so once the logins started while it recorded have ended, you can take the proxy out of the traffic path without breaking a login.
 The proxy closes each connection to a cluster after `switchyard.connection.max-lifetime`, 2 minutes by default, once its requests have finished, so a node that restarts or joins behind a Kubernetes Service or another load balancer gets requests again.
+The proxy also sends a SAML single logout that started on the drained-from cluster back to it, by the same cookie marker, so each application's answer reaches the cluster that runs the logout.
 Every other step goes to the drained-to cluster, where it works because Switchyard replicated the state it needs: refreshes, user info and logouts, device and CIBA polls, pushed authorization requests, SAML artifact resolution and action token links from emails.
 The architecture guide lists [each protocol step](architecture.md#protocol-steps-while-draining) with how it is routed.
 
@@ -1259,6 +1260,11 @@ Delivery and switching:
 
 Logins and email links:
 
+- A SAML single logout through the browser, the front channel, that is still open when draining ends fails at the next application, because only the cluster that started it knows how far it got. <!-- L-34 -->
+  This affects only a logout that takes longer than the whole drain, as the proxy sends each step of the logout to that cluster while draining.
+  The user stays signed in to Keycloak on the new cluster, and the applications that the logout did not reach yet keep their sessions until the user signs out again.
+  A back-channel logout, where Keycloak calls each application directly, completes within one request and is not affected; a chain with at least one front-channel application is.
+  Not planned.
 - While draining, an email link of a login in progress, such as a password reset or an email verification, reaches the cluster where the login started only if the browser still carries that cluster's marker. <!-- L-16 -->
   Otherwise, the link starts a fresh flow on the other cluster, and the user logs in again; an identity provider account link confirmed by email fails, and the user starts the login with the identity provider again.
   Not planned.

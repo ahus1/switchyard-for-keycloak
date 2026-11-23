@@ -153,7 +153,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The translation of used client assertions and JWT authorization grants between the key formats, as T-125 decided (`R-APL-29`); `L-29` moves to the removed limitations.
   Done when: `ApplyIT` covers scenario step 9 in both directions.
 
-- [ ] **T-154 SAML.**
+- [x] **T-154 SAML.**
   A SAML client in the end-to-end realm and `SamlIT` with the approach of T-126: a login on one cluster, the session across the switch, single logout and a rollback (`R-SML-1`, `R-SML-2`); `Routing` pins a SAML `LogoutResponse` by its cookie marker while draining (`D-182`), with a case in `RoutingTest`.
   Done when: `SamlIT` covers scenario step 10; a logout chain that cannot complete across a switch is named in the operations guide and the known limitations.
 

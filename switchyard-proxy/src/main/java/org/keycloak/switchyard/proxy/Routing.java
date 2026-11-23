@@ -12,6 +12,7 @@ import org.keycloak.switchyard.common.ClusterName;
 final class Routing {
 
     private static final Pattern FLOW_CONTINUATION = Pattern.compile("/realms/[^/]+/(?:login-actions|broker)/");
+    private static final Pattern SAML_PATH = Pattern.compile("/realms/[^/]+/protocol/saml/?");
 
     private Routing() {
     }
@@ -28,6 +29,7 @@ final class Routing {
      * While draining, a request goes to the drained-from cluster when it continues a flow that cluster started, otherwise to the
      * drained-to cluster (R-PRX-7): a token request whose code marker names it, or a flow continuation request whose
      * {@code AUTH_SESSION_ID} marker names it.
+     * A SAML {@code LogoutResponse} continues the single logout that the cluster started, so it is a flow continuation too (D-182).
      * The cookie outlives the flow, so it doesn't pin requests that start a new flow, such as the authorization endpoint.
      * Markers are ignored in the other modes.
      * In the closing step nothing goes to the drained-from cluster, also not a request that a marker pins there (R-PRX-44).
@@ -42,12 +44,17 @@ final class Routing {
 
     /** As above, and {@code closing} tells that the drain's time has passed. */
     static ClusterName route(Mode mode, boolean closing, String path, ClusterName cookieMarker, ClusterName codeMarker) {
+        return route(mode, closing, path, false, cookieMarker, codeMarker);
+    }
+
+    /** As above, and {@code samlResponse} tells that the request carries a {@code SAMLResponse} parameter, in its query or its form. */
+    static ClusterName route(Mode mode, boolean closing, String path, boolean samlResponse, ClusterName cookieMarker, ClusterName codeMarker) {
         ClusterName drainedTo = defaultCluster(mode);
         if (closing) {
             return drainedTo;
         }
         boolean draining = mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE;
-        boolean pinnedByCookie = cookieMarker != null && cookieMarker != drainedTo && continuesFlow(path);
+        boolean pinnedByCookie = cookieMarker != null && cookieMarker != drainedTo && continuesFlow(path, samlResponse);
         if (draining && (pinnedByCookie || codeMarker != null && codeMarker != drainedTo)) {
             return drainedTo == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
         }
@@ -57,5 +64,18 @@ final class Routing {
     /** Login forms, required actions and flow restarts below {@code login-actions}, and returns from identity providers below {@code broker}. */
     static boolean continuesFlow(String path) {
         return path != null && FLOW_CONTINUATION.matcher(path).lookingAt();
+    }
+
+    /**
+     * As above, and a request to the SAML endpoint with a {@code SAMLResponse}, which Keycloak receives there only as a {@code LogoutResponse}
+     * of a single logout.
+     */
+    static boolean continuesFlow(String path, boolean samlResponse) {
+        return continuesFlow(path) || samlResponse && isSamlEndpoint(path);
+    }
+
+    /** The SAML endpoint of a realm, which receives SAML requests and responses with every binding. */
+    static boolean isSamlEndpoint(String path) {
+        return path != null && SAML_PATH.matcher(path).matches();
     }
 }

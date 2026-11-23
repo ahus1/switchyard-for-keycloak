@@ -218,6 +218,21 @@ class RoutingTest {
     }
 
     @Test
+    void pinsASamlLogoutResponseByItsCookieMarkerWhileDraining() throws Exception {
+        switchTo(Mode.DRAINING_TO_GREEN);
+        String saml = "/realms/r/protocol/saml";
+        String form = "application/x-www-form-urlencoded";
+        String marker = "AUTH_SESSION_ID=abc.def~sy-blue";
+        String response = "SAMLResponse=PHNhbWxwOkxvZ291dFJlc3BvbnNlLz4%3D&RelayState=x";
+        assertEquals("blue", send("POST", saml, response, "Content-Type", form, "Cookie", marker).body());
+        assertEquals(response, seen.getLast().body());
+        assertEquals("blue", send("GET", saml + "?SAMLResponse=abc&SigAlg=x", null, "Cookie", marker).body());
+        assertEquals("green", send("POST", saml, "SAMLRequest=PHNhbWxwOkxvZ291dFJlcXVlc3QvPg%3D%3D", "Content-Type", form, "Cookie", marker).body());
+        assertEquals("green", send("POST", saml, response, "Content-Type", form).body());
+        assertEquals("green", send("POST", saml + "/resolve", response, "Content-Type", form, "Cookie", marker).body());
+    }
+
+    @Test
     void routesByModeAndDrainingDefaultsToTheDrainedToCluster() throws Exception {
         assertEquals("blue", send("GET", "/realms/master/account", null).body());
         switchTo(Mode.DRAINING_TO_GREEN);
