@@ -11,7 +11,6 @@ import java.util.Set;
 import java.util.function.UnaryOperator;
 
 import org.jboss.logging.Logger;
-import org.keycloak.credential.UserCredentialStore;
 import org.keycloak.models.RealmModel;
 
 /**
@@ -42,13 +41,10 @@ final class UserProviderProxy implements InvocationHandler {
     }
 
     /**
-     * The proxy over the delegate, or the delegate itself if it stores no credentials (R-SPI-50).
+     * The proxy over the delegate, also one that stores no credentials, as every user capture goes through it (R-SPI-50).
      */
     @SuppressWarnings("unchecked")
     static <T> T wrap(T delegate, Written written, UnaryOperator<String> issuedCredentialOwner) {
-        if (!(delegate instanceof UserCredentialStore)) {
-            return delegate;
-        }
         Set<Class<?>> interfaces = new LinkedHashSet<>();
         for (Class<?> type = delegate.getClass(); type != null; type = type.getSuperclass()) {
             interfaces.addAll(List.of(type.getInterfaces()));

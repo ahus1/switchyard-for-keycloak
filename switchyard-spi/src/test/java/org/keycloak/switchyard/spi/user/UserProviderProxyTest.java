@@ -91,11 +91,15 @@ class UserProviderProxyTest {
         assertEquals(List.of("updateCredential swapped"), reported);
     }
 
+    // R-SPI-50
     @Test
-    void leavesAProviderWithoutCredentialsUnwrapped() {
-        Provider provider = () -> {
-        };
-        assertSame(provider, UserProviderProxy.wrap(provider, (realm, userId, removed) -> reported.add("unexpected"), id -> null));
+    void wrapsAProviderWithoutCredentials() {
+        List<String> users = new ArrayList<>();
+        UserProvider plain = (UserProvider) Proxy.newProxyInstance(UserProvider.class.getClassLoader(), new Class<?>[] {UserProvider.class},
+                (proxy, method, args) -> null);
+        UserProvider provider = UserProviderProxy.wrap(plain, (realm, userId, removed) -> users.add(userId), id -> null);
+        provider.setNotBeforeForUser(REALM, USER, 1);
+        assertEquals(List.of("user-1"), users);
     }
 
     // D-109
