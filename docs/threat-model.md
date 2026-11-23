@@ -26,6 +26,7 @@ Out of scope:
 
 - **The shared secret.**
   Whoever holds it can post batches to the proxy and to either cluster, read the status, switch the traffic, put Switchyard to sleep and purge a queue.
+  A future idea splits it into a secret between the components and one for operators. <!-- D-181 -->
 - **The encryption key.**
   Whoever holds it can read the replicated data in the batches, and with the shared secret write any user, credential and session into either cluster.
 - **The replicated data.**

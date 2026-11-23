@@ -23,6 +23,7 @@ Out of scope:
 - Pausing Keycloak's workflows while Switchyard records, which needs the events that start or advance them buffered and replayed on the serving cluster afterwards (`L-28`); a future idea.
 - Blocking on a preflight check other than the two below, with an override that needs its own authentication and audit; a future idea.
 - An option to refuse an untested Keycloak minor release; a future idea.
+- Separate secrets between the extension and the proxy and for operators on the proxy's management interface (`D-181`); a future idea, a breaking change of the configuration.
 - Protecting the clear user and session IDs in the proxy's log, by deterministic encryption or a keyed hash; a future idea (`D-179`), see `R-DLV-16`.
 - Ending a drain once no request was routed back by a login marker for a while; a future idea.
 - A status page that shows more with the secret than without it, beyond the option of `R-STA-12`.
