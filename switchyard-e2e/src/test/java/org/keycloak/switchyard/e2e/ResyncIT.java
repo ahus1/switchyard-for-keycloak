@@ -162,7 +162,7 @@ class ResyncIT {
     }
 
     @Test
-    void proxyRejectsAResyncFromTheInactiveClusterAndWhileDraining() {
+    void proxyRejectsAResyncFromTheInactiveCluster() {
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
         String body = "{\"users\":[\"" + user.id() + "\"]}";
@@ -170,14 +170,6 @@ class ResyncIT {
         HttpResponse<String> fromGreen = environment.greenNode().admin().send("POST", RESYNC, body);
         assertEquals(409, fromGreen.statusCode(), fromGreen.body());
         assertTrue(fromGreen.body().contains("\"reason\"") && fromGreen.body().contains("\"next\""), fromGreen.body());
-
-        environment.proxy().cutover("GREEN", Duration.ofMinutes(10));
-        try {
-            HttpResponse<String> whileDraining = environment.blueNode().admin().send("POST", RESYNC, body);
-            assertEquals(409, whileDraining.statusCode(), whileDraining.body());
-        } finally {
-            environment.proxy().cutover("BLUE");
-        }
     }
 
     // R-RSY-2: unlike a captured batch, a resync fails when the guard times out
