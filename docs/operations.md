@@ -1106,7 +1106,7 @@ Switchyard replicates them, so a step that one cluster started can finish on the
 - CIBA requests and their results;
 - pushed authorization requests, whose keys Switchyard translates between Keycloak 26.6 and 26.8;
 - SAML artifacts;
-- used action tokens, such as a password reset link, used OTP codes, client assertions and DPoP proofs; between Keycloak 26.6 and 26.7 or later, client assertions are the exception; <!-- L-29 -->
+- used action tokens, such as a password reset link, used OTP codes, DPoP proofs, and client assertions and JWT authorization grants, whose keys Switchyard translates between Keycloak 26.6 and 26.7 or later; <!-- R-APL-29 -->
 - revoked tokens, also with the `stateless` feature, which keeps them in the database instead of the single-use store.
 
 Authorization codes stay on the cluster that issued them, because the proxy routes their redemption there.
@@ -1268,7 +1268,6 @@ Users:
 - After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can show an error, because the other version's console may not accept what the open page loaded; for example, a security fix in Keycloak may make the admin API refuse the open page's tokens. <!-- L-30 -->
   The administrator or user reloads the page and stays logged in; applications are not affected.
   Accepted.
-- Between Keycloak 26.6 and 26.7 or later, a signed client assertion or JWT authorization grant used on one cluster is accepted once more on the other until it expires, because the two versions store its token ID under different keys. <!-- L-29 -->
 - After a forced cutover, a batch that the proxy delivers to the new cluster after the switch can overwrite a change that this cluster made to the same user since, see [Force a cutover](#force-a-cutover). <!-- L-32 -->
   The status and the log keep the users and sessions of those batches for you to check.
   Accepted.

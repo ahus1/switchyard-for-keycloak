@@ -26,6 +26,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.singleuse.AssertionKeys;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 
@@ -83,14 +84,16 @@ final class BatchApplier {
     private void putSingleUse(SingleUsePut item) {
         SingleUseObjectProvider store = session.getProvider(SingleUseObjectProvider.class);
         Map<String, String> notes = item.notes() == null ? Map.of() : item.notes();
-        String key = ParKeys.fromWire(item.key(), realm.getId());
-        if (item.expiresAt() == null) {
-            store.replace(key, notes);
-            return;
-        }
-        long left = item.expiresAt() - System.currentTimeMillis();
-        if (left > 0) {
-            store.put(key, (left + 999) / 1000, notes);
+        // R-APL-29: a used client assertion or JWT grant from the other key format also under the keys this version looks up
+        for (String key : AssertionKeys.keys(ParKeys.fromWire(item.key(), realm.getId()), item.notes(), sourceVersion)) {
+            if (item.expiresAt() == null) {
+                store.replace(key, notes);
+                continue;
+            }
+            long left = item.expiresAt() - System.currentTimeMillis();
+            if (left > 0) {
+                store.put(key, (left + 999) / 1000, notes);
+            }
         }
     }
 

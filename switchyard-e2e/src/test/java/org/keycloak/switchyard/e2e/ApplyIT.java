@@ -22,7 +22,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +32,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -387,6 +392,73 @@ class ApplyIT {
 
         assertFalse(browser.active(revoked, clientSecret), "the revoked token");
         assertTrue(browser.active(expired, clientSecret), "an expired item is skipped");
+    }
+
+    // R-APL-29, scenario step 9: 26.6 keys a used client assertion by its bare jti, 26.7 and later by the validator's prefix and the jti;
+    // each node gets one record in each format, so the default pair covers both directions
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void usedClientAssertionsOfTheOtherKeyFormatCannotBeUsedAgain(ClusterName cluster) {
+        KeycloakNode node = node(cluster);
+        String secret = environment.secrets().switchyardSecret();
+        String clientId = "assertion-" + UUID.randomUUID().toString().substring(0, 8);
+        String clientSecret = UUID.randomUUID().toString() + UUID.randomUUID();
+        String id = node.admin().create("/" + SwitchyardEnvironment.REALM + "/clients", Map.of("clientId", clientId, "publicClient", false,
+                "standardFlowEnabled", false, "clientAuthenticatorType", "client-secret-jwt", "secret", clientSecret));
+        try {
+            long expiresAt = System.currentTimeMillis() + 60_000;
+            String fromBefore267 = UUID.randomUUID().toString();
+            assertEquals(204, apply(node, secret, singleUseFrom("26.6.4", new SingleUsePut(fromBefore267, expiresAt, null))).statusCode());
+            String from268 = UUID.randomUUID().toString();
+            assertEquals(204, apply(node, secret, singleUseFrom("26.8.2", new SingleUsePut("jwtclientsecretvalidator:" + from268, expiresAt, null)))
+                    .statusCode());
+
+            String fresh = UUID.randomUUID().toString();
+            assertEquals(200, introspectWithAssertion(node, clientId, clientSecret, fresh), "a fresh assertion authenticates the client");
+            assertTrue(introspectWithAssertion(node, clientId, clientSecret, fresh) != 200, "a reused assertion");
+            assertTrue(introspectWithAssertion(node, clientId, clientSecret, fromBefore267) != 200, "an assertion used on 26.6");
+            assertTrue(introspectWithAssertion(node, clientId, clientSecret, from268) != 200, "an assertion used on 26.8");
+        } finally {
+            node.admin().delete("/" + SwitchyardEnvironment.REALM + "/clients/" + id);
+        }
+        awaitDelivered();
+    }
+
+    private static SwitchyardBatch singleUseFrom(String sourceVersion, SingleUsePut put) {
+        return Sealing.batch(ClusterName.BLUE, sourceVersion, List.of(), List.of(), null, List.of(put), null, null);
+    }
+
+    // The introspection endpoint authenticates the client before it reads the token, so it needs no service account
+    private static int introspectWithAssertion(KeycloakNode node, String clientId, String clientSecret, String jti) {
+        long now = System.currentTimeMillis() / 1000;
+        String audience = environment.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
+        String header = base64Url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+        String claims = base64Url(("{\"iss\":\"" + clientId + "\",\"sub\":\"" + clientId + "\",\"aud\":\"" + audience + "\",\"jti\":\"" + jti
+                + "\",\"iat\":" + now + ",\"exp\":" + (now + 60) + "}").getBytes(StandardCharsets.UTF_8));
+        String assertion;
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(clientSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            assertion = header + "." + claims + "." + base64Url(mac.doFinal((header + "." + claims).getBytes(StandardCharsets.US_ASCII)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+        String form = "token=none&client_id=" + clientId + "&client_assertion_type="
+                + URLEncoder.encode("urn:ietf:params:oauth:client-assertion-type:jwt-bearer", StandardCharsets.UTF_8) + "&client_assertion=" + assertion;
+        URI uri = URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/token/introspect");
+        try {
+            return HTTP.send(HttpRequest.newBuilder(uri).header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(form)).build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String base64Url(byte[] bytes) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private static Map<String, String> parNotes(String redirectUri) {

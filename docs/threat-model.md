@@ -220,12 +220,7 @@ A wrong key on one cluster, by mistake or on purpose, makes it reject every batc
 - Mitigation: a cluster with another key rejects each batch as not applicable before it applies any item, with the key ID and the item's index in the rejection and a `WARN` line; the status counts the batches as failed, and the switch to a cluster with failed or pending batches is refused. <!-- R-APL-23, R-PRX-12 -->
 - Residual: the operator [rotates the key](operations.md#rotate-the-encryption-key) only while Switchyard sleeps with empty queues, with a restart of every node, because a cluster accepts only its own key; <!-- R-CFG-3 --> a leaked key stays usable for recorded traffic after the rotation.
 
-### TM-20 Replay of a client assertion across Keycloak versions
-
-An attacker who captures a signed client assertion or JWT authorization grant, for example from a log or a compromised client host, replays it on the other cluster after a switch between Keycloak 26.6 and 26.7 or later, while it has not expired.
-
-- Mitigation: none yet; client assertions are short-lived, often a minute, and the switch happens once per window.
-- Residual: a client assertion used on one cluster is accepted once more on the other, between Keycloak 26.6 and 26.7 or later, <!-- L-29 --> until the extension translates the keys, as drafted in [009](../.spec/specs/009-hardening/spec.md).
+<!-- TM-20, replay of a client assertion across Keycloak versions, is retired: the extension translates the keys of used client assertions and JWT authorization grants (R-APL-29). -->
 
 ### TM-21 A compromised build or release path
 

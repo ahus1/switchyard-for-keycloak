@@ -149,7 +149,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase I: single-use keys and SAML
 
-- [ ] **T-153 Single-use keys across 26.7.**
+- [x] **T-153 Single-use keys across 26.7.**
   The translation of used client assertions and JWT authorization grants between the key formats, as T-125 decided (`R-APL-29`); `L-29` moves to the removed limitations.
   Done when: `ApplyIT` covers scenario step 9 in both directions.
 
