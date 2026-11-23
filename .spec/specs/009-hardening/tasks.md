@@ -13,7 +13,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase A: investigations
 
-- [ ] **T-123 Response after the dispatch.**
+- [x] **T-123 Response after the dispatch.**
   Investigation 1 of the plan: the order of commit, after-completion callbacks and the response in Keycloak's Quarkus request handling for 26.6.4, 26.7 and 26.8.2, for the admin REST API, the token endpoint, a redirect and a form post, and any endpoint that answers asynchronously (`A-63`, `D-176`).
   Done when: the plan holds a short note with the source references; a throwaway test that holds the dispatch on a fake proxy shows the client's answer waiting for it on each version, or the task proposes the fallback of `D-176` for review.
 
@@ -26,7 +26,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   Done when: the plan holds a short note for each; where the result rules out `R-CFG-10` or `R-APL-29`, the task proposes the spec change for review.
 
 - [ ] **T-126 SAML logout.**
-  Investigation 7: the front-channel and back-channel logout chains and the state Keycloak keeps for them, and the least test code for a SAML login and logout, IdP-initiated SSO first (`R-SML-1`, `R-SML-2`).
+  Investigation 7: the front-channel and back-channel logout chains and the state Keycloak keeps for them, the order of the artifact binding's answer and the extension's dispatch (T-123), and the least test code for a SAML login and logout, IdP-initiated SSO first (`R-SML-1`, `R-SML-2`).
   Done when: the plan holds a short note with the test approach for T-154 and, if a chain cannot complete across a switch, the limitation proposed for the operations guide.
 
 ## Phase B: small, local changes

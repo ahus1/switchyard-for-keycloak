@@ -29,6 +29,15 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 6. `L-29`: the validators' prefixes in 26.7 and 26.8, and whether the extension can tell a bare token ID of 26.6 from the other single-use keys by its value or its record's notes.
 7. SAML: the front-channel and back-channel logout chains and which state Keycloak keeps for them, and the least test code that drives a SAML login and logout, IdP-initiated SSO first.
 
+## Investigation notes
+
+- Investigation 1, `A-63`, verified in 26.6.4, 26.7.5 and 26.8.2: Keycloak's `CloseSessionFilter`, a JAX-RS response filter, closes the `KeycloakSession` before RESTEasy Reactive writes the response, and closing it commits the transaction and runs the after-completion callbacks, so the extension's dispatch ends before the client sees the answer.
+  A response with a `Stream` or `StreamingOutput` entity closes the session after writing it, which only reads use; a resource with an `AsyncResponse` or an asynchronous return type closes it when the resource method returns, in 26.8 explicitly in `TransactionalSessionHandler`, before the response handlers run.
+  If the filter does not run, as for a closed connection, the request scope's disposer closes the session, and the client has gone.
+  With the proxy paused and a dispatch timeout of 2 seconds, a login form post, the code and refresh grants, and an admin `PUT` and `DELETE` on a user each answered after 2.0 to 2.1 seconds on both clusters and each version, while a `GET` without a batch answered in 20 to 400 milliseconds.
+  The exception is SAML's artifact binding: it resumes its `AsyncResponse` from an after-completion callback of its own (`AsyncResponseTransaction`), so the answer can precede the dispatch if Keycloak enlists that callback before the extension's; T-126 checks the order, and otherwise names it as a limitation of the closing step.
+  `D-176` stays as planned, without the grace period.
+
 ## switchyard-common
 
 - `NodeReport`: the per-node report of `R-CAP-12`, a record with the cluster, the node name, the capture state, the cache cluster's name, the view's ID and members, the cache clusters that share the database with their members, the Switchyard and Keycloak versions, the encryption key ID, the dispatch timeout, the loaded providers of the wrapped SPIs with the wrappers that options bypass, and the node's clock.
