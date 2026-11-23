@@ -144,7 +144,7 @@ class StatusPageTest {
         var logo = get("/switchyard.svg");
         assertEquals(200, logo.statusCode());
         assertEquals("image/svg+xml", logo.headers().firstValue("Content-Type").orElseThrow());
-        assertEquals("public, max-age=86400", logo.headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals("public, max-age=86400, immutable", logo.headers().firstValue("Cache-Control").orElseThrow());
         assertTrue(logo.body().contains("<svg"));
     }
 
