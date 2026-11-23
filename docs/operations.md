@@ -536,6 +536,8 @@ Raise the timeout if the status shows `holdTimeouts`, for example while the drai
 ### While draining
 
 While draining, the proxy sends a login that started on the drained-from cluster back to it, by a marker on the `AUTH_SESSION_ID` cookie or on the authorization code.
+While Switchyard sleeps, the proxy adds no markers and still strips them, so once the logins started while it recorded have ended, you can take the proxy out of the traffic path without breaking a login.
+The proxy closes each connection to a cluster after `switchyard.connection.max-lifetime`, 2 minutes by default, once its requests have finished, so a node that restarts or joins behind a Kubernetes Service or another load balancer gets requests again.
 Every other step goes to the drained-to cluster, where it works because Switchyard replicated the state it needs: refreshes, user info and logouts, device and CIBA polls, pushed authorization requests, SAML artifact resolution and action token links from emails.
 The architecture guide lists [each protocol step](architecture.md#protocol-steps-while-draining) with how it is routed.
 

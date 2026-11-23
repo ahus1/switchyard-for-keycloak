@@ -44,6 +44,7 @@ class ConfigTest {
         assertEquals(Duration.ofMillis(200), config.forwardTimeout());
         assertEquals(64 * 1024, config.tokenBodyLimit().asLongValue());
         assertEquals(8, config.delivery().concurrency());
+        assertEquals(Duration.ofMinutes(2), config.connection().maxLifetime());
         assertEquals(Duration.ofSeconds(2), config.hold().timeout());
         assertEquals(1000, config.hold().maxRequests());
         assertEquals(URI.create("http://blue:8080"), config.clusters().blueCluster().url());

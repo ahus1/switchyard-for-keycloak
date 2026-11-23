@@ -6,8 +6,10 @@ import io.quarkus.runtime.Startup;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.PoolOptions;
 import io.vertx.ext.web.client.HttpRequest;
 import io.vertx.ext.web.client.WebClient;
+import io.vertx.ext.web.client.WebClientOptions;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -75,7 +77,9 @@ public class CaptureMonitor {
         this.readiness = readiness;
         this.mapper = mapper;
         this.versions = versions;
-        this.client = WebClient.create(vertx);
+        var clientOptions = new WebClientOptions();
+        this.client = WebClient.wrap(HttpClients.create(vertx, clientOptions, new PoolOptions(),
+                config.connection().maxLifetime(), config.readiness().timeout()), clientOptions);
         for (ClusterName name : ClusterName.values()) {
             clusters.put(name, new Cluster());
         }

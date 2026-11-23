@@ -7,6 +7,7 @@ import io.opentelemetry.api.trace.Span;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.PoolOptions;
 import io.vertx.ext.web.client.HttpResponse;
 import io.vertx.ext.web.client.WebClient;
 import io.vertx.ext.web.client.WebClientOptions;
@@ -58,7 +59,10 @@ public class Deliverer {
         this.mapper = mapper;
         this.versions = versions;
         this.tracing = tracing;
-        this.client = WebClient.create(vertx, new WebClientOptions().setMaxPoolSize(config.delivery().concurrency()));
+        var clientOptions = new WebClientOptions();
+        this.client = WebClient.wrap(HttpClients.create(vertx, clientOptions,
+                new PoolOptions().setHttp1MaxSize(config.delivery().concurrency()),
+                config.connection().maxLifetime(), config.delivery().requestTimeout()), clientOptions);
         for (ClusterName name : ClusterName.values()) {
             slots.put(name, new AtomicInteger());
         }

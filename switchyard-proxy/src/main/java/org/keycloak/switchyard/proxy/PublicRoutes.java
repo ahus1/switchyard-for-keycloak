@@ -11,6 +11,7 @@ import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpVersion;
+import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.web.Router;
@@ -31,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
@@ -42,6 +44,7 @@ public class PublicRoutes {
 
     private static final String CLUSTER_KEY = "switchyard.cluster";
     private static final int MAX_POOL_SIZE = 256;
+    private static final java.time.Duration LIFETIME_GRACE = java.time.Duration.ofMinutes(5);
     private static final String FORM = "application/x-www-form-urlencoded";
     private static final Pattern TOKEN_PATH = Pattern.compile("/realms/[^/]+/protocol/openid-connect/token");
     private static final Pattern HOLD_FORM_PATH = Pattern
@@ -65,7 +68,8 @@ public class PublicRoutes {
 
     void register(@Observes Router router) {
         trustedProxies = TrustedProxies.parse(config.trustedProxies().orElse(List.of()));
-        client = vertx.createHttpClient(new HttpClientOptions().setMaxPoolSize(MAX_POOL_SIZE));
+        client = HttpClients.create(vertx, new HttpClientOptions(), new PoolOptions().setHttp1MaxSize(MAX_POOL_SIZE),
+                config.connection().maxLifetime(), LIFETIME_GRACE);
         HttpProxy proxy = HttpProxy.reverseProxy(client);
         proxy.origin(this::originRequest);
         proxy.addInterceptor(new ProxyInterceptor() {
@@ -211,6 +215,9 @@ public class PublicRoutes {
     }
 
     private void markResponse(ProxyContext context) {
+        if (modes.current().capture() == CaptureState.SLEEPING) {
+            return;
+        }
         ProxyResponse response = context.response();
         ClusterName upstream = context.get(CLUSTER_KEY, ClusterName.class);
         List<String> cookies = response.headers().getAll("Set-Cookie");

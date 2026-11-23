@@ -6,6 +6,7 @@ import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,6 +68,7 @@ class DeliveryTest {
         final List<String> arrivals = new CopyOnWriteArrayList<>();
         final Map<String, List<Long>> arrivalTimes = new ConcurrentHashMap<>();
         final List<String> requestLines = new CopyOnWriteArrayList<>();
+        final List<Integer> clientPorts = new CopyOnWriteArrayList<>();
         final List<String> authorizations = new CopyOnWriteArrayList<>();
         final List<String> traceparents = new CopyOnWriteArrayList<>();
         final Map<String, Promise<Integer>> gates = new ConcurrentHashMap<>();
@@ -96,6 +98,7 @@ class DeliveryTest {
                         return;
                     }
                     requestLines.add(request.method() + " " + request.path());
+                    clientPorts.add(request.connection().remoteAddress().port());
                     authorizations.add(request.getHeader("Authorization"));
                     traceparents.add(request.getHeader("traceparent"));
                     arrivalTimes.computeIfAbsent(label, k -> new CopyOnWriteArrayList<>()).add(System.nanoTime());
@@ -262,6 +265,23 @@ class DeliveryTest {
     private SpanData span(String name) throws Exception {
         await("the span " + name, () -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getName().equals(name)));
         return spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals(name)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void replacesAConnectionOnceItsMaximumLifetimeEnded() throws Exception {
+        restart(Map.of("switchyard.connection.max-lifetime", "300ms"));
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        get(toGreen("u1", "lt1"));
+        get(toGreen("u2", "lt2"));
+        assertEquals(2, greenStub.clientPorts.size());
+        assertEquals(greenStub.clientPorts.get(0), greenStub.clientPorts.get(1), "quick deliveries reuse a connection");
+
+        Thread.sleep(700);
+        get(toGreen("u3", "lt3"));
+        assertEquals(3, greenStub.clientPorts.size());
+        assertNotEquals(greenStub.clientPorts.get(1), greenStub.clientPorts.get(2), "a connection past its lifetime is replaced");
     }
 
     @Test

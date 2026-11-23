@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpServer;
@@ -28,10 +30,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
 
 /** R-PRX-3 … R-PRX-7 and the token body limit of R-PRX-16, against in-process Vert.x stubs. */
 @QuarkusTest
+@TestProfile(MarkerTest.Own.class)
 class MarkerTest {
+
+    /** Gives this class its own application, because a test sets the desired capture state, which others expect to be unknown. */
+    public static class Own implements QuarkusTestProfile {
+    }
 
     private static final String TOKEN = "/realms/master/protocol/openid-connect/token";
     private static final String LOGIN_ACTIONS = "/realms/master/login-actions/authenticate?session_code=s&tab_id=t";
@@ -87,6 +95,7 @@ class MarkerTest {
             modes.compareAndSet(mode, Mode.BLUE, "test");
         }
         seen.clear();
+        modes.setCapture(CaptureState.RECORDING, "test");
     }
 
     private static HttpServer listen(int port, String cluster) throws Exception {
@@ -140,6 +149,19 @@ class MarkerTest {
 
     private void drain(Mode mode) {
         assertTrue(modes.compareAndSet(Mode.BLUE, mode, "test"));
+    }
+
+    @Test
+    void addsNoMarkerWhileSleepingButStripsThoseOfRequests() throws Exception {
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        var cookie = send("GET", "/", null, "X-Set-Cookie", "AUTH_SESSION_ID=abc.def; Path=/");
+        assertEquals(List.of("AUTH_SESSION_ID=abc.def; Path=/"), cookie.headers().allValues("Set-Cookie"));
+        assertEquals("https://app.example/cb?code=abc.def&state=s", redirect(Mode.BLUE, "https://app.example/cb?code=abc.def&state=s").headers().firstValue("Location").orElseThrow());
+
+        send("GET", "/", null, "Cookie", "AUTH_SESSION_ID=abc.def~sy-green; other=1");
+        assertEquals("AUTH_SESSION_ID=abc.def; other=1", seen.getLast().cookie());
+        send("POST", TOKEN, "grant_type=authorization_code&code=abc.def~sy-green", "Content-Type", FORM);
+        assertEquals("grant_type=authorization_code&code=abc.def", seen.getLast().body());
     }
 
     @Test

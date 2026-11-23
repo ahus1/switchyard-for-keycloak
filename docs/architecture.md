@@ -249,6 +249,7 @@ A planned spill of the queue to files keeps it across a graceful stop, but not a
 | `DRAINING_TO_BLUE` | `BLUE` | `GREEN`, where they started |
 
 The proxy marks the `AUTH_SESSION_ID` cookie and the authorization code with the cluster that issued them, and while draining routes a request with a marker to that cluster.
+While Switchyard sleeps, it adds no markers but still strips them, so the cookies and codes that Keycloak sees and issues stay unchanged once the proxy is gone.
 Every other request follows the mode, and works on either cluster because its state is replicated.
 
 ### Protocol steps while draining

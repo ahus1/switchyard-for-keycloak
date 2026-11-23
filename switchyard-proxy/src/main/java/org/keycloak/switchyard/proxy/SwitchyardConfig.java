@@ -35,6 +35,8 @@ public interface SwitchyardConfig {
 
     Hold hold();
 
+    Connection connection();
+
     @WithDefault("64K")
     MemorySize tokenBodyLimit();
 
@@ -89,6 +91,12 @@ public interface SwitchyardConfig {
         /** Time limit of one apply request. */
         @WithDefault("30s")
         Duration requestTimeout();
+    }
+
+    interface Connection {
+        /** How long a pooled connection to a cluster stays open before the proxy closes it once its requests have finished (R-PRX-48). */
+        @WithDefault("2m")
+        Duration maxLifetime();
     }
 
     interface Hold {

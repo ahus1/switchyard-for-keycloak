@@ -55,7 +55,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   Every `409` and `503` of the proxy names the reason and the next step in a JSON body (`R-STA-14`).
   Done when: `CutoverTest`, `StatusTest` and `PublicBlockIT` read the reason and the next step of each refusal they cause.
 
-- [ ] **T-133 Markers while asleep and the connections' lifetime.**
+- [x] **T-133 Markers while asleep and the connections' lifetime.**
   No markers while both clusters sleep, and the maximum lifetime of pooled connections for public traffic and deliveries, with its option (`R-PRX-47`, `R-PRX-48`), by the mechanism of T-124.
   Done when: `MarkerTest` covers markers while asleep; `RoutingTest` and `DeliveryTest` cover a connection replaced after its lifetime.
 
