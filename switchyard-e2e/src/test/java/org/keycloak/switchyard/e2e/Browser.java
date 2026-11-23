@@ -517,6 +517,25 @@ final class Browser {
         }
     }
 
+    /** Opens the logout endpoint without an ID token hint and returns the form of the confirmation page that Keycloak shows. */
+    Element openLogoutConfirmation() {
+        HttpResponse<String> page = send(HttpRequest.newBuilder(uri(publicUrl + "/realms/" + realm + "/protocol/openid-connect/logout?client_id=" + clientId)).GET());
+        Element form = page.statusCode() == 200 ? Jsoup.parse(page.body()).selectFirst("form[action*=logout-confirm]") : null;
+        if (form == null) {
+            throw new IllegalStateException("No logout confirmation: " + page.statusCode() + ": " + page.body());
+        }
+        return form;
+    }
+
+    /** Confirms a logout with the form of its confirmation page. */
+    HttpResponse<String> confirmLogout(Element form) {
+        Map<String, String> fields = fields(form);
+        fields.put("confirmLogout", "Logout");
+        return send(HttpRequest.newBuilder(uri(URI.create(publicUrl + "/").resolve(form.attr("action")).toString()))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form(fields))));
+    }
+
     /** Revokes a refresh token at the token revocation endpoint, which emits {@code REVOKE_GRANT}. */
     void revoke(String refreshToken, String clientSecret) {
         HttpResponse<String> response = send(clientRequest("revoke", clientSecret)

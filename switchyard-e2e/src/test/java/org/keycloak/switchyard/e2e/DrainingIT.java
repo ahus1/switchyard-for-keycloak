@@ -4,6 +4,7 @@ package org.keycloak.switchyard.e2e;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
@@ -16,6 +17,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -278,5 +280,29 @@ class DrainingIT {
         java.util.List<String> kinds = new java.util.ArrayList<>();
         proxy.status().get("timeline").get("entries").forEach(entry -> kinds.add(entry.get("kind").asText()));
         return kinds;
+    }
+
+    // D-183: the confirmation needs the logout's authentication session, which only the cluster that showed the page has
+    @Test
+    void aLogoutConfirmationShownByBlueIsConfirmedThereWhileDraining() {
+        ProxyNode proxy = environment.proxy();
+        TestUser user = createUser(environment.blueNode());
+        Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
+        String sid = Browser.claims(browser.login(user.username(), user.password(), environment.secrets().clientSecret())
+                .get("refresh_token").asText()).get("sid").asText();
+        Element confirmation = browser.openLogoutConfirmation();
+        assertTrue(browser.cookie(AUTH_SESSION_ID).endsWith("~sy-blue"), "the logout's cookie names BLUE: " + browser.cookie(AUTH_SESSION_ID));
+        awaitDelivered();
+
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        try {
+            HttpResponse<String> confirmed = browser.confirmLogout(confirmation);
+            assertTrue(confirmed.statusCode() == 200 || confirmed.statusCode() == 302, "BLUE completes the logout: " + confirmed.statusCode() + ": " + confirmed.body());
+            assertNull(session(environment.blueNode(), user.id(), sid), "the session is gone on BLUE");
+        } finally {
+            awaitDelivered();
+            proxy.cutover("BLUE");
+        }
+        assertNull(session(environment.greenNode(), user.id(), sid), "the session is gone on GREEN");
     }
 }

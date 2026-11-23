@@ -191,6 +191,7 @@ class RoutingTest {
                 Arguments.of("Introspection", token + "/introspect", true, false, false),
                 Arguments.of("User info", "/realms/r/protocol/openid-connect/userinfo", true, false, false),
                 Arguments.of("Logout", "/realms/r/protocol/openid-connect/logout", true, false, false),
+                Arguments.of("Logout confirmation", "/realms/r/protocol/openid-connect/logout/logout-confirm", true, false, true),
                 Arguments.of("Device authorization: verification", "/realms/r/device", true, false, false),
                 Arguments.of("Device authorization: polling", token, true, false, false),
                 Arguments.of("CIBA: callback", "/realms/r/protocol/openid-connect/ext/ciba/auth/callback", true, false, false),

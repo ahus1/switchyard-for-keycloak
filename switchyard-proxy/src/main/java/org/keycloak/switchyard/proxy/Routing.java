@@ -12,6 +12,7 @@ import org.keycloak.switchyard.common.ClusterName;
 final class Routing {
 
     private static final Pattern FLOW_CONTINUATION = Pattern.compile("/realms/[^/]+/(?:login-actions|broker)/");
+    private static final Pattern LOGOUT_CONFIRM = Pattern.compile("/realms/[^/]+/protocol/openid-connect/logout/logout-confirm/?");
     private static final Pattern SAML_PATH = Pattern.compile("/realms/[^/]+/protocol/saml/?");
 
     private Routing() {
@@ -29,7 +30,8 @@ final class Routing {
      * While draining, a request goes to the drained-from cluster when it continues a flow that cluster started, otherwise to the
      * drained-to cluster (R-PRX-7): a token request whose code marker names it, or a flow continuation request whose
      * {@code AUTH_SESSION_ID} marker names it.
-     * A SAML {@code LogoutResponse} continues the single logout that the cluster started, so it is a flow continuation too (D-182).
+     * A SAML {@code LogoutResponse} continues the single logout that the cluster started, so it is a flow continuation too (D-182),
+     * as is the confirmation of an OIDC logout (D-183).
      * The cookie outlives the flow, so it doesn't pin requests that start a new flow, such as the authorization endpoint.
      * Markers are ignored in the other modes.
      * In the closing step nothing goes to the drained-from cluster, also not a request that a marker pins there (R-PRX-44).
@@ -61,9 +63,12 @@ final class Routing {
         return drainedTo;
     }
 
-    /** Login forms, required actions and flow restarts below {@code login-actions}, and returns from identity providers below {@code broker}. */
+    /**
+     * Login forms, required actions and flow restarts below {@code login-actions}, returns from identity providers below {@code broker},
+     * and the confirmation of an OIDC logout, which needs the logout's authentication session.
+     */
     static boolean continuesFlow(String path) {
-        return path != null && FLOW_CONTINUATION.matcher(path).lookingAt();
+        return path != null && (FLOW_CONTINUATION.matcher(path).lookingAt() || LOGOUT_CONFIRM.matcher(path).matches());
     }
 
     /**

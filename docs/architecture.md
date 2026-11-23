@@ -294,6 +294,7 @@ While draining, each protocol step goes to the cluster where it works:
 | CIBA: callback and polling | mode | the request and result records are replicated |
 | Pushed authorization request, then authorization | mode | the request record is replicated; the authorization request starts a browser flow on the drained-to cluster |
 | SAML artifact resolution | mode | the artifact record and the client session note that holds the response are replicated |
+| OIDC logout confirmation, shown for a logout without an ID token hint | `AUTH_SESSION_ID` marker | routed to where the logout started, which alone has the logout's authentication session <!-- D-183 --> |
 | SAML single logout: the `LogoutResponse` of each application to the realm's SAML endpoint, with a `SAMLResponse` in the query or the form | `AUTH_SESSION_ID` marker | routed to where the logout started, which alone keeps the logout's progress: the user session's state `LOGGING_OUT` and an authentication session; a front-channel logout that outlasts the drain fails at its next application, while a back-channel logout completes within one request <!-- L-34, D-182 --> |
 | Action token link from an email | `AUTH_SESSION_ID` marker if the browser has one, otherwise mode | routed to where it started, or the token is signed with the shared keys and its single-use record is replicated; a token bound to a login that only the other cluster has starts a new flow, or fails for an identity provider account link <!-- L-16 --> |
 

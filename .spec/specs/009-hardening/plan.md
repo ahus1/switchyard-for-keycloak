@@ -148,7 +148,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   - Entry: `Ingestion` delivers before it answers for the target, and the request waits until the batches queued toward the target at the request are applied or failed, refusing after 10 seconds or for a batch older than 10 seconds (`R-DLV-12`, `R-DLV-13`).
     The request answers once the drain begins, or with the refusal.
   - Drain: the mode is the draining mode, persisted with its deadline; a new request for the same target moves the deadline, one for the origin returns at once (`R-PRX-11`, `R-PRX-42`).
-  - While draining, `Routing` also pins a request to `/realms/{realm}/protocol/saml` with a `SAMLResponse` in the query or the form by its `AUTH_SESSION_ID` marker, as a flow continuation, so a SAML single logout finishes where it started (`R-SML-2`, `D-182`).
+  - While draining, `Routing` also pins a request to `/realms/{realm}/protocol/saml` with a `SAMLResponse` in the query or the form by its `AUTH_SESSION_ID` marker, as a flow continuation, so a SAML single logout finishes where it started (`R-SML-2`, `D-182`), and a request to `/realms/{realm}/protocol/openid-connect/logout/logout-confirm`, so a logout confirmed after the drain started finishes where its page was shown (`D-183`).
   - Closing: `Routing` sends nothing to the drained-from cluster, also for a login marker, and `PublicRoutes` counts the requests in flight per cluster; once that count is 0 and the target's queue is empty, the mode becomes the target's mode (`R-PRX-44`, `R-PRX-45`).
 - Requests for a draining mode answer `400` (`R-PRX-43`); the transitions table of `ManagementRoutes` shrinks to `BLUE` and `GREEN`.
 - `force=true` skips the entry step's wait and the closing step's wait for the queue, logs the resync body of the pending batches, and records the pending count in the timeline (`R-PRX-46`).
@@ -206,6 +206,8 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 - `D-178` The rate-limited `WARN` lines log at most one line per key per minute, and the clock check allows 5 seconds, because the logs stay readable under a flood and a clock off by more than a few seconds already shows in tokens' times; per-option settings were rejected as more to explain.
 - `D-182` While draining, the proxy pins a SAML `LogoutResponse` to the cluster that started the logout by the `AUTH_SESSION_ID` marker, because Keycloak keeps a front-channel logout's progress only on that cluster (investigation 7); replicating the user session's logout state was rejected, since the progress also lives in an authentication session, which Switchyard does not replicate (`D-133`).
   Revisit with the replication of authentication sessions.
+- `D-183` While draining, the proxy pins the confirmation of an OIDC logout, `logout-confirm`, to the cluster named by the `AUTH_SESSION_ID` marker, because the confirmation needs the logout's authentication session, which only the cluster that showed the page has; without it, a logout confirmed after the drain started fails and the user stays signed in, for any drain time.
+  Naming it as a limitation was rejected, since the fix is the same one-line routing rule as for a login; revisit with the replication of authentication sessions (`D-133`).
 
 ## Deviations
 
