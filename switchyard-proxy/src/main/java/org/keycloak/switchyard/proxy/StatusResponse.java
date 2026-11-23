@@ -12,8 +12,11 @@ import org.keycloak.switchyard.common.ResyncRequest;
 /**
  * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
+ * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
-public record StatusResponse(String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture, Map<ClusterName, Target> targets) {
+public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture, Map<ClusterName, Target> targets) {
+
+    public static final int SCHEMA_VERSION = 1;
 
     /**
      * What a cluster reports on its capture endpoint (R-STA-1); {@code reachable} tells whether the last attempt succeeded,
@@ -27,11 +30,14 @@ public record StatusResponse(String proxyVersion, Mode mode, @JsonInclude(JsonIn
      * The state of one cluster and the queue towards it; {@code oldestPendingSeqId} and {@code lastError} are null when there are none,
      * and {@code keycloakVersion} and {@code switchyardVersion} until the cluster has reported them; {@code switchyardVersion} is the version
      * of the cluster's extension (R-STA-9).
+     * {@code verdict} is OK, ATTENTION or PROBLEM, and {@code codes} the state codes behind it, empty when it is OK (R-STA-15).
      */
     public record Target(
             @JsonInclude(JsonInclude.Include.ALWAYS) String keycloakVersion,
             @JsonInclude(JsonInclude.Include.ALWAYS) String switchyardVersion,
             boolean ready,
+            String verdict,
+            List<StatusCode> codes,
             long pending,
             long delivered,
             long failed,

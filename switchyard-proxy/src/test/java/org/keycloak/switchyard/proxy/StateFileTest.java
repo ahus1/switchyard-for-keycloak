@@ -120,7 +120,7 @@ class StateFileTest {
         assumeTrue(DIRECTORY.toFile().setWritable(false) && !Files.isWritable(DIRECTORY));
         try {
             HttpResponse<String> response = cutover(Mode.GREEN);
-            Refusals.assertRefusal(response, 503, "switchyard-state.json", "make the state directory writable");
+            Refusals.assertRefusal(response, 503, StatusCode.STATE_FILE_NOT_WRITABLE, "switchyard-state.json", "make the state directory writable");
         } finally {
             DIRECTORY.toFile().setWritable(true);
         }

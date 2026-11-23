@@ -179,6 +179,9 @@ class IngestionTest {
                     var response = post(SECRET, envelope(source, true));
 
                     assertEquals(allowed ? 202 : 409, response.statusCode(), mode + " " + source);
+                    if (!allowed) {
+                        Refusals.assertRefusal(response, 409, StatusCode.RESYNC_WRONG_MODE, "is accepted only in mode " + source, "resync again once the mode is " + source);
+                    }
                     assertEquals(allowed ? before + 1 : before, pending(source.peer()), mode + " " + source);
                 }
             }

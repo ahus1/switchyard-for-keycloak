@@ -122,25 +122,30 @@ They are listed so you can allow them in network policies and the rules of other
 
 ## Refusals
 
-The proxy answers `409` with one of these reasons, and changes nothing.
-Every `409` and `503` of the proxy has a JSON body with the reason and the next step, for example:
+The proxy answers `409` or `503` with one of these reasons, and changes nothing.
+Every `409` and `503` of the proxy has a JSON body with a stable code, the reason and the next step, for example:
 
 ```json
-{"reason":"cluster GREEN has a backlog of 12 queued batches","next":"wait until the queue of GREEN is empty, read the status for its backlog, then request again"}
+{"code":"BACKLOG","reason":"cluster GREEN has a backlog of 12 queued batches","next":"wait until the queue of GREEN is empty, read the status for its backlog, then request again"}
 ```
 
-| Reason | Fix |
-|---|---|
-| `a resync batch from BLUE is accepted only in mode BLUE, the mode is …` | Resync from the cluster that the mode routes to, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
-| `transition BLUE -> GREEN is not allowed` | Go through the draining mode: from `BLUE` to `DRAINING_TO_GREEN` to `GREEN`, and back the same way; from a draining mode you can also return to the mode you came from. |
-| `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
-| `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
-| `cluster GREEN has a backlog of 12 queued batches` | Wait until the status shows no pending batches for the cluster. |
-| `the mode changed concurrently, now …` | Another request changed the mode; read the status and decide again. |
-| `the capture state cannot be changed while the mode is DRAINING_TO_GREEN` | Finish the switch, or return to the mode you came from, first. |
-| `the queue cannot be purged while the mode is DRAINING_TO_GREEN` | Finish the switch first. |
-| `the queue of GREEN cannot be purged while the mode GREEN routes to it` | Purge only the queue of a cluster that the mode does not route to. |
-| `cluster BLUE is ready` | Stop the cluster and wait until the status shows it as not ready. |
+A script matches the code; the reason and the next step are free text that can change between releases.
+The first column names the code, see [Codes](#codes).
+
+| Code | Reason | Fix |
+|---|---|---|
+| `RESYNC_WRONG_MODE` | `a resync batch from BLUE is accepted only in mode BLUE, the mode is …` | Resync from the cluster that the mode routes to, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
+| `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Go through the draining mode: from `BLUE` to `DRAINING_TO_GREEN` to `GREEN`, and back the same way; from a draining mode you can also return to the mode you came from. |
+| `CLUSTER_NOT_READY` | `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
+| `CLUSTER_NOT_RECORDING` | `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
+| `BACKLOG` | `cluster GREEN has a backlog of 12 queued batches` | Wait until the status shows no pending batches for the cluster. |
+| `MODE_CHANGED_CONCURRENTLY` | `the mode changed concurrently, now …` | Another request changed the mode; read the status and decide again. |
+| `CAPTURE_CHANGE_WHILE_DRAINING` | `the capture state cannot be changed while the mode is DRAINING_TO_GREEN` | Finish the switch, or return to the mode you came from, first. |
+| `PURGE_WHILE_DRAINING` | `the queue cannot be purged while the mode is DRAINING_TO_GREEN` | Finish the switch first. |
+| `PURGE_ROUTED_TARGET` | `the queue of GREEN cannot be purged while the mode GREEN routes to it` | Purge only the queue of a cluster that the mode does not route to. |
+| `PURGE_READY_TARGET` | `cluster BLUE is ready` | Stop the cluster and wait until the status shows it as not ready. |
+| `STATE_FILE_NOT_WRITABLE` | The proxy cannot write its state file; answered with `503`, and the previous mode or capture state stays. | Make the state directory writable and request again. |
+| `QUEUE_FULL` | The queue of the cluster is full; answered with `503` to the extension, which keeps the batch in its log. | Make the cluster ready or purge its queue, then resync from the Keycloak log. |
 
 ## The status JSON
 
@@ -148,11 +153,14 @@ Every `409` and `503` of the proxy has a JSON body with the reason and the next 
 
 | Field | Meaning | Healthy |
 |---|---|---|
+| `schemaVersion` | The version of this JSON; it rises only when a field is removed or changes meaning, not when a field or a code is added. | The one your script expects. |
 | `proxyVersion` | The proxy's version. | The release you installed. |
 | `mode` | The current mode. | The mode you requested. |
 | `capture` | The desired capture state; absent until it is set or adopted from the clusters. | `RECORDING` during an upgrade, `SLEEPING` between upgrades. |
 | `targets.<cluster>.keycloakVersion` | The Keycloak version the cluster last reported; `null` until it answers. | The version you run on it. |
 | `targets.<cluster>.switchyardVersion` | The version of the extension the cluster last reported; `null` until it answers. | The same as `proxyVersion`. |
+| `targets.<cluster>.verdict` | The verdict of the cluster, the same as on the status page: `OK`, `ATTENTION` or `PROBLEM`. | `OK`. |
+| `targets.<cluster>.codes` | The [state codes](#states) behind the verdict; empty when it is `OK`. | Empty. |
 | `targets.<cluster>.ready` | Whether the cluster answers on its capture endpoint. | `true` for every running cluster. |
 | `targets.<cluster>.pending` | Batches queued for the cluster. | `0`, or falling; it grows while the cluster is not ready. |
 | `targets.<cluster>.inFlight` | Batches being delivered now. | Low, at most `switchyard.delivery.concurrency`. |
@@ -172,6 +180,26 @@ Every `409` and `503` of the proxy has a JSON body with the reason and the next 
 | `targets.<cluster>.capture.stored` | Whether the cluster records after a stored capture state; `false` while it sleeps. | `true` once you wake Switchyard. |
 | `targets.<cluster>.capture.ageMillis` | How long ago the cluster's capture state was set to `RECORDING`; none while it sleeps. | Larger than `refreshIntervalMillis` before you clone or switch. |
 | `targets.<cluster>.capture.refreshIntervalMillis` | How often each node of the cluster reads the capture state again. | The extension's `capture-refresh-interval`. |
+
+A script matches the codes and the schema version, not the free text of a reason.
+
+## Codes
+
+Every code is stable: it is never renamed or reused, and a release may add codes.
+The [refusal codes](#refusals) are in the table of the refusals.
+A unit test checks that this page and the proxy name the same codes, in the first column of the tables of this section and of the refusals.
+
+### States
+
+The status JSON lists these codes per cluster in `codes`; the verdict is the worst level among them.
+
+| Code | Meaning | Level |
+|---|---|---|
+| `VERSION_MISMATCH` | The cluster's extension and the proxy come from different Switchyard releases; `switchyardVersion` and `proxyVersion` name both. | `PROBLEM` |
+| `NOT_READY` | The cluster does not answer on its capture endpoint while Switchyard needs it: it serves, a switch is draining, or Switchyard records. | `PROBLEM` |
+| `FAILED_BATCHES` | The cluster could not apply one or more batches; `failedBatches` names them. | `PROBLEM` |
+| `CAPTURE_DIFFERS` | The cluster reports another capture state than the desired one, for example because a node has not read the new state yet. | `ATTENTION` |
+| `PENDING_BATCHES` | Batches are queued for the cluster. | `ATTENTION` |
 
 ## Log messages
 

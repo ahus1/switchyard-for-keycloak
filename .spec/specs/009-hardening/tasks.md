@@ -85,7 +85,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase E: status, codes and timeline
 
-- [ ] **T-139 Codes and the status schema.**
+- [x] **T-139 Codes and the status schema.**
   The enum of codes for states, advice and refusal reasons, the status JSON's schema version, and the codes on the reference page with their unit test (`R-STA-15`, `D-175`).
   Done when: `StatusTest` reads codes and the schema version; the reference page's test fails for an undocumented code.
 

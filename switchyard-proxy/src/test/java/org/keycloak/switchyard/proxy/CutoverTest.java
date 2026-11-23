@@ -216,7 +216,7 @@ class CutoverTest {
         setReady(true, true);
         setMode(Mode.BLUE);
         for (Mode target : List.of(Mode.GREEN, Mode.DRAINING_TO_BLUE, Mode.BLUE)) {
-            Refusals.assertRefusal(cutover(target), 409, "not allowed", "request one of the allowed modes");
+            Refusals.assertRefusal(cutover(target), 409, StatusCode.TRANSITION_NOT_ALLOWED, "not allowed", "request one of the allowed modes");
             assertEquals(Mode.BLUE, modes.current().mode());
         }
     }
@@ -225,14 +225,14 @@ class CutoverTest {
     void rejectsATargetThatIsNotReady() throws Exception {
         setMode(Mode.BLUE);
         setReady(true, false);
-        Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, "GREEN is not ready", "start cluster GREEN");
+        Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.CLUSTER_NOT_READY, "GREEN is not ready", "start cluster GREEN");
         assertEquals(Mode.BLUE, modes.current().mode());
 
         setMode(Mode.DRAINING_TO_GREEN);
         var notReady = cutover(Mode.GREEN);
-        Refusals.assertRefusal(notReady, 409, "GREEN is not ready: its capture endpoint http://localhost:", "start cluster GREEN and wait until it is ready");
+        Refusals.assertRefusal(notReady, 409, StatusCode.CLUSTER_NOT_READY, "GREEN is not ready: its capture endpoint http://localhost:", "start cluster GREEN and wait until it is ready");
         setReady(false, true);
-        Refusals.assertRefusal(cutover(Mode.BLUE), 409, "BLUE is not ready", "start cluster BLUE");
+        Refusals.assertRefusal(cutover(Mode.BLUE), 409, StatusCode.CLUSTER_NOT_READY, "BLUE is not ready", "start cluster BLUE");
         assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
@@ -246,7 +246,7 @@ class CutoverTest {
         try {
             store.store(batchFrom(ClusterName.BLUE));
             await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, "backlog", "wait until the queue of GREEN is empty");
+            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.BACKLOG, "backlog", "wait until the queue of GREEN is empty");
             assertEquals(Mode.BLUE, modes.current().mode());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
@@ -285,12 +285,12 @@ class CutoverTest {
         STUBS.values().forEach(stub -> stub.acceptsCapture = false);
         try {
             setCaptureReports(CaptureState.RECORDING, CaptureState.SLEEPING);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, "GREEN reports the capture state SLEEPING, not RECORDING", "wake Switchyard on cluster GREEN");
+            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.CLUSTER_NOT_RECORDING, "GREEN reports the capture state SLEEPING, not RECORDING", "wake Switchyard on cluster GREEN");
             assertEquals(Mode.BLUE, modes.current().mode());
 
             setMode(Mode.GREEN);
             setCaptureReports(CaptureState.SLEEPING, CaptureState.RECORDING);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_BLUE), 409, "BLUE reports the capture state SLEEPING", "wake Switchyard on cluster BLUE");
+            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_BLUE), 409, StatusCode.CLUSTER_NOT_RECORDING, "BLUE reports the capture state SLEEPING", "wake Switchyard on cluster BLUE");
             assertEquals(Mode.GREEN, modes.current().mode());
         } finally {
             STUBS.values().forEach(stub -> stub.acceptsCapture = true);
@@ -303,7 +303,7 @@ class CutoverTest {
     void rejectsACaptureChangeWhileDrainingAndAcceptsItOtherwise() throws Exception {
         setReady(true, true);
         setMode(Mode.DRAINING_TO_GREEN);
-        Refusals.assertRefusal(capture(CaptureState.SLEEPING), 409, "DRAINING_TO_GREEN", "wait until draining ends");
+        Refusals.assertRefusal(capture(CaptureState.SLEEPING), 409, StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, "DRAINING_TO_GREEN", "wait until draining ends");
         assertEquals(CaptureState.RECORDING, STUBS.get(ClusterName.BLUE).capture);
 
         setMode(Mode.GREEN);
@@ -313,7 +313,7 @@ class CutoverTest {
             assertEquals(CaptureState.SLEEPING, modes.current().capture());
             assertEquals(CaptureState.SLEEPING, STUBS.get(ClusterName.BLUE).capture);
             assertEquals(CaptureState.SLEEPING, STUBS.get(ClusterName.GREEN).capture);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_BLUE), 409, "BLUE reports the capture state SLEEPING", "wake Switchyard");
+            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_BLUE), 409, StatusCode.CLUSTER_NOT_RECORDING, "BLUE reports the capture state SLEEPING", "wake Switchyard");
         } finally {
             assertEquals(200, capture(CaptureState.RECORDING).statusCode());
             setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);

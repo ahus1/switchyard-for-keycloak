@@ -157,6 +157,42 @@ class StatusTest {
     }
 
     @Test
+    void givesEachClusterAVerdictWithCodesAndTheSchemaVersion() throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!status().get("targets").get("BLUE").get("ready").asBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "BLUE not ready in time");
+            Thread.sleep(20);
+        }
+        Mode previousMode = modes.current().mode();
+        try {
+            assertTrue(modes.compareAndSet(previousMode, Mode.GREEN, "test"));
+            JsonNode root = status();
+            assertEquals(1, root.get("schemaVersion").asInt());
+            JsonNode green = root.get("targets").get("GREEN");
+            assertEquals("PROBLEM", green.get("verdict").asText());
+            assertEquals(List.of("NOT_READY"), strings(green.get("codes")));
+
+            assertTrue(modes.compareAndSet(Mode.GREEN, Mode.BLUE, "test"));
+            green = status().get("targets").get("GREEN");
+            assertEquals("OK", green.get("verdict").asText(), "not needed while Switchyard sleeps");
+            assertEquals(List.of(), strings(green.get("codes")));
+
+            JsonNode blue = status().get("targets").get("BLUE");
+            boolean pending = blue.get("pending").asLong() > 0;
+            assertEquals(pending ? List.of("PENDING_BATCHES") : List.of(), strings(blue.get("codes")));
+            assertEquals(pending ? "ATTENTION" : "OK", blue.get("verdict").asText());
+        } finally {
+            modes.compareAndSet(modes.current().mode(), previousMode, "test");
+        }
+    }
+
+    private static List<String> strings(JsonNode array) {
+        List<String> values = new java.util.ArrayList<>();
+        array.forEach(node -> values.add(node.asText()));
+        return values;
+    }
+
+    @Test
     void rejectsMissingOrWrongSecret() throws Exception {
         assertEquals(401, get(null).statusCode());
         assertEquals(401, get("Bearer wrong").statusCode());

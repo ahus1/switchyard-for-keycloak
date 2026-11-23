@@ -17,7 +17,10 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -138,7 +141,7 @@ public class ManagementRoutes {
         if (Boolean.TRUE.equals(batch.resync())) {
             Mode mode = modes.current().mode();
             if (!mode.name().equals(batch.sourceCluster().name())) {
-                refuse(ctx, 409, "a resync batch from " + batch.sourceCluster() + " is accepted only in mode " + batch.sourceCluster() + ", the mode is " + mode,
+                refuse(ctx, 409, StatusCode.RESYNC_WRONG_MODE, "a resync batch from " + batch.sourceCluster() + " is accepted only in mode " + batch.sourceCluster() + ", the mode is " + mode,
                         "resync again once the mode is " + batch.sourceCluster() + ", and not while draining; read the status for the mode");
                 return;
             }
@@ -154,7 +157,7 @@ public class ManagementRoutes {
             }
         }).onFailure(e -> {
             if (e instanceof Ingestion.QueueFullException) {
-                refuse(ctx, 503, e.getMessage(), "make the cluster ready or purge its queue, then resync from the Keycloak log");
+                refuse(ctx, 503, StatusCode.QUEUE_FULL, e.getMessage(), "make the cluster ready or purge its queue, then resync from the Keycloak log");
             } else {
                 ctx.fail(e);
             }
@@ -168,7 +171,9 @@ public class ManagementRoutes {
             var failures = store.failed(cluster).stream()
                     .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason(), f.resync()))
                     .toList();
-            targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
+            Verdict verdict = verdict(cluster);
+            targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster),
+                    verdict.verdictName(), verdict.codes(), stats.pending(), stats.delivered(),
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
                     hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
@@ -176,7 +181,7 @@ public class ManagementRoutes {
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new StatusResponse(proxyVersion, modes.current().mode(), modes.current().capture(), targets)));
+                    .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, modes.current().mode(), modes.current().capture(), targets)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -206,13 +211,13 @@ public class ManagementRoutes {
         page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
                 .append("</strong></p>\n");
         var rows = new StringBuilder();
-        Verdict overall = new Verdict(Level.OK, "");
+        Verdict overall = new Verdict(Level.OK);
         for (ClusterName cluster : ClusterName.values()) {
             CaptureMonitor.Observed observed = captures.observed(cluster);
             String reported = observed.report() == null ? "unknown"
                     : observed.reachable() ? observed.report().record().state().name() : "unreachable";
             long pending = store.stats(cluster).pending();
-            Verdict verdict = verdict(cluster, current, observed, pending);
+            Verdict verdict = verdict(cluster);
             if (verdict.level().compareTo(overall.level()) > 0) {
                 overall = verdict;
             }
@@ -224,7 +229,7 @@ public class ManagementRoutes {
                     .append("</td><td>").append(verdict.html())
                     .append("</td></tr>\n");
         }
-        page.append("<p>Overall: ").append(new Verdict(overall.level(), "").html()).append("</p>\n");
+        page.append("<p>Overall: ").append(new Verdict(overall.level()).html()).append("</p>\n");
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Verdict</th></tr>\n");
         page.append(rows);
         page.append("</table>\n<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
@@ -239,38 +244,69 @@ public class ManagementRoutes {
 
     enum Level { OK, Attention, Problem }
 
-    record Verdict(Level level, String reason) {
+    /** The verdict of one cluster: the worst level, the code of each condition behind it, and the words of the first for the page. */
+    record Verdict(Level level, List<StatusCode> codes, String reason) {
+        Verdict(Level level) {
+            this(level, List.of(), "");
+        }
+
         String html() {
             return "<strong class=\"" + level + "\">" + level + "</strong>" + (reason.isEmpty() ? "" : ": " + escape(reason));
+        }
+
+        String verdictName() {
+            return level.name().toUpperCase(Locale.ROOT);
         }
     }
 
     /**
      * Whether a cluster is fine, in words that need no secret (R-STA-8): no cause, ID or count of anything but batches;
      * the status JSON and the proxy's log name the details.
+     * The page and the status JSON share it (R-STA-15); the JSON names every condition by its code, the page the first in words.
      */
-    private Verdict verdict(ClusterName cluster, StateStore.State current, CaptureMonitor.Observed observed, long pending) {
+    private Verdict verdict(ClusterName cluster) {
+        var current = modes.current();
+        CaptureMonitor.Observed observed = captures.observed(cluster);
+        long pending = store.stats(cluster).pending();
+        var codes = new ArrayList<StatusCode>();
+        var reasons = new ArrayList<String>();
+        Level level = Level.OK;
         String extension = versions.switchyard(cluster);
         if (extension != null && !extension.equals(proxyVersion)) {
-            return new Verdict(Level.Problem, "its extension and the proxy come from different Switchyard releases; the status JSON names both");
+            codes.add(StatusCode.VERSION_MISMATCH);
+            reasons.add("its extension and the proxy come from different Switchyard releases; the status JSON names both");
+            level = Level.Problem;
         }
         boolean needed = current.capture() == CaptureState.RECORDING || current.mode().draining() || current.mode().name().equals(cluster.name());
         if (!readiness.isReady(cluster)) {
-            return needed ? new Verdict(Level.Problem, "not ready; the status JSON and the proxy's log name the cause")
-                    : new Verdict(Level.OK, "not ready, not needed while Switchyard sleeps");
+            if (!needed) {
+                return codes.isEmpty() ? new Verdict(Level.OK, List.of(), "not ready, not needed while Switchyard sleeps")
+                        : new Verdict(level, codes, reasons.get(0));
+            }
+            if (codes.isEmpty()) {
+                reasons.add("not ready; the status JSON and the proxy's log name the cause");
+            }
+            codes.add(StatusCode.NOT_READY);
+            return new Verdict(Level.Problem, codes, reasons.get(0));
         }
         int failed = store.failed(cluster).size();
         if (failed > 0) {
-            return new Verdict(Level.Problem, failed + (failed == 1 ? " batch" : " batches") + " could not be applied; the status JSON names them");
+            codes.add(StatusCode.FAILED_BATCHES);
+            reasons.add(failed + (failed == 1 ? " batch" : " batches") + " could not be applied; the status JSON names them");
+            level = Level.Problem;
         }
         CaptureState reported = observed.report() == null ? null : observed.report().record().state();
         if (current.capture() != null && reported != null && reported != current.capture()) {
-            return new Verdict(Level.Attention, "capture state " + reported + ", desired " + current.capture());
+            codes.add(StatusCode.CAPTURE_DIFFERS);
+            reasons.add("capture state " + reported + ", desired " + current.capture());
+            level = level == Level.OK ? Level.Attention : level;
         }
         if (pending > 0) {
-            return new Verdict(Level.Attention, pending + (pending == 1 ? " batch" : " batches") + " pending");
+            codes.add(StatusCode.PENDING_BATCHES);
+            reasons.add(pending + (pending == 1 ? " batch" : " batches") + " pending");
+            level = level == Level.OK ? Level.Attention : level;
         }
-        return new Verdict(Level.OK, "");
+        return new Verdict(level, codes, reasons.isEmpty() ? "" : reasons.get(0));
     }
 
     /** The logo of the status page, cached for a day, so a refresh of the page does not fetch it again (R-STA-5). */
@@ -321,7 +357,7 @@ public class ManagementRoutes {
         Mode current = modes.current().mode();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(next)) {
-            refusal.conflict("transition " + current + " -> " + next + " is not allowed",
+            refusal.conflict(StatusCode.TRANSITION_NOT_ALLOWED, "transition " + current + " -> " + next + " is not allowed",
                     "request one of the allowed modes: " + ALLOWED.getOrDefault(current, Set.of()).stream().map(Mode::name).sorted().toList());
             return;
         }
@@ -329,11 +365,11 @@ public class ManagementRoutes {
             for (ClusterName cluster : ClusterName.values()) {
                 CaptureMonitor.Observed observed = captures.observed(cluster);
                 if (!observed.reachable()) {
-                    refusal.conflict(notReady(cluster), "start cluster " + cluster + " and wait until it is ready, then request again");
+                    refusal.conflict(StatusCode.CLUSTER_NOT_READY, notReady(cluster), "start cluster " + cluster + " and wait until it is ready, then request again");
                     return;
                 }
                 if (!observed.recording()) {
-                    refusal.conflict("cluster " + cluster + " reports the capture state " + observed.report().record().state()
+                    refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "cluster " + cluster + " reports the capture state " + observed.report().record().state()
                             + ", not RECORDING",
                             "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
                     return;
@@ -342,23 +378,23 @@ public class ManagementRoutes {
         }
         ClusterName target = Routing.defaultCluster(next);
         if (!readiness.isReady(target)) {
-            refusal.conflict(notReady(target), "start cluster " + target + " and wait until it is ready, then request again");
+            refusal.conflict(StatusCode.CLUSTER_NOT_READY, notReady(target), "start cluster " + target + " and wait until it is ready, then request again");
             return;
         }
         long backlog = ingestion.backlog(target);
         if (backlog > 0) {
-            refusal.conflict("cluster " + target + " has a backlog of " + backlog + " queued batches",
+            refusal.conflict(StatusCode.BACKLOG, "cluster " + target + " has a backlog of " + backlog + " queued batches",
                     "wait until the queue of " + target + " is empty, read the status for its backlog, then request again");
             return;
         }
         try {
             if (!modes.compareAndSet(current, next, "cutover")) {
-                refusal.conflict("the mode changed concurrently, now " + modes.current().mode(), "read the status and request again");
+                refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + modes.current().mode(), "read the status and request again");
                 return;
             }
         } catch (StateStore.StateWriteException e) {
             LOG.warnf("Cutover by %s refused: %s -> %s: %s; the previous mode stays", caller, current, next, e.getMessage());
-            refuse(ctx, 503, e.getMessage(), "make the state directory writable and request again");
+            refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
         LOG.infof("Cutover by %s: %s -> %s", caller, current, next);
@@ -398,7 +434,7 @@ public class ManagementRoutes {
         Mode mode = modes.current().mode();
         CaptureState previous = modes.current().capture();
         if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
-            new Refusal(ctx, "Capture change", caller, previous + " -> " + next).conflict("the capture state cannot be changed while the mode is " + mode,
+            new Refusal(ctx, "Capture change", caller, previous + " -> " + next).conflict(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, "the capture state cannot be changed while the mode is " + mode,
                     "wait until draining ends, then request again");
             return;
         }
@@ -406,7 +442,7 @@ public class ManagementRoutes {
             modes.setCapture(next, "capture");
         } catch (StateStore.StateWriteException e) {
             LOG.warnf("Capture change by %s refused: %s -> %s: %s; the previous state stays", caller, previous, next, e.getMessage());
-            refuse(ctx, 503, e.getMessage(), "make the state directory writable and request again");
+            refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
         LOG.infof("Capture change by %s: %s -> %s", caller, previous, next);
@@ -450,16 +486,16 @@ public class ManagementRoutes {
         Mode mode = modes.current().mode();
         Refusal refusal = new Refusal(ctx, "Purge", caller, "target " + target);
         if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
-            refusal.conflict("the queue cannot be purged while the mode is " + mode, "wait until draining ends, then request again");
+            refusal.conflict(StatusCode.PURGE_WHILE_DRAINING, "the queue cannot be purged while the mode is " + mode, "wait until draining ends, then request again");
             return;
         }
         if (Routing.defaultCluster(mode) == target) {
-            refusal.conflict("the queue of " + target + " cannot be purged while the mode " + mode + " routes to it",
+            refusal.conflict(StatusCode.PURGE_ROUTED_TARGET, "the queue of " + target + " cannot be purged while the mode " + mode + " routes to it",
                     "switch to a mode that does not route to " + target + ", then request again");
             return;
         }
         if (readiness.isReady(target)) {
-            refusal.conflict("cluster " + target + " is ready",
+            refusal.conflict(StatusCode.PURGE_READY_TARGET, "cluster " + target + " is ready",
                     "stop cluster " + target + " and wait until it is no longer ready, then request again");
             return;
         }
@@ -479,16 +515,19 @@ public class ManagementRoutes {
 
     /** Answers 409 and logs the refusal with the caller and what it asked for, at WARN. */
     private record Refusal(RoutingContext ctx, String action, String caller, String change) {
-        void conflict(String reason, String next) {
+        void conflict(StatusCode code, String reason, String next) {
             LOG.warnf("%s by %s refused: %s: %s", action, caller, change, reason);
-            refuse(ctx, 409, reason, next);
+            refuse(ctx, 409, code, reason, next);
         }
     }
 
-    /** Answers a refusal with the reason and the next step; a stable code can be added to the body later. */
-    private static void refuse(RoutingContext ctx, int status, String reason, String next) {
+    /** Answers a refusal with its code, the reason and the next step (R-STA-14, R-STA-15). */
+    private static void refuse(RoutingContext ctx, int status, StatusCode code, String reason, String next) {
+        if (code.kind() != StatusCode.Kind.REFUSAL) {
+            throw new IllegalArgumentException(code + " is not a refusal code");
+        }
         ctx.response().setStatusCode(status).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                .end(new JsonObject().put("reason", reason).put("next", next).encode());
+                .end(new JsonObject().put("code", code.name()).put("reason", reason).put("next", next).encode());
     }
 
     private static String validate(SwitchyardBatch batch) {
