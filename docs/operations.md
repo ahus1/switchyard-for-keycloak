@@ -376,7 +376,7 @@ Don't block these paths on the cluster's URL that the proxy uses on the internal
 
 ### The status page
 
-The management port serves a status page at `/` for a browser, which refreshes itself.
+The management port serves a status page at `/` for a browser, which refreshes itself and follows the browser's light or dark mode.
 It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
 `OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.
 A second table counts, for each cluster, the batches delivered, in flight, failed and rejected, the items dropped because a logout supersedes them, the requests held and the holds that timed out, and shows how long ago the proxy accepted the oldest pending batch.

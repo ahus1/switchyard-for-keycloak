@@ -233,7 +233,8 @@ public class ManagementRoutes {
             page.append("<meta http-equiv=\"refresh\" content=\"").append(current.mode().draining() ? 2 : 10).append("\">\n");
         }
         page.append("""
-                <style>body{font-family:sans-serif;margin:2em}th,td{text-align:left;padding:.2em 1em .2em 0}.logo{float:right;margin:0 0 1em 2em}.OK{color:#1a7f37}.Attention{color:#9a6700}.Problem{color:#cf222e}</style></head>
+                <meta name="color-scheme" content="light dark">
+                <style>:root{--bg:#fff;--fg:#1f2328;--link:#0969da;--pre:transparent;--ok:#1a7f37;--attention:#9a6700;--problem:#cf222e}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--link:#58a6ff;--pre:#161b22;--ok:#3fb950;--attention:#d29922;--problem:#ff7b72}}body{background:var(--bg);color:var(--fg);font-family:sans-serif;margin:2em}a{color:var(--link)}pre{background:var(--pre)}th,td{text-align:left;padding:.2em 1em .2em 0}.logo{float:right;margin:0 0 1em 2em}.OK{color:var(--ok)}.Attention{color:var(--attention)}.Problem{color:var(--problem)}</style></head>
                 <body>
                 """);
         page.append("<a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
@@ -303,7 +304,8 @@ public class ManagementRoutes {
         sendPage(ctx, """
                 <!DOCTYPE html>
                 <html lang="en"><head><meta charset="utf-8"><title>Switchyard</title>
-                <style>body{font-family:sans-serif;margin:2em}</style></head>
+                <meta name="color-scheme" content="light dark">
+                <style>:root{--bg:#fff;--fg:#1f2328;--link:#0969da;--pre:transparent;--ok:#1a7f37;--attention:#9a6700;--problem:#cf222e}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--link:#58a6ff;--pre:#161b22;--ok:#3fb950;--attention:#d29922;--problem:#ff7b72}}body{background:var(--bg);color:var(--fg);font-family:sans-serif;margin:2em}a{color:var(--link)}pre{background:var(--pre)}</style></head>
                 <body>
                 <img src="%s" alt="Switchyard" width="480">
                 <h1>Switchyard</h1>

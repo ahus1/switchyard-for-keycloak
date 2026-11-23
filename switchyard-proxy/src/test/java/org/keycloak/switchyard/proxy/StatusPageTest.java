@@ -86,6 +86,7 @@ class StatusPageTest {
         assertEquals("text/html; charset=utf-8", response.headers().firstValue("Content-Type").orElseThrow());
         String body = response.body();
         assertTrue(body.contains("<title>Switchyard</title>"));
+        assertTrue(body.contains("<meta name=\"color-scheme\" content=\"light dark\">") && body.contains("@media (prefers-color-scheme:dark)"), body);
         assertTrue(body.contains("<strong>BLUE</strong>"));
         assertTrue(body.contains("Desired capture state"));
         assertTrue(body.contains("http://localhost:18082"));
