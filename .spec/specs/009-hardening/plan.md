@@ -60,8 +60,8 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   `AuthenticationManager.browserLogout` marks the user session `LOGGING_OUT`, keeps each application's progress in an authentication session with the action `LOGGING_OUT` and points the `AUTH_SESSION_ID` cookie to it, and SAML keeps the binding, request ID and relay state of an application-initiated logout as notes of the user session; none of these steps fires an event, so the extension sends nothing until the `LOGOUT` event at the end removes the session.
   Each application answers with a `LogoutResponse` to `/realms/{realm}/protocol/saml`, which `SamlService.handleSamlResponse` refuses with an error page unless the user session of the SSO cookie is in the state `LOGGING_OUT`; `SessionSync` carries no state, and authentication sessions are not replicated (`D-133`).
   The proxy pins only `login-actions` and `broker` requests by the cookie's marker, so while draining the response goes to the drained-to cluster: a chain that a mode change interrupts fails at the next application, the user stays signed in to Keycloak on the new cluster, and the applications not yet reached keep their sessions until the user signs out again.
-  Proposed for review: the proxy also treats a request to `/realms/{realm}/protocol/saml` with a `SAMLResponse` parameter, in the query or the form, as a flow continuation, since Keycloak receives a `SAMLResponse` there only for logout; the cookie's marker names the cluster that started the chain in both versions, as Keycloak sets the cookie when it creates the logout's authentication session.
-  A chain then fails only when it is still open as draining ends, as an open login does, which the operations guide names as a limitation (`L-34`); without the pin, `L-34` also covers chains open when draining starts.
+  The proxy therefore also treats a request to `/realms/{realm}/protocol/saml` with a `SAMLResponse` parameter, in the query or the form, as a flow continuation, since Keycloak receives a `SAMLResponse` there only for logout; the cookie's marker names the cluster that started the chain in both versions, as Keycloak sets the cookie when it creates the logout's authentication session.
+  A chain then fails only when it is still open as draining ends, as an open login does, which the operations guide names as a limitation (`L-34`, `D-182`).
   A back-channel logout over SOAP is one request that removes the session and fires `LOGOUT`, so it works on either cluster; while draining it reaches the drained-to cluster unheld, which misses only a session whose first batch is still queued, and step 3 of the switch waits for an empty queue.
   The artifact binding enlists its `AsyncResponseTransaction` only after `handleSamlRequest` or `handleSamlResponse` has returned, and these send the login or logout event and store the artifact, which enlists the extension's callback first, so the dispatch precedes the answer as for the other endpoints.
   The test for T-154 needs no SAML library and no application: two SAML clients without client signatures, each with an IdP-initiated SSO URL name and a redirect-binding logout URL, and a browser login through the OIDC test client; a `GET` of `/protocol/saml/clients/{name}` for each answers with an auto-post form whose `SAMLResponse` holds the assertion and its `SessionIndex`.
@@ -148,6 +148,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   - Entry: `Ingestion` delivers before it answers for the target, and the request waits until the batches queued toward the target at the request are applied or failed, refusing after 10 seconds or for a batch older than 10 seconds (`R-DLV-12`, `R-DLV-13`).
     The request answers once the drain begins, or with the refusal.
   - Drain: the mode is the draining mode, persisted with its deadline; a new request for the same target moves the deadline, one for the origin returns at once (`R-PRX-11`, `R-PRX-42`).
+  - While draining, `Routing` also pins a request to `/realms/{realm}/protocol/saml` with a `SAMLResponse` in the query or the form by its `AUTH_SESSION_ID` marker, as a flow continuation, so a SAML single logout finishes where it started (`R-SML-2`, `D-182`).
   - Closing: `Routing` sends nothing to the drained-from cluster, also for a login marker, and `PublicRoutes` counts the requests in flight per cluster; once that count is 0 and the target's queue is empty, the mode becomes the target's mode (`R-PRX-44`, `R-PRX-45`).
 - Requests for a draining mode answer `400` (`R-PRX-43`); the transitions table of `ManagementRoutes` shrinks to `BLUE` and `GREEN`.
 - `force=true` skips the entry step's wait and the closing step's wait for the queue, logs the resync body of the pending batches, and records the pending count in the timeline (`R-PRX-46`).
@@ -189,7 +190,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 - Architecture guide: the per-node reports, the cluster views and `JGROUPS_PING`, the cutover's steps and why `A-63` makes the closing step safe, the answer after queueing.
 - Reference page: the new and removed options of both components, the status codes and the status JSON's schema.
 - Threat model: the preflight endpoint, the node reports' endpoint, the forced cutover, `require-secret`, the IDs in the log (`R-DOC-38`), each in the change that adds it.
-- Known limitations: `L-32`, `L-33`, and `L-29` removed, as investigation 6 found.
+- Known limitations: `L-32`, `L-33`, `L-34`, and `L-29` removed, as investigation 6 found.
 - The PRFAQ: a switch is one request, and Switchyard checks the setup before it acts.
 
 ## Decisions
@@ -203,6 +204,8 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 - `D-176` The closing step relies on Keycloak answering after the dispatch (`A-63`); a grace of one dispatch timeout after the last request was rejected as a default, since it lengthens every switch, and stays the fallback if investigation 1 finds an endpoint that answers first.
 - `D-177` The proxy's shutdown delay is 5 seconds and its timeout 20 seconds, so a Kubernetes Service has removed the endpoint before the proxy stops accepting, and the requests in flight finish within the default grace period of 30 seconds.
 - `D-178` The rate-limited `WARN` lines log at most one line per key per minute, and the clock check allows 5 seconds, because the logs stay readable under a flood and a clock off by more than a few seconds already shows in tokens' times; per-option settings were rejected as more to explain.
+- `D-182` While draining, the proxy pins a SAML `LogoutResponse` to the cluster that started the logout by the `AUTH_SESSION_ID` marker, because Keycloak keeps a front-channel logout's progress only on that cluster (investigation 7); replicating the user session's logout state was rejected, since the progress also lives in an authentication session, which Switchyard does not replicate (`D-133`).
+  Revisit with the replication of authentication sessions.
 
 ## Deviations
 
