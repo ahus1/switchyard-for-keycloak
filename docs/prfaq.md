@@ -19,7 +19,7 @@ The new version migrates the database schema and cannot share an Infinispan clus
 Operators schedule maintenance windows in which nobody can log in or refresh a token, and if the new version misbehaves, rolling back means restoring a backup and losing everything that happened since.
 
 Switchyard runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
-A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the Switchyard proxy, which replays them on the other cluster, usually before the user's request completes.
+A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the Switchyard proxy, which replays them on the other cluster moments later, and during a switch before the user's request completes.
 The same proxy sits in front of both clusters and lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.
 Users keep their sessions and refresh tokens, and applications need no changes.
@@ -74,7 +74,7 @@ The resources of user-managed access (UMA) that users own and the permissions th
 Realm settings, clients, roles, groups and the other structural configuration are not synchronized, which is why they are frozen during an upgrade.
 
 **What is Switchyard not?**
-It is not a multi-region setup: each change reaches the other cluster before the user's request completes, so the latency between regions would slow down every login and refresh; it suits a planned switchover between regions, not running in both regions concurrently.
+It is not a multi-region setup: each change reaches the proxy before the user's request completes, and the other cluster before it while a switch drains, so the latency between regions would slow down every login and refresh; it suits a planned switchover between regions, not running in both regions concurrently.
 It is temporary, for an upgrade: the freeze on structural edits is too restrictive to run two clusters side by side for long.
 It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
 Background jobs that run on both clusters, such as scheduled tasks of extensions, can still cause conflicts.
@@ -85,12 +85,13 @@ Concurrent requests to one user or session are serialized to avoid conflicts and
 All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure during the migration window, by design.
 Both clusters keep running, and the Switchyard extension never blocks or fails a Keycloak request because the proxy is unreachable.
 Changes made while the proxy couldn't record them aren't replicated and are logged so they can be reconciled.
-In an emergency, the load balancer can send traffic straight to the active cluster.
+In an emergency, the load balancer can send traffic straight to the active cluster; the queue toward the other cluster is lost then, and the migration starts again from a new clone.
 Existing single sign-on sessions keep working, but logins in progress have to start over, because their cookies and codes still carry the proxy's cluster markers.
 
 **Is it safe to expose?**
 Only the reverse proxy faces the public, and it answers `404` for the Switchyard extension's own endpoints in Keycloak; if you run the extension without the proxy in front, your load balancer blocks them.
-Ingestion, status, cutover, capture and purge live on an internal management port, and every machine-to-machine and management call needs a shared secret; only a read-only status page for the browser needs none.
+Ingestion, node reports, status, cutover, capture, purge and the timeline live on an internal management port, and every machine-to-machine and management call needs a shared secret; only a read-only status page for the browser needs none, and an option limits it to the proxy's name without the secret.
+The [threat model](threat-model.md) lists what an attacker could do with each endpoint and what stops them.
 
 ## Internal FAQ
 
@@ -139,7 +140,7 @@ Comparing tokens or HTTP responses between versions is a later extension; the de
 
 **When can I download a release?**
 Today you build Switchyard from source.
-Release artifacts that you can download and verify are the next step ([007 spec, draft](../.spec/specs/007-release/spec.md)).
+Release artifacts that you can download and verify are the next step ([007 spec](../.spec/specs/007-release/spec.md)).
 
 **What has been delivered so far?**
 Each milestone's spec lists its acceptance criteria, and every requirement has an automated test on real Keycloak containers with two different minor versions:
@@ -150,3 +151,4 @@ Each milestone's spec lists its acceptance criteria, and every requirement has a
 - Milestone 2c: sleeping and waking, a restarted proxy that keeps its mode, and tracing ([004](../.spec/specs/004-operating/spec.md)).
 - Milestone 2d: credential writes without events, service-account sessions, and stored events ([005](../.spec/specs/005-completeness/spec.md)).
 - Milestone 2e: users of a user federation without import, capture through the wrapped user provider, verifiable credentials, and end-to-end encryption of queued items ([006](../.spec/specs/006-federated-users/spec.md)).
+- Hardening for first-time operators, on-call SREs and security reviewers: a preflight check, reports from each node, a timeline of every switch, a switch in one request with a forced form for emergencies, and SAML logouts that continue on the other cluster ([009](../.spec/specs/009-hardening/spec.md)).

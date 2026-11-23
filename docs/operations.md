@@ -189,6 +189,16 @@ Keycloak 26 stores online user sessions in its database by default (the `persist
 Keep it that way during the migration window.
 With sessions only in memory, an administrator's removal of a single session and its resync request don't name the session's user, so the removal can reach the other cluster before that user's earlier changes, and the [race guard](#the-race-guard) does not protect the session.
 
+### Clusters far from the proxy
+
+When a cluster runs far from the proxy, as in a switchover between regions, set the extension's dispatch timeout, `--spi-events-listener--switchyard--dispatch-timeout`, on each cluster's nodes for that cluster's way to the proxy: <!-- R-DOC-35 -->
+
+- In modes `BLUE` and `GREEN`, the proxy answers once it has queued a batch, so the dispatch timeout has to exceed the round trip between a node and the proxy and the wait for the [race guard](#the-race-guard)'s lock.
+- While a switch drains, in its closing step and in its entry step, the proxy delivers each batch to the other cluster before it answers, for up to `switchyard.forward-timeout`, so the dispatch timeout also has to exceed the forward timeout, for each cluster.
+
+Measure the round trip from a node of each cluster to the proxy's management port, for example with `curl -w '%{time_total}'`, and add a margin.
+Each Keycloak request that changes users or sessions waits up to the dispatch timeout after its commit, and a dispatch that runs out of time logs `Dispatch failed for batch …` and needs a resync, so neither a short nor a long timeout comes for free.
+
 ### Refresh token rotation
 
 Refresh token rotation (**Revoke Refresh Token** in the realm's token settings) can stay on.
@@ -456,6 +466,14 @@ Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state
 
 ### Wake before an upgrade
 
+The [timeline](reference.md#the-status-json) records each change of mode and capture state with the caller's address, and is the report of a migration.
+Before each new migration, hand the last one's timeline to whoever signs it off, then clear it, so the new timeline holds only the new migration: <!-- R-DOC-37 -->
+
+```shell
+curl -sS --fail-with-body -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/status" > last-migration.json
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/timeline/clear"
+```
+
 1. Check that every node of the running cluster, here `BLUE`, runs the extension; a node without it does not capture its writes.
 2. Set the capture state `RECORDING` while only `BLUE` runs.
 3. Wait until the status shows `BLUE`'s capture `state` as `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
@@ -691,6 +709,7 @@ The next Keycloak upgrade then installs the new extension version on the new clu
 
 Replace or restart the proxy only while Switchyard sleeps and the status shows no pending batches, because the queue is in memory. <!-- L-4 -->
 Start the new proxy with the same state volume: it takes the mode and the capture state from the file.
+Don't change the mode or the capture state while the old and the new instance both run, because each writes the whole state file, and one can drop the other's change and its timeline entry. <!-- L-33, R-DOC-37 -->
 
 While Switchyard sleeps, you can run several proxy instances, for example one per site or behind a load balancer, because a sleeping proxy holds no queue and only routes to the active cluster.
 Give all instances the same mode and capture state, for example from a copy of the same state file.
@@ -920,6 +939,17 @@ A crash or a forced kill logs nothing:
 
 - while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
 - while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the last time the status showed no pending batches.
+
+### A proxy that cannot be restarted
+
+When the proxy fails while Switchyard records and does not come back, for example because its host is gone, Keycloak's users get no answer until traffic flows again. <!-- R-DOC-36 -->
+Bypass the proxy at the load balancer or DNS name in front of it: send all traffic to the cluster that the mode routed to, the active cluster.
+This loses the queue toward the other cluster and the routing of logins in progress, so users in the middle of a login start it again, and the other cluster is no longer a safe target for a switch or a rollback.
+
+To restart the migration, start a proxy with the same state file, or a new one in the active cluster's mode, put it back in the traffic path, and then, as after a crash of the proxy:
+
+- while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
+- while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the proxy failed, or give up the rollback.
 
 ### A full state volume
 

@@ -165,6 +165,6 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase J: documentation and closing
 
-- [ ] **T-155 Guides, PRFAQ and closing.**
+- [x] **T-155 Guides, PRFAQ and closing.**
   The operations guide for the timeouts across regions, the bypass at the load balancer and the proxy's update while asleep; the architecture guide for the per-node reports, the cutover's steps and the answer after queueing; a check that the threat model covers each item of `R-DOC-38`; the PRFAQ; the statuses of this spec, plan and tasks (`R-DOC-35` … `R-DOC-38`).
   Done when: markdownlint, lychee and CheckIds pass; the full verify and `./mvnw -B verify -Pextended` are green, with the runtime reported.
