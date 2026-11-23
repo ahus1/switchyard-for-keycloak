@@ -32,7 +32,8 @@ public final class CaptureSwitch {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ClusterName cluster;
-    private final CaptureState defaultState;
+    // a new installation sleeps until the proxy sets the capture state (R-CFG-7)
+    private static final CaptureState DEFAULT_STATE = CaptureState.SLEEPING;
     private final long refreshIntervalMillis;
     private final LongSupplier clock;
     // null while the database has no record (R-CAP-4)
@@ -41,10 +42,8 @@ public final class CaptureSwitch {
 
     CaptureSwitch(SwitchyardConfig config, LongSupplier clock) {
         this.cluster = config.cluster();
-        this.defaultState = config.defaultCaptureState();
         this.refreshIntervalMillis = config.captureRefreshInterval().toMillis();
         this.clock = clock;
-        this.recording = defaultState == CaptureState.RECORDING;
     }
 
     /** Whether the node captures and sends its changes (R-CAP-3). */
@@ -60,7 +59,7 @@ public final class CaptureSwitch {
     public CaptureReport report() {
         CaptureRecord current = record;
         if (current == null) {
-            return new CaptureReport(cluster, new CaptureRecord(defaultState, null), false, null, refreshIntervalMillis);
+            return new CaptureReport(cluster, new CaptureRecord(DEFAULT_STATE, null), false, null, refreshIntervalMillis);
         }
         return new CaptureReport(cluster, current, true, Math.max(0, clock.getAsLong() - current.storedAt()), refreshIntervalMillis);
     }
@@ -108,8 +107,8 @@ public final class CaptureSwitch {
         return new CaptureReport(cluster, next, true, 0L, refreshIntervalMillis);
     }
 
-    private void update(CaptureRecord next) {
-        CaptureState state = next == null ? defaultState : next.state();
+    void update(CaptureRecord next) {
+        CaptureState state = next == null ? DEFAULT_STATE : next.state();
         boolean nowRecording = state == CaptureState.RECORDING;
         record = next;
         if (recording != nowRecording) {

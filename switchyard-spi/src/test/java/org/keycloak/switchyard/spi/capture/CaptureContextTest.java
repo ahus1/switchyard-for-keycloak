@@ -59,6 +59,7 @@ import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.storage.DatastoreProvider;
 import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
+import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
@@ -142,9 +143,10 @@ class CaptureContextTest {
         });
         ingestion.start();
         dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), "a-shared-secret-of-at-least-32-bytes", Duration.ofMillis(500),
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), "a-shared-secret-of-at-least-32-bytes", Duration.ofMillis(500),
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")), new FakeGuard());
+                SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")), new FakeGuard());
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
     }
 
     @AfterEach

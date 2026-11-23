@@ -61,7 +61,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase C: options and the capture record
 
-- [ ] **T-134 Extension options.**
+- [x] **T-134 Extension options.**
   `proxy-url` instead of `ingestion-url`, no `default-capture-state`, and the startup `WARN` for unknown options with the closest one and the replacement of a removed one, as far as T-125 allows (`R-CFG-3`, `R-CFG-7`, `R-CFG-10`); the examples, the sandbox and the end-to-end environment use the new options.
   Done when: `SwitchyardConfigTest` covers the options and the warnings; the reference page's test passes; the Compose and Kubernetes CI jobs pass.
 

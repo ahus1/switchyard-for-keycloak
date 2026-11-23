@@ -17,7 +17,7 @@ x-keycloak: &keycloak
     KC_HOSTNAME: https://${SWITCHYARD_HOST:-switchyard.localhost}:8443
     KC_PROXY_HEADERS: forwarded
     KC_TRUSTSTORE_PATHS: /certs/ca.pem
-    KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL: https://proxy:9000/q/switchyard/events
+    KC_SPI_EVENTS_LISTENER__SWITCHYARD__PROXY_URL: https://proxy:9000
 
 services:
   postgres:

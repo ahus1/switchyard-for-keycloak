@@ -86,7 +86,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Consumer<String> progress = line -> {
     };
     private String publicUrl;
-    private String ingestionUrl;
+    private String proxyUrl;
     private String dispatchTimeout;
     private final Network network = Network.newNetwork();
     private final List<GenericContainer<?>> containers = new ArrayList<>();
@@ -158,7 +158,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private static SwitchyardEnvironment start(SwitchyardEnvironment environment) {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            environment.ingestionUrl = "http://" + PROXY_ALIAS + ":9000/q/switchyard/events";
+            environment.proxyUrl = "http://" + PROXY_ALIAS + ":9000";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
             Future<String> blueImage = environment.latestFeatures == null
                     ? environment.keycloakImage("BLUE", environment.settings.blueVersion())
@@ -652,7 +652,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_TRACING_ENDPOINT", OTLP_ENDPOINT)
                 .withEnv("KC_TRACING_SERVICE_NAME", "keycloak-" + cluster.toLowerCase())
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
-                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__INGESTION_URL", ingestionUrl)
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PROXY_URL", proxyUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY", secrets.encryptionKey())
                 // a DEBUG line per dispatched batch, with its item identifiers, and one per scheduled task that ran

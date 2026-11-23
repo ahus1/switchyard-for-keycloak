@@ -103,7 +103,7 @@ public final class Dispatcher {
 
     // R-TRC-1: the context of the current span, which is the dispatch span
     private HttpRequest request(byte[] body, Duration timeout) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(config.ingestionUrl())
+        HttpRequest.Builder request = HttpRequest.newBuilder(config.eventsUrl())
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + config.secret())

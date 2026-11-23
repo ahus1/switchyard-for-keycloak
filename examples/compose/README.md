@@ -105,7 +105,7 @@ The theme sets the logo of the account console to the colour and the name of the
 | `--https-certificate-file` and `--https-certificate-key-file` | `kc-blue.pem` and `kc-green.pem`, with their keys | The certificate of each cluster names the host that the proxy calls, `kc-blue` or `kc-green`, and the proxy trusts its authority. |
 | `--truststore-paths` | `ca.pem` | The extension calls the proxy's management port over TLS, so Keycloak has to trust the authority that signed the proxy's certificate. |
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN` | The name of the cluster; the proxy uses it to route batches to the other cluster. |
-| `--spi-events-listener--switchyard--ingestion-url` | `https://proxy:9000/q/switchyard/events` | The proxy's URL for the extension, on the management port. The host has to be in the proxy's certificate. |
+| `--spi-events-listener--switchyard--proxy-url` | `https://proxy:9000` | The base URL of the proxy's management interface, which the extension calls. The host has to be in the proxy's certificate. |
 | `--spi-events-listener--switchyard--secret` | the generated secret | The same as the proxy's `SWITCHYARD_SECRET` and on both clusters, because the calls between the components carry it as a bearer token. |
 | `--spi-events-listener--switchyard--encryption-key` | the generated key | The same on both clusters, and unknown to the proxy, which only carries the encrypted bodies. |
 | `--db`, `--health-enabled`, `--metrics-enabled` | `postgres`, `true`, `true` | Build options, set in the Dockerfile. |
@@ -140,7 +140,7 @@ Only the Keycloak nodes hold the key.
 | The client secret of the client `demo-app` | `CLIENT_SECRET` in `.generated/sandbox.env` |
 | The public URL, which users and the `--hostname` use | `https://switchyard.localhost:8443` |
 | The proxy's management URL, for you: status, capture and cutover | `https://switchyard.localhost:9000` |
-| The proxy's URL for the extension | `https://proxy:9000/q/switchyard/events`, inside the Compose network only |
+| The proxy's URL for the extension | `https://proxy:9000`, inside the Compose network only |
 | Each cluster's URL for the proxy | `https://kc-blue:8443` and `https://kc-green:8443`, inside the Compose network only |
 
 ### Verify the setup

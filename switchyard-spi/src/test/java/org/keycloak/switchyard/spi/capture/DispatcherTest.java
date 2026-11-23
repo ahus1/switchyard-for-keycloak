@@ -35,6 +35,7 @@ import org.jboss.logmanager.formatters.PatternFormatter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
@@ -101,9 +102,11 @@ class DispatcherTest {
     }
 
     private Dispatcher dispatcher() {
-        return new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort() + "/ingest"), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                CaptureState.RECORDING, SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")));
+        Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
+                SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
+        return dispatcher;
     }
 
     @Test

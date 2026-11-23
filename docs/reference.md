@@ -10,12 +10,11 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 | Option | Value |
 |---|---|
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN`, the name of this cluster. |
-| `--spi-events-listener--switchyard--ingestion-url` | The proxy's ingestion endpoint, `https://<proxy>:9000/q/switchyard/events`. |
+| `--spi-events-listener--switchyard--proxy-url` | The base URL of the proxy's management interface, such as `https://<proxy>:9000`, without a path; the extension appends the paths of the endpoints it calls. |
 | `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's, at least 32 bytes in UTF-8. |
 | `--spi-events-listener--switchyard--encryption-key` | The [encryption key](operations.md#the-encryption-key), a base64-encoded 256-bit key, the same on both clusters and unknown to the proxy. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](operations.md#the-race-guard), and then for the proxy; default `300ms`. |
 | `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions, revoked tokens and stored events in one resync request; default `100`. |
-| `--spi-events-listener--switchyard--default-capture-state` | `SLEEPING` (default) or `RECORDING`, the [capture state](operations.md#sleeping-and-recording) of a new installation until you set one through the proxy. |
 | `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node checks the capture state again, in case it missed a change; default `60s`. |
 
 ## Options of the proxy
@@ -193,6 +192,8 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Skipped the stored … event … of the unknown type … from Keycloak …` | None; this Keycloak version does not know the event type. |
 | `A request to … from … failed authentication: …; further failures from this address are not logged for a minute` | Give the caller the same shared secret as this node; if the address is not your proxy, find out who calls. |
 | `Switchyard cannot reach the verifiable credentials of this Keycloak version, …` | Check that the Keycloak version is supported. |
+| `Switchyard ignores the unknown option …; did you mean …?` | Fix the option's name to the one the message suggests, or remove it. |
+| `The option … was removed and Switchyard ignores it; …` | Replace the option as the message says. |
 
 ### The proxy
 

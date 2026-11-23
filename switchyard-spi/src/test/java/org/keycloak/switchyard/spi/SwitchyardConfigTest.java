@@ -6,12 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -61,7 +63,7 @@ class SwitchyardConfigTest {
     }
 
     private static Map<String, String> options(String... extra) {
-        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "ingestion-url", "https://proxy/ingest", "secret", SECRET, "encryption-key", KEY));
+        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "proxy-url", "https://proxy:9000", "secret", SECRET, "encryption-key", KEY));
         for (int i = 0; i < extra.length; i += 2) {
             options.put(extra[i], extra[i + 1]);
         }
@@ -78,11 +80,42 @@ class SwitchyardConfigTest {
 
     @Test
     void httpProxyUrlLogsWarning() {
-        SwitchyardConfig.read(options("ingestion-url", "http://proxy/ingest")::get).orElseThrow();
-        assertTrue(lines.stream().anyMatch(line -> line.startsWith("WARN The option --spi-events-listener--switchyard--ingestion-url uses http")), lines.toString());
+        SwitchyardConfig.read(options("proxy-url", "http://proxy:9000")::get).orElseThrow();
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("WARN The option --spi-events-listener--switchyard--proxy-url uses http")), lines.toString());
         lines.clear();
         SwitchyardConfig.read(options()::get).orElseThrow();
         assertTrue(lines.stream().noneMatch(line -> line.contains("uses http")), lines.toString());
+    }
+
+    /** R-CFG-3: the extension appends the paths of its endpoints to the base URL, which has no path of its own. */
+    @Test
+    void proxyUrlIsTheBaseOfTheEndpoints() {
+        assertEquals(URI.create("https://proxy:9000/q/switchyard/events"), SwitchyardConfig.read(options()::get).orElseThrow().eventsUrl());
+        assertEquals(URI.create("https://proxy:9000/q/switchyard/events"),
+                SwitchyardConfig.read(options("proxy-url", "https://proxy:9000/")::get).orElseThrow().eventsUrl());
+        var e = assertThrows(IllegalArgumentException.class,
+                () -> SwitchyardConfig.read(options("proxy-url", "https://proxy:9000/q/switchyard/events")::get));
+        assertTrue(e.getMessage().startsWith("--spi-events-listener--switchyard--proxy-url must be the base URL"), e.getMessage());
+    }
+
+    /** R-CFG-10: an unknown or removed option logs a WARN with the closest option or its replacement, in both property forms. */
+    @Test
+    void unknownOptionsAreNamed() {
+        List<String> warnings = SwitchyardConfig.unknownOptions(Set.of(
+                "kc.spi-events-listener--switchyard--secret",
+                "kc.spi-events-listener--switchyard--dispatch-timout",
+                "kc.spi-events-listener-switchyard-ingestion-url",
+                "kc.spi-events-listener--switchyard--default-capture-state",
+                "kc.spi-events-listener-switchyard-cluster",
+                "kc.spi-events-listener--other--secret"));
+        assertEquals(List.of(
+                "The option --spi-events-listener--switchyard--default-capture-state was removed and Switchyard ignores it; "
+                        + "a new installation sleeps, and the proxy sets the capture state",
+                "Switchyard ignores the unknown option --spi-events-listener--switchyard--dispatch-timout; "
+                        + "did you mean --spi-events-listener--switchyard--dispatch-timeout?",
+                "The option --spi-events-listener--switchyard--ingestion-url was removed and Switchyard ignores it; "
+                        + "use --spi-events-listener--switchyard--proxy-url with the base URL of the proxy's management interface, such as https://proxy:9000"),
+                warnings);
     }
 
     @Test

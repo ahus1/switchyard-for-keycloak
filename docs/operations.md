@@ -264,7 +264,7 @@ bin/kc.sh start --optimized \
   --truststore-paths=/certs/switchyard-ca.pem \
   --db-url=jdbc:postgresql://db-blue:5432/keycloak --db-username=keycloak \
   --spi-events-listener--switchyard--cluster=BLUE \
-  --spi-events-listener--switchyard--ingestion-url=https://switchyard-proxy:9000/q/switchyard/events
+  --spi-events-listener--switchyard--proxy-url=https://switchyard-proxy:9000
 ```
 
 - Set `--hostname` to the proxy's public URL, the same on both clusters, so the token issuer and the cookies are the same.
@@ -423,7 +423,7 @@ While it records, it captures every change and sends it to the proxy.
 You set one capture state for both clusters through the proxy.
 Every running node follows it within a second, and at the latest within the capture refresh interval.
 A cluster keeps its capture state across restarts, and a cluster started on a clone of another cluster's database starts in that cluster's capture state, so it records from its first request if the other cluster recorded.
-A new installation sleeps, unless you set `--spi-events-listener--switchyard--default-capture-state` to `RECORDING`.
+A new installation sleeps until you set the capture state through the proxy.
 
 The commands below use the variables `MANAGEMENT_URL` and `SWITCHYARD_SECRET` of [Cutover](#cutover).
 Set the capture state:
@@ -657,7 +657,7 @@ The proxy and the extension log a `WARN` line at startup for each of their URLs 
 |---|---|---|---|
 | Browsers and applications to the proxy's public port | The proxy's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files`, and `quarkus.http.insecure-requests=disabled` for HTTPS only | The clients' usual trust in public authorities | Its name is the host of `--hostname`, which both clusters share, so the token issuer and the cookies are the same on both, and a client checks the proxy's certificate against it. |
 | The proxy to each cluster's URL | Keycloak's `--https-certificate-file` and `--https-certificate-key-file`, or the certificate of the cluster's load balancer | The proxy's trust store, through `JAVA_TOOL_OPTIONS` | The certificate names the host of `switchyard.clusters.<cluster>.url`, and the proxy's trust store holds its authority. |
-| The extension to the proxy's ingestion endpoint | The proxy's management certificate, `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--ingestion-url`, an `https` URL, and Keycloak's trust store holds its authority. |
+| The extension to the proxy's ingestion endpoint | The proxy's management certificate, `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--proxy-url`, an `https` URL, and Keycloak's trust store holds its authority. |
 | You to the proxy's management port | The same management certificate | `curl --cacert` for a private authority | Your status, cutover and capture requests use `https` as well. |
 
 The proxy's trust store is JVM-wide: give the JVM a PKCS12 trust store with `-Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=…` in `JAVA_TOOL_OPTIONS`.
@@ -721,8 +721,8 @@ spec:
   additionalOptions:
     - name: spi-events-listener--switchyard--cluster
       value: BLUE
-    - name: spi-events-listener--switchyard--ingestion-url
-      value: https://switchyard-proxy:9000/q/switchyard/events
+    - name: spi-events-listener--switchyard--proxy-url
+      value: https://switchyard-proxy:9000
     - name: spi-events-listener--switchyard--secret
       secret: {name: switchyard-keycloak, key: secret}
     - name: spi-events-listener--switchyard--encryption-key

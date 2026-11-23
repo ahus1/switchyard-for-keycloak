@@ -40,8 +40,8 @@ spec:
   additionalOptions:
     - name: spi-events-listener--switchyard--cluster
       value: GREEN
-    - name: spi-events-listener--switchyard--ingestion-url
-      value: https://proxy:9000/q/switchyard/events
+    - name: spi-events-listener--switchyard--proxy-url
+      value: https://proxy:9000
     - name: spi-events-listener--switchyard--secret
       secret:
         name: switchyard-keycloak

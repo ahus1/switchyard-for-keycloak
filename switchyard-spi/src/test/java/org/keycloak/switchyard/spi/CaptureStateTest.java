@@ -41,7 +41,7 @@ import org.keycloak.switchyard.spi.capture.Dispatcher;
  */
 class CaptureStateTest {
 
-    private static final Map<String, String> REQUIRED = Map.of("cluster", "blue", "ingestion-url", "http://proxy/ingest",
+    private static final Map<String, String> REQUIRED = Map.of("cluster", "blue", "proxy-url", "https://proxy:9000",
             "secret", "a-shared-secret-of-at-least-32-bytes", "encryption-key", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 
     private final Map<String, String> serverConfig = new HashMap<>();
@@ -49,14 +49,10 @@ class CaptureStateTest {
     private final List<String> notified = new ArrayList<>();
 
     @Test
-    void optionsDefaultToSleepingAndAMinute() {
+    void refreshIntervalDefaultsToAMinute() {
         SwitchyardConfig config = SwitchyardConfig.read(REQUIRED::get).orElseThrow();
-        assertEquals(CaptureState.SLEEPING, config.defaultCaptureState());
         assertEquals(Duration.ofSeconds(60), config.captureRefreshInterval());
-        SwitchyardConfig set = config(Map.of("default-capture-state", "recording", "capture-refresh-interval", "5s"));
-        assertEquals(CaptureState.RECORDING, set.defaultCaptureState());
-        assertEquals(Duration.ofSeconds(5), set.captureRefreshInterval());
-        assertThrows(IllegalArgumentException.class, () -> config(Map.of("default-capture-state", "awake")));
+        assertEquals(Duration.ofSeconds(5), config(Map.of("capture-refresh-interval", "5s")).captureRefreshInterval());
         assertThrows(IllegalArgumentException.class, () -> config(Map.of("capture-refresh-interval", "0s")));
     }
 
@@ -72,8 +68,6 @@ class CaptureStateTest {
         assertNull(report.record().storedAt());
         assertNull(report.ageMillis());
         assertEquals(60_000, report.refreshIntervalMillis());
-
-        assertTrue(new Dispatcher(config(Map.of("default-capture-state", "RECORDING"))).recording());
     }
 
     @Test
