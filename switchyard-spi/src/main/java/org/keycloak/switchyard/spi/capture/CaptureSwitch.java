@@ -32,11 +32,9 @@ public final class CaptureSwitch {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ClusterName cluster;
-    // a new installation sleeps until the proxy sets the capture state (R-CFG-7)
-    private static final CaptureState DEFAULT_STATE = CaptureState.SLEEPING;
     private final long refreshIntervalMillis;
     private final LongSupplier clock;
-    // null while the database has no record (R-CAP-4)
+    // null while the node sleeps: the database has no record, or a SLEEPING record of an earlier release (R-CAP-1, R-CAP-4)
     private volatile CaptureRecord record;
     private volatile boolean recording;
 
@@ -55,11 +53,11 @@ public final class CaptureSwitch {
         return refreshIntervalMillis;
     }
 
-    /** The record this node acts on, with its age by the node's clock, or the default without a record (R-CAP-5). */
+    /** The record this node acts on, with its age by the node's clock, or SLEEPING without a record or an age (R-CAP-5). */
     public CaptureReport report() {
         CaptureRecord current = record;
         if (current == null) {
-            return new CaptureReport(cluster, new CaptureRecord(DEFAULT_STATE, null), false, null, refreshIntervalMillis);
+            return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null), false, null, refreshIntervalMillis);
         }
         return new CaptureReport(cluster, current, true, Math.max(0, clock.getAsLong() - current.storedAt()), refreshIntervalMillis);
     }
@@ -75,24 +73,30 @@ public final class CaptureSwitch {
     }
 
     /**
-     * Stores the state as the capture record if it differs from the stored one, and after the commit acts on it and notifies the other
-     * nodes of the cluster (R-CAP-1); returns the report of the record that the node will act on.
+     * Stores {@code RECORDING} as the capture record, or removes the record for {@code SLEEPING}, if that changes the database, and after
+     * the commit acts on it and notifies the other nodes of the cluster (R-CAP-1); returns the report of the record that the node will act
+     * on.
      */
     public CaptureReport store(KeycloakSession session, CaptureState state) {
         ServerConfigStorageProvider storage = session.getProvider(ServerConfigStorageProvider.class);
+        String raw = storage.find(KEY).orElse(null);
         CaptureRecord stored;
         try {
-            stored = parse(storage.find(KEY).orElse(null));
+            stored = parse(raw);
         } catch (RuntimeException e) {
             LOG.warnf("Replacing the capture record %s that cannot be read: %s", KEY, e.toString());
             stored = null;
         }
-        if (stored != null && stored.state() == state) {
+        if (state == CaptureState.RECORDING && stored != null && stored.state() == CaptureState.RECORDING || state == CaptureState.SLEEPING && raw == null) {
             update(stored);
             return report();
         }
-        CaptureRecord next = new CaptureRecord(state, clock.getAsLong());
-        storage.store(KEY, format(next));
+        CaptureRecord next = state == CaptureState.RECORDING ? new CaptureRecord(state, clock.getAsLong()) : null;
+        if (next == null) {
+            storage.remove(KEY);
+        } else {
+            storage.store(KEY, format(next));
+        }
         session.getTransactionManager().enlistAfterCompletion(new AbstractKeycloakTransaction() {
             @Override
             protected void commitImpl() {
@@ -104,16 +108,16 @@ public final class CaptureSwitch {
             protected void rollbackImpl() {
             }
         });
-        return new CaptureReport(cluster, next, true, 0L, refreshIntervalMillis);
+        return next == null ? new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null), false, null, refreshIntervalMillis)
+                : new CaptureReport(cluster, next, true, 0L, refreshIntervalMillis);
     }
 
     void update(CaptureRecord next) {
-        CaptureState state = next == null ? DEFAULT_STATE : next.state();
-        boolean nowRecording = state == CaptureState.RECORDING;
-        record = next;
+        boolean nowRecording = next != null && next.state() == CaptureState.RECORDING;
+        record = nowRecording ? next : null;
         if (recording != nowRecording) {
             recording = nowRecording;
-            LOG.infof("Switchyard on this node of %s is now %s%s", cluster, state, next == null ? ", the default without a capture record" : "");
+            LOG.infof("Switchyard on this node of %s is now %s", cluster, nowRecording ? CaptureState.RECORDING : CaptureState.SLEEPING);
         }
     }
 

@@ -214,7 +214,7 @@ sequenceDiagram
     Operator->>Proxy: POST /q/switchyard/capture RECORDING
     Proxy->>Proxy: write the state file
     Proxy->>Node1: POST capture RECORDING
-    Node1->>Db: store the capture record in SERVER_CONFIG
+    Node1->>Db: store the capture record in SERVER_CONFIG, or remove it for SLEEPING
     Node1-->>Node2: cluster notification
     Node2->>Db: read the capture record
     Node1-->>Proxy: capture report
@@ -223,9 +223,9 @@ sequenceDiagram
     end
 ```
 
-- **The capture record**: the node that receives the state stores it with the time in Keycloak's `SERVER_CONFIG` table, under one key that does not name the cluster.
+- **The capture record**: the node that receives `RECORDING` stores it with the time in Keycloak's `SERVER_CONFIG` table, under one key that does not name the cluster, and the node that receives `SLEEPING` removes it.
   A cluster started on a clone of the database inherits the record, so it records from its first request when the cluster it was cloned from records.
-  Without a record, a node uses its configured default, `SLEEPING`, so a new installation sleeps until the operator wakes it.
+  Without a record, a node sleeps, so a new installation sleeps until the operator wakes it; a `SLEEPING` record that an earlier release stored counts as no record until the next wake replaces it.
 - **The notification and the refresh**: the storing node tells the other nodes of its cluster with a cluster event, and each reads the record again in a transaction of its own.
   Each node also reads the record at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old record and join after the notification, and a cluster event can be lost in a network split.
 - **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the wrapped user provider, user models and federated storage, the single-use and revoked-token stores and the resync endpoint, returns at once while it sleeps.

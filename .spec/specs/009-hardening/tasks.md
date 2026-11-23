@@ -65,7 +65,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   `proxy-url` instead of `ingestion-url`, no `default-capture-state`, and the startup `WARN` for unknown options with the closest one and the replacement of a removed one, as far as T-125 allows (`R-CFG-3`, `R-CFG-7`, `R-CFG-10`); the examples, the sandbox and the end-to-end environment use the new options.
   Done when: `SwitchyardConfigTest` covers the options and the warnings; the reference page's test passes; the Compose and Kubernetes CI jobs pass.
 
-- [ ] **T-135 Capture record removed on sleep.**
+- [x] **T-135 Capture record removed on sleep.**
   The record removed on `SLEEPING`, a stored `SLEEPING` record counted as asleep until the next wake, and a capture report without record or age while asleep (`R-CAP-1`, `R-CAP-4`, `R-CAP-5`).
   Done when: `OperatingIT` covers a new installation asleep, the record removed on sleep and an old `SLEEPING` record.
 

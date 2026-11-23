@@ -116,6 +116,34 @@ class CaptureStateTest {
         serverConfig.put(CaptureSwitch.KEY, "{\"state\":\"SLEEPING\",\"storedAt\":2}");
         capture.read(session());
         assertFalse(capture.recording());
+        assertFalse(capture.report().stored(), "a SLEEPING record of an earlier release counts as no record");
+        assertNull(capture.report().ageMillis());
+    }
+
+    /** R-CAP-1: sleeping removes the record, also a SLEEPING record of an earlier release, and needs no change without a record. */
+    @Test
+    void sleepingRemovesTheRecord() {
+        CaptureSwitch capture = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow()).capture();
+        capture.store(session(), CaptureState.SLEEPING);
+        assertTrue(afterCompletion.isEmpty(), "nothing to remove");
+
+        capture.store(session(), CaptureState.RECORDING);
+        afterCompletion.forEach(KeycloakTransaction::commit);
+        afterCompletion.clear();
+        notified.clear();
+        CaptureReport report = capture.store(session(), CaptureState.SLEEPING);
+        assertFalse(serverConfig.containsKey(CaptureSwitch.KEY));
+        assertFalse(report.stored());
+        assertNull(report.ageMillis());
+        assertTrue(capture.recording(), "not before the commit");
+        afterCompletion.forEach(KeycloakTransaction::commit);
+        assertFalse(capture.recording());
+        assertEquals(List.of(CaptureSwitch.TASK_KEY), notified);
+
+        afterCompletion.clear();
+        serverConfig.put(CaptureSwitch.KEY, "{\"state\":\"SLEEPING\",\"storedAt\":2}");
+        capture.store(session(), CaptureState.SLEEPING);
+        assertFalse(serverConfig.containsKey(CaptureSwitch.KEY), "the record of an earlier release is removed too");
     }
 
     @Test
@@ -152,7 +180,8 @@ class CaptureStateTest {
     private KeycloakSession session() {
         ServerConfigStorageProvider storage = stub(ServerConfigStorageProvider.class, Map.of(
                 "find", args -> Optional.ofNullable(serverConfig.get((String) args[0])),
-                "store", args -> serverConfig.put((String) args[0], (String) args[1])));
+                "store", args -> serverConfig.put((String) args[0], (String) args[1]),
+                "remove", args -> serverConfig.remove((String) args[0])));
         ClusterProvider cluster = stub(ClusterProvider.class, Map.of("notify", args -> {
             assertEquals(ClearCacheEvent.getInstance(), args[1]);
             assertEquals(true, args[2], "the storing node acts on the record itself");

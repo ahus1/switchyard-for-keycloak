@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 /**
- * Operating switchyard between upgrades (D-81): it sleeps until an operator wakes it, a clone inherits the capture record,
+ * Operating switchyard between upgrades (D-81): it sleeps until an operator wakes it, sleeping removes the capture record, a clone inherits it,
  * and a replaced proxy keeps its mode from the state file.
  * It carries the end-to-end scenario of the walking skeleton (R-E2E-1): a session from a login while {@code GREEN} is not running
  * survives the switch to {@code GREEN} and the rollback to {@code BLUE}.
@@ -32,6 +32,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 class OperatingIT {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String CAPTURE_RECORDS = "SELECT count(*) FROM server_config WHERE server_config_key = 'switchyard.capture'";
 
     private static SwitchyardEnvironment environment;
 
@@ -71,6 +72,16 @@ class OperatingIT {
         assertEquals("SLEEPING", slept.get("capture").asText());
         awaitState(environment.blueNode(), "SLEEPING");
         awaitState(environment.greenNode(), "SLEEPING");
+        JsonNode asleep = report(environment.blueNode());
+        assertFalse(asleep.get("stored").asBoolean(), "a sleeping cluster reports no record");
+        assertTrue(asleep.path("ageMillis").isNull() || asleep.path("ageMillis").isMissingNode(), "and no age");
+        assertEquals("0", environment.queryBlueDatabase(CAPTURE_RECORDS).strip(), "sleeping removes the capture record");
+        // a SLEEPING record that an earlier release stored counts as asleep, and the next change removes it
+        environment.queryBlueDatabase("INSERT INTO server_config (server_config_key, value, version) VALUES ('switchyard.capture', "
+                + "'{\"state\":\"SLEEPING\",\"storedAt\":1}', 0)");
+        JsonNode old = report(environment.blueNode(), "{\"state\":\"SLEEPING\"}");
+        assertFalse(old.get("stored").asBoolean());
+        assertEquals("0", environment.queryBlueDatabase(CAPTURE_RECORDS).strip(), "the record of an earlier release is removed");
         long toGreen = accepted("GREEN");
         long toBlue = accepted("BLUE");
         new Browser(proxy.publicUrl(), proxy.publicUrl()).login(SwitchyardEnvironment.USERNAME, secrets.userPassword(), clientSecret);
@@ -193,8 +204,12 @@ class OperatingIT {
     }
 
     private static JsonNode report(KeycloakNode node) {
+        return report(node, null);
+    }
+
+    private static JsonNode report(KeycloakNode node, String body) {
         try {
-            return JSON.readTree(SharedEnvironment.capture(node, "master", environment.secrets().switchyardSecret(), null).body());
+            return JSON.readTree(SharedEnvironment.capture(node, "master", environment.secrets().switchyardSecret(), body).body());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

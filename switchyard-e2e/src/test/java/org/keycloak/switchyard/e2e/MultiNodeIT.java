@@ -76,7 +76,7 @@ class MultiNodeIT {
             JsonNode report = capture(second);
             assertTrue(report.get("refreshIntervalMillis").asLong() >= 60_000, "the notification, not the refresh, must carry the record");
             Await.until(Duration.ofSeconds(10), "the second BLUE node sleeps", () -> "SLEEPING".equals(capture(second).get("record").get("state").asText()));
-            assertTrue(capture(second).get("stored").asBoolean());
+            assertFalse(capture(second).get("stored").asBoolean(), "sleeping removes the record (R-CAP-1)");
         } finally {
             environment.proxy().capture("RECORDING");
             Await.until(Duration.ofSeconds(10), "the second BLUE node records again", () -> "RECORDING".equals(capture(second).get("record").get("state").asText()));

@@ -165,8 +165,8 @@ Every `409` and `503` of the proxy has a JSON body with the reason and the next 
 | `targets.<cluster>.holdOverflows` | Requests forwarded without a hold because `switchyard.hold.max-requests` was reached. | `0`. |
 | `targets.<cluster>.capture.reachable` | Whether the last read of the cluster's capture endpoint succeeded. | `true` for every running cluster. |
 | `targets.<cluster>.capture.state` | The capture state the cluster reports, only while it answers. | The desired `capture`. |
-| `targets.<cluster>.capture.stored` | Whether the cluster has a stored capture state, or still uses its default. | `true` once you set one. |
-| `targets.<cluster>.capture.ageMillis` | How long ago the cluster's capture state was set. | Larger than `refreshIntervalMillis` before you clone or switch. |
+| `targets.<cluster>.capture.stored` | Whether the cluster records after a stored capture state; `false` while it sleeps. | `true` once you wake Switchyard. |
+| `targets.<cluster>.capture.ageMillis` | How long ago the cluster's capture state was set to `RECORDING`; none while it sleeps. | Larger than `refreshIntervalMillis` before you clone or switch. |
 | `targets.<cluster>.capture.refreshIntervalMillis` | How often each node of the cluster reads the capture state again. | The extension's `capture-refresh-interval`. |
 
 ## Log messages
