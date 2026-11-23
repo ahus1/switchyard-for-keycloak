@@ -201,7 +201,7 @@ class DeliveryTest {
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
         deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
-        ingestion = new Ingestion(store, readiness, deliverer, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
+        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing);
         captureMonitor.start();
         worker.start();
     }
@@ -361,7 +361,7 @@ class DeliveryTest {
         // A store of its own, so the shared worker, which delivers through the traced deliverer, never claims this batch
         InMemoryEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off);
-        Ingestion untraced = new Ingestion(own, readiness, plain, vertx, config, new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), off);
+        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off);
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
@@ -379,7 +379,7 @@ class DeliveryTest {
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.queue.max-size", "150");
-        Ingestion limited = new Ingestion(store, readiness, deliverer, vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
+        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -606,8 +606,7 @@ class DeliveryTest {
 
         assertEquals(DeliveryOutcome.APPLIED, get(toBlue("u", "o1")).outcome());
         assertEquals(DeliveryOutcome.APPLIED, get(toBlue("u", "o2")).outcome());
-        assertEquals(2, store.stats(ClusterName.BLUE).delivered());
-        assertEquals(1, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
+        assertTrue(blueStub.arrivals.containsAll(List.of("o1", "o2")));
         assertEquals(0, store.stats(ClusterName.GREEN).delivered());
     }
 

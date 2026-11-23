@@ -66,10 +66,14 @@ While it records:
 3. After the transaction has committed, the extension takes the [race guard's](#the-race-guard) lock, reads the current state of these users and sessions, encrypts each item's content, and sends them as one batch to the proxy.
    The user's request waits for this at most about twice the dispatch timeout, once for the lock and once for the proxy's answer, and succeeds even if the proxy cannot be reached.
 4. The proxy gives the batch the next `seqId`, the only sequence number in the system, and stores it in the queue of the other cluster.
-5. If the other cluster is ready and nothing earlier for the same user, session or single-use record is queued, the proxy applies the batch there at once, within the forward timeout, and answers the extension.
-   Otherwise the batch stays queued, and the proxy delivers it as soon as the cluster's capture report answers `200`, which Keycloak serves only after startup and migration.
+5. Outside a switch the proxy answers the extension at once, and a background worker delivers the batch as soon as the other cluster is ready and nothing earlier for the same user, session or single-use record is queued; the cluster's capture report answers `200` only after startup and migration.
+   While a switch drains, in its closing step and in its entry step toward that cluster, the proxy delivers the batch first and answers with its outcome, or with `queued` once the forward timeout has passed.
+   <!-- R-DLV-8, CA-22, D-67 -->
 6. The other cluster decrypts every item and then applies the batch in one transaction through its extension's apply endpoint.
    It marks the Keycloak session as applying a batch, so it captures nothing of it and sends nothing back.
+
+Outside a switch only one cluster serves traffic, so no request can need the change before its batch is applied, and answering after queueing keeps the extension's wait short: the dispatch timeout covers only the way to the proxy, not the other cluster's database, its JVM and the batches queued before.
+While a switch drains, both clusters serve traffic, and a fresh login after a password change, a bearer-token or admin REST call and a single-use record must find the change on the other cluster, so the proxy delivers before it answers.
 
 A batch carries the state, not the change: the current user and session as the source read them.
 Applying an older state after a newer one would lose a change, so the order matters.
@@ -264,7 +268,7 @@ Every other request follows the mode, and works on either cluster because its st
 ### The steps of a switch
 
 An operator requests `GREEN` or `BLUE`, never a draining mode.
-A request for the other cluster's mode starts with the entry step: the mode stays, the proxy delivers each new batch before it answers, and the request waits, without blocking, until the batches that were queued for the drained-to cluster at the request are applied or failed.
+A request for the other cluster's mode starts with the entry step: the mode stays, the proxy delivers each new batch for the drained-to cluster before it answers, and the request waits, without blocking, until the batches that were queued for the drained-to cluster at the request are applied or failed.
 Under load the queue is rarely empty, but once new batches are delivered before the answer it only shrinks, so the wait ends.
 A batch accepted more than 10 seconds before the request, or a queue not applied within 10 seconds, refuses the request and the mode stays; only the drain is a mode, so the entry step is not in the state file, and a restarted proxy repeats its checks on the next request.
 Then the request starts the drain: the proxy writes the draining mode and the end of the drain, the drain's deadline, to its state file, and routes as the table says until the deadline.

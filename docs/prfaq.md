@@ -119,10 +119,11 @@ The key stays out of the database, so a database dump or backup does not reveal 
 **How do I see how much latency Switchyard adds?**
 With OpenTelemetry tracing enabled in Keycloak and the proxy, one trace follows each change from the login or refresh that made it, through the proxy, to the other cluster, and shows how long each hop takes.
 
-**Why synchronous replication instead of a queue?**
-A browser often follows a login with a request that can land elsewhere.
-Applying the change on the peer before the source cluster answers the user removes that race in the normal case.
+**Why does the proxy sometimes deliver before it answers, instead of always using the queue?**
+Outside a switch only one cluster serves traffic, so the proxy answers once it has queued a change and delivers it in the background; a slow peer then costs no change.
+While a switch drains, a browser often follows a login with a request that lands on the other cluster, so the proxy applies the change on the peer before it answers the source cluster.
 The queue remains the fallback when the peer is slow or down.
+<!-- R-DLV-8, D-67 -->
 
 **What could make this fail?**
 Ignoring the operational preconditions, especially key rotation and structural edits.

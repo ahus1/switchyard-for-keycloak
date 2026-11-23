@@ -21,7 +21,7 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
-/** Accepts validated batches from either cluster in every cutover mode and delivers them synchronously when possible (R-ING-1, R-ING-5, R-DLV-8). */
+/** Accepts validated batches from either cluster in every cutover mode and answers once queued outside a cutover and delivers before it answers during one (R-ING-1, R-ING-5, R-DLV-8). */
 @ApplicationScoped
 public class Ingestion {
 
@@ -37,6 +37,8 @@ public class Ingestion {
     private final SwitchyardEventStore store;
     private final ReadinessMonitor readiness;
     private final Deliverer deliverer;
+    private final DeliveryWorker worker;
+    private final CutoverRun cutover;
     private final Vertx vertx;
     private final SwitchyardConfig config;
     private final StateStore modes;
@@ -46,11 +48,13 @@ public class Ingestion {
     private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
 
     @Inject
-    public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, Vertx vertx,
-            SwitchyardConfig config, StateStore modes, Tracing tracing) {
+    public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
+            Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;
+        this.worker = worker;
+        this.cutover = cutover;
         this.vertx = vertx;
         this.config = config;
         this.modes = modes;
@@ -84,7 +88,9 @@ public class Ingestion {
 
     /**
      * Stores the batch for the peer of its source cluster, which assigns its {@code seqId} (R-ING-2, A-8),
-     * and tries to deliver it before the forward timeout.
+     * and answers at once in the modes {@code BLUE} and {@code GREEN}, leaving the delivery to the background worker (R-DLV-8).
+     * While draining, in the closing step and in an entry step toward the batch's target, it delivers the batch and answers with its outcome,
+     * or with {@code QUEUED} once the forward timeout expires.
      * The future completes with the outcome known at that time and never fails for delivery reasons;
      * it fails with {@link QueueFullException} when the target's queue already holds the configured maximum (R-DLV-10).
      *
@@ -103,9 +109,10 @@ public class Ingestion {
         ClusterName target = batch.sourceCluster().peer();
         long seqId;
         Optional<QueuedBatch> claimed = Optional.empty();
+        boolean draining = modes.current().mode().draining();
+        boolean beforeAnswer = draining || cutover.entering() == target;
         synchronized (claimLock) {
-            OptionalLong stored = store.store(batch, size, config.queue().maxSize().asLongValue(),
-                    modes.current().mode().draining(), traced);
+            OptionalLong stored = store.store(batch, size, config.queue().maxSize().asLongValue(), draining, traced);
             if (stored.isEmpty()) {
                 if (full.add(target)) {
                     LOG.warnf("The queue for %s is full (switchyard.queue.max-size) and rejects batches; the SPI logs each with its resync body", target);
@@ -118,8 +125,10 @@ public class Ingestion {
             }
             seqId = stored.getAsLong();
             tracing.setSeqId(traced, seqId);
-            synchronous.put(seqId, target);
-            if (readiness.isReady(target) && deliverer.acquireSlots(target, 1) == 1) {
+            if (beforeAnswer) {
+                synchronous.put(seqId, target);
+            }
+            if (beforeAnswer && readiness.isReady(target) && deliverer.acquireSlots(target, 1) == 1) {
                 claimed = store.claim(target, seqId);
                 if (claimed.isEmpty()) {
                     deliverer.releaseSlots(target, 1);
@@ -130,6 +139,9 @@ public class Ingestion {
             }
         }
         if (claimed.isEmpty()) {
+            if (!beforeAnswer) {
+                worker.wake(target);
+            }
             tracing.endIngest(traced, "queued");
             return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED));
         }

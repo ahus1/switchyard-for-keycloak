@@ -425,7 +425,7 @@ class CutoverTest {
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
-    /** Queues a batch for GREEN that the stub holds, claimed at once by the ingestion, unlike a stored batch that the worker claims seconds later. */
+    /** Queues a batch for GREEN that the stub holds, claimed at once by the worker that the ingestion wakes. */
     private void queueHeldBatch() throws Exception {
         ingestion.ingest(batchFrom(ClusterName.BLUE), 100);
         await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
@@ -504,7 +504,6 @@ class CutoverTest {
         STUBS.get(ClusterName.GREEN).gate = gate;
         try {
             queueHeldBatch();
-            assertFalse(ingestion.synchronousSeqIds().isEmpty());
 
             var waiting = CompletableFuture.supplyAsync(() -> {
                 try {
@@ -528,7 +527,6 @@ class CutoverTest {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.tryComplete();
         }
-        await(() -> ingestion.synchronousSeqIds().isEmpty());
     }
 
     private HttpResponse<String> forced(Mode mode, String drain) throws Exception {

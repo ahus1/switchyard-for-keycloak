@@ -144,7 +144,7 @@ During the window, a change that should restrict access happens on one cluster b
 
 A request reaches the new cluster before a batch it depends on, for example a refresh before the session's last update.
 
-- Mitigation: the proxy refuses a switch to a cluster with pending batches, <!-- R-PRX-12 --> and delivers synchronously when the target is ready. <!-- R-DLV-8 -->
+- Mitigation: at a switch, the proxy waits until the batches pending toward the target are applied and refuses the switch when they are not within 10 seconds, <!-- R-DLV-12, R-DLV-13 --> and, while draining, in the closing step and in the entry step, delivers a batch before it answers when the target is ready. <!-- R-DLV-8 -->
 - Mitigation: while draining, the proxy holds a request whose cookie or token names a user or session of a batch still queued for the request's target, until the batch is delivered or the hold timeout expires. <!-- R-PRX-19 -->
 - Mitigation: a logout batch is ordered after every earlier snapshot of its sessions, and the proxy drops session snapshots that a logout supersedes. <!-- R-SPI-43, R-PRX-24, R-PRX-25 -->
 - Residual: a request that names neither a user nor a session is not held <!-- L-19 -->, and requests whose hold timed out or that the limit of held requests let through; <!-- R-PRX-21 --> the request fails as if the session did not exist, so the effect is a new login, not wider access.

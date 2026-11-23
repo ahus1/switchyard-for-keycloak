@@ -4,18 +4,28 @@ package org.keycloak.switchyard.proxy;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.quarkus.test.junit.QuarkusTest;
+import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpServer;
 import jakarta.inject.Inject;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
@@ -44,6 +54,15 @@ class IngestionTest {
 
     @Inject
     InMemorySpanExporter spans;
+
+    @Inject
+    Vertx vertx;
+
+    @Inject
+    CutoverRun cutover;
+
+    @Inject
+    Tracing tracing;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -187,6 +206,135 @@ class IngestionTest {
             }
         } finally {
             modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
+        }
+    }
+
+    /** An ingestion of its own over one stub that serves the apply endpoint of both clusters, so that the answer per mode and step is observable (R-DLV-8). */
+    private final class Harness implements AutoCloseable {
+        final HttpServer server;
+        final AtomicInteger arrivals = new AtomicInteger();
+        volatile Promise<Void> gate;
+        final ReadinessMonitor readiness = new ReadinessMonitor();
+        final SwitchyardEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        final Deliverer deliverer;
+        final DeliveryWorker worker;
+        final Ingestion ingestion;
+
+        Harness(Mode mode, String forwardTimeout) throws Exception {
+            server = vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
+                arrivals.incrementAndGet();
+                Promise<Void> held = gate;
+                if (held == null) {
+                    request.response().setStatusCode(204).end();
+                } else {
+                    held.future().onSuccess(v -> request.response().setStatusCode(204).end());
+                }
+            })).listen(0).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+            properties.put("switchyard.secret", "s3cret-s3cret-s3cret-s3cret-s3cret");
+            properties.put("switchyard.clusters.blue.url", "http://localhost:" + server.actualPort());
+            properties.put("switchyard.clusters.green.url", "http://localhost:" + server.actualPort());
+            properties.put("switchyard.forward-timeout", forwardTimeout);
+            properties.put("switchyard.delivery.poll-interval", "1h");
+            SwitchyardConfig config = ConfigTest.map(properties);
+            readiness.update(ClusterName.BLUE, true);
+            readiness.update(ClusterName.GREEN, true);
+            deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing);
+            worker = new DeliveryWorker(vertx, config, own, readiness, deliverer);
+            worker.start();
+            ingestion = new Ingestion(own, readiness, deliverer, worker, cutover, vertx, config, new InMemoryStateStore(mode, Clock.systemUTC()), tracing);
+        }
+
+        IngestResponse ingest(ClusterName source) throws Exception {
+            return ingestion.ingest(mapper.readValue(envelope(source), SwitchyardBatch.class), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+
+        long delivered(ClusterName target) {
+            return own.stats(target).delivered();
+        }
+
+        @Override
+        public void close() throws Exception {
+            worker.close();
+            deliverer.close();
+            server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void await(BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "timed out");
+            Thread.sleep(2);
+        }
+    }
+
+    @Test
+    void answersOnceQueuedInTheModesBlueAndGreenAndDeliversInTheBackground() throws Exception {
+        for (Mode mode : List.of(Mode.BLUE, Mode.GREEN)) {
+            try (Harness harness = new Harness(mode, "10s")) {
+                harness.gate = Promise.promise();
+                long start = System.nanoTime();
+
+                IngestResponse response = harness.ingest(mode == Mode.BLUE ? ClusterName.BLUE : ClusterName.GREEN);
+
+                assertEquals(DeliveryOutcome.QUEUED, response.outcome(), mode.name());
+                assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "the answer must not wait for the target");
+                assertTrue(harness.ingestion.synchronousSeqIds().isEmpty());
+                await(() -> harness.arrivals.get() == 1);
+                harness.gate.complete();
+                ClusterName target = mode == Mode.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
+                await(() -> harness.delivered(target) == 1);
+            }
+        }
+    }
+
+    @Test
+    void deliversBeforeItAnswersWhileDraining() throws Exception {
+        for (Mode mode : List.of(Mode.DRAINING_TO_GREEN, Mode.DRAINING_TO_BLUE)) {
+            try (Harness harness = new Harness(mode, "10s")) {
+                ClusterName target = mode == Mode.DRAINING_TO_GREEN ? ClusterName.GREEN : ClusterName.BLUE;
+
+                IngestResponse response = harness.ingest(target.peer());
+
+                assertEquals(DeliveryOutcome.APPLIED, response.outcome(), mode.name());
+                assertEquals(1, harness.delivered(target));
+            }
+        }
+    }
+
+    @Test
+    void answersQueuedOnceTheForwardTimeoutExpiresWhileDraining() throws Exception {
+        try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "100ms")) {
+            harness.gate = Promise.promise();
+
+            IngestResponse response = harness.ingest(ClusterName.BLUE);
+
+            assertEquals(DeliveryOutcome.QUEUED, response.outcome());
+            assertEquals(1, harness.arrivals.get());
+            assertEquals(java.util.Set.of(response.seqId()), harness.ingestion.synchronousSeqIds());
+            harness.gate.complete();
+            await(() -> harness.delivered(ClusterName.GREEN) == 1);
+        }
+    }
+
+    @Test
+    void deliversBeforeItAnswersInTheEntryStepOnlyTowardItsTarget() throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s")) {
+            assertTrue(cutover.beginEntry(ClusterName.GREEN));
+            try {
+                assertEquals(DeliveryOutcome.APPLIED, harness.ingest(ClusterName.BLUE).outcome());
+
+                harness.gate = Promise.promise();
+                IngestResponse other = harness.ingest(ClusterName.GREEN);
+                assertEquals(DeliveryOutcome.QUEUED, other.outcome());
+                assertFalse(harness.ingestion.synchronousSeqIds().contains(other.seqId()));
+                harness.gate.complete();
+                await(() -> harness.delivered(ClusterName.BLUE) == 1);
+            } finally {
+                cutover.endEntry();
+            }
+            assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome(), "back to answering after queueing once the entry step ends");
         }
     }
 }

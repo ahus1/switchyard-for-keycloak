@@ -511,7 +511,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 The proxy answers `200` with the mode and the time the drain ends, `400` for a draining mode, which names the mode to request instead, or `409` with the reason when it refuses.
 The `drain` parameter sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
-A request that starts a switch first waits, up to 10 seconds, for the batches that are queued for the new cluster at that moment to be applied or to fail, while the proxy keeps routing to the active cluster and delivers each new batch before it answers; so a queue that never empties under load no longer blocks the switch.
+A request that starts a switch first waits, up to 10 seconds, for the batches that are queued for the new cluster at that moment to be applied or to fail, while the proxy keeps routing to the active cluster and delivers each new batch for the new cluster before it answers; so a queue that never empties under load no longer blocks the switch.
 The request answers once the drain begins.
 If a batch was accepted more than 10 seconds before the request, or the queued batches are not applied within 10 seconds, the proxy answers `409` with the number of pending batches, changes nothing and records the refusal in the timeline: check that the new cluster is healthy and that no batches fail, wait and request again, or [force the cutover](#force-a-cutover).
 A second request while the first waits answers `409` as well.
@@ -948,6 +948,10 @@ The `WARN` and `ERROR` lines already name what needs an action.
 When a change did not reach the other cluster, the on-call SRE resyncs it from the active cluster, which sends the current state of the users and sessions it names.
 
 After each Keycloak transaction that changed users or sessions, the extension sends the changes to the proxy and waits up to the dispatch timeout.
+Outside a switch the proxy answers once it has queued the batch and delivers it in the background, so the dispatch timeout covers only the way to the proxy, and a slow or busy cluster costs no change.
+While a switch drains, in its closing step and in its entry step, the proxy delivers a batch before it answers, up to the forward timeout, then answers `queued` and goes on delivering.
+In normal operation the status can therefore show a few pending batches for a moment.
+<!-- R-DLV-8 -->
 If that fails, the user's request still succeeds, and the extension logs a `WARN` line with the request body of a resync that covers every user and session of the change:
 
 ```text

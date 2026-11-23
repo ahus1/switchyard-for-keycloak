@@ -143,7 +143,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The wait for the batches queued toward the target at the cutover request, with the refusals for a batch older than 10 seconds and for a queue not applied within 10 seconds, and their timeline entry (`R-DLV-12`, `R-DLV-13`).
   Done when: `CutoverTest` covers both refusals; `DrainingIT` covers scenario step 6.
 
-- [ ] **T-152 Answer after queueing.**
+- [x] **T-152 Answer after queueing.**
   In modes `BLUE` and `GREEN`, the proxy answers once it has queued a batch and delivers in the background; during a cutover's steps it delivers before it answers (`R-DLV-8`, `CA-22`, `D-67`).
   Done when: `IngestionTest` covers the answer per mode and step; the full verify and `./mvnw -B verify -Pextended` are green.
 
