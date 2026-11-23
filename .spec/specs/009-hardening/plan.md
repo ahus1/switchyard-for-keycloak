@@ -47,6 +47,15 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   `PublicRoutes` passes the client to `HttpProxy.reverseProxy`, and `Deliverer` and `CaptureMonitor` wrap theirs with `WebClient.wrap`.
 - Investigation 4, SmallRye Config 3.17.2: an unknown `switchyard.*` property from a system property or a file refuses the start with `SRCFG00050 ... does not map to any root`, without a closest name, while an unknown `SWITCHYARD_*` variable passes, since SmallRye skips the environment for that check.
   The proxy therefore sets `quarkus.config.mapping.validate-unknown=false`, which leaves Quarkus' own warning for unknown `quarkus.*` properties in place, and checks at startup the names of `Config.getPropertyNames()` under `switchyard.` that do not come from the environment, and the variables of `System.getenv()` under `SWITCHYARD_`, against the names of its options, refusing the start with the closest one or the replacement of a removed one.
+- Investigation 5, verified in 26.6.4, 26.7.5 and 26.8.2 with a temporary log line in the extension: `Config.Scope.getPropertyNames()` of the extension's scope lists every option under `kc.spi-events-listener--switchyard--`, also those Keycloak has no metadata for, from the command line, `KC_SPI_EVENTS_LISTENER__SWITCHYARD__*` variables and `keycloak.conf` alike.
+  It omits the legacy form with single dashes, `spi-events-listener-switchyard-*`, which `Config.Scope.get` still reads; the extension finds those in `scope.root().getPropertyNames()` under `kc.spi-events-listener-switchyard-`.
+  `R-CFG-10` stays as specified.
+- Investigation 6, from the sources of 26.6.4 and 26.8.2 and of 26.7.5 on GitHub: 26.7 and 26.8 store a used client assertion or JWT authorization grant as `<prefix>:<jti>`, where the prefix is the validator's class name in lower case: `jwtclientvalidator`, `jwtclientsecretvalidator`, `federatedjwtclientvalidator`, `defaultjwtauthorizationgrantvalidator` and `idjwtauthorizationgrantvalidator`, the same in both versions; a validator of another provider has a prefix of its own, which Switchyard does not translate.
+  26.6 stores the bare `jti` through `putIfAbsent` without notes, as it stores the refresh lock, OTP reuse, device polling and pre-authorized code records, and a client chooses the `jti` freely, so neither the value nor the notes tell a token ID from the others.
+  The translation therefore needs no such test: a cluster on 26.7 or later stores each record without notes from a source before 26.7, by the batch's source version, also under the five prefixed keys, and a cluster on 26.6 stores a key with one of the five prefixes also without it.
+  An extra key blocks only an assertion whose `jti` equals another record's key, until that record expires.
+  The extension tells its own format by the class `DefaultJWTAuthorizationGrantValidator`, which 26.7 adds, as `ParKeys` detects the method it depends on.
+  `R-APL-29` stays as specified, and `L-29` is removed.
 
 ## switchyard-common
 
@@ -61,7 +70,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 
 - `proxy-url` replaces `ingestion-url`; the extension adds `/q/switchyard/events` and `/q/switchyard/nodes` (`R-CFG-3`).
 - `default-capture-state` is removed; without a record, the extension sleeps (`R-CAP-4`, `R-CFG-7`).
-- At startup the extension compares `Config.Scope.getPropertyNames()` with its options and logs a `WARN` line per unknown option with the closest one and, for `ingestion-url` and `default-capture-state`, what replaces them (`R-CFG-10`), as far as investigation 5 allows.
+- At startup the extension compares `Config.Scope.getPropertyNames()` with its options and logs a `WARN` line per unknown option with the closest one and, for `ingestion-url` and `default-capture-state`, what replaces them (`R-CFG-10`), including the legacy form with single dashes, as investigation 5 found.
   A warning and not a refusal, because a provider that fails in `init` stops Keycloak with a message that names the provider, not the option.
 - A secret shorter than 32 bytes in UTF-8 fails `init` with a message that names the option and the minimum (`R-CFG-11`); the constant stays in the extension, and the proxy has its own.
 - A `proxy-url` with `http` logs a `WARN` line at startup (`R-LOG-3`).
@@ -90,7 +99,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 
 ### Apply of single-use keys
 
-- Depending on investigation 6, the single-use writer stores a used client assertion or JWT authorization grant of the other key format under each key its own version looks up (`R-APL-29`); if the extension cannot tell such a key from the others, the task proposes to keep `L-29` instead.
+- The single-use writer stores a used client assertion or JWT authorization grant of the other key format under each key its own version looks up, as investigation 6 found (`R-APL-29`).
 
 ## switchyard-proxy
 
@@ -170,7 +179,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 - Architecture guide: the per-node reports, the cluster views and `JGROUPS_PING`, the cutover's steps and why `A-63` makes the closing step safe, the answer after queueing.
 - Reference page: the new and removed options of both components, the status codes and the status JSON's schema.
 - Threat model: the preflight endpoint, the node reports' endpoint, the forced cutover, `require-secret`, the IDs in the log (`R-DOC-38`), each in the change that adds it.
-- Known limitations: `L-32`, `L-33`, and `L-29` removed or kept by investigation 6.
+- Known limitations: `L-32`, `L-33`, and `L-29` removed, as investigation 6 found.
 - The PRFAQ: a switch is one request, and Switchyard checks the setup before it acts.
 
 ## Decisions

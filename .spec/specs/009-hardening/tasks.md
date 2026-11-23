@@ -21,7 +21,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   Investigations 2 to 4: the shutdown delay and timeout with SmallRye Health and the Vert.x routes on both ports, the HTTP client's maximum lifetime of pooled connections, and the rejection of unknown properties and environment variables for `@ConfigMapping(prefix = "switchyard")` in Quarkus 3.40.
   Done when: the plan holds a short note for each, with the mechanism that T-133, T-136 and T-137 use.
 
-- [ ] **T-125 Keycloak's option names and single-use keys.**
+- [x] **T-125 Keycloak's option names and single-use keys.**
   Investigations 5 and 6: `Config.Scope.getPropertyNames()` for a provider's options from the command line, the environment and `keycloak.conf` on each version (`R-CFG-10`), and the validators' prefixes of 26.7 and 26.8 with a way to tell a bare token ID of 26.6 from the other single-use keys (`R-APL-29`, `L-29`).
   Done when: the plan holds a short note for each; where the result rules out `R-CFG-10` or `R-APL-29`, the task proposes the spec change for review.
 
