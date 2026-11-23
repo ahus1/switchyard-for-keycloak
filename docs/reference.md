@@ -76,6 +76,7 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | `POST /q/switchyard/cutover?mode=<mode>` | Requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`. | `200` with the new mode; `400` for a missing or unknown mode; `409` with the reason and the next step, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining; `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
+| `POST /q/switchyard/timeline/clear` | Starts a new [timeline](#the-status-json) whose first entry records the clearing and your address; nothing else clears it. | `200` with the new timeline; `503` when the proxy cannot write its state file, and the timeline stays. |
 | `GET /` | The status page, for a browser; it needs no secret. | `200`. |
 | `GET /q/health/ready` | Readiness, for a load balancer or a Kubernetes probe: whether the proxy has read its state file and serves public traffic, not whether the clusters are ready; it needs no secret. | `200` with `UP`; `503` with `DOWN` before the proxy serves and while it stops. |
 | `GET /q/health/live` and `GET /q/health/started` | Liveness and startup, for Kubernetes probes; they need no secret. | `200` with `UP`; `503` with `DOWN`. |
@@ -157,6 +158,9 @@ The first column names the code, see [Codes](#codes).
 | `proxyVersion` | The proxy's version. | The release you installed. |
 | `mode` | The current mode. | The mode you requested. |
 | `capture` | The desired capture state; absent until it is set or adopted from the clusters. | `RECORDING` during an upgrade, `SLEEPING` between upgrades. |
+| `captureSince` | When the capture state last changed, as a UTC time; absent until the capture state is known. Read it with `capture` as "recording since" or "sleeping since". | Matches the start of your upgrade, or of the sleep after it. |
+| `timeline.entries` | The latest 100 changes of mode and capture state, oldest first. Each has `at` (UTC time), `kind` (`MODE`, `CAPTURE` or `CLEARED`), `from` and `to` (the mode or capture state; absent for `CLEARED`) and `by` (the address of the caller, or `adoption` for a capture state the proxy took from the clusters at start). A `MODE` entry has `counters`: `pending`, `delivered`, `failed` and `rejected` of each cluster at the switch, and, when it leaves a draining mode, `drainMillis`, the duration of the drain in milliseconds. The proxy keeps it in its state file across restarts, sleeps and wakes. | The changes you made. |
+| `timeline.dropped` | How many older entries the proxy dropped since the timeline was last cleared. | `0`. |
 | `targets.<cluster>.keycloakVersion` | The Keycloak version the cluster last reported; `null` until it answers. | The version you run on it. |
 | `targets.<cluster>.switchyardVersion` | The version of the extension the cluster last reported; `null` until it answers. | The same as `proxyVersion`. |
 | `targets.<cluster>.verdict` | The verdict of the cluster, the same as on the status page: `OK`, `ATTENTION` or `PROBLEM`. | `OK`. |
@@ -238,11 +242,11 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `The proxy shuts down while the clusters record; …` | Start the proxy again soon; resync what the clusters log as failed dispatches meanwhile. |
 | `The state file … says that a cluster records; this is expected only after a restart of the single proxy instance, …` | None after a restart of the only proxy; otherwise stop the other proxy instance, which must not run while Switchyard records. |
 | `The nodes of cluster … report the capture state …, but the state file of the proxy says …; …` | Check that no other proxy instance runs on the same clusters; the proxy pushes its own state. |
-| `Cutover by … refused: … -> …: …; the previous mode stays` or `Capture change by … refused: … -> …: …; the previous state stays` | Make the state directory writable and request the change again. |
+| `Cutover by … refused: … -> …: …; the previous mode stays`, `Capture change by … refused: … -> …: …; the previous state stays` or `Timeline clearing by … refused: …; the timeline stays` | Make the state directory writable and request the change again. |
 | `Cutover by … refused: …`, `Capture change by … refused: …` or `Purge by … refused: …` | Do what the reason names, and request the change again. |
 | `Management request from … failed authentication` | Give the caller the proxy's shared secret; if you do not know the address, find out who calls. The proxy logs this at most once per address and minute. |
 | `Cannot write the adopted capture state …, the proxy retries: …` | Make the state directory writable. |
 | `Cannot record the delivery result of seqId …` | Report it; the proxy delivers the batch again. |
-| `Cutover by …: … -> …`, `Capture change by …: … -> …` or `Purge by …: target …, … batches dropped, seqId range …` | None; this records a change you requested and the address that asked for it. |
+| `Cutover by …: … -> …`, `Capture change by …: … -> …`, `Timeline cleared by …: … entries, … dropped` or `Purge by …: target …, … batches dropped, seqId range …` | None; this records a change you requested and the address that asked for it. |
 | `The proxy refuses to start with unknown options: …` | Fix each option to the name the message suggests, or replace a removed option as the message says, and start the proxy again. |
 | An `ERROR` at startup about the state file | Make the state directory writable, or repair or remove an unreadable state file, and start the proxy again. |

@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
@@ -114,7 +116,110 @@ class FileStateStoreTest {
         assertFalse(store.adoptCapture(CaptureState.SLEEPING, "adoption"));
         store.setCapture(CaptureState.SLEEPING, "capture");
         var restarted = FileStateStore.open(dir, Mode.GREEN, CLOCK);
-        assertEquals(new StateStore.State(Mode.BLUE, CaptureState.SLEEPING, CLOCK.instant(), "capture"), restarted.current());
+        var state = restarted.current();
+        assertEquals(Mode.BLUE, state.mode());
+        assertEquals(CaptureState.SLEEPING, state.capture());
+        assertEquals("capture", state.changedBy());
+        assertEquals(CLOCK.instant(), state.captureChangedAt());
+        assertEquals(List.of("RECORDING", "SLEEPING"), state.timeline().entries().stream().map(Timeline.Entry::to).toList());
+        assertEquals(List.of("adoption", "capture"), state.timeline().entries().stream().map(Timeline.Entry::by).toList());
+    }
+
+    // R-STA-16
+    @Test
+    void keepsTheTimelineAcrossStartsWithTheDrainDurationAndTheCounters() {
+        var clock = new MutableClock(Instant.parse("2026-01-02T03:04:05Z"));
+        var store = FileStateStore.open(dir, Mode.BLUE, clock);
+        var counters = Map.of(ClusterName.BLUE, new Timeline.Counters(1, 2, 3, 4), ClusterName.GREEN, new Timeline.Counters(0, 5, 0, 0));
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover", "10.0.0.1", counters));
+        clock.advance(2500);
+        assertTrue(store.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover", "10.0.0.1", counters));
+
+        var entries = FileStateStore.open(dir, Mode.BLUE, clock).current().timeline().entries();
+        assertEquals(2, entries.size());
+        assertNull(entries.get(0).drainMillis());
+        assertEquals(Timeline.Kind.MODE, entries.get(1).kind());
+        assertEquals("DRAINING_TO_GREEN", entries.get(1).from());
+        assertEquals("GREEN", entries.get(1).to());
+        assertEquals("10.0.0.1", entries.get(1).by());
+        assertEquals(2500L, entries.get(1).drainMillis());
+        assertEquals(counters, entries.get(1).counters());
+    }
+
+    // R-STA-16
+    @Test
+    void keepsAtMostTheLatest100EntriesAndCountsTheDroppedOnes() {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        for (int i = 0; i < 60; i++) {
+            store.setCapture(CaptureState.RECORDING, "capture", "a");
+            store.setCapture(CaptureState.SLEEPING, "capture", "b");
+        }
+        var timeline = FileStateStore.open(dir, Mode.BLUE, CLOCK).current().timeline();
+        assertEquals(Timeline.LIMIT, timeline.entries().size());
+        assertEquals(20, timeline.dropped());
+        assertEquals("SLEEPING", timeline.entries().get(99).to());
+    }
+
+    // R-STA-17
+    @Test
+    void clearsTheTimelineOnlyOnRequestAndKeepsTheClearingAcrossStarts() {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        store.setCapture(CaptureState.RECORDING, "capture", "a");
+        store.clearTimeline("10.0.0.2");
+        store.compareAndSet(Mode.BLUE, Mode.GREEN, "cutover", "10.0.0.3", null);
+        var timeline = FileStateStore.open(dir, Mode.BLUE, CLOCK).current().timeline();
+        assertEquals(List.of(Timeline.Kind.CLEARED, Timeline.Kind.MODE), timeline.entries().stream().map(Timeline.Entry::kind).toList());
+        assertEquals("10.0.0.2", timeline.entries().get(0).by());
+        assertEquals(0, timeline.dropped());
+    }
+
+    // R-PRX-42
+    @Test
+    void readsFormatVersion1WithAnEmptyTimelineAndTrimsALongerOneOnRead() throws IOException {
+        Files.writeString(file(), "{\"formatVersion\":1,\"mode\":\"GREEN\",\"capture\":\"RECORDING\",\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"capture\"}");
+        var state = FileStateStore.open(dir, Mode.BLUE, CLOCK).current();
+        assertTrue(state.timeline().entries().isEmpty());
+        assertEquals(0, state.timeline().dropped());
+        assertEquals(Instant.parse("2026-01-02T03:04:05Z"), state.captureChangedAt());
+        assertNull(state.drainDeadline());
+
+        var entries = new StringBuilder();
+        for (int i = 0; i < 103; i++) {
+            entries.append(i == 0 ? "" : ",").append("{\"at\":\"2026-01-02T03:04:05Z\",\"kind\":\"CAPTURE\",\"to\":\"SLEEPING\"}");
+        }
+        Files.writeString(file(), "{\"formatVersion\":2,\"mode\":\"GREEN\",\"capture\":null,\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"x\","
+                + "\"timeline\":{\"entries\":[" + entries + "],\"dropped\":2}}");
+        var trimmed = FileStateStore.open(dir, Mode.BLUE, CLOCK).current();
+        assertEquals(Timeline.LIMIT, trimmed.timeline().entries().size());
+        assertEquals(5, trimmed.timeline().dropped());
+        assertNull(trimmed.captureChangedAt());
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant now;
+
+        MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void advance(long millis) {
+            now = now.plusMillis(millis);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 
     @Test
@@ -125,12 +230,13 @@ class FileStateStoreTest {
         assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
 
         JsonNode json = new ObjectMapper().readTree(file().toFile());
-        assertEquals(1, json.get("formatVersion").asInt());
+        assertEquals(2, json.get("formatVersion").asInt());
         assertEquals("DRAINING_TO_GREEN", json.get("mode").asText());
         assertTrue(json.get("capture").isNull());
         assertEquals("2026-01-02T03:04:05Z", json.get("changedAt").asText());
         assertEquals("cutover", json.get("changedBy").asText());
-        assertEquals(5, json.size());
+        assertEquals(1, json.get("timeline").get("entries").size());
+        assertEquals(8, json.size());
         assertTrue(tempFiles(dir).isEmpty());
 
         var again = FileStateStore.open(dir, Mode.BLUE, CLOCK);
@@ -142,7 +248,8 @@ class FileStateStoreTest {
     void readsTheDocumentedFormat() throws IOException {
         Files.writeString(file(), "{\"formatVersion\":1,\"mode\":\"GREEN\",\"capture\":\"RECORDING\",\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"capture\"}");
         var state = FileStateStore.open(dir, Mode.BLUE, CLOCK).current();
-        assertEquals(new StateStore.State(Mode.GREEN, CaptureState.RECORDING, Instant.parse("2026-01-02T03:04:05Z"), "capture"), state);
+        assertEquals(new StateStore.State(Mode.GREEN, CaptureState.RECORDING, Instant.parse("2026-01-02T03:04:05Z"), "capture",
+                Instant.parse("2026-01-02T03:04:05Z"), null, Timeline.empty()), state);
     }
 
     @Test
@@ -154,7 +261,7 @@ class FileStateStoreTest {
 
     @Test
     void refusesAnUnknownFormatVersion() throws IOException {
-        Files.writeString(file(), "{\"formatVersion\":2,\"mode\":\"BLUE\"}");
+        Files.writeString(file(), "{\"formatVersion\":3,\"mode\":\"BLUE\"}");
         var e = assertThrows(IllegalStateException.class, () -> FileStateStore.open(dir, Mode.BLUE, CLOCK));
         assertTrue(e.getMessage().contains(file().toString()) && e.getMessage().contains("format version"), e.getMessage());
     }

@@ -141,6 +141,16 @@ class OperatingIT {
         JsonNode status = restarted.status();
         assertEquals("GREEN", status.get("mode").asText());
         assertEquals("RECORDING", status.get("capture").asText());
+        // R-STA-16, R-CAP-18: the timeline of the sleep and the wake survives the restart
+        assertTrue(status.hasNonNull("captureSince"), "the status shows since when Switchyard records");
+        var captureChanges = new java.util.ArrayList<String>();
+        status.get("timeline").get("entries").forEach(entry -> {
+            if ("CAPTURE".equals(entry.get("kind").asText())) {
+                captureChanges.add(entry.get("to").asText());
+            }
+        });
+        assertTrue(captureChanges.contains("SLEEPING") && captureChanges.lastIndexOf("RECORDING") > captureChanges.indexOf("SLEEPING"),
+                "the timeline shows the sleep and then the wake: " + captureChanges);
         // R-STA-6: the versions come with the capture reports, before the new proxy carries a batch
         E2eSettings versions = E2eSettings.load();
         Await.until(TIMEOUT, "the restarted proxy names both versions",

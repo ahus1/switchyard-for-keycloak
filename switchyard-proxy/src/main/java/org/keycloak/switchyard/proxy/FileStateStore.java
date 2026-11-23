@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -15,18 +16,23 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
 /**
  * A {@link StateStore} that persists every change to a state file before it publishes the change (R-PRX-31).
- * The file holds the mode, the desired capture state and the last change, and no queue data, no {@code seqId} and no secret (R-PRX-33).
+ * The file holds the mode, the desired capture state, the last change, the time of the last capture change, the drain's deadline and the timeline,
+ * and no queue data, no {@code seqId} and no secret (R-PRX-33).
+ * Format version 1, which has none of the last three, is read with an empty timeline and written as version 2 at the next change (R-PRX-42).
  */
 public final class FileStateStore implements StateStore {
 
     static final String FILE_NAME = "switchyard-state.json";
-    static final int FORMAT_VERSION = 1;
+    static final int FORMAT_VERSION = 2;
 
     private static final Logger LOG = Logger.getLogger(FileStateStore.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -87,17 +93,54 @@ public final class FileStateStore implements StateStore {
             throw new IOException("not a JSON object");
         }
         JsonNode version = root.get("formatVersion");
-        if (version == null || !version.isInt() || version.intValue() != FORMAT_VERSION) {
+        if (version == null || !version.isInt() || version.intValue() < 1 || version.intValue() > FORMAT_VERSION) {
             throw new IOException("unknown format version " + version);
         }
-        JsonNode capture = root.get("capture");
-        JsonNode changedAt = root.get("changedAt");
-        JsonNode changedBy = root.get("changedBy");
+        CaptureState capture = optional(root, "capture") == null ? null : CaptureState.valueOf(optional(root, "capture"));
+        String changedAt = optional(root, "changedAt");
+        String captureChangedAt = optional(root, "captureChangedAt");
+        if (version.intValue() == 1 && capture != null) {
+            // Version 1 did not keep it; the last change is the best known time, at worst a later one than the capture change
+            captureChangedAt = changedAt;
+        }
+        String deadline = optional(root, "drainDeadline");
         return new State(
                 Mode.valueOf(requiredText(root, "mode")),
-                capture == null || capture.isNull() ? null : CaptureState.valueOf(capture.asText()),
-                changedAt == null || changedAt.isNull() ? null : Instant.parse(changedAt.asText()),
-                changedBy == null || changedBy.isNull() ? null : changedBy.asText());
+                capture,
+                changedAt == null ? null : Instant.parse(changedAt),
+                optional(root, "changedBy"),
+                captureChangedAt == null ? null : Instant.parse(captureChangedAt),
+                deadline == null ? null : Instant.parse(deadline),
+                readTimeline(root.get("timeline")));
+    }
+
+    private static String optional(JsonNode root, String name) {
+        JsonNode node = root.get(name);
+        return node == null || node.isNull() ? null : node.asText();
+    }
+
+    private static Timeline readTimeline(JsonNode node) throws IOException {
+        if (node == null || node.isNull()) {
+            return Timeline.empty();
+        }
+        var entries = new ArrayList<Timeline.Entry>();
+        for (JsonNode e : node.path("entries")) {
+            Map<ClusterName, Timeline.Counters> counters = null;
+            if (e.hasNonNull("counters")) {
+                counters = new EnumMap<>(ClusterName.class);
+                for (ClusterName cluster : ClusterName.values()) {
+                    JsonNode c = e.get("counters").get(cluster.name());
+                    if (c != null) {
+                        counters.put(cluster, new Timeline.Counters(c.path("pending").asLong(), c.path("delivered").asLong(),
+                                c.path("failed").asLong(), c.path("rejected").asLong()));
+                    }
+                }
+            }
+            entries.add(new Timeline.Entry(Instant.parse(requiredText(e, "at")), Timeline.Kind.valueOf(requiredText(e, "kind")),
+                    optional(e, "from"), optional(e, "to"), optional(e, "by"),
+                    e.hasNonNull("drainMillis") ? e.get("drainMillis").asLong() : null, counters));
+        }
+        return new Timeline(entries, node.path("dropped").asLong());
     }
 
     private static String requiredText(JsonNode root, String name) throws IOException {
@@ -114,21 +157,20 @@ public final class FileStateStore implements StateStore {
     }
 
     @Override
-    public synchronized boolean compareAndSet(Mode expected, Mode next, String source) {
+    public synchronized boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
         State before = state;
         if (before.mode() != Objects.requireNonNull(expected)) {
             return false;
         }
-        State after = new State(Objects.requireNonNull(next), before.capture(), clock.instant(), source);
+        State after = before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters);
         write(after);
         state = after;
         return true;
     }
 
     @Override
-    public synchronized void setCapture(CaptureState next, String source) {
-        State before = state;
-        State after = new State(before.mode(), Objects.requireNonNull(next), clock.instant(), source);
+    public synchronized void setCapture(CaptureState next, String source, String by) {
+        State after = state.withCapture(Objects.requireNonNull(next), clock.instant(), source, by);
         write(after);
         state = after;
     }
@@ -142,6 +184,13 @@ public final class FileStateStore implements StateStore {
         return true;
     }
 
+    @Override
+    public synchronized void clearTimeline(String by) {
+        State after = state.cleared(clock.instant(), by);
+        write(after);
+        state = after;
+    }
+
     private void write(State value) {
         var node = MAPPER.createObjectNode();
         node.put("formatVersion", FORMAT_VERSION);
@@ -149,6 +198,33 @@ public final class FileStateStore implements StateStore {
         node.put("capture", value.capture() == null ? null : value.capture().name());
         node.put("changedAt", value.changedAt().toString());
         node.put("changedBy", value.changedBy());
+        node.put("captureChangedAt", value.captureChangedAt() == null ? null : value.captureChangedAt().toString());
+        node.put("drainDeadline", value.drainDeadline() == null ? null : value.drainDeadline().toString());
+        var timeline = node.putObject("timeline");
+        var entries = timeline.putArray("entries");
+        for (Timeline.Entry entry : value.timeline().entries()) {
+            var e = entries.addObject();
+            e.put("at", entry.at().toString());
+            e.put("kind", entry.kind().name());
+            if (entry.from() != null) {
+                e.put("from", entry.from());
+            }
+            if (entry.to() != null) {
+                e.put("to", entry.to());
+            }
+            if (entry.by() != null) {
+                e.put("by", entry.by());
+            }
+            if (entry.drainMillis() != null) {
+                e.put("drainMillis", entry.drainMillis());
+            }
+            if (entry.counters() != null) {
+                var counters = e.putObject("counters");
+                entry.counters().forEach((cluster, c) -> counters.putObject(cluster.name())
+                        .put("pending", c.pending()).put("delivered", c.delivered()).put("failed", c.failed()).put("rejected", c.rejected()));
+            }
+        }
+        timeline.put("dropped", value.timeline().dropped());
         try {
             byte[] bytes = (MAPPER.writeValueAsString(node) + "\n").getBytes(StandardCharsets.UTF_8);
             try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,

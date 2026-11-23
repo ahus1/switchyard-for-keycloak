@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import org.keycloak.switchyard.common.ClusterName;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The latest changes of mode and capture state with their times, kept in the state file (R-STA-16).
+ * It holds at most {@link #LIMIT} entries; the oldest go first, and {@code dropped} counts them since the last clearing.
+ * Only an operator clears it (R-STA-17).
+ */
+public record Timeline(List<Entry> entries, long dropped) {
+
+    public static final int LIMIT = 100;
+
+    public enum Kind { MODE, CAPTURE, CLEARED }
+
+    /** The counters of one cluster's queue at a switch. */
+    public record Counters(long pending, long delivered, long failed, long rejected) {
+    }
+
+    /**
+     * One change; {@code from} and {@code to} are the mode or capture state and are null for a clearing, {@code by} is the caller's address
+     * or the source of a change that no caller made.
+     * {@code drainMillis} is on a change of mode out of a draining mode, and {@code counters} on every change of mode.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters) {
+    }
+
+    public Timeline {
+        entries = List.copyOf(entries);
+        if (entries.size() > LIMIT) {
+            dropped += entries.size() - LIMIT;
+            entries = entries.subList(entries.size() - LIMIT, entries.size());
+        }
+    }
+
+    public static Timeline empty() {
+        return new Timeline(List.of(), 0);
+    }
+
+    public Timeline with(Entry entry) {
+        var all = new ArrayList<>(entries);
+        all.add(entry);
+        return new Timeline(all, dropped);
+    }
+}

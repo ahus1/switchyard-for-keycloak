@@ -9,7 +9,7 @@ The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-
 In scope:
 
 - the proxy's public listener, which carries all Keycloak traffic;
-- the proxy's management interface, with the ingestion, status, cutover, capture and purge endpoints, the status page and the health endpoints;
+- the proxy's management interface, with the ingestion, status, cutover, capture, purge and timeline endpoints, the status page and the health endpoints;
 - the proxy's state file;
 - the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture and resync endpoints, and its capture record;
 - the trace data that the extension and the proxy export;
@@ -114,10 +114,11 @@ An attacker, or simply a long outage of the target, can fill the queue, and with
 
 ### TM-7 Abuse of the cutover, the capture state and the purge
 
-An attacker with the secret switches the traffic, for example back to the old version; puts Switchyard to sleep, so changes silently stop reaching the other cluster; or purges a cluster's queue, so the changes in it never arrive.
+An attacker with the secret switches the traffic, for example back to the old version; puts Switchyard to sleep, so changes silently stop reaching the other cluster; purges a cluster's queue, so the changes in it never arrive; or clears the timeline, to hide earlier changes.
 
 - Mitigation: the secret; <!-- R-PRX-13, R-CAP-6 --> only the allowed transitions between modes, and none to a cluster that is not ready or has pending batches. <!-- R-PRX-12 -->
 - Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to or of a cluster that is ready; <!-- R-CAP-10, R-PRX-38 --> no switch to a draining mode unless both clusters record; <!-- R-CAP-11 --> the proxy and each node log every capture change, the proxy logs every cutover, capture change and purge, done or refused, with the caller's address and the old and the new state, and a purge with the number of batches and their `seqId` range; <!-- R-LOG-1 --> the status shows the desired and each cluster's capture state.
+- Mitigation: the timeline in the state file keeps each change of mode and capture state with the caller's address, and only an operator clears it, which starts the new timeline with the clearing and the caller's address and logs it. <!-- R-STA-16, R-STA-17 -->
 - Residual: as for `TM-1`.
   A sleep while both clusters are in sync and the mode is steady leaves the other cluster behind without blocking anything until the next switch, which is then refused until Switchyard records again; the changes made while it slept are not replicated, and the operator clones the database again or resyncs the affected users.
 

@@ -132,4 +132,32 @@ class StateFileTest {
         assertEquals(Mode.GREEN, modeInFile());
         assertEquals("cutover", state.current().changedBy());
     }
+
+    // R-STA-17
+    @Test
+    void clearingTheTimelineStartsANewOneWithTheCallerAndSurvivesARestart() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/timeline/clear"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        var body = new ObjectMapper().readTree(response.body());
+        assertEquals(1, body.get("entries").size());
+        assertEquals("CLEARED", body.get("entries").get(0).get("kind").asText());
+        assertTrue(body.get("entries").get(0).get("by").asText().contains("127.0.0.1") || body.get("entries").get(0).get("by").asText().contains(":1"));
+        assertEquals(0, body.get("dropped").asInt());
+
+        var unauthenticated = http.send(HttpRequest.newBuilder(request.uri()).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, unauthenticated.statusCode());
+
+        var reopened = FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC()).current().timeline();
+        assertEquals(Timeline.Kind.CLEARED, reopened.entries().get(0).kind());
+
+        var status = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").GET().build(), HttpResponse.BodyHandlers.ofString());
+        var timeline = new ObjectMapper().readTree(status.body()).get("timeline");
+        assertEquals("CLEARED", timeline.get("entries").get(0).get("kind").asText());
+        assertTrue(timeline.get("entries").get(0).get("at").isTextual());
+    }
 }

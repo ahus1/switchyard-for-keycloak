@@ -2,8 +2,10 @@
 package org.keycloak.switchyard.proxy;
 
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -24,19 +26,23 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
-    public synchronized boolean compareAndSet(Mode expected, Mode next, String source) {
+    public synchronized boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
         State before = state.get();
         if (before.mode() != Objects.requireNonNull(expected)) {
             return false;
         }
-        state.set(new State(Objects.requireNonNull(next), before.capture(), clock.instant(), source));
+        state.set(before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters));
         return true;
     }
 
     @Override
-    public synchronized void setCapture(CaptureState next, String source) {
-        State before = state.get();
-        state.set(new State(before.mode(), Objects.requireNonNull(next), clock.instant(), source));
+    public synchronized void setCapture(CaptureState next, String source, String by) {
+        state.set(state.get().withCapture(Objects.requireNonNull(next), clock.instant(), source, by));
+    }
+
+    @Override
+    public synchronized void clearTimeline(String by) {
+        state.set(state.get().cleared(clock.instant(), by));
     }
 
     @Override

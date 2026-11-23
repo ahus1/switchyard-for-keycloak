@@ -105,6 +105,7 @@ public class ManagementRoutes {
         router.post("/q/switchyard/capture")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::capture, false);
+        router.post("/q/switchyard/timeline/clear").blockingHandler(this::clearTimeline, false);
         router.post("/q/switchyard/queue/purge")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::purge, false);
@@ -165,6 +166,7 @@ public class ManagementRoutes {
     }
 
     private void status(RoutingContext ctx) {
+        var state = modes.current();
         var targets = new EnumMap<ClusterName, StatusResponse.Target>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = store.stats(cluster);
@@ -181,7 +183,8 @@ public class ManagementRoutes {
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, modes.current().mode(), modes.current().capture(), targets)));
+                    .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
+                            state.captureChangedAt(), state.timeline(), targets)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -388,7 +391,7 @@ public class ManagementRoutes {
             return;
         }
         try {
-            if (!modes.compareAndSet(current, next, "cutover")) {
+            if (!modes.compareAndSet(current, next, "cutover", caller, counters())) {
                 refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + modes.current().mode(), "read the status and request again");
                 return;
             }
@@ -439,7 +442,7 @@ public class ManagementRoutes {
             return;
         }
         try {
-            modes.setCapture(next, "capture");
+            modes.setCapture(next, "capture", caller);
         } catch (StateStore.StateWriteException e) {
             LOG.warnf("Capture change by %s refused: %s -> %s: %s; the previous state stays", caller, previous, next, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
@@ -466,6 +469,36 @@ public class ManagementRoutes {
     }
 
     record CaptureResponse(CaptureState capture, Map<ClusterName, StatusResponse.Capture> targets) {
+    }
+
+    private Map<ClusterName, Timeline.Counters> counters() {
+        var counters = new EnumMap<ClusterName, Timeline.Counters>(ClusterName.class);
+        for (ClusterName cluster : ClusterName.values()) {
+            TargetStats stats = store.stats(cluster);
+            counters.put(cluster, new Timeline.Counters(stats.pending(), stats.delivered(), stats.failed(), stats.rejected()));
+        }
+        return counters;
+    }
+
+    private void clearTimeline(RoutingContext ctx) {
+        synchronized (stateChange) {
+            String caller = caller(ctx);
+            Timeline before = modes.current().timeline();
+            try {
+                modes.clearTimeline(caller);
+            } catch (StateStore.StateWriteException e) {
+                LOG.warnf("Timeline clearing by %s refused: %s; the timeline stays", caller, e.getMessage());
+                refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
+                return;
+            }
+            LOG.infof("Timeline cleared by %s: %d entries, %d dropped", caller, before.entries().size(), before.dropped());
+            try {
+                ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                        .end(mapper.writeValueAsString(modes.current().timeline()));
+            } catch (JsonProcessingException e) {
+                ctx.fail(e);
+            }
+        }
     }
 
     private void purge(RoutingContext ctx) {

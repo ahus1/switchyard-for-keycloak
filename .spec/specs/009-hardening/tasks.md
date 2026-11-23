@@ -89,7 +89,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The enum of codes for states, advice and refusal reasons, the status JSON's schema version, and the codes on the reference page with their unit test (`R-STA-15`, `D-175`).
   Done when: `StatusTest` reads codes and the schema version; the reference page's test fails for an undocumented code.
 
-- [ ] **T-140 Timeline.**
+- [x] **T-140 Timeline.**
   State file format version 2 with the timeline, the time of the last capture change and the drain's deadline; the limit of 100 entries with the dropped count; the clearing endpoint (`R-STA-16`, `R-STA-17`, `R-CAP-18`).
   Done when: `StateFileTest` covers the timeline across restarts, its limit, its clearing and reading format version 1; `OperatingIT` reads the timeline of a sleep and a wake.
 
