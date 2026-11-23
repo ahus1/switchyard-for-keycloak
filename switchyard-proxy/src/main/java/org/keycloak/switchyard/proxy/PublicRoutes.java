@@ -65,6 +65,7 @@ public class PublicRoutes {
 
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
+    private volatile boolean registered;
 
     void register(@Observes Router router) {
         trustedProxies = TrustedProxies.parse(config.trustedProxies().orElse(List.of()));
@@ -97,6 +98,12 @@ public class PublicRoutes {
             ctx.next();
         });
         router.route().handler(ctx -> proxy.handle(ctx.request()));
+        registered = true;
+    }
+
+    /** Whether the public routes are registered, so the proxy serves public traffic (R-PRX-49). */
+    boolean serving() {
+        return registered;
     }
 
     @PreDestroy

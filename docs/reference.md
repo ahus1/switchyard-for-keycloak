@@ -47,6 +47,8 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
 | `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The public port; default `8080`. |
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
+| `quarkus.shutdown.delay` | `QUARKUS_SHUTDOWN_DELAY` | How long the proxy reports not ready and keeps serving after it is asked to stop, see [Health and shutdown](operations.md#health-and-shutdown); default `5s`, and `0s` in the Quarkus `dev` and `test` profiles. |
+| `quarkus.shutdown.timeout` | `QUARKUS_SHUTDOWN_TIMEOUT` | How long the proxy then waits for the requests in flight before it stops; default `20s`. |
 
 ### Quarkus options Switchyard relies on
 
@@ -64,7 +66,7 @@ The public port, `8080` by default, serves all traffic to Keycloak.
 It answers `404` for `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them, without contacting a cluster, in every form Keycloak resolves to them, such as percent-encoded characters, dot segments, repeated slashes and path parameters, and `400` for a path that does not decode as UTF-8 percent-encoding.
 
 The management port, `9000` by default, serves the endpoints below.
-Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it.
+Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it; the health endpoints and the status page need no secret.
 
 ### For operators
 
@@ -75,6 +77,8 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining; `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
 | `GET /` | The status page, for a browser; it needs no secret. | `200`. |
+| `GET /q/health/ready` | Readiness, for a load balancer or a Kubernetes probe: whether the proxy has read its state file and serves public traffic, not whether the clusters are ready; it needs no secret. | `200` with `UP`; `503` with `DOWN` before the proxy serves and while it stops. |
+| `GET /q/health/live` and `GET /q/health/started` | Liveness and startup, for Kubernetes probes; they need no secret. | `200` with `UP`; `503` with `DOWN`. |
 
 ### Internal to Switchyard
 

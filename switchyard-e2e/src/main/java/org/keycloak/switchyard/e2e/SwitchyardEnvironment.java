@@ -430,6 +430,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("SWITCHYARD_INITIAL_MODE", "BLUE")
                 .withEnv("SWITCHYARD_CLUSTERS_BLUE_URL", "http://kc-blue:8080")
                 .withEnv("SWITCHYARD_CLUSTERS_GREEN_URL", "http://kc-green:8080")
+                .withEnv("QUARKUS_SHUTDOWN_DELAY", "0s")
                 .withEnv("QUARKUS_OTEL_SDK_DISABLED", "false")
                 .withEnv("QUARKUS_OTEL_SERVICE_NAME", "switchyard-proxy")
                 .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)

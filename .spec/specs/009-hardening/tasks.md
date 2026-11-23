@@ -75,7 +75,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase D: proxy lifecycle
 
-- [ ] **T-137 Health endpoints and graceful shutdown.**
+- [x] **T-137 Health endpoints and graceful shutdown.**
   Liveness, readiness and startup endpoints on the management interface without the secret, readiness up once the state file is read, and the shutdown delay and timeout of `D-177`, with a delay of 0 in the tests and the end-to-end environment (`R-PRX-49`, `R-PRX-50`).
   Done when: `LifecycleTest` covers the endpoints without the secret, readiness down during the delay and a request in flight that finishes.
 

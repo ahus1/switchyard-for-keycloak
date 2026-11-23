@@ -383,6 +383,15 @@ The page names no causes, IDs or versions; the [status JSON](#cutover) and the p
 
 The page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-without-credentials) in the threat model.
 
+### Health and shutdown
+
+The management port serves `/q/health/ready`, `/q/health/live` and `/q/health/started` without the shared secret, for a load balancer's health check or Kubernetes' probes.
+The readiness says whether the proxy has read its state file and serves public traffic; it does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
+
+When the proxy is asked to stop, for example with `SIGTERM`, it reports not ready and keeps serving for 5 seconds, so the load balancer or the Kubernetes Service stops sending it traffic.
+It then stops accepting connections and lets the requests in flight finish, for at most 20 seconds, before it stops.
+Both fit within Kubernetes' default grace period of 30 seconds; set `QUARKUS_SHUTDOWN_DELAY` and `QUARKUS_SHUTDOWN_TIMEOUT` to change them, and give the load balancer a health check interval shorter than the delay.
+
 ### Trusted proxies
 
 The proxy sends each cluster a `Forwarded` header with the client's address, protocol and host, and removes the forwarding headers it receives.
