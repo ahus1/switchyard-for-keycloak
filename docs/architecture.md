@@ -264,7 +264,10 @@ Every other request follows the mode, and works on either cluster because its st
 ### The steps of a switch
 
 An operator requests `GREEN` or `BLUE`, never a draining mode.
-A request for the other cluster's mode starts the drain: the proxy writes the draining mode and the end of the drain, the drain's deadline, to its state file, and routes as the table says until the deadline.
+A request for the other cluster's mode starts with the entry step: the mode stays, the proxy delivers each new batch before it answers, and the request waits, without blocking, until the batches that were queued for the drained-to cluster at the request are applied or failed.
+Under load the queue is rarely empty, but once new batches are delivered before the answer it only shrinks, so the wait ends.
+A batch accepted more than 10 seconds before the request, or a queue not applied within 10 seconds, refuses the request and the mode stays; only the drain is a mode, so the entry step is not in the state file, and a restarted proxy repeats its checks on the next request.
+Then the request starts the drain: the proxy writes the draining mode and the end of the drain, the drain's deadline, to its state file, and routes as the table says until the deadline.
 A new request for the same mode moves the deadline to its own drain time, so a drain time of `0s` ends the drain at once, and a request for the mode the switch left returns to it at once.
 A proxy that restarts during a drain resumes it with the stored deadline, or goes on to the closing step when the deadline has passed.
 

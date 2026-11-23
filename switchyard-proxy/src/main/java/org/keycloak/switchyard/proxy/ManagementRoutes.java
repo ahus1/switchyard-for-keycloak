@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.configuration.DurationConverter;
 import io.quarkus.vertx.http.ManagementInterface;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.json.JsonObject;
@@ -29,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
@@ -42,6 +44,7 @@ import org.keycloak.switchyard.common.WireHeaders;
 @ApplicationScoped
 public class ManagementRoutes {
 
+    private static final long ENTRY_POLL_MILLIS = 50;
     private static final Logger LOG = Logger.getLogger(ManagementRoutes.class);
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
     private static final long MAX_PURGE_BODY_BYTES = 1024;
@@ -92,6 +95,9 @@ public class ManagementRoutes {
 
     @Inject
     CutoverRun cutoverRun;
+
+    @Inject
+    Vertx vertx;
 
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
@@ -238,7 +244,7 @@ public class ManagementRoutes {
 
     private List<Advice.Step> advice(StateStore.State state, Instant now) {
         var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
-        var mismatched = preflight.versionMismatches().stream().map(Preflight.Check::cluster).collect(java.util.stream.Collectors.toSet());
+        var mismatched = preflight.versionMismatches().stream().map(Preflight.Check::cluster).collect(Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
                     nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster)));
@@ -522,11 +528,13 @@ public class ManagementRoutes {
 
     private void cutover(RoutingContext ctx) {
         synchronized (cutoverRun.stateChange()) {
-            changeMode(ctx);
+            changeMode(ctx, false);
         }
     }
 
-    private void changeMode(RoutingContext ctx) {
+    /** @param entered the request waited in the entry step and now applies; it checks the refusals again and skips the entry step */
+    private void changeMode(RoutingContext ctx, boolean entered) {
+        Instant requestedAt = cutoverRun.now();
         String caller = caller(ctx);
         Mode next;
         try {
@@ -559,8 +567,7 @@ public class ManagementRoutes {
         Mode current = modes.current().mode();
         boolean starts = !current.draining();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
-        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, force ? cluster -> 0L : ingestion::backlog,
-                nodeReports::summary);
+        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary);
         boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
         if (starts && allowed && refuseVersionMismatch(refusal, preflight.run())) {
             return;
@@ -580,9 +587,11 @@ public class ManagementRoutes {
                         + " has nodes that do not record or do not report: "
                         + String.join(", ", nodeReports.summary(cluster).stream().flatMap(s -> s.nodesNotRecording().stream()).sorted().distinct().toList()),
                         "wake Switchyard on cluster " + cluster + ", start or fix those nodes, wait until they report RECORDING, then request again");
-                default -> refusal.conflict(StatusCode.BACKLOG, "cluster " + cluster + " has a backlog of " + ingestion.backlog(cluster) + " queued batches",
-                        "wait until the queue of " + cluster + " is empty, read the status for its backlog, then request again");
+                default -> throw new IllegalStateException("unexpected refusal " + first.code());
             }
+            return;
+        }
+        if (starts && !force && !entered && enterEntryStep(ctx, refusal, caller, next, requestedAt)) {
             return;
         }
         Mode result;
@@ -636,6 +645,71 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    /**
+     * The entry step of a request that starts a cutover (R-DLV-12, R-DLV-13): refuses at once when a batch queued toward the target is too old,
+     * and otherwise waits without blocking until the batches queued now are applied or failed, then applies the request again.
+     * Returns whether the request is answered or waits; call it under {@link CutoverRun#stateChange()}.
+     */
+    private boolean enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode next, Instant requestedAt) {
+        ClusterName target = Routing.defaultCluster(next);
+        if (cutoverRun.entering() != null) {
+            refusal.conflict(StatusCode.ENTRY_STEP_RUNNING, "the entry step of another cutover request toward " + cutoverRun.entering() + " is running",
+                    "wait for that request to finish, read the status, then request again");
+            return true;
+        }
+        Set<Long> queued = cutoverRun.pendingBatches(target).stream().map(QueuedBatch::seqId).collect(Collectors.toSet());
+        if (queued.isEmpty()) {
+            return false;
+        }
+        if (cutoverRun.hasTooOldBatch(target, requestedAt)) {
+            refuseEntry(ctx, refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queued.size(), "a batch queued for " + target
+                    + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + queued.size() + " batches are pending",
+                    "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with force=true");
+            return true;
+        }
+        cutoverRun.beginEntry(target);
+        long deadline = System.nanoTime() + cutoverRun.entryLimit().toNanos();
+        vertx.setPeriodic(ENTRY_POLL_MILLIS, timer -> {
+            boolean gone = ctx.response().closed();
+            long remaining = gone ? 0 : cutoverRun.stillOpen(target, queued);
+            if (remaining > 0 && System.nanoTime() < deadline) {
+                return;
+            }
+            vertx.cancelTimer(timer);
+            vertx.<Void>executeBlocking(() -> {
+                synchronized (cutoverRun.stateChange()) {
+                    cutoverRun.endEntry();
+                    if (gone) {
+                        LOG.warnf("Cutover by %s to %s abandoned: the caller closed the connection during the entry step", caller, next);
+                    } else if (remaining > 0) {
+                        refuseEntry(ctx, refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
+                                + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
+                                "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with force=true");
+                    } else {
+                        changeMode(ctx, true);
+                    }
+                }
+                return null;
+            }, false).onFailure(e -> {
+                LOG.warnf(e, "Cutover by %s to %s failed after the entry step", caller, next);
+                if (!ctx.response().ended()) {
+                    ctx.fail(e);
+                }
+            });
+        });
+        return true;
+    }
+
+    private void refuseEntry(RoutingContext ctx, Refusal refusal, String caller, Mode next, StatusCode code, long pending, String reason,
+            String nextStep) {
+        try {
+            modes.recordRefusal(next, caller, pending);
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("The timeline cannot record the refusal of the cutover by %s: %s", caller, e.getMessage());
+        }
+        refusal.conflict(code, reason, nextStep);
     }
 
     /** Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10); the other checks block nothing (DV-2). */

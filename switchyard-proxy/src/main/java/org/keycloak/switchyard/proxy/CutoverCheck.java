@@ -7,11 +7,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.function.ToLongFunction;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
- * Why a request for a mode is refused now (R-PRX-11, R-PRX-12): the checks of a request that starts a cutover, and for a request during the drain
+ * Why a request for a mode is refused now (R-PRX-11, R-PRX-12): the checks of a request that starts a cutover (not the queue toward the target, which the entry step waits for, R-DLV-12), and for a request during the drain
  * only that the cluster it routes to is ready, since the closing step waits for the queue; the cutover endpoint answers with the first refusal,
  * and the advice of the status names all of them as what blocks a step (R-CAP-18, D-174), so the two never disagree.
  */
@@ -32,7 +31,7 @@ final class CutoverCheck {
 
     /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
     static List<Advice.Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
-            Function<ClusterName, CaptureMonitor.Observed> captures, ToLongFunction<ClusterName> backlog,
+            Function<ClusterName, CaptureMonitor.Observed> captures,
             Function<ClusterName, List<CacheClusterSummary>> nodes) {
         var refusals = new ArrayList<Advice.Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
@@ -57,9 +56,6 @@ final class CutoverCheck {
         ClusterName target = Routing.defaultCluster(requested);
         if (!ready.test(target)) {
             refusals.add(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, target));
-        }
-        if (starts && backlog.applyAsLong(target) > 0) {
-            refusals.add(new Advice.Blocker(StatusCode.BACKLOG, target));
         }
         return refusals.stream().distinct().toList();
     }

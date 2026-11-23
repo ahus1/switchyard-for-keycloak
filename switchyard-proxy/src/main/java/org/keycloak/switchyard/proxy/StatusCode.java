@@ -39,8 +39,12 @@ public enum StatusCode {
     CLUSTER_NOT_RECORDING(Kind.REFUSAL),
     /** A member of a reported view of a cluster does not report RECORDING or has not reported. */
     NODE_NOT_RECORDING(Kind.REFUSAL),
-    /** The queue of the target cluster still holds batches. */
+    /** The batches queued for the target cluster at the request were not applied within the entry step's 10 seconds. */
     BACKLOG(Kind.REFUSAL),
+    /** A batch queued for the target cluster was accepted more than 10 seconds before the request. */
+    BACKLOG_TOO_OLD(Kind.REFUSAL),
+    /** The entry step of another cutover request is running. */
+    ENTRY_STEP_RUNNING(Kind.REFUSAL),
     /** Another request changed the mode first. */
     MODE_CHANGED_CONCURRENTLY(Kind.REFUSAL),
     /** The capture state cannot change while draining. */

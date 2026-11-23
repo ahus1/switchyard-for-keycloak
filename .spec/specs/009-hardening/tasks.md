@@ -139,7 +139,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase H: the answer after queueing
 
-- [ ] **T-151 Entry step.**
+- [x] **T-151 Entry step.**
   The wait for the batches queued toward the target at the cutover request, with the refusals for a batch older than 10 seconds and for a queue not applied within 10 seconds, and their timeline entry (`R-DLV-12`, `R-DLV-13`).
   Done when: `CutoverTest` covers both refusals; `DrainingIT` covers scenario step 6.
 

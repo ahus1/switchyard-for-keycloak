@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
@@ -13,6 +14,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -150,6 +153,47 @@ class DrainingIT {
         }
     }
 
+    // scenario step 6: under a steady load of logins in mode BLUE, a request for GREEN enters the drain after the entry step, without a refusal (R-DLV-12)
+    @Test
+    void aRequestUnderASteadyLoadEntersTheDrainWithoutARefusal() throws Exception {
+        ProxyNode proxy = environment.proxy();
+        TestUser user = createUser(environment.blueNode());
+        awaitDelivered();
+        AtomicBoolean running = new AtomicBoolean(true);
+        AtomicLong logins = new AtomicLong();
+        Thread load = new Thread(() -> {
+            while (running.get()) {
+                try {
+                    Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
+                    browser.openLoginForm();
+                    browser.submitLoginForm(user.username(), user.password());
+                    logins.incrementAndGet();
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    return;
+                } catch (RuntimeException e) {
+                    // a login that the switch interrupts is no failure of this test
+                }
+            }
+        }, "steady-login-load");
+        load.start();
+        try {
+            Await.until(Duration.ofSeconds(30), "the steady load of logins", () -> logins.get() >= 3);
+            assertEquals("BLUE", proxy.status().get("mode").asText());
+            proxy.cutover("GREEN", Duration.ZERO);
+            proxy.awaitMode("GREEN");
+            assertFalse(timelineKinds(proxy).contains("REFUSED"), "the entry step refused nothing: " + timelineKinds(proxy));
+        } finally {
+            running.set(false);
+            load.interrupt();
+            load.join(Duration.ofSeconds(30).toMillis());
+            awaitDelivered();
+            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
+                proxy.cutover("BLUE");
+            }
+        }
+    }
+
     // scenario step 7: a delivery that keeps failing while GREEN is ready holds the closing step until the maximum retry time drops the batch (R-DLV-5, R-PRX-45)
     @Test
     void aBatchThatKeepsFailingIsDroppedAndEndsTheWaitOfTheClosingStep() throws Exception {
@@ -197,6 +241,8 @@ class DrainingIT {
         TestUser user = createUser(environment.blueNode());
         awaitDelivered();
         proxy.cutover("GREEN");
+        // The drain begins before the batch is queued, as the entry step would wait for that batch.
+        proxy.cutover("BLUE", Duration.ofMinutes(10));
         CompletableFuture<String> lock = holdInDatabase(environment::queryBlueDatabase,
                 "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "12");
         try {
@@ -204,7 +250,6 @@ class DrainingIT {
             Await.until(Duration.ofSeconds(10), "the batch queued for BLUE", () -> proxy.status().get("targets").get("BLUE").get("pending").asLong()
                     + proxy.status().get("targets").get("BLUE").get("inFlight").asLong() > 0);
 
-            proxy.cutover("BLUE", Duration.ofMinutes(10));
             HttpResponse<String> forced = proxy.requestForcedCutover("BLUE");
             assertEquals(200, forced.statusCode(), forced.body());
             proxy.awaitMode("BLUE");

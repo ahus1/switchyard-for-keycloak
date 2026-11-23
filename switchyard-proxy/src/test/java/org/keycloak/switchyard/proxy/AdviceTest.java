@@ -125,8 +125,7 @@ class AdviceTest {
     void aSwitchNamesWhatBlocksIt() {
         var state = state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
         var backlog = step(advice(state, healthy(), cluster(true, CaptureState.RECORDING, 4, 0, 0)), StatusCode.SWITCH);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.BACKLOG, ClusterName.GREEN)), backlog.blockedBy());
-        assertTrue(Advice.sentence(backlog, c -> c == ClusterName.GREEN ? 4 : 0, NOW).contains("Not yet: 4 batches are queued for GREEN."));
+        assertEquals(List.of(), backlog.blockedBy());
         var down = step(advice(state, healthy(), cluster(false, null, 0, 0, 0)), StatusCode.SWITCH);
         assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.blockedBy());
         assertTrue(Advice.sentence(down, c -> 0, NOW).contains("Not yet: GREEN is not ready."));
@@ -230,7 +229,7 @@ class AdviceTest {
                         }
                         Mode requested = Mode.valueOf(step.cluster().name());
                         var refusals = CutoverCheck.refusals(state.mode(), requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                                c -> clusters.get(c).backlog(), c -> clusters.get(c).nodes());
+                                c -> clusters.get(c).nodes());
                         assertEquals(refusals.isEmpty() ? null : refusals.get(0), step.blockedBy().isEmpty() ? null : step.blockedBy().get(0));
                     }
                 }
@@ -277,17 +276,17 @@ class AdviceTest {
         assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.GREEN)), sw.blockedBy());
         var blueSplit = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), true)), healthy()), StatusCode.SWITCH);
         assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), blueSplit.blockedBy());
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> 0L,
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(),
                 c -> List.of(nodes(true, 2, List.of(), true))));
     }
 
     @Test
     void aCutoverIsRefusedWhileAMemberDoesNotRecordOrReport() {
-        var refusals = CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> 0L,
+        var refusals = CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(),
                 c -> c == ClusterName.GREEN ? List.of(nodes(true, 1, List.of("n2"), false)) : List.of(nodes(true, 1, List.of(), false)));
         assertEquals(List.of(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.GREEN)), refusals);
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> 0L, c -> List.of()));
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.DRAINING_TO_GREEN, Mode.BLUE, c -> true, c -> healthy().observed(), c -> 0L,
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> List.of()));
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.DRAINING_TO_GREEN, Mode.BLUE, c -> true, c -> healthy().observed(),
                 c -> List.of(nodes(true, 1, List.of("n2"), false))));
     }
 }

@@ -58,6 +58,11 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
+    public synchronized void recordRefusal(Mode requested, String by, long pendingBatches) {
+        state.set(state.get().withRefusal(clock.instant(), Objects.requireNonNull(requested), by, pendingBatches));
+    }
+
+    @Override
     public synchronized void setCapture(CaptureState next, String source, String by) {
         state.set(state.get().withCapture(Objects.requireNonNull(next), clock.instant(), source, by));
     }

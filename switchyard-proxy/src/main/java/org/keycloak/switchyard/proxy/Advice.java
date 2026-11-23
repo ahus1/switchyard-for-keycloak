@@ -154,7 +154,7 @@ public final class Advice {
     /** The reasons the proxy refuses the request for {@code requested} now. */
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                c -> clusters.get(c).backlog(), c -> clusters.get(c).nodes());
+                c -> clusters.get(c).nodes());
     }
 
     /** An extension of another Switchyard version blocks a wake and the start of a cutover (R-STA-10). */

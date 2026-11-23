@@ -31,10 +31,12 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -81,6 +83,10 @@ class CutoverTest {
             server = vertx.createHttpServer().requestHandler(request -> {
                 if (!ready && request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(503).end();
+                    return;
+                }
+                if (request.path().equals("/realms/master/switchyard/preflight")) {
+                    request.response().setStatusCode(204).end();
                     return;
                 }
                 request.body().onSuccess(body -> {
@@ -419,23 +425,110 @@ class CutoverTest {
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
+    /** Queues a batch for GREEN that the stub holds, claimed at once by the ingestion, unlike a stored batch that the worker claims seconds later. */
+    private void queueHeldBatch() throws Exception {
+        ingestion.ingest(batchFrom(ClusterName.BLUE), 100);
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
+    }
+
+    @AfterEach
+    void restoreTheEntryLimit() {
+        cutoverRun.entryLimit(CutoverRun.ENTRY_LIMIT);
+    }
+
+    private List<Timeline.Entry> refusals() {
+        return modes.current().timeline().entries().stream().filter(e -> e.kind() == Timeline.Kind.REFUSED).toList();
+    }
+
     @Test
-    void rejectsATargetWithABacklog() throws Exception {
+    void theEntryStepRefusesWhenTheQueuedBatchesAreNotAppliedInTimeAndRecordsIt() throws Exception {
         setMode(Mode.BLUE);
         setReady(true, true);
+        cutoverRun.entryLimit(Duration.ofMillis(800));
+        int before = refusals().size();
         Promise<Void> gate = Promise.promise();
         STUBS.get(ClusterName.GREEN).gate = gate;
         try {
-            store.store(batchFrom(ClusterName.BLUE));
-            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
-            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG, "backlog", "wait until the queue of GREEN is empty");
+            queueHeldBatch();
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG, "1 of the 1 batches queued for GREEN at the request were not applied within",
+                    "force the cutover with force=true");
             assertEquals(Mode.BLUE, modes.current().mode());
+            assertNull(cutoverRun.entering());
+            var entries = refusals();
+            assertEquals(before + 1, entries.size());
+            var entry = entries.get(entries.size() - 1);
+            assertEquals("BLUE", entry.from());
+            assertEquals("GREEN", entry.to());
+            assertEquals(1L, entry.pendingBatches());
+            var shown = status().get("timeline").get("entries");
+            assertEquals("REFUSED", shown.get(shown.size() - 1).get("kind").asText());
+            assertEquals(1, shown.get(shown.size() - 1).get("pendingBatches").asInt());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
         }
         await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
         assertEquals(200, cutover(Mode.GREEN).statusCode());
+    }
+
+    @Test
+    void theEntryStepRefusesAtOnceForABatchOlderThanTheLimit() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        cutoverRun.entryLimit(Duration.ofMillis(150));
+        int before = refusals().size();
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            queueHeldBatch();
+            Thread.sleep(300);
+            long started = System.nanoTime();
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG_TOO_OLD, "was accepted more than", "force the cutover with force=true");
+            assertTrue(System.nanoTime() - started < Duration.ofSeconds(1).toNanos());
+            assertEquals(Mode.BLUE, modes.current().mode());
+            assertNull(cutoverRun.entering());
+            assertEquals(before + 1, refusals().size());
+            assertEquals(1L, refusals().get(before).pendingBatches());
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+        }
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+    }
+
+    @Test
+    void theEntryStepWaitsForTheQueuedBatchesThenDrainsAndRefusesAnotherRequestMeanwhile() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            queueHeldBatch();
+            assertFalse(ingestion.synchronousSeqIds().isEmpty());
+
+            var waiting = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return cutover(Mode.GREEN);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            await(() -> cutoverRun.entering() == ClusterName.GREEN);
+            assertFalse(waiting.isDone());
+            assertEquals(Mode.BLUE, modes.current().mode());
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.ENTRY_STEP_RUNNING, "entry step", "request again");
+
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+            var response = waiting.get(5, TimeUnit.SECONDS);
+            assertEquals(200, response.statusCode(), response.body());
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            assertNull(cutoverRun.entering());
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.tryComplete();
+        }
+        await(() -> ingestion.synchronousSeqIds().isEmpty());
     }
 
     private HttpResponse<String> forced(Mode mode, String drain) throws Exception {
@@ -449,12 +542,15 @@ class CutoverTest {
         Promise<Void> gate = Promise.promise();
         STUBS.get(ClusterName.GREEN).gate = gate;
         try {
-            store.store(batchFrom(ClusterName.BLUE));
-            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
-            Refusals.assertRefusal(cutover(Mode.GREEN, "0s"), 409, StatusCode.BACKLOG, "backlog", "wait until the queue of GREEN is empty");
+            queueHeldBatch();
+            cutoverRun.entryLimit(Duration.ofMillis(300));
+            Refusals.assertRefusal(cutover(Mode.GREEN, "0s"), 409, StatusCode.BACKLOG, "not applied within", "force=true");
+            cutoverRun.entryLimit(CutoverRun.ENTRY_LIMIT);
             assertEquals(400, cutover("?mode=GREEN&force=maybe", "Bearer test-secret-at-least-32-bytes-long").statusCode());
 
+            long started = System.nanoTime();
             assertEquals(200, forced(Mode.GREEN, "0s").statusCode());
+            assertTrue(System.nanoTime() - started < Duration.ofSeconds(5).toNanos());
             await(() -> modes.current().mode() == Mode.GREEN);
             assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
             var entry = modes.current().timeline().entries().stream().filter(e -> e.forcedPending() != null).findFirst().orElseThrow();
@@ -512,28 +608,6 @@ class CutoverTest {
         assertTrue(FileStateStore.open(directory, Mode.BLUE, clock).current().forced());
         assertTrue(first.moveDrainDeadline(Mode.DRAINING_TO_GREEN, deadline, "cutover", "test"));
         assertFalse(FileStateStore.open(directory, Mode.BLUE, clock).current().forced());
-    }
-
-    @Test
-    void aBatchUnderSynchronousDeliveryIsNoBacklog() throws Exception {
-        setMode(Mode.BLUE);
-        setReady(true, true);
-        Promise<Void> gate = Promise.promise();
-        STUBS.get(ClusterName.GREEN).gate = gate;
-        try {
-            var future = ingestion.ingest(batchFrom(ClusterName.BLUE), 100);
-            long seqId = future.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).seqId();
-            assertEquals(DeliveryOutcome.QUEUED, future.result().outcome());
-            assertTrue(ingestion.synchronousSeqIds().contains(seqId));
-            assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
-
-            assertEquals(200, cutover(Mode.GREEN).statusCode());
-            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
-        } finally {
-            STUBS.get(ClusterName.GREEN).gate = null;
-            gate.complete();
-        }
-        await(() -> ingestion.synchronousSeqIds().isEmpty());
     }
 
     @Test

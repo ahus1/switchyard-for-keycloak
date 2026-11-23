@@ -511,8 +511,12 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 The proxy answers `200` with the mode and the time the drain ends, `400` for a draining mode, which names the mode to request instead, or `409` with the reason when it refuses.
 The `drain` parameter sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
+A request that starts a switch first waits, up to 10 seconds, for the batches that are queued for the new cluster at that moment to be applied or to fail, while the proxy keeps routing to the active cluster and delivers each new batch before it answers; so a queue that never empties under load no longer blocks the switch.
+The request answers once the drain begins.
+If a batch was accepted more than 10 seconds before the request, or the queued batches are not applied within 10 seconds, the proxy answers `409` with the number of pending batches, changes nothing and records the refusal in the timeline: check that the new cluster is healthy and that no batches fail, wait and request again, or [force the cutover](#force-a-cutover).
+A second request while the first waits answers `409` as well.
 The closing step waits until the queue of the new cluster is empty; a batch that keeps failing ends that wait once it has failed for `switchyard.delivery.max-retry-time`, `5m` by default, counting only the time while the cluster is ready, and the proxy then drops it as failed, so resync it as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
-It refuses a request for the mode it is in, one that would send regular traffic to a cluster that is not ready or has pending batches, and a request that starts a switch while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
+It refuses a request for the mode it is in, one that would send regular traffic to a cluster that is not ready, and a request that starts a switch while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
 
 The procedure:
 
@@ -557,7 +561,7 @@ Add `force=true` when a batch queued for the new cluster blocks a switch that yo
 curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=BLUE&drain=0s&force=true"
 ```
 
-A forced request skips only the waits for pending batches: the refusal for a backlog when it starts the switch, and the closing step's wait for the new cluster's queue.
+A forced request skips only the waits for pending batches: the entry step's wait and refusals when it starts the switch, and the closing step's wait for the new cluster's queue.
 It still refuses a cluster that is not ready or does not record, and the closing step still waits for the requests in flight to the cluster you leave.
 The drain lasts the request's drain time, and the proxy keeps delivering the queue in the background.
 A forced request for the same mode during a drain or the closing step makes that switch forced; a later request without `force` makes it wait again.

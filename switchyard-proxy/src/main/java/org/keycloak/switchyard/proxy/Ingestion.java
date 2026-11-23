@@ -61,7 +61,7 @@ public class Ingestion {
     /**
      * The {@code seqId}s of batches under synchronous delivery (R-DLV-8): from the moment the batch is stored until its delivery attempt ends,
      * including an attempt that outlived the forward timeout.
-     * The cutover backlog check (R-PRX-12) excludes them.
+     * The status counts them apart from the batches queued behind a failed attempt.
      * A batch whose attempt failed is no longer in the set, as it is then queued like any other.
      */
     public Set<Long> synchronousSeqIds() {
@@ -71,7 +71,7 @@ public class Ingestion {
     }
 
     /**
-     * The batches queued for {@code target} that count as backlog (R-PRX-12): every pending batch and every in-flight batch not under synchronous delivery.
+     * The batches queued for {@code target} that count as backlog in the advice: every pending batch and every in-flight batch not under synchronous delivery.
      * A pending batch always counts, also one whose synchronous attempt failed and is not yet out of the set.
      */
     long backlog(ClusterName target) {

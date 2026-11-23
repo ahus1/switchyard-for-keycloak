@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +38,8 @@ public class CutoverRun {
 
     private static final Logger LOG = Logger.getLogger(CutoverRun.class);
     private static final long TICK_MILLIS = 50;
+    /** How long the entry step waits for the batches queued at the request, and the age of a batch that refuses the request at once (R-DLV-13). */
+    static final Duration ENTRY_LIMIT = Duration.ofSeconds(10);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Decides the cluster of a request from the state at the moment it is counted. */
@@ -97,6 +100,8 @@ public class CutoverRun {
     private final Map<ClusterName, Long> inFlight = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
     private volatile StatusResponse.ForcedCutover forcedCutover;
+    private volatile ClusterName entering;
+    private volatile Duration entryLimit = ENTRY_LIMIT;
     private ScheduledExecutorService ticker;
 
     void start(@Observes StartupEvent event) {
@@ -185,6 +190,51 @@ public class CutoverRun {
         }
         LOG.warnf("Forced cutover by %s to %s with %d pending batches; their changes can overwrite later ones of the same users, so to resync, send %s",
                 by, target, pending.size(), body);
+    }
+
+    /** Changes the limit of the entry step, for tests that cannot wait 10 seconds. */
+    void entryLimit(Duration limit) {
+        entryLimit = limit;
+    }
+
+    Duration entryLimit() {
+        return entryLimit;
+    }
+
+    /**
+     * The cluster that an entry step is delivering toward, or {@code null} while none runs (R-DLV-12).
+     * While it is set, the ingestion of a batch for that cluster is to deliver it before it answers; it is memory only, as no mode keeps the entry step (D-173).
+     */
+    ClusterName entering() {
+        return entering;
+    }
+
+    /** Starts the entry step toward {@code target}; call it under {@link #stateChange()}. Returns false when another one runs. */
+    boolean beginEntry(ClusterName target) {
+        if (entering != null) {
+            return false;
+        }
+        entering = target;
+        return true;
+    }
+
+    /** Ends the entry step, whatever its result; call it under {@link #stateChange()}. */
+    void endEntry() {
+        entering = null;
+    }
+
+    /** How many of the batches with these {@code seqId}s are still pending or in flight toward {@code target}. */
+    long stillOpen(ClusterName target, Set<Long> seqIds) {
+        return store.open(target).stream().filter(queued -> seqIds.contains(queued.seqId())).count();
+    }
+
+    /** Whether a batch queued toward {@code target} was accepted more than the entry step's age limit before {@code requestedAt}. */
+    boolean hasTooOldBatch(ClusterName target, Instant requestedAt) {
+        return store.stats(target).oldestPendingAcceptedAt().filter(at -> at.plus(entryLimit).isBefore(requestedAt)).isPresent();
+    }
+
+    Instant now() {
+        return clock.instant();
     }
 
     /** A cutover that is not forced drops what the previous forced one kept. */

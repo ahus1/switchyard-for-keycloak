@@ -18,7 +18,7 @@ public record Timeline(List<Entry> entries, long dropped) {
 
     public static final int LIMIT = 100;
 
-    public enum Kind { MODE, CAPTURE, CLEARED, DEADLINE, CLOSING }
+    public enum Kind { MODE, CAPTURE, CLEARED, DEADLINE, CLOSING, REFUSED }
 
     /** The counters of one cluster's queue at a switch. */
     public record Counters(long pending, long delivered, long failed, long rejected) {
@@ -31,18 +31,25 @@ public record Timeline(List<Entry> entries, long dropped) {
      * {@code deadline} is the drain's deadline on a change of mode into a draining mode and on a {@code DEADLINE} entry, which records a new request
      * that moved it; a {@code CLOSING} entry records that the drain ended and the closing step began, and both name the draining mode in {@code to}.
      * {@code forcedPending} is on a request that forced the cutover (R-PRX-46): the batches pending toward the target at that moment.
+     * A {@code REFUSED} entry records a cutover that the entry step refused (R-DLV-13): {@code from} is the mode that stays, {@code to} the requested one,
+     * and {@code pendingBatches} the batches queued toward the target that were not applied, or that included one too old.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
-            Instant deadline, Long forcedPending) {
+            Instant deadline, Long forcedPending, Long pendingBatches) {
+
+        public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
+                Instant deadline, Long forcedPending) {
+            this(at, kind, from, to, by, drainMillis, counters, deadline, forcedPending, null);
+        }
 
         public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
                 Instant deadline) {
-            this(at, kind, from, to, by, drainMillis, counters, deadline, null);
+            this(at, kind, from, to, by, drainMillis, counters, deadline, null, null);
         }
 
         public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters) {
-            this(at, kind, from, to, by, drainMillis, counters, null, null);
+            this(at, kind, from, to, by, drainMillis, counters, null, null, null);
         }
     }
 

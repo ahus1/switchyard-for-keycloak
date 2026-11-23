@@ -71,6 +71,11 @@ public interface StateStore {
             return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry));
         }
 
+        State withRefusal(Instant now, Mode requested, String by, long pendingBatches) {
+            var entry = new Timeline.Entry(now, Timeline.Kind.REFUSED, mode.name(), requested.name(), by, null, null, null, null, pendingBatches);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+        }
+
         /** Whether the timeline already records the closing step of the drain in progress. */
         boolean closingRecorded() {
             List<Timeline.Entry> entries = timeline.entries();
@@ -159,6 +164,13 @@ public interface StateStore {
      * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
      */
     boolean recordClosing(Mode expected, String by);
+
+    /**
+     * Records in the timeline that the entry step refused a request for {@code requested}, leaving everything else as it is (R-DLV-13).
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    void recordRefusal(Mode requested, String by, long pendingBatches);
 
     /**
      * Sets the desired capture state; the mode stays as it is.

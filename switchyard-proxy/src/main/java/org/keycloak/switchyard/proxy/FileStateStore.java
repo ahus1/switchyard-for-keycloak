@@ -140,7 +140,8 @@ public final class FileStateStore implements StateStore {
                     optional(e, "from"), optional(e, "to"), optional(e, "by"),
                     e.hasNonNull("drainMillis") ? e.get("drainMillis").asLong() : null, counters,
                     optional(e, "deadline") == null ? null : Instant.parse(optional(e, "deadline")),
-                    e.hasNonNull("forcedPending") ? e.get("forcedPending").asLong() : null));
+                    e.hasNonNull("forcedPending") ? e.get("forcedPending").asLong() : null,
+                    e.hasNonNull("pendingBatches") ? e.get("pendingBatches").asLong() : null));
         }
         return new Timeline(entries, node.path("dropped").asLong());
     }
@@ -193,6 +194,13 @@ public final class FileStateStore implements StateStore {
         write(after);
         state = after;
         return true;
+    }
+
+    @Override
+    public synchronized void recordRefusal(Mode requested, String by, long pendingBatches) {
+        State after = state.withRefusal(clock.instant(), Objects.requireNonNull(requested), by, pendingBatches);
+        write(after);
+        state = after;
     }
 
     @Override
@@ -250,6 +258,9 @@ public final class FileStateStore implements StateStore {
             }
             if (entry.forcedPending() != null) {
                 e.put("forcedPending", entry.forcedPending());
+            }
+            if (entry.pendingBatches() != null) {
+                e.put("pendingBatches", entry.pendingBatches());
             }
             if (entry.counters() != null) {
                 var counters = e.putObject("counters");
