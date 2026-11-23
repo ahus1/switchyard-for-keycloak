@@ -117,14 +117,12 @@ class FederatedUsersIT {
         assertEquals(credential(blue, userId, "otp").get("id").asText(), credential(green, userId, "otp").get("id").asText(), "the OTP credential");
         assertEquals(0, green.admin().get(REALM_PATH + "/users/" + userId).get("requiredActions").size(), "the required action is done on GREEN");
         try {
-            proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
             JsonNode onGreen = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
                     .login(username, password, clientSecret);
             assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
 
             awaitDelivered();
-            proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
             JsonNode onBlue = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
                     .login(username, password, clientSecret);
@@ -486,9 +484,6 @@ class FederatedUsersIT {
         ProxyNode proxy = environment.proxy();
         awaitDelivered();
         String mode = proxy.status().get("mode").asText();
-        if (mode.equals("GREEN")) {
-            proxy.cutover("DRAINING_TO_BLUE");
-        }
         if (!mode.equals("BLUE")) {
             proxy.cutover("BLUE");
         }

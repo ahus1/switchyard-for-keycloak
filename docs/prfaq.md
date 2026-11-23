@@ -57,6 +57,8 @@ Sessions keep their IDs and start times on both clusters, so existing refresh to
 **What about someone who is halfway through logging in when I switch?**
 The proxy keeps every step of a login flow on the cluster where it started, including the client's code exchange, even for confidential clients that redeem the code from their backend.
 New logins start on the cluster being switched to.
+The operator requests the new cluster's mode with a drain time; the proxy drains for that time, then switches by itself once the requests still on the old cluster have finished and the new cluster has the queued changes.
+A login still open when the drain ends starts again on the new cluster.
 
 **How do I roll back?**
 Switch the mode back.

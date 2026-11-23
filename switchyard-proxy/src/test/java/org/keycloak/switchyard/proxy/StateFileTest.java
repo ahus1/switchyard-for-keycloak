@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -97,8 +98,8 @@ class StateFileTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    private HttpResponse<String> cutover(Mode mode) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover?mode=" + mode))
+    private HttpResponse<String> cutover(Mode mode, String drain) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover?mode=" + mode + "&drain=" + drain))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -111,6 +112,7 @@ class StateFileTest {
     @Test
     void keepsTheModeOfTheEarlierStartAndPersistsEachCutover() throws Exception {
         assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
+        assertNotNull(state.current().drainDeadline(), "a drain from an earlier start without a deadline gets one");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!readiness.isReady(ClusterName.GREEN)) {
             assertTrue(System.nanoTime() < deadline, "green not ready");
@@ -119,7 +121,7 @@ class StateFileTest {
 
         assumeTrue(DIRECTORY.toFile().setWritable(false) && !Files.isWritable(DIRECTORY));
         try {
-            HttpResponse<String> response = cutover(Mode.GREEN);
+            HttpResponse<String> response = cutover(Mode.GREEN, "0s");
             Refusals.assertRefusal(response, 503, StatusCode.STATE_FILE_NOT_WRITABLE, "switchyard-state.json", "make the state directory writable");
         } finally {
             DIRECTORY.toFile().setWritable(true);
@@ -127,8 +129,12 @@ class StateFileTest {
         assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
         assertEquals(Mode.DRAINING_TO_GREEN, modeInFile());
 
-        assertEquals(200, cutover(Mode.GREEN).statusCode());
-        assertEquals(Mode.GREEN, state.current().mode());
+        assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
+        long switched = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (state.current().mode() != Mode.GREEN) {
+            assertTrue(System.nanoTime() < switched, "the closing step did not switch");
+            Thread.sleep(5);
+        }
         assertEquals(Mode.GREEN, modeInFile());
         assertEquals("cutover", state.current().changedBy());
     }

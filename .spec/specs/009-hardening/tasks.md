@@ -125,7 +125,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
 
 ## Phase G: cutover and drain
 
-- [ ] **T-148 Cutover state machine.**
+- [x] **T-148 Cutover state machine.**
   `CutoverRun` with the drain time, the deadline moved by a new request, the return to the origin, `400` for a draining mode, the closing step with the requests in flight and the target's queue, and a restart during a drain; the end-to-end tests request `BLUE` or `GREEN` with `drain=0s` where they requested draining modes (`R-PRX-11`, `R-PRX-12`, `R-PRX-42` … `R-PRX-45`, `D-173`, `D-176`).
   Done when: `CutoverTest` covers each transition; `DrainingIT` covers scenario steps 4 and 5 and a held dispatch that delays the switch.
 

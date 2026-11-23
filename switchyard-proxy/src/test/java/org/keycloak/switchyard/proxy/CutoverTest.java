@@ -4,8 +4,12 @@ package org.keycloak.switchyard.proxy;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
@@ -17,6 +21,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Comparator;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.List;
@@ -117,6 +126,9 @@ class CutoverTest {
     Ingestion ingestion;
 
     @Inject
+    CutoverRun cutoverRun;
+
+    @Inject
     CaptureMonitor captures;
 
     @Inject
@@ -198,41 +210,204 @@ class CutoverTest {
         assertEquals(Mode.GREEN, modes.current().mode());
     }
 
+    private HttpResponse<String> cutover(Mode mode, String drain) throws Exception {
+        return cutover("?mode=" + mode + "&drain=" + drain, "Bearer test-secret-at-least-32-bytes-long");
+    }
+
+    private JsonNode status() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").GET().build();
+        return new ObjectMapper().readTree(http.send(request, HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    private List<Timeline.Kind> kinds() {
+        return modes.current().timeline().entries().stream().map(Timeline.Entry::kind).toList();
+    }
+
     @Test
-    void performsEveryAllowedTransition() throws Exception {
+    void aRequestForTheOtherClustersModeStartsADrainWithADeadline() throws Exception {
         setReady(true, true);
-        record Step(Mode from, Mode to) {
-        }
-        for (Step step : List.of(
-                new Step(Mode.BLUE, Mode.DRAINING_TO_GREEN),
-                new Step(Mode.DRAINING_TO_GREEN, Mode.GREEN),
-                new Step(Mode.DRAINING_TO_GREEN, Mode.BLUE),
-                new Step(Mode.GREEN, Mode.DRAINING_TO_BLUE),
-                new Step(Mode.DRAINING_TO_BLUE, Mode.BLUE),
-                new Step(Mode.DRAINING_TO_BLUE, Mode.GREEN))) {
-            setMode(step.from());
-            var response = cutover(step.to());
+        for (var step : List.of(List.of(Mode.BLUE, Mode.GREEN), List.of(Mode.GREEN, Mode.BLUE))) {
+            setMode(step.get(0));
+            var before = Instant.now();
+            var response = cutover(step.get(1), "5m");
             assertEquals(200, response.statusCode(), step.toString());
-            assertEquals("{\"mode\":\"" + step.to() + "\"}", response.body());
-            assertEquals(step.to(), modes.current().mode());
+            var drainMode = Mode.valueOf("DRAINING_TO_" + step.get(1));
+            assertEquals(drainMode, modes.current().mode());
+            var deadline = modes.current().drainDeadline();
+            assertTrue(deadline.isAfter(before.plusSeconds(299)) && deadline.isBefore(Instant.now().plusSeconds(301)), deadline.toString());
+            var body = new ObjectMapper().readTree(response.body());
+            assertEquals(drainMode.name(), body.get("mode").asText());
+            assertEquals(deadline, Instant.parse(body.get("drainDeadline").asText()));
+            var cutover = status().get("cutover");
+            assertEquals("DRAIN", cutover.get("step").asText());
+            assertEquals("DRAINING", cutover.get("codes").get(0).asText());
         }
     }
 
     @Test
-    void rejectsDisallowedTransitionsAndKeepsTheMode() throws Exception {
+    void aNewRequestForTheSameTargetMovesTheDeadlineAndZeroEndsTheDrain() throws Exception {
         setReady(true, true);
         setMode(Mode.BLUE);
-        for (Mode target : List.of(Mode.GREEN, Mode.DRAINING_TO_BLUE, Mode.BLUE)) {
-            Refusals.assertRefusal(cutover(target), 409, StatusCode.TRANSITION_NOT_ALLOWED, "not allowed", "request one of the allowed modes");
+        assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+        var first = modes.current().drainDeadline();
+        assertEquals(200, cutover(Mode.GREEN, "2h").statusCode());
+        assertTrue(modes.current().drainDeadline().isAfter(first.plusSeconds(3000)));
+        assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+        assertTrue(kinds().contains(Timeline.Kind.DEADLINE));
+
+        assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
+        await(() -> modes.current().mode() == Mode.GREEN);
+        assertNull(modes.current().drainDeadline());
+        var recorded = kinds();
+        assertTrue(recorded.lastIndexOf(Timeline.Kind.CLOSING) > recorded.lastIndexOf(Timeline.Kind.DEADLINE), recorded.toString());
+        assertEquals(Timeline.Kind.MODE, recorded.get(recorded.size() - 1));
+        assertEquals("drain", modes.current().timeline().entries().get(recorded.size() - 1).by());
+    }
+
+    @Test
+    void aRequestForTheOriginsModeReturnsAtOnceAndAlsoDuringTheClosingStep() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+        var returned = cutover(Mode.BLUE);
+        assertEquals(200, returned.statusCode());
+        assertEquals(Mode.BLUE, modes.current().mode());
+        assertNull(modes.current().drainDeadline());
+
+        assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        try {
+            assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
+            await(() -> modes.current().closing(Instant.now()));
+            assertEquals(200, cutover(Mode.BLUE).statusCode());
             assertEquals(Mode.BLUE, modes.current().mode());
+        } finally {
+            held.release();
         }
+    }
+
+    @Test
+    void rejectsADrainingModeNamingTheModeToRequestInstead() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        var response = cutover(Mode.DRAINING_TO_GREEN);
+        assertEquals(400, response.statusCode());
+        assertTrue(response.body().contains("DRAINING_TO_GREEN") && response.body().contains("request GREEN instead"), response.body());
+        assertEquals(Mode.BLUE, modes.current().mode());
+        assertTrue(cutover(Mode.DRAINING_TO_BLUE).body().contains("request BLUE instead"));
+    }
+
+    @Test
+    void rejectsAnInvalidOrNegativeDrainTime() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        assertEquals(400, cutover(Mode.GREEN, "soon").statusCode());
+        assertEquals(400, cutover(Mode.GREEN, "-5s").statusCode());
+        assertEquals(Mode.BLUE, modes.current().mode());
+    }
+
+    @Test
+    void rejectsARequestForTheCurrentStableModeAndKeepsTheMode() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        Refusals.assertRefusal(cutover(Mode.BLUE), 409, StatusCode.TRANSITION_NOT_ALLOWED, "not allowed", "request one of the allowed modes");
+        assertEquals(Mode.BLUE, modes.current().mode());
+    }
+
+    @Test
+    void theClosingStepWaitsForRequestsInFlightToTheDrainedFromCluster() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        try {
+            assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
+            await(() -> modes.current().closing(Instant.now()) && kinds().contains(Timeline.Kind.CLOSING));
+            Thread.sleep(300);
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            var cutover = status().get("cutover");
+            assertEquals("CLOSING", cutover.get("step").asText());
+            assertEquals(1, cutover.get("requestsInFlight").asInt());
+            assertEquals("CLOSING", cutover.get("codes").get(0).asText());
+            assertEquals("REQUESTS_IN_FLIGHT", cutover.get("codes").get(1).asText());
+        } finally {
+            held.release();
+        }
+        await(() -> modes.current().mode() == Mode.GREEN);
+        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+    }
+
+    @Test
+    void theClosingStepWaitsForTheTargetsQueue() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            store.store(batchFrom(ClusterName.BLUE));
+            await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
+            assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
+            await(() -> kinds().contains(Timeline.Kind.CLOSING));
+            Thread.sleep(300);
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            assertTrue(status().get("cutover").get("codes").toString().contains("PENDING_BATCHES"));
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+        }
+        await(() -> modes.current().mode() == Mode.GREEN);
+    }
+
+    @Test
+    void routesNothingToTheDrainedFromClusterInTheClosingStep() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+        var drain = cutoverRun.admit((state, closing) -> Routing.route(state.mode(), closing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null));
+        assertEquals(ClusterName.BLUE, drain.cluster());
+        drain.release();
+
+        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        try {
+            assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
+            await(() -> modes.current().closing(Instant.now()));
+            var closing = cutoverRun.admit((state, isClosing) -> Routing.route(state.mode(), isClosing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null));
+            assertEquals(ClusterName.GREEN, closing.cluster());
+            closing.release();
+        } finally {
+            held.release();
+        }
+        await(() -> modes.current().mode() == Mode.GREEN);
+    }
+
+    @Test
+    void aRestartedProxyResumesTheDrainWithTheStoredDeadlineOrClosesWhenItPassed() throws Exception {
+        var directory = Path.of("target", "cutover-restart").toAbsolutePath();
+        if (Files.exists(directory)) {
+            try (var files = Files.walk(directory)) {
+                files.sorted(Comparator.reverseOrder()).forEach(f -> f.toFile().delete());
+            }
+        }
+        var clock = Clock.systemUTC();
+        var first = FileStateStore.open(directory, Mode.BLUE, clock);
+        var deadline = clock.instant().plusSeconds(600);
+        assertTrue(first.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover", "test", Map.of(), deadline));
+
+        var resumed = FileStateStore.open(directory, Mode.BLUE, clock).current();
+        assertEquals(Mode.DRAINING_TO_GREEN, resumed.mode());
+        assertEquals(deadline.truncatedTo(java.time.temporal.ChronoUnit.MILLIS), resumed.drainDeadline().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
+        assertFalse(resumed.closing(clock.instant()));
+
+        assertTrue(first.moveDrainDeadline(Mode.DRAINING_TO_GREEN, clock.instant().minusSeconds(1), "cutover", "test"));
+        assertTrue(FileStateStore.open(directory, Mode.BLUE, clock).current().closing(clock.instant()));
     }
 
     @Test
     void rejectsATargetThatIsNotReady() throws Exception {
         setMode(Mode.BLUE);
         setReady(true, false);
-        Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.CLUSTER_NOT_READY, "GREEN is not ready", "start cluster GREEN");
+        Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLUSTER_NOT_READY, "GREEN is not ready", "start cluster GREEN");
         assertEquals(Mode.BLUE, modes.current().mode());
 
         setMode(Mode.DRAINING_TO_GREEN);
@@ -253,14 +428,14 @@ class CutoverTest {
         try {
             store.store(batchFrom(ClusterName.BLUE));
             await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.BACKLOG, "backlog", "wait until the queue of GREEN is empty");
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG, "backlog", "wait until the queue of GREEN is empty");
             assertEquals(Mode.BLUE, modes.current().mode());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
             gate.complete();
         }
         await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
-        assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
+        assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
     @Test
@@ -276,7 +451,7 @@ class CutoverTest {
             assertTrue(ingestion.synchronousSeqIds().contains(seqId));
             assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
 
-            assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
+            assertEquals(200, cutover(Mode.GREEN).statusCode());
             assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
@@ -292,18 +467,18 @@ class CutoverTest {
         STUBS.values().forEach(stub -> stub.acceptsCapture = false);
         try {
             setCaptureReports(CaptureState.RECORDING, CaptureState.SLEEPING);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.CLUSTER_NOT_RECORDING, "GREEN reports the capture state SLEEPING, not RECORDING", "wake Switchyard on cluster GREEN");
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLUSTER_NOT_RECORDING, "GREEN reports the capture state SLEEPING, not RECORDING", "wake Switchyard on cluster GREEN");
             assertEquals(Mode.BLUE, modes.current().mode());
 
             setMode(Mode.GREEN);
             setCaptureReports(CaptureState.SLEEPING, CaptureState.RECORDING);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_BLUE), 409, StatusCode.CLUSTER_NOT_RECORDING, "BLUE reports the capture state SLEEPING", "wake Switchyard on cluster BLUE");
+            Refusals.assertRefusal(cutover(Mode.BLUE), 409, StatusCode.CLUSTER_NOT_RECORDING, "BLUE reports the capture state SLEEPING", "wake Switchyard on cluster BLUE");
             assertEquals(Mode.GREEN, modes.current().mode());
         } finally {
             STUBS.values().forEach(stub -> stub.acceptsCapture = true);
             setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);
         }
-        assertEquals(200, cutover(Mode.DRAINING_TO_BLUE).statusCode());
+        assertEquals(200, cutover(Mode.BLUE).statusCode());
     }
 
     private void report(String node, long sentAt) {
@@ -316,12 +491,12 @@ class CutoverTest {
         setReady(true, true);
         setMode(Mode.BLUE);
         report("cutover-a", 1);
-        Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.NODE_NOT_RECORDING, "cluster GREEN has nodes that do not record or do not report: cutover-b",
+        Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.NODE_NOT_RECORDING, "cluster GREEN has nodes that do not record or do not report: cutover-b",
                 "start or fix those nodes");
         assertEquals(Mode.BLUE, modes.current().mode());
 
         report("cutover-b", 1);
-        assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
+        assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 
     @Test
@@ -338,20 +513,20 @@ class CutoverTest {
             assertEquals(CaptureState.SLEEPING, modes.current().capture());
             assertEquals(CaptureState.SLEEPING, STUBS.get(ClusterName.BLUE).capture);
             assertEquals(CaptureState.SLEEPING, STUBS.get(ClusterName.GREEN).capture);
-            Refusals.assertRefusal(cutover(Mode.DRAINING_TO_BLUE), 409, StatusCode.CLUSTER_NOT_RECORDING, "BLUE reports the capture state SLEEPING", "wake Switchyard");
+            Refusals.assertRefusal(cutover(Mode.BLUE), 409, StatusCode.CLUSTER_NOT_RECORDING, "BLUE reports the capture state SLEEPING", "wake Switchyard");
         } finally {
             assertEquals(200, capture(CaptureState.RECORDING).statusCode());
             setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);
         }
-        assertEquals(200, cutover(Mode.DRAINING_TO_BLUE).statusCode());
+        assertEquals(200, cutover(Mode.BLUE).statusCode());
     }
 
     @Test
     void rejectsAMissingOrWrongSecret() throws Exception {
         setReady(true, true);
         setMode(Mode.BLUE);
-        assertEquals(401, cutover("?mode=DRAINING_TO_GREEN", null).statusCode());
-        assertEquals(401, cutover("?mode=DRAINING_TO_GREEN", "Bearer wrong").statusCode());
+        assertEquals(401, cutover("?mode=GREEN", null).statusCode());
+        assertEquals(401, cutover("?mode=GREEN", "Bearer wrong").statusCode());
         assertEquals(Mode.BLUE, modes.current().mode());
     }
 

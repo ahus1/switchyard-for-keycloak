@@ -30,6 +30,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.keycloak.switchyard.common.CaptureState;
@@ -63,9 +65,13 @@ public class PublicRoutes {
     @Inject
     RequestHold hold;
 
+    @Inject
+    CutoverRun cutover;
+
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
     private volatile boolean registered;
+    private final Map<HttpServerRequest, CutoverRun.Admission> admitted = new ConcurrentHashMap<>();
 
     void register(@Observes Router router) {
         trustedProxies = TrustedProxies.parse(config.trustedProxies().orElse(List.of()));
@@ -97,13 +103,24 @@ public class PublicRoutes {
             }
             ctx.next();
         });
-        router.route().handler(ctx -> proxy.handle(ctx.request()));
+        router.route().handler(ctx -> {
+            HttpServerRequest incoming = ctx.request();
+            ctx.addEndHandler(done -> release(incoming));
+            proxy.handle(incoming);
+        });
         registered = true;
     }
 
     /** Whether the public routes are registered, so the proxy serves public traffic (R-PRX-49). */
     boolean serving() {
         return registered;
+    }
+
+    private void release(HttpServerRequest incoming) {
+        CutoverRun.Admission admission = admitted.remove(incoming);
+        if (admission != null) {
+            admission.release();
+        }
     }
 
     @PreDestroy
@@ -116,12 +133,18 @@ public class PublicRoutes {
     private Future<Void> prepare(ProxyContext context) {
         ProxyRequest request = context.request();
         streamBodyWithoutLength(request);
-        Mode mode = modes.current().mode();
         ClusterName cookieMarker = stripCookieMarkers(request);
         List<String> cookies = request.headers().getAll("Cookie");
-        return readForm(request, mode.draining()).compose(form -> {
+        return readForm(request, modes.current().mode().draining()).compose(form -> {
             String path = pathOf(request.getURI());
-            ClusterName target = Routing.route(mode, path, cookieMarker, form.marker());
+            CutoverRun.Admission admission = cutover.admit((state, closing) -> Routing.route(state.mode(), closing, path, cookieMarker, form.marker()));
+            HttpServerRequest incoming = request.proxiedRequest();
+            admitted.put(incoming, admission);
+            if (incoming.response().ended() || incoming.response().closed()) {
+                release(incoming);
+            }
+            ClusterName target = admission.cluster();
+            Mode mode = admission.state().mode();
             context.set(CLUSTER_KEY, target);
             forwardHeaders(request);
             if (!mode.draining()) {

@@ -39,8 +39,6 @@ class StatelessIT {
         environment.startStatelessGreen(Map.of("KC_CACHE_EMBEDDED_CLUSTER_NAME", "switchyard-green"));
         clientSecret = environment.secrets().clientSecret();
         awaitDelivered();
-        environment.proxy().cutover("DRAINING_TO_GREEN");
-        awaitDelivered();
         environment.proxy().cutover("GREEN");
     }
 

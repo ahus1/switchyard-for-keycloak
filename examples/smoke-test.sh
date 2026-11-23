@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Smoke test of a Switchyard deployment (R-CMP-4, D-161): a login through the proxy over TLS, a read of the account, a token refresh,
-# the switch to GREEN through DRAINING_TO_GREEN, a refresh and a read of the account on GREEN, and the switch back through DRAINING_TO_BLUE.
+# the switch to GREEN with a short drain, a refresh and a read of the account on GREEN, and the switch back.
 # It needs only bash, curl and sed, so it also runs as a Kubernetes Job in registry.access.redhat.com/ubi9/ubi-minimal.
 #
 # Preconditions, which the caller creates (the Compose guide shows the steps):
@@ -59,11 +59,11 @@ json_string() {
   sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"
 }
 
-# cutover MODE: requests the mode and waits until the proxy accepts it, as it refuses while a backlog exists
+# cutover MODE: requests the mode with a drain of five seconds and waits until the proxy accepts it, as it refuses while a backlog exists
 cutover() {
   local mode="$1" deadline=$((SECONDS + TIMEOUT)) code
   while true; do
-    code="$(manage -o "$work/cutover.out" -w '%{http_code}' -X POST "$MANAGEMENT_URL/q/switchyard/cutover?mode=$mode")" \
+    code="$(manage -o "$work/cutover.out" -w '%{http_code}' -X POST "$MANAGEMENT_URL/q/switchyard/cutover?mode=$mode&drain=5s")" \
       || fail "cutover to $mode" "the request to $MANAGEMENT_URL failed"
     [ "$code" = 200 ] && return 0
     [ "$code" = 409 ] || fail "cutover to $mode" "the proxy answered $code: $(cat "$work/cutover.out")"
@@ -163,13 +163,11 @@ account "on BLUE"
 
 refresh "on BLUE"
 
-# the switch to GREEN
-no_pending GREEN
-cutover DRAINING_TO_GREEN
-wait_mode DRAINING_TO_GREEN
-echo "ok: draining to GREEN"
+# the switch to GREEN: it drains for five seconds and then switches by itself
 no_pending GREEN
 cutover GREEN
+wait_mode DRAINING_TO_GREEN
+echo "ok: draining to GREEN"
 wait_mode GREEN
 echo "ok: mode GREEN"
 refresh "on GREEN"
@@ -177,11 +175,9 @@ account "on GREEN"
 
 # and back
 no_pending BLUE
-cutover DRAINING_TO_BLUE
+cutover BLUE
 wait_mode DRAINING_TO_BLUE
 echo "ok: draining to BLUE"
-no_pending BLUE
-cutover BLUE
 wait_mode BLUE
 echo "ok: mode BLUE"
 refresh "on BLUE again"

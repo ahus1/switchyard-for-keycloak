@@ -22,6 +22,12 @@ public enum StatusCode {
     NODES_DIFFER(Kind.STATE),
     /** The nodes of a cache cluster of the cluster report different views. */
     SPLIT_VIEW(Kind.STATE),
+    /** A switch is draining: logins that began on the drained-from cluster can finish there until the drain's deadline. */
+    DRAINING(Kind.STATE),
+    /** A drain ended and the closing step sends nothing to the drained-from cluster while it waits to switch. */
+    CLOSING(Kind.STATE),
+    /** The closing step waits for requests in flight to the drained-from cluster. */
+    REQUESTS_IN_FLIGHT(Kind.STATE),
 
     /** A resync batch came from a cluster that the mode does not route to. */
     RESYNC_WRONG_MODE(Kind.REFUSAL),
@@ -64,7 +70,7 @@ public enum StatusCode {
     SWITCH(Kind.ADVICE),
     /** Put Switchyard to sleep once the rollback is no longer needed. */
     SLEEP(Kind.ADVICE),
-    /** Finish the switch that is draining. */
+    /** End the drain of the switch now. */
     FINISH_SWITCH(Kind.ADVICE),
     /** Return to the cluster that the draining switch left. */
     RETURN(Kind.ADVICE),

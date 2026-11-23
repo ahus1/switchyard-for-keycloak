@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.runtime.configuration.DurationConverter;
 import io.quarkus.vertx.http.ManagementInterface;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,9 +50,6 @@ public class ManagementRoutes {
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard";
     private static final String LOGO_PATH = "/switchyard.svg";
     private static final Buffer LOGO = readLogo();
-
-    /** Serializes the routes that change the state, so a disk write never blocks the event loop and two changes never interleave. */
-    private final Object stateChange = new Object();
 
     @Inject
     BearerAuth auth;
@@ -90,6 +89,9 @@ public class ManagementRoutes {
 
     @Inject
     Preflight preflight;
+
+    @Inject
+    CutoverRun cutoverRun;
 
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
@@ -228,7 +230,7 @@ public class ManagementRoutes {
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
-                            state.captureChangedAt(), state.timeline(), targets, advice(state, Instant.now()), preflight.last())));
+                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), state.timeline(), targets, advice(state, Instant.now()), preflight.last())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -239,7 +241,7 @@ public class ManagementRoutes {
         var mismatched = preflight.versionMismatches().stream().map(Preflight.Check::cluster).collect(java.util.stream.Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
-                    nodeReports.summary(cluster), mismatched.contains(cluster)));
+                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster)));
         }
         return Advice.of(state, clusters, now);
     }
@@ -269,6 +271,19 @@ public class ManagementRoutes {
                 .append(refreshOff ? "<a href=\"/\">Turn refresh on</a>" : "<a href=\"/?refresh=off\">Turn refresh off</a>")
                 .append("</p>\n");
         page.append("<p>Mode: <strong>").append(escape(current.mode().name())).append("</strong></p>\n");
+        var cutover = cutoverRun.view(current, Instant.now());
+        if (cutover != null) {
+            page.append("<p>Switch from ").append(cutover.from()).append(" to ").append(cutover.to()).append(": ");
+            if (cutover.millisLeft() != null) {
+                page.append("draining, ").append(Math.max(0, cutover.millisLeft() / 1000)).append(" s left");
+            } else if ("CLOSING".equals(cutover.step())) {
+                page.append("closing, waiting for ").append(cutover.requestsInFlight()).append(" requests in flight to ").append(cutover.from())
+                        .append(" and ").append(cutover.pendingBatches()).append(" batches queued for ").append(cutover.to());
+            } else {
+                page.append("draining, no deadline");
+            }
+            page.append("</p>\n");
+        }
         page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
                 .append("</strong></p>\n");
         var rows = new StringBuilder();
@@ -506,7 +521,7 @@ public class ManagementRoutes {
     }
 
     private void cutover(RoutingContext ctx) {
-        synchronized (stateChange) {
+        synchronized (cutoverRun.stateChange()) {
             changeMode(ctx);
         }
     }
@@ -520,11 +535,27 @@ public class ManagementRoutes {
             reject(ctx, "missing or unknown mode");
             return;
         }
+        if (next.draining()) {
+            reject(ctx, "the mode " + next + " cannot be requested, request " + Routing.defaultCluster(next) + " instead");
+            return;
+        }
+        Duration drain;
+        try {
+            String requested = ctx.request().getParam("drain");
+            drain = requested == null ? config.drain().time() : DurationConverter.parseDuration(requested);
+            if (drain == null || drain.isNegative()) {
+                throw new IllegalArgumentException("negative or empty");
+            }
+        } catch (IllegalArgumentException e) {
+            reject(ctx, "invalid drain time, give a duration such as 300s or 0s");
+            return;
+        }
         Mode current = modes.current().mode();
+        boolean starts = !current.draining();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, ingestion::backlog, nodeReports::summary);
         boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
-        if (next.draining() && allowed && refuseVersionMismatch(refusal, preflight.run())) {
+        if (starts && allowed && refuseVersionMismatch(refusal, preflight.run())) {
             return;
         }
         if (!refusals.isEmpty()) {
@@ -547,8 +578,23 @@ public class ManagementRoutes {
             }
             return;
         }
+        Mode result;
+        Instant deadline = null;
         try {
-            if (!modes.compareAndSet(current, next, "cutover", caller, counters())) {
+            boolean done;
+            if (starts) {
+                result = Mode.valueOf("DRAINING_TO_" + next.name());
+                deadline = cutoverRun.deadlineIn(drain);
+                done = modes.compareAndSet(current, result, "cutover", caller, cutoverRun.counters(), deadline);
+            } else if (Routing.defaultCluster(current).name().equals(next.name())) {
+                result = current;
+                deadline = cutoverRun.deadlineIn(drain);
+                done = modes.moveDrainDeadline(current, deadline, "cutover", caller);
+            } else {
+                result = next;
+                done = modes.compareAndSet(current, next, "cutover", caller, cutoverRun.counters());
+            }
+            if (!done) {
                 refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + modes.current().mode(), "read the status and request again");
                 return;
             }
@@ -557,10 +603,21 @@ public class ManagementRoutes {
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
-        LOG.infof("Cutover by %s: %s -> %s", caller, current, next);
+        if (starts) {
+            LOG.infof("Cutover by %s: %s -> %s, the drain ends at %s", caller, current, result, deadline);
+        } else if (deadline != null) {
+            LOG.infof("Cutover by %s: the drain %s now ends at %s", caller, current, deadline);
+        } else {
+            LOG.infof("Cutover by %s: %s -> %s", caller, current, result);
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("mode", result);
+        if (deadline != null) {
+            body.put("drainDeadline", deadline);
+        }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(Map.of("mode", next)));
+                    .end(mapper.writeValueAsString(body));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -595,7 +652,7 @@ public class ManagementRoutes {
     }
 
     private void capture(RoutingContext ctx) {
-        synchronized (stateChange) {
+        synchronized (cutoverRun.stateChange()) {
             changeCapture(ctx);
         }
     }
@@ -650,17 +707,8 @@ public class ManagementRoutes {
     record CaptureResponse(CaptureState capture, Map<ClusterName, StatusResponse.Capture> targets) {
     }
 
-    private Map<ClusterName, Timeline.Counters> counters() {
-        var counters = new EnumMap<ClusterName, Timeline.Counters>(ClusterName.class);
-        for (ClusterName cluster : ClusterName.values()) {
-            TargetStats stats = store.stats(cluster);
-            counters.put(cluster, new Timeline.Counters(stats.pending(), stats.delivered(), stats.failed(), stats.rejected()));
-        }
-        return counters;
-    }
-
     private void clearTimeline(RoutingContext ctx) {
-        synchronized (stateChange) {
+        synchronized (cutoverRun.stateChange()) {
             String caller = caller(ctx);
             Timeline before = modes.current().timeline();
             try {
@@ -681,7 +729,7 @@ public class ManagementRoutes {
     }
 
     private void purge(RoutingContext ctx) {
-        synchronized (stateChange) {
+        synchronized (cutoverRun.stateChange()) {
             purgeTarget(ctx);
         }
     }

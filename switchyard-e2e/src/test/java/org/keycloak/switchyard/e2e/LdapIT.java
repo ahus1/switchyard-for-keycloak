@@ -72,7 +72,6 @@ class LdapIT {
         String newPassword = "Changed-" + UUID.randomUUID();
         String sid;
         try {
-            proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
             JsonNode onGreen = browser().kcAction("UPDATE_PASSWORD").otpCode(Browser.unusedTotp(secret, usedPeriods)).newPassword(newPassword)
                     .login(username, password, clientSecret);
@@ -82,7 +81,6 @@ class LdapIT {
                 assertTrue(credentialIds(node, userId, "password").isEmpty(), "the new password is in the directory, not in federated storage of " + node.name());
             }
 
-            proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
             assertThrows(IllegalStateException.class, () -> browser().login(username, password, clientSecret), "the old password on BLUE");
             JsonNode onBlue = browser().otpCode(Browser.unusedTotp(secret, usedPeriods)).login(username, newPassword, clientSecret);
@@ -112,7 +110,6 @@ class LdapIT {
         KeycloakNode green = environment.greenNode();
         firstLogin(blue, green, SwitchyardEnvironment.LDAP_WITH_IMPORT_USERS.get(0));
         try {
-            proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
             firstLogin(green, blue, SwitchyardEnvironment.LDAP_WITH_IMPORT_USERS.get(1));
         } finally {
@@ -181,9 +178,6 @@ class LdapIT {
         ProxyNode proxy = environment.proxy();
         awaitDelivered();
         String mode = proxy.status().get("mode").asText();
-        if (mode.equals("GREEN")) {
-            proxy.cutover("DRAINING_TO_BLUE");
-        }
         if (!mode.equals("BLUE")) {
             proxy.cutover("BLUE");
         }

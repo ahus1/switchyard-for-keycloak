@@ -117,7 +117,6 @@ class OperatingIT {
         Await.until(TIMEOUT, "the proxy sees GREEN recording",
                 () -> "RECORDING".equals(proxy.status().get("targets").get("GREEN").get("capture").path("state").asText()));
         awaitDelivered();
-        proxy.cutover("DRAINING_TO_GREEN");
         proxy.cutover("GREEN");
         // GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
         long lastAccessBefore = session(environment.blueNode(), userId, sid).get("lastAccess").asLong();
@@ -168,7 +167,6 @@ class OperatingIT {
 
         // Step 8: back to BLUE, where the session still works, and its logout reaches GREEN (R-E2E-1 steps 10 to 13).
         awaitDelivered();
-        restarted.cutover("DRAINING_TO_BLUE");
         restarted.cutover("BLUE");
         tokens = browser.refresh(tokens.get("refresh_token").asText(), clientSecret);
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
@@ -195,11 +193,7 @@ class OperatingIT {
             proxy.capture("RECORDING");
         }
         switch (status.get("mode").asText()) {
-            case "GREEN" -> {
-                proxy.cutover("DRAINING_TO_BLUE");
-                proxy.cutover("BLUE");
-            }
-            case "DRAINING_TO_GREEN", "DRAINING_TO_BLUE" -> proxy.cutover("BLUE");
+            case "GREEN", "DRAINING_TO_GREEN", "DRAINING_TO_BLUE" -> proxy.cutover("BLUE");
             default -> {
             }
         }

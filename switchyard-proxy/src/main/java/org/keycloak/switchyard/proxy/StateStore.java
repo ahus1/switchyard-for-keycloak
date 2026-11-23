@@ -18,7 +18,7 @@ public interface StateStore {
      * @param changedAt when the state last changed, or {@code null} if it never did since the initial state
      * @param changedBy the source of the last change, for example {@code cutover}, or {@code null}
      * @param captureChangedAt when the capture state last changed, or {@code null} while it is unknown (R-CAP-18)
-     * @param drainDeadline when the drain in progress ends at the latest, or {@code null}; no change sets it yet (R-PRX-42)
+     * @param drainDeadline when the drain in progress ends, or {@code null} while not draining; a drain without one never ends by itself (R-PRX-42)
      * @param timeline the latest changes (R-STA-16)
      */
     record State(Mode mode, CaptureState capture, Instant changedAt, String changedBy, Instant captureChangedAt, Instant drainDeadline,
@@ -28,7 +28,12 @@ public interface StateStore {
             this(mode, capture, changedAt, changedBy, null, null, Timeline.empty());
         }
 
-        State withMode(Mode next, Instant now, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
+        /** Whether the drain's time has passed, so the closing step runs (R-PRX-44). */
+        boolean closing(Instant now) {
+            return mode.draining() && drainDeadline != null && !now.isBefore(drainDeadline);
+        }
+
+        State withMode(Mode next, Instant now, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant deadline) {
             Long drainMillis = null;
             if (mode.draining()) {
                 Instant started = changedAt;
@@ -42,8 +47,34 @@ public interface StateStore {
                 }
                 drainMillis = started == null ? null : Math.max(0, now.toEpochMilli() - started.toEpochMilli());
             }
-            var entry = new Timeline.Entry(now, Timeline.Kind.MODE, mode.name(), next.name(), by, drainMillis, counters);
-            return new State(next, capture, now, source, captureChangedAt, next.draining() ? drainDeadline : null, timeline.with(entry));
+            Instant nextDeadline = next.draining() ? deadline : null;
+            var entry = new Timeline.Entry(now, Timeline.Kind.MODE, mode.name(), next.name(), by, drainMillis, counters, nextDeadline);
+            return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry));
+        }
+
+        State withDeadline(Instant now, Instant deadline, String source, String by) {
+            var entry = new Timeline.Entry(now, Timeline.Kind.DEADLINE, null, mode.name(), by, null, null, deadline);
+            return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry));
+        }
+
+        /** Whether the timeline already records the closing step of the drain in progress. */
+        boolean closingRecorded() {
+            List<Timeline.Entry> entries = timeline.entries();
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                Timeline.Kind kind = entries.get(i).kind();
+                if (kind == Timeline.Kind.CLOSING) {
+                    return true;
+                }
+                if (kind == Timeline.Kind.MODE || kind == Timeline.Kind.DEADLINE) {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        State withClosing(Instant now, String by) {
+            var entry = new Timeline.Entry(now, Timeline.Kind.CLOSING, null, mode.name(), by, null, null, null);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
         }
 
         State withCapture(CaptureState next, Instant now, String source, String by) {
@@ -69,14 +100,37 @@ public interface StateStore {
      * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
      */
     default boolean compareAndSet(Mode expected, Mode next, String source) {
-        return compareAndSet(expected, next, source, source, null);
+        return compareAndSet(expected, next, source, source, null, null);
     }
 
     /**
      * As above; {@code by} is who changed it for the timeline, and {@code counters} the queue counters of each cluster at the switch.
      * The state and its timeline entry are written together (R-STA-16).
      */
-    boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters);
+    default boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
+        return compareAndSet(expected, next, source, by, counters, null);
+    }
+
+    /**
+     * As above; {@code drainDeadline} is when the drain ends if {@code next} is a draining mode, and ignored otherwise (R-PRX-42).
+     */
+    boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant drainDeadline);
+
+    /**
+     * Moves the deadline of the drain in progress to {@code deadline} only if the mode is still {@code expected}; returns whether it did.
+     * The state and its timeline entry are written together (R-PRX-42).
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by);
+
+    /**
+     * Records in the timeline that the closing step of the drain began, once per drain, only if the mode is still {@code expected};
+     * returns whether it wrote an entry (R-PRX-44).
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    boolean recordClosing(Mode expected, String by);
 
     /**
      * Sets the desired capture state; the mode stays as it is.

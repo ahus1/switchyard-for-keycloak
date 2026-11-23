@@ -15,15 +15,28 @@ import org.keycloak.switchyard.common.ResyncRequest;
  * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
+ * {@code cutover} describes the drain or the closing step in progress and is absent otherwise (R-PRX-42, R-PRX-45).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, Timeline timeline, Map<ClusterName, Target> targets,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
+        Timeline timeline, Map<ClusterName, Target> targets,
         List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight) {
 
     public static final int SCHEMA_VERSION = 1;
+
+    /**
+     * A switch in progress: {@code step} is {@code DRAIN} or {@code CLOSING}, {@code deadline} the end of the drain, absent for a drain without one,
+     * {@code millisLeft} the time left of the drain, absent in the closing step, {@code requestsInFlight} the public requests in flight to {@code from},
+     * and {@code pendingBatches} the batches queued toward {@code to}.
+     * {@code codes} are {@code DRAINING}, or {@code CLOSING} with the reasons it waits: {@code REQUESTS_IN_FLIGHT}, {@code PENDING_BATCHES} and {@code NOT_READY}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Cutover(ClusterName from, ClusterName to, String step, Instant deadline, Long millisLeft, long requestsInFlight,
+            long pendingBatches, List<StatusCode> codes) {
+    }
 
     /**
      * What a cluster reports on its capture endpoint (R-STA-1); {@code reachable} tells whether the last attempt succeeded,

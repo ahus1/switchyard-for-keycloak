@@ -103,8 +103,8 @@ A client sends `Forwarded` or `X-Forwarded-*` headers to make Keycloak log, or r
 During a draining mode, a client puts the drained-from cluster's marker on its `AUTH_SESSION_ID` cookie or on an authorization code, and the proxy routes the request to that cluster. <!-- R-PRX-7 -->
 The client can choose the old version, for example to use a vulnerability that the new version fixes.
 
-- Mitigation: the markers route only flow continuations and token requests, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode; <!-- R-PRX-2, R-PRX-4, R-PRX-6 --> the operator ends the draining mode once the started logins have finished.
-- Residual: the window is as long as the operator stays in a draining mode; accepted, user decision; signed markers, a future enhancement, would limit it to clients that started a login on the drained-from cluster before the drain. <!-- D-132 -->
+- Mitigation: the markers route only flow continuations and token requests, and only in a draining mode; in `BLUE` and `GREEN` the proxy strips them and routes by mode; <!-- R-PRX-2, R-PRX-4, R-PRX-6 --> the drain ends by itself after its drain time, and the operator can end it earlier.
+- Residual: the window is as long as the drain time the operator chose; accepted, user decision; signed markers, a future enhancement, would limit it to clients that started a login on the drained-from cluster before the drain. <!-- D-132 -->
 
 ### TM-6 Memory exhaustion of the proxy
 
@@ -119,7 +119,7 @@ An attacker, or simply a long outage of the target, can fill the queue, and with
 An attacker with the secret switches the traffic, for example back to the old version; puts Switchyard to sleep, so changes silently stop reaching the other cluster; purges a cluster's queue, so the changes in it never arrive; or clears the timeline, to hide earlier changes.
 
 - Mitigation: the secret; <!-- R-PRX-13, R-CAP-6 --> only the allowed transitions between modes, and none to a cluster that is not ready or has pending batches. <!-- R-PRX-12 -->
-- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to or of a cluster that is ready; <!-- R-CAP-10, R-PRX-38 --> no switch to a draining mode unless both clusters record; <!-- R-CAP-11 --> the proxy and each node log every capture change, the proxy logs every cutover, capture change and purge, done or refused, with the caller's address and the old and the new state, and a purge with the number of batches and their `seqId` range; <!-- R-LOG-1 --> the status shows the desired and each cluster's capture state.
+- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to or of a cluster that is ready; <!-- R-CAP-10, R-PRX-38 --> no switch unless both clusters record; <!-- R-CAP-11 --> the proxy and each node log every capture change, the proxy logs every cutover, capture change and purge, done or refused, with the caller's address and the old and the new state, and a purge with the number of batches and their `seqId` range; <!-- R-LOG-1 --> the status shows the desired and each cluster's capture state.
 - Mitigation: the timeline in the state file keeps each change of mode and capture state with the caller's address, and only an operator clears it, which starts the new timeline with the clearing and the caller's address and logs it. <!-- R-STA-16, R-STA-17 -->
 - Residual: as for `TM-1`.
   A sleep while both clusters are in sync and the mode is steady leaves the other cluster behind without blocking anything until the next switch, which is then refused until Switchyard records again; the changes made while it slept are not replicated, and the operator clones the database again or resyncs the affected users.

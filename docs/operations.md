@@ -74,8 +74,8 @@ flowchart LR
   A restart of the proxy loses its queue.
 - **Draining.**
   A login in progress and an authorization code exist only on the cluster that started them, because Keycloak keeps them in memory and Switchyard does not replicate them.
-  So a switch goes through a draining mode: new requests go to the new cluster, while the logins that started on the old one finish there.
-  The proxy refuses a direct switch, and it refuses a switch to a cluster that is not ready, has pending batches or does not record.
+  So a request for the other cluster's mode starts a drain: new requests go to the new cluster, while the logins that started on the old one finish there, and when the drain time has passed the proxy switches by itself.
+  The proxy refuses a switch to a cluster that is not ready, has pending batches or does not record.
 
 The [architecture guide](architecture.md) explains each of these in depth.
 
@@ -115,11 +115,11 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
    Check: the status shows `capture` `RECORDING`, and `BLUE`'s capture `state` `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
 6. **Clone `BLUE`'s database and start `GREEN`** on it, with the extension and the cluster name `GREEN`, see step 2 of the [cutover procedure](#cutover).
    Check: the status shows `GREEN` `ready`, with its `keycloakVersion` the new version, `pending` `0` and `failed` `0`.
-7. **Drain** with the mode `DRAINING_TO_GREEN`.
-   Check: the status shows the mode; new logins reach `GREEN`.
-8. **Switch** to `GREEN` when the logins started on `BLUE` have finished.
+7. **Switch** by requesting the mode `GREEN`; the mode becomes `DRAINING_TO_GREEN` for the drain time, and the proxy then switches by itself.
+   Check: the status shows the mode and `cutover`; new logins reach `GREEN`.
+8. **Wait for the switch** to finish, or end the drain early when the logins started on `BLUE` have finished.
    Check: the status shows `mode` `GREEN`, and a refresh token issued by `BLUE` works.
-9. **Watch `GREEN`**, and [roll back](#cutover) through `DRAINING_TO_BLUE` to `BLUE` if needed.
+9. **Watch `GREEN`**, and [roll back](#cutover) by requesting `BLUE` if needed.
    Check: `BLUE` stays `ready` with `pending` near `0` and `failed` `0`, so a rollback is possible at any time.
 10. **Put Switchyard to sleep** when you [no longer need the rollback](#decide-when-to-give-up-the-rollback), see [Sleep after an upgrade](#sleep-after-an-upgrade).
     Check: the status shows `capture` and every running cluster's capture `state` as `SLEEPING`.
@@ -466,12 +466,12 @@ Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state
    `GREEN` starts in `BLUE`'s capture state and records from its first request.
    The batches that the proxy queued for `GREEN` since you woke Switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
 
-The proxy refuses a switch to a draining mode while either cluster does not report `RECORDING`.
+The proxy refuses a request that starts a switch while either cluster does not report `RECORDING`.
 
 ### The preflight check
 
 The preflight check reads what both clusters report, and what the extension reads from each database, and lists what could surprise you during the upgrade.
-The proxy runs it before every wake and before every switch to a draining mode, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
+The proxy runs it before every wake and before every request that starts a switch, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
 The status JSON and the status page show the result of the last run with its time and the next step of each finding; the page never runs a check.
 Two findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, and, for a cutover, a node that does not record.
 Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
@@ -480,7 +480,7 @@ The [reference](reference.md#preflight-checks) lists the checks.
 ## Cutover
 
 The administrator switches the traffic from `BLUE` to `GREEN` and, if needed, back; the on-call SRE watches the status while they do.
-The proxy has four modes:
+The proxy has four modes, but you request only `BLUE` and `GREEN`; the draining modes are states that the proxy passes through:
 
 | Mode | Regular traffic goes to | Login flows and code redemptions started on the other cluster go to |
 |---|---|---|
@@ -506,11 +506,12 @@ It shows the mode, the desired capture state and, for each cluster, whether it i
 Request a mode:
 
 ```shell
-curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=DRAINING_TO_GREEN"
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=GREEN&drain=300s"
 ```
 
-The proxy answers `200` with the new mode, or `409` with the reason when it refuses.
-It refuses a transition it doesn't allow, one that would send regular traffic to a cluster that is not ready or has pending batches, and a switch to a draining mode while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
+The proxy answers `200` with the mode and the time the drain ends, `400` for a draining mode, which names the mode to request instead, or `409` with the reason when it refuses.
+The `drain` parameter sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
+It refuses a request for the mode it is in, one that would send regular traffic to a cluster that is not ready or has pending batches, and a request that starts a switch while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
 
 The procedure:
 
@@ -531,14 +532,18 @@ The procedure:
    `GREEN` migrates the database when it starts.
    The proxy queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
 3. Wait until the status shows `GREEN` ready with no pending and no failed batches.
-4. Request `DRAINING_TO_GREEN`.
-   New requests go to `GREEN`; a login that a user started on `BLUE` finishes there.
-5. When the logins started on `BLUE` have finished, request `GREEN`.
+4. Request `GREEN` with a drain time that lets the logins started on `BLUE` finish, for example `drain=300s`.
+   The mode becomes `DRAINING_TO_GREEN`: new requests go to `GREEN`, and a login that a user started on `BLUE` finishes there.
+   The status shows the end of the drain under `cutover`.
+5. Wait until the drain ends.
+   A new request for `GREEN` moves the end of the drain to its own drain time, so `drain=0s` ends it at once.
    Most users finish a login within a few minutes; one that is still open afterwards starts again on `GREEN`.
+   After the drain, the proxy sends nothing more to `BLUE` and switches to `GREEN` as soon as the requests in flight to `BLUE` have finished and the batches queued for `GREEN` are delivered; until then the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
 6. Watch `GREEN`.
    Changes on `GREEN` now flow to `BLUE`, so `BLUE` stays ready for a rollback.
-7. To roll back, request `DRAINING_TO_BLUE` and then `BLUE`, the same way.
-   From `DRAINING_TO_GREEN` or `DRAINING_TO_BLUE`, you can also return to the mode you came from.
+7. To roll back, request `BLUE`, the same way.
+   While the switch drains or closes, a request for the mode you came from returns to it at once.
+   A proxy that restarts during a drain resumes it with the stored end, or closes it if that time has passed.
 8. When you no longer need the rollback, [put Switchyard to sleep](#sleep-after-an-upgrade).
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.

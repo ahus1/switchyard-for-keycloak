@@ -80,12 +80,29 @@ public final class ProxyNode {
         return read(response.body());
     }
 
-    /** Switches the mode; throws when the proxy refuses the transition. */
+    /** Requests {@code BLUE} or {@code GREEN} with {@code drain=0s} and waits until the proxy is in that mode; throws when the proxy refuses it. */
     public void cutover(String mode) {
-        HttpResponse<String> response = send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));
+        cutover(mode, Duration.ZERO);
+        awaitMode(mode);
+    }
+
+    /** Requests a mode with a drain time and returns once the proxy answers; throws when it refuses. */
+    public void cutover(String mode, Duration drain) {
+        HttpResponse<String> response = send(authorized("/q/switchyard/cutover?mode=" + mode + "&drain=" + drain.toMillis() + "ms")
+                .POST(HttpRequest.BodyPublishers.noBody()));
         if (response.statusCode() != 200) {
             throw new IllegalStateException("Cutover to " + mode + " returned " + response.statusCode() + ": " + response.body());
         }
+    }
+
+    /** Requests a mode and returns the response, for a test of a refusal. */
+    public HttpResponse<String> requestCutover(String mode) {
+        return send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));
+    }
+
+    /** Waits until the proxy is in {@code mode}. */
+    public void awaitMode(String mode) {
+        Await.until(Duration.ofSeconds(60), "the proxy in mode " + mode, () -> mode.equals(status().get("mode").asText()));
     }
 
     /** Requests {@code POST /q/switchyard/queue/purge} for a target cluster and returns the response. */

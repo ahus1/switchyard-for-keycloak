@@ -28,7 +28,12 @@ public final class Advice {
 
     /** What the proxy knows of one cluster. */
     record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-            boolean versionMismatch) {
+            boolean versionMismatch, long requestsInFlight) {
+        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+                boolean versionMismatch) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, 0);
+        }
+
         ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes) {
             this(ready, observed, stats, backlog, nodes, false);
         }
@@ -95,9 +100,19 @@ public final class Advice {
 
         if (draining) {
             ClusterName origin = other;
-            steps.add(new Step(StatusCode.FINISH_SWITCH, served, cutover(Mode.valueOf(served.name())),
-                    blockers(mode, Mode.valueOf(served.name()), clusters), null));
-            steps.add(new Step(StatusCode.RETURN, origin, cutover(Mode.valueOf(origin.name())),
+            Mode finish = Mode.valueOf(served.name());
+            boolean closing = state.closing(now);
+            var waits = new ArrayList<>(blockers(mode, finish, clusters));
+            if (closing) {
+                if (otherInput.requestsInFlight() > 0) {
+                    waits.add(new Blocker(StatusCode.REQUESTS_IN_FLIGHT, origin));
+                }
+                if (servedInput.stats().pending() + servedInput.stats().inFlight() > 0) {
+                    waits.add(new Blocker(StatusCode.PENDING_BATCHES, served));
+                }
+            }
+            steps.add(new Step(StatusCode.FINISH_SWITCH, served, closing ? null : cutover(finish, "0s"), List.copyOf(waits), null));
+            steps.add(new Step(StatusCode.RETURN, origin, cutover(Mode.valueOf(origin.name()), null),
                     blockers(mode, Mode.valueOf(origin.name()), clusters), null));
             return steps;
         }
@@ -118,8 +133,8 @@ public final class Advice {
             }
             steps.add(new Step(StatusCode.CLONE_DATABASE, served, null, List.copyOf(cloneBlockers), notBefore));
         }
-        Mode drainTo = Mode.valueOf("DRAINING_TO_" + other.name());
-        var blockedBy = new ArrayList<>(blockers(mode, drainTo, clusters));
+        Mode switchTo = Mode.valueOf(other.name());
+        var blockedBy = new ArrayList<>(blockers(mode, switchTo, clusters));
         blockedBy.addAll(0, versionBlockers(clusters));
         if (otherInput.stats().failed() > 0) {
             blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
@@ -129,7 +144,7 @@ public final class Advice {
                 blockedBy.add(new Blocker(StatusCode.SPLIT_VIEW, cluster));
             }
         }
-        steps.add(new Step(StatusCode.SWITCH, other, cutover(drainTo), List.copyOf(blockedBy), null));
+        steps.add(new Step(StatusCode.SWITCH, other, cutover(switchTo, null), List.copyOf(blockedBy), null));
         if (switchedSince(state, changedAt)) {
             steps.add(new Step(StatusCode.SLEEP, null, capture(CaptureState.SLEEPING), List.of(), null));
         }
@@ -179,7 +194,9 @@ public final class Advice {
                     ? cluster + " is ready and " + batches + " pending: you can switch to " + cluster + "."
                     : "Switch to " + cluster + ".";
             case SLEEP -> "When you no longer need the rollback, put Switchyard to sleep.";
-            case FINISH_SWITCH -> "When the logins started on the other cluster have finished, finish the switch to " + cluster + ".";
+            case FINISH_SWITCH -> step.command() == null
+                    ? "The drain ended and the switch to " + cluster + " finishes by itself once the requests in flight and the queued batches are done."
+                    : "The drain ends by itself; to finish the switch to " + cluster + " now, request " + cluster + " with drain=0s.";
             case RETURN -> "Or return to " + cluster + ".";
             default -> throw new IllegalArgumentException(step.code() + " is not an advice code");
         };
@@ -196,6 +213,7 @@ public final class Advice {
                 case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
                 case FAILED_BATCHES -> "batches for " + name + " failed";
                 case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
+                case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;
                 case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
                 case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
                 default -> "the proxy refuses it";
@@ -214,8 +232,8 @@ public final class Advice {
         return cluster == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
     }
 
-    private static String cutover(Mode mode) {
-        return curl("-X POST ", "/q/switchyard/cutover?mode=" + mode.name());
+    private static String cutover(Mode mode, String drain) {
+        return curl("-X POST ", "/q/switchyard/cutover?mode=" + mode.name() + (drain == null ? "" : "&drain=" + drain));
     }
 
     private static String capture(CaptureState state) {

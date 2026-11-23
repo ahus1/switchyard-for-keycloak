@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import io.quarkus.runtime.StartupEvent;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.inject.Inject;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.ClusterName;
+
+/**
+ * The state machine of a cutover (D-173, R-PRX-42 … R-PRX-45).
+ * Only the drain is a mode that the state file keeps, with its deadline; the closing step follows from the deadline, so a restarted proxy resumes
+ * the drain, or the closing step if the deadline passed.
+ * In the closing step the proxy routes nothing to the drained-from cluster, and the mode becomes the target's once the requests in flight
+ * to the drained-from cluster have finished and the target's queue is empty.
+ * Keycloak answers a request only after the extension's dispatch (A-63, D-176), so a request that has finished has its batches in the queue.
+ */
+@ApplicationScoped
+public class CutoverRun {
+
+    private static final Logger LOG = Logger.getLogger(CutoverRun.class);
+    private static final long TICK_MILLIS = 50;
+
+    /** Decides the cluster of a request from the state at the moment it is counted. */
+    @FunctionalInterface
+    interface Router {
+        ClusterName route(StateStore.State state, boolean closing);
+    }
+
+    /** A public request counted as in flight to a cluster until it is released. */
+    static final class Admission {
+        private final CutoverRun run;
+        private final ClusterName cluster;
+        private final StateStore.State state;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private Admission(CutoverRun run, ClusterName cluster, StateStore.State state) {
+            this.run = run;
+            this.cluster = cluster;
+            this.state = state;
+        }
+
+        ClusterName cluster() {
+            return cluster;
+        }
+
+        /** The state that the request was routed under. */
+        StateStore.State state() {
+            return state;
+        }
+
+        void release() {
+            if (released.compareAndSet(false, true)) {
+                synchronized (run.routing) {
+                    run.inFlight.merge(cluster, -1L, Long::sum);
+                }
+            }
+        }
+    }
+
+    @Inject
+    StateStore modes;
+
+    @Inject
+    SwitchyardEventStore store;
+
+    @Inject
+    ReadinessMonitor readiness;
+
+    @Inject
+    SwitchyardConfig config;
+
+    @Inject
+    Clock clock;
+
+    /** Serializes the changes of state, so a disk write never blocks the event loop and two changes never interleave. */
+    private final Object stateChange = new Object();
+    private final Object routing = new Object();
+    private final Map<ClusterName, Long> inFlight = new EnumMap<>(ClusterName.class);
+    private final RateLimitedLog failures = new RateLimitedLog(LOG);
+    private ScheduledExecutorService ticker;
+
+    void start(@Observes StartupEvent event) {
+        synchronized (stateChange) {
+            resume();
+        }
+        ticker = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "switchyard-cutover");
+            thread.setDaemon(true);
+            return thread;
+        });
+        ticker.scheduleWithFixedDelay(this::tick, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    @PreDestroy
+    void stop() {
+        if (ticker != null) {
+            ticker.shutdownNow();
+        }
+    }
+
+    /** The lock of every change of state: a cutover, a capture change and a clearing of the timeline. */
+    Object stateChange() {
+        return stateChange;
+    }
+
+    private void resume() {
+        StateStore.State state = modes.current();
+        if (!state.mode().draining()) {
+            return;
+        }
+        Instant now = clock.instant();
+        try {
+            if (state.drainDeadline() == null) {
+                modes.moveDrainDeadline(state.mode(), now.plus(config.drain().time()), "restart", "restart");
+                LOG.infof("Resuming the drain %s from the state file, which has no deadline: it ends in %s", state.mode(), config.drain().time());
+            } else if (state.closing(now)) {
+                LOG.infof("Resuming %s in the closing step: the drain's deadline %s passed", state.mode(), state.drainDeadline());
+            } else {
+                LOG.infof("Resuming the drain %s until %s", state.mode(), state.drainDeadline());
+            }
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("Cannot give the drain %s a deadline: %s; it stays without one until a request names it", state.mode(), e.getMessage());
+        }
+    }
+
+    /**
+     * Routes a public request and counts it as in flight to the chosen cluster in one step, so the closing step never switches
+     * while a request that it did not count is on its way to the drained-from cluster.
+     */
+    Admission admit(Router router) {
+        synchronized (routing) {
+            StateStore.State state = modes.current();
+            ClusterName cluster = router.route(state, state.closing(clock.instant()));
+            inFlight.merge(cluster, 1L, Long::sum);
+            return new Admission(this, cluster, state);
+        }
+    }
+
+    long inFlight(ClusterName cluster) {
+        synchronized (routing) {
+            return inFlight.getOrDefault(cluster, 0L);
+        }
+    }
+
+    /** The deadline of a drain that begins or is moved now. */
+    Instant deadlineIn(Duration drain) {
+        return clock.instant().plus(drain);
+    }
+
+    Map<ClusterName, Timeline.Counters> counters() {
+        var counters = new EnumMap<ClusterName, Timeline.Counters>(ClusterName.class);
+        for (ClusterName cluster : ClusterName.values()) {
+            TargetStats stats = store.stats(cluster);
+            counters.put(cluster, new Timeline.Counters(stats.pending(), stats.delivered(), stats.failed(), stats.rejected()));
+        }
+        return counters;
+    }
+
+    /** What the closing step waits for now, empty when it can switch (R-PRX-45). */
+    List<StatusCode> waitingFor(StateStore.State state) {
+        var waiting = new ArrayList<StatusCode>();
+        ClusterName target = Routing.defaultCluster(state.mode());
+        ClusterName origin = target.peer();
+        if (inFlight(origin) > 0) {
+            waiting.add(StatusCode.REQUESTS_IN_FLIGHT);
+        }
+        TargetStats stats = store.stats(target);
+        if (stats.pending() + stats.inFlight() > 0) {
+            waiting.add(StatusCode.PENDING_BATCHES);
+        }
+        if (!readiness.isReady(target)) {
+            waiting.add(StatusCode.NOT_READY);
+        }
+        return waiting;
+    }
+
+    /** The cutover in progress for the status, or {@code null} while the mode is {@code BLUE} or {@code GREEN}. */
+    StatusResponse.Cutover view(StateStore.State state, Instant now) {
+        if (!state.mode().draining()) {
+            return null;
+        }
+        ClusterName target = Routing.defaultCluster(state.mode());
+        Instant deadline = state.drainDeadline();
+        boolean closing = state.closing(now);
+        var codes = new ArrayList<StatusCode>();
+        long requests = inFlight(target.peer());
+        TargetStats stats = store.stats(target);
+        if (closing) {
+            codes.add(StatusCode.CLOSING);
+            codes.addAll(waitingFor(state));
+        } else {
+            codes.add(StatusCode.DRAINING);
+        }
+        return new StatusResponse.Cutover(target.peer(), target, closing ? "CLOSING" : "DRAIN", deadline,
+                deadline == null || closing ? null : Duration.between(now, deadline).toMillis(), requests, stats.pending() + stats.inFlight(), codes);
+    }
+
+    private void tick() {
+        try {
+            if (!modes.current().closing(clock.instant())) {
+                return;
+            }
+            synchronized (stateChange) {
+                StateStore.State state = modes.current();
+                if (!state.closing(clock.instant())) {
+                    return;
+                }
+                Mode drain = state.mode();
+                ClusterName target = Routing.defaultCluster(drain);
+                if (modes.recordClosing(drain, "drain")) {
+                    LOG.infof("The drain %s ended: the closing step sends nothing to %s and waits for its requests in flight and the queue of %s",
+                            drain, target.peer(), target);
+                }
+                if (waitingFor(modes.current()).isEmpty()
+                        && modes.compareAndSet(drain, Mode.valueOf(target.name()), "cutover", "drain", counters())) {
+                    LOG.infof("Cutover finished: %s -> %s", drain, target);
+                }
+            }
+        } catch (StateStore.StateWriteException e) {
+            failures.warn("state", "The closing step cannot write the state file: %s; it tries again", e.getMessage());
+        } catch (RuntimeException e) {
+            failures.warn("tick", "The closing step failed: %s; it tries again", e.toString());
+        }
+    }
+}

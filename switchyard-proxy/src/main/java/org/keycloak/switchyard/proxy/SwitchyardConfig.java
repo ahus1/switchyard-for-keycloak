@@ -37,6 +37,8 @@ public interface SwitchyardConfig {
 
     Connection connection();
 
+    Drain drain();
+
     @WithDefault("64K")
     MemorySize tokenBodyLimit();
 
@@ -99,6 +101,12 @@ public interface SwitchyardConfig {
         /** Time limit of one apply request. */
         @WithDefault("30s")
         Duration requestTimeout();
+    }
+
+    interface Drain {
+        /** How long a drain lasts before it ends through the closing step, unless a cutover request names its own time (R-PRX-42). */
+        @WithDefault("60s")
+        Duration time();
     }
 
     interface Connection {

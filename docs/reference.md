@@ -38,6 +38,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.connection.max-lifetime` | `SWITCHYARD_CONNECTION_MAX_LIFETIME` | How long a pooled connection to a cluster stays open, for public traffic and deliveries, before the proxy closes it once its requests have finished, so a node that restarts or joins gets requests; default `2m`. |
 | `switchyard.hold.timeout` | `SWITCHYARD_HOLD_TIMEOUT` | How long the proxy holds a request while draining and a queued batch names its user or session, see [The hold](operations.md#the-hold); default `2s`. |
 | `switchyard.hold.max-requests` | `SWITCHYARD_HOLD_MAX_REQUESTS` | The most requests held per target; further requests are forwarded without a hold; default `1000`. |
+| `switchyard.drain.time` | `SWITCHYARD_DRAIN_TIME` | How long a switch drains when the request names no `drain`, as a duration such as `60s` or `5m`; default `60s`. |
 | `switchyard.readiness.interval` | `SWITCHYARD_READINESS_INTERVAL` | How often the proxy reads each cluster's capture endpoint, which tells whether the cluster is ready; default `1s`. |
 | `switchyard.readiness.timeout` | `SWITCHYARD_READINESS_TIMEOUT` | How long one read of the capture endpoint may take before the cluster counts as not ready; default `2s`. |
 | `switchyard.trusted-proxies` | `SWITCHYARD_TRUSTED_PROXIES` | Upstream proxies whose forwarding headers name the client; none by default. |
@@ -74,7 +75,7 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | Endpoint | Purpose | Answers |
 |---|---|---|
 | `GET /q/switchyard/status` | The [status JSON](#the-status-json). | `200`. |
-| `POST /q/switchyard/cutover?mode=<mode>` | Requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`. | `200` with the new mode; `400` for a missing or unknown mode; `409` with the reason and the next step, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
+| `POST /q/switchyard/cutover?mode=<mode>[&drain=<duration>]` | Requests `BLUE` or `GREEN`. A request for the other cluster's mode starts a switch: the mode becomes `DRAINING_TO_<cluster>` for the drain time, `drain` (a duration such as `5m`, `0s` ends the drain at once) or `switchyard.drain.time`, and then the proxy closes the drain and switches by itself. A new request for the same mode while the switch drains or closes moves the end of the drain to its own drain time. A request for the mode the switch left returns to it at once. | `200` with the `mode` and, when the request starts or moves a drain, the `drainDeadline` as a UTC time; `400` for a missing or unknown mode, an invalid `drain`, or a draining mode, which names the mode to request instead; `409` with the reason and the next step, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining, or with the reason and the next step when a node's extension comes from another Switchyard release, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/preflight` | Runs the [preflight check](#preflight-checks) against both clusters, as it runs before every wake and cutover. | `200` with the time and each check as `code`, `status` (`OK`, `WARN` or `ERROR`), `cluster`, `detail` and, unless `OK`, `next`; `401` without the secret. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
@@ -140,11 +141,11 @@ The first column names the code, see [Codes](#codes).
 | Code | Reason | Fix |
 |---|---|---|
 | `RESYNC_WRONG_MODE` | `a resync batch from BLUE is accepted only in mode BLUE, the mode is …` | Resync from the cluster that the mode routes to, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
-| `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Go through the draining mode: from `BLUE` to `DRAINING_TO_GREEN` to `GREEN`, and back the same way; from a draining mode you can also return to the mode you came from. |
+| `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Request the other cluster's mode: from `BLUE` request `GREEN`, from `GREEN` request `BLUE`; while a switch drains, request its target or the mode it left. |
 | `CLUSTER_NOT_READY` | `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
 | `CLUSTER_NOT_RECORDING` | `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
-| `VERSION_MISMATCH` | `the extension of GREEN runs Switchyard 1.0.0, the proxy 1.1.0`; answered for a wake, for a switch to a draining mode, and for a batch whose `Switchyard-Version` header differs from the proxy's; the extension logs the reason with the failed dispatch. | Run the same Switchyard release in the proxy and on every node, then request again; resync a refused batch from the Keycloak log. |
-| `NODE_NOT_RECORDING` | `cluster GREEN has nodes that do not record or do not report: a, b`; answered for a switch to a draining mode while a member of a reported view of either cluster does not report `RECORDING` or has not reported. | Wake Switchyard on the cluster, start or fix the named nodes, wait until they report `RECORDING`, then request again. |
+| `VERSION_MISMATCH` | `the extension of GREEN runs Switchyard 1.0.0, the proxy 1.1.0`; answered for a wake, for a request that starts a switch, and for a batch whose `Switchyard-Version` header differs from the proxy's; the extension logs the reason with the failed dispatch. | Run the same Switchyard release in the proxy and on every node, then request again; resync a refused batch from the Keycloak log. |
+| `NODE_NOT_RECORDING` | `cluster GREEN has nodes that do not record or do not report: a, b`; answered for a request that starts a switch while a member of a reported view of either cluster does not report `RECORDING` or has not reported. | Wake Switchyard on the cluster, start or fix the named nodes, wait until they report `RECORDING`, then request again. |
 | `BACKLOG` | `cluster GREEN has a backlog of 12 queued batches` | Wait until the status shows no pending batches for the cluster. |
 | `MODE_CHANGED_CONCURRENTLY` | `the mode changed concurrently, now …` | Another request changed the mode; read the status and decide again. |
 | `CAPTURE_CHANGE_WHILE_DRAINING` | `the capture state cannot be changed while the mode is DRAINING_TO_GREEN` | Finish the switch, or return to the mode you came from, first. |
@@ -173,7 +174,8 @@ The first column names the code, see [Codes](#codes).
 | `advice[].blockedBy[].code` | The state or refusal code of the blocker. | None for the step you do next. |
 | `advice[].blockedBy[].cluster` | The cluster the blocker concerns; `null` when it concerns none. | None for the step you do next. |
 | `advice[].notBefore` | The UTC time before which the step is not safe; `null` when there is none. | `null`, or past. |
-| `timeline.entries` | The latest 100 changes of mode and capture state, oldest first. Each has `at` (UTC time), `kind` (`MODE`, `CAPTURE` or `CLEARED`), `from` and `to` (the mode or capture state; absent for `CLEARED`) and `by` (the address of the caller, or `adoption` for a capture state the proxy took from the clusters at start). A `MODE` entry has `counters`: `pending`, `delivered`, `failed` and `rejected` of each cluster at the switch, and, when it leaves a draining mode, `drainMillis`, the duration of the drain in milliseconds. The proxy keeps it in its state file across restarts, sleeps and wakes. | The changes you made. |
+| `cutover` | The switch in progress: `from`, `to`, `step` (`DRAIN` or `CLOSING`), `deadline` (the end of the drain as a UTC time), `millisLeft` (absent once the drain ended), `requestsInFlight` (to the cluster the switch leaves), `pendingBatches` (queued for the target) and `codes`; absent unless the mode is a draining mode. | Absent, or a drain that ends soon. |
+| `timeline.entries` | The latest 100 changes of mode and capture state, oldest first. Each has `at` (UTC time), `kind` (`MODE`, `CAPTURE`, `DEADLINE`, `CLOSING` or `CLEARED`), `from` and `to` (the mode or capture state; absent for `CLEARED`; for `DEADLINE` and `CLOSING`, `to` is the draining mode and a `DEADLINE` entry has `deadline`, the new end of the drain) and `by` (the address of the caller, or `adoption` for a capture state the proxy took from the clusters at start). A `MODE` entry has `counters`: `pending`, `delivered`, `failed` and `rejected` of each cluster at the switch, and, when it leaves a draining mode, `drainMillis`, the duration of the drain in milliseconds. The proxy keeps it in its state file across restarts, sleeps and wakes. | The changes you made. |
 | `timeline.dropped` | How many older entries the proxy dropped since the timeline was last cleared. | `0`. |
 | `targets.<cluster>.keycloakVersion` | The Keycloak version the cluster last reported; `null` until it answers. | The version you run on it. |
 | `targets.<cluster>.switchyardVersion` | The version of the extension the cluster last reported; `null` until it answers. | The same as `proxyVersion`. |
@@ -225,12 +227,15 @@ A unit test checks that this page and the proxy name the same codes, in the firs
 
 ### States
 
-The status JSON lists these codes per cluster in `codes`; the verdict is the worst level among them.
+The status JSON lists these codes per cluster in `codes`, except `DRAINING`, `CLOSING` and `REQUESTS_IN_FLIGHT`, which `cutover.codes` lists; the verdict is the worst level among them.
 
 | Code | Meaning | Level |
 |---|---|---|
 | `VERSION_MISMATCH` | The cluster's extension and the proxy come from different Switchyard releases; `switchyardVersion` and `proxyVersion` name both. | `PROBLEM` |
 | `NOT_READY` | The cluster does not answer on its capture endpoint while Switchyard needs it: it serves, a switch is draining, or Switchyard records. | `PROBLEM` |
+| `DRAINING` | The switch to the other cluster drains; the cluster serves the logins that began on it until the drain ends. | `ATTENTION` |
+| `CLOSING` | The drain ended and the switch waits to finish; see `cutover.codes` for what it waits for. | `ATTENTION` |
+| `REQUESTS_IN_FLIGHT` | Requests to the cluster the switch leaves have not finished; the switch waits for them. | `ATTENTION` |
 | `FAILED_BATCHES` | The cluster could not apply one or more batches; `failedBatches` names them. | `PROBLEM` |
 | `CAPTURE_DIFFERS` | The cluster reports another capture state than the desired one, for example because a node has not read the new state yet. | `ATTENTION` |
 | `NODES_DIFFER` | A node of the cluster does not report the desired capture state, or has not reported; `cacheClusters` names the nodes. Shown only once a node of the cluster has reported. | `ATTENTION` |
@@ -273,9 +278,9 @@ The status page shows the same steps in words; the commands use the variables `S
 | `PURGE_QUEUE` | The other cluster is not ready and batches are queued for it: if it will not return, purge its queue. | Purge the queue of that cluster. |
 | `REMOVE_PROXY` | Removing the proxy is safe once Keycloak's login timeout, a realm setting that is 30 minutes by default, has passed since Switchyard went to sleep (`notBefore`); blocked by `PENDING_BATCHES` while batches are queued, purge them first. | None. |
 | `CLONE_DATABASE` | Clone the database of the serving cluster (`cluster`) and start the other cluster on it, once all its nodes record, or without reported views, once one capture refresh interval has passed since the wake (`notBefore`); blocked by `CLUSTER_NOT_RECORDING` while that cluster does not record, `NODE_NOT_RECORDING` while a member of a reported view does not record or has not reported, and `SPLIT_VIEW` while its cache cluster is split. | None, it happens outside the proxy. |
-| `SWITCH` | Switch the traffic to the other cluster (`cluster`); `blockedBy` has the refusals the cutover request would get now, `FAILED_BATCHES` while that cluster has failed batches, and `SPLIT_VIEW` while a cache cluster of either cluster is split. | Request `DRAINING_TO_<cluster>`. |
+| `SWITCH` | Switch the traffic to the other cluster (`cluster`); `blockedBy` has the refusals the cutover request would get now, `FAILED_BATCHES` while that cluster has failed batches, and `SPLIT_VIEW` while a cache cluster of either cluster is split. | Request the mode of `cluster`. |
 | `SLEEP` | A switch completed since the wake: when you no longer need the rollback, put Switchyard to sleep. | Set the capture state to `SLEEPING`. |
-| `FINISH_SWITCH` | While draining: when the logins started on the other cluster have finished, request the mode of `cluster`; `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |
+| `FINISH_SWITCH` | While the switch drains: end the drain now, when the logins started on the other cluster have finished, by requesting the mode of `cluster` with `drain=0s`; `blockedBy` has the refusals of that request. Once the drain ended, there is no command: the proxy switches by itself, and `blockedBy` has `REQUESTS_IN_FLIGHT` for the cluster the switch leaves and `PENDING_BATCHES` for the target while they hold it. | Request the mode of `cluster` with `drain=0s`. |
 | `RETURN` | While draining: return to the cluster the switch left (`cluster`); `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |
 
 ## Log messages
@@ -321,6 +326,6 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Management request from … failed authentication` | Give the caller the proxy's shared secret; if you do not know the address, find out who calls. The proxy logs this at most once per address and minute. |
 | `Cannot write the adopted capture state …, the proxy retries: …` | Make the state directory writable. |
 | `Cannot record the delivery result of seqId …` | Report it; the proxy delivers the batch again. |
-| `Cutover by …: … -> …`, `Capture change by …: … -> …`, `Timeline cleared by …: … entries, … dropped` or `Purge by …: target …, … batches dropped, seqId range …` | None; this records a change you requested and the address that asked for it. |
+| `Cutover by …: … -> …` (a request that starts a switch adds `, the drain ends at …`), `Capture change by …: … -> …`, `Timeline cleared by …: … entries, … dropped` or `Purge by …: target …, … batches dropped, seqId range …` | None; this records a change you requested and the address that asked for it. |
 | `The proxy refuses to start with unknown options: …` | Fix each option to the name the message suggests, or replace a removed option as the message says, and start the proxy again. |
 | An `ERROR` at startup about the state file | Make the state directory writable, or repair or remove an unreadable state file, and start the proxy again. |

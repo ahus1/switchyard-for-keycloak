@@ -18,7 +18,7 @@ public record Timeline(List<Entry> entries, long dropped) {
 
     public static final int LIMIT = 100;
 
-    public enum Kind { MODE, CAPTURE, CLEARED }
+    public enum Kind { MODE, CAPTURE, CLEARED, DEADLINE, CLOSING }
 
     /** The counters of one cluster's queue at a switch. */
     public record Counters(long pending, long delivered, long failed, long rejected) {
@@ -28,9 +28,16 @@ public record Timeline(List<Entry> entries, long dropped) {
      * One change; {@code from} and {@code to} are the mode or capture state and are null for a clearing, {@code by} is the caller's address
      * or the source of a change that no caller made.
      * {@code drainMillis} is on a change of mode out of a draining mode, and {@code counters} on every change of mode.
+     * {@code deadline} is the drain's deadline on a change of mode into a draining mode and on a {@code DEADLINE} entry, which records a new request
+     * that moved it; a {@code CLOSING} entry records that the drain ended and the closing step began, and both name the draining mode in {@code to}.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters) {
+    public record Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
+            Instant deadline) {
+
+        public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters) {
+            this(at, kind, from, to, by, drainMillis, counters, null);
+        }
     }
 
     public Timeline {

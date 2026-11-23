@@ -79,19 +79,14 @@ class CompletenessIT {
         SharedEnvironment.awaitDelivered(environment);
         assertNotNull(SharedEnvironment.session(environment.greenNode(), userId, sid), "the session on GREEN");
         try {
-            proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
             JsonNode onGreen = client.refresh(tokens.get("refresh_token").asText(), secret);
             assertEquals(sid, Browser.claims(onGreen.get("refresh_token").asText()).get("sid").asText());
-            proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
             JsonNode onBlue = client.refresh(onGreen.get("refresh_token").asText(), secret);
             assertEquals(sid, Browser.claims(onBlue.get("refresh_token").asText()).get("sid").asText());
         } finally {
             String mode = proxy.status().get("mode").asText();
-            if (mode.equals("GREEN")) {
-                proxy.cutover("DRAINING_TO_BLUE");
-            }
             if (!mode.equals("BLUE")) {
                 proxy.cutover("BLUE");
             }

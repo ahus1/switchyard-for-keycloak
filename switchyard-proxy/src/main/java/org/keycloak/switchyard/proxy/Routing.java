@@ -30,13 +30,22 @@ final class Routing {
      * {@code AUTH_SESSION_ID} marker names it.
      * The cookie outlives the flow, so it doesn't pin requests that start a new flow, such as the authorization endpoint.
      * Markers are ignored in the other modes.
+     * In the closing step nothing goes to the drained-from cluster, also not a request that a marker pins there (R-PRX-44).
      *
      * @param path the request path
      * @param cookieMarker the cluster named by the {@code AUTH_SESSION_ID} marker, or {@code null}
      * @param codeMarker the cluster named by the code marker of a token request, or {@code null}
      */
     static ClusterName route(Mode mode, String path, ClusterName cookieMarker, ClusterName codeMarker) {
+        return route(mode, false, path, cookieMarker, codeMarker);
+    }
+
+    /** As above, and {@code closing} tells that the drain's time has passed. */
+    static ClusterName route(Mode mode, boolean closing, String path, ClusterName cookieMarker, ClusterName codeMarker) {
         ClusterName drainedTo = defaultCluster(mode);
+        if (closing) {
+            return drainedTo;
+        }
         boolean draining = mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE;
         boolean pinnedByCookie = cookieMarker != null && cookieMarker != drainedTo && continuesFlow(path);
         if (draining && (pinnedByCookie || codeMarker != null && codeMarker != drainedTo)) {

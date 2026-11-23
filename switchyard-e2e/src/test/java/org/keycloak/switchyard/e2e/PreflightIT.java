@@ -119,9 +119,7 @@ class PreflightIT {
             assertFalse(hasError(result, "VERSION_MISMATCH") || hasError(result, "NODE_NOT_RECORDING"), result.toString());
             assertTrue(proxy.status().has("preflight"), "the status shows the result");
 
-            proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
-            proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
         } finally {
             node.admin().delete("/" + realm);

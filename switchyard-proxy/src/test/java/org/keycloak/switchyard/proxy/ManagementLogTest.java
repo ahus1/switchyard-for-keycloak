@@ -145,20 +145,20 @@ class ManagementLogTest {
     void logsACutoverAndARefusedCutover() throws Exception {
         assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
         awaitReady(true);
-        assertEquals(409, cutover("GREEN").statusCode());
+        assertEquals(409, cutover("BLUE").statusCode());
         var refused = matching("Cutover by");
-        assertSingle(refused, "WARN Cutover by 127.0.0.1 refused: BLUE -> GREEN: transition BLUE -> GREEN is not allowed");
+        assertSingle(refused, "WARN Cutover by 127.0.0.1 refused: BLUE -> BLUE: transition BLUE -> BLUE is not allowed");
 
         lines.clear();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (cutover("DRAINING_TO_GREEN").statusCode() != 200) {
+        while (cutover("GREEN").statusCode() != 200) {
             assertTrue(System.nanoTime() < deadline, "the cutover never succeeded");
             Thread.sleep(50);
         }
         assertEquals(200, cutover("BLUE").statusCode());
         var done = matching("INFO Cutover by");
         assertEquals(2, done.size(), lines.toString());
-        assertTrue(done.get(0).contains("INFO Cutover by 127.0.0.1: BLUE -> DRAINING_TO_GREEN"), done.get(0));
+        assertTrue(done.get(0).contains("INFO Cutover by 127.0.0.1: BLUE -> DRAINING_TO_GREEN, the drain ends at "), done.get(0));
         assertTrue(done.get(1).contains("INFO Cutover by 127.0.0.1: DRAINING_TO_GREEN -> BLUE"), done.get(1));
         assertFalse(lines.toString().contains("test-secret"));
     }

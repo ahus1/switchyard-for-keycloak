@@ -171,7 +171,7 @@ class ResyncIT {
         assertEquals(409, fromGreen.statusCode(), fromGreen.body());
         assertTrue(fromGreen.body().contains("\"reason\"") && fromGreen.body().contains("\"next\""), fromGreen.body());
 
-        environment.proxy().cutover("DRAINING_TO_GREEN");
+        environment.proxy().cutover("GREEN", Duration.ofMinutes(10));
         try {
             HttpResponse<String> whileDraining = environment.blueNode().admin().send("POST", RESYNC, body);
             assertEquals(409, whileDraining.statusCode(), whileDraining.body());

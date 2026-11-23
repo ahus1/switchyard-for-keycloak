@@ -15,6 +15,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.remainingRecoveryCod
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -97,7 +98,7 @@ class FlowsIT {
         JsonNode device = browser(blue).client(DEVICE_CLIENT).deviceAuthorization(clientSecret);
         awaitDelivered();
 
-        proxy.cutover("DRAINING_TO_GREEN");
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
         try {
             Browser browser = new Browser(environment.publicUrl(), environment.publicUrl()).client(DEVICE_CLIENT);
             browser.approveDevice(device.get("verification_uri_complete").asText(), user.username(), user.password());
@@ -166,7 +167,7 @@ class FlowsIT {
         awaitDelivered();
         Thread.sleep(1100); // the session's last refresh is in seconds, so the apply must change it
 
-        proxy.cutover("DRAINING_TO_GREEN");
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
         JsonNode before = proxy.status().get("targets").get("GREEN");
         CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
                 "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
@@ -203,7 +204,7 @@ class FlowsIT {
         }
         awaitDelivered();
 
-        proxy.cutover("DRAINING_TO_GREEN");
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
         try {
             for (Login login : logins) {
                 CompletableFuture<Void> refresh = CompletableFuture.runAsync(() -> {

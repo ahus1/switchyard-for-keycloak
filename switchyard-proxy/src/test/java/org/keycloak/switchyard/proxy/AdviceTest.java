@@ -116,7 +116,7 @@ class AdviceTest {
         var sw = steps.get(0);
         assertEquals(ClusterName.GREEN, sw.cluster());
         assertTrue(sw.doableAt(NOW));
-        assertEquals("curl -sS --fail-with-body -X POST -H \"Authorization: Bearer $SWITCHYARD_SECRET\" \"$MANAGEMENT_URL/q/switchyard/cutover?mode=DRAINING_TO_GREEN\"",
+        assertEquals("curl -sS --fail-with-body -X POST -H \"Authorization: Bearer $SWITCHYARD_SECRET\" \"$MANAGEMENT_URL/q/switchyard/cutover?mode=GREEN\"",
                 sw.command());
         assertEquals("GREEN is ready and 0 batches are pending: you can switch to GREEN.", Advice.sentence(sw, c -> 0, NOW));
     }
@@ -157,17 +157,39 @@ class AdviceTest {
         var ok = advice(state, healthy(), healthy());
         assertEquals(List.of(StatusCode.FINISH_SWITCH, StatusCode.RETURN), codes(ok));
         assertEquals(ClusterName.GREEN, ok.get(0).cluster());
-        assertTrue(ok.get(0).command().endsWith("/q/switchyard/cutover?mode=GREEN\""));
+        assertTrue(ok.get(0).command().endsWith("/q/switchyard/cutover?mode=GREEN&drain=0s\""));
         assertEquals(ClusterName.BLUE, ok.get(1).cluster());
         assertTrue(ok.get(1).command().endsWith("/q/switchyard/cutover?mode=BLUE\""));
         assertTrue(ok.stream().allMatch(s -> s.blockedBy().isEmpty()));
 
-        var blocked = advice(state, cluster(true, CaptureState.RECORDING, 2, 0, 0), cluster(true, CaptureState.RECORDING, 1, 0, 0));
-        assertEquals(List.of(new Advice.Blocker(StatusCode.BACKLOG, ClusterName.GREEN)), blocked.get(0).blockedBy());
-        assertEquals(List.of(new Advice.Blocker(StatusCode.BACKLOG, ClusterName.BLUE)), blocked.get(1).blockedBy());
+        var queued = advice(state, cluster(true, CaptureState.RECORDING, 2, 0, 0), cluster(true, CaptureState.RECORDING, 1, 0, 0));
+        assertTrue(queued.stream().allMatch(s -> s.blockedBy().isEmpty()), "the closing step waits for the queue, so the drain's end needs no refusal");
         var down = advice(state, healthy(), cluster(false, null, 0, 0, 0));
         assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.get(0).blockedBy());
         assertTrue(down.get(1).blockedBy().isEmpty());
+    }
+
+    @Test
+    void theClosingStepNamesWhatItWaitsFor() {
+        var base = state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
+        var draining = new StateStore.State(base.mode(), base.capture(), base.changedAt(), base.changedBy(), base.captureChangedAt(), NOW.plusSeconds(30), base.timeline());
+        var finish = step(advice(draining, healthy(), healthy()), StatusCode.FINISH_SWITCH);
+        assertTrue(finish.command().endsWith("mode=GREEN&drain=0s\""));
+        assertTrue(Advice.sentence(finish, c -> 0, NOW).contains("drain=0s"));
+
+        var closing = new StateStore.State(base.mode(), base.capture(), base.changedAt(), base.changedBy(), base.captureChangedAt(), NOW.minusSeconds(1), base.timeline());
+        var busy = withRequests(healthy(), 2);
+        var waiting = step(advice(closing, busy, cluster(true, CaptureState.RECORDING, 3, 0, 0)), StatusCode.FINISH_SWITCH);
+        assertNull(waiting.command());
+        assertEquals(List.of(new Advice.Blocker(StatusCode.REQUESTS_IN_FLIGHT, ClusterName.BLUE), new Advice.Blocker(StatusCode.PENDING_BATCHES, ClusterName.GREEN)),
+                waiting.blockedBy());
+        assertEquals("The drain ended and the switch to GREEN finishes by itself once the requests in flight and the queued batches are done."
+                + " Not yet: requests are in flight to BLUE, 3 batches are queued for GREEN.", Advice.sentence(waiting, c -> 3, NOW));
+        assertTrue(step(advice(closing, healthy(), healthy()), StatusCode.FINISH_SWITCH).blockedBy().isEmpty());
+    }
+
+    private static Advice.ClusterInput withRequests(Advice.ClusterInput input, long requests) {
+        return new Advice.ClusterInput(input.ready(), input.observed(), input.stats(), input.backlog(), input.nodes(), input.versionMismatch(), requests);
     }
 
     @Test
@@ -206,7 +228,7 @@ class AdviceTest {
                         if (step.code() != StatusCode.SWITCH && step.code() != StatusCode.FINISH_SWITCH && step.code() != StatusCode.RETURN) {
                             continue;
                         }
-                        Mode requested = step.code() == StatusCode.SWITCH ? Mode.valueOf("DRAINING_TO_" + step.cluster()) : Mode.valueOf(step.cluster().name());
+                        Mode requested = Mode.valueOf(step.cluster().name());
                         var refusals = CutoverCheck.refusals(state.mode(), requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
                                 c -> clusters.get(c).backlog(), c -> clusters.get(c).nodes());
                         assertEquals(refusals.isEmpty() ? null : refusals.get(0), step.blockedBy().isEmpty() ? null : step.blockedBy().get(0));
@@ -255,16 +277,16 @@ class AdviceTest {
         assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.GREEN)), sw.blockedBy());
         var blueSplit = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), true)), healthy()), StatusCode.SWITCH);
         assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), blueSplit.blockedBy());
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.DRAINING_TO_GREEN, c -> true, c -> healthy().observed(), c -> 0L,
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> 0L,
                 c -> List.of(nodes(true, 2, List.of(), true))));
     }
 
     @Test
     void aCutoverIsRefusedWhileAMemberDoesNotRecordOrReport() {
-        var refusals = CutoverCheck.refusals(Mode.BLUE, Mode.DRAINING_TO_GREEN, c -> true, c -> healthy().observed(), c -> 0L,
+        var refusals = CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> 0L,
                 c -> c == ClusterName.GREEN ? List.of(nodes(true, 1, List.of("n2"), false)) : List.of(nodes(true, 1, List.of(), false)));
         assertEquals(List.of(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.GREEN)), refusals);
-        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.DRAINING_TO_GREEN, c -> true, c -> healthy().observed(), c -> 0L, c -> List.of()));
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> 0L, c -> List.of()));
         assertEquals(List.of(), CutoverCheck.refusals(Mode.DRAINING_TO_GREEN, Mode.BLUE, c -> true, c -> healthy().observed(), c -> 0L,
                 c -> List.of(nodes(true, 1, List.of("n2"), false))));
     }

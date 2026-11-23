@@ -110,8 +110,8 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
 
 - `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
   It indents the answer when `jq` is installed.
-- `dev/cutover.sh <mode>` requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`.
-  The proxy refuses with `409` a transition it doesn't allow, or one that would send regular traffic to a cluster that is not ready or has a backlog.
+- `dev/cutover.sh <mode> [drain]` requests `BLUE` or `GREEN`, with an optional drain time such as `0s` or `5m`.
+  A request for the other cluster's mode drains and then switches by itself; the proxy refuses with `409` a request for the mode it is in, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
   The proxy refuses with `409` while the mode is draining.
 - `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
@@ -131,10 +131,10 @@ A browser keeps a login to only one admin console at a time, since both are on `
 4. Type `rebuild-green` in the sandbox console and wait for `GREEN is running.`
    `GREEN` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
    In `GREEN`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
-5. Run `dev/cutover.sh DRAINING_TO_GREEN`, then `dev/cutover.sh GREEN`.
+5. Run `dev/cutover.sh GREEN 5s`: the proxy drains for five seconds and switches to `GREEN`; `dev/status.sh` shows the mode.
 6. Reload the account console: you are still logged in, now served by `GREEN`, and the logo shows `GREEN` and its Keycloak version.
    Batches now flow from `GREEN` to `BLUE`.
-7. Roll back: run `dev/cutover.sh DRAINING_TO_BLUE`, then `dev/cutover.sh BLUE`, and reload the account console: you are still logged in, served by `BLUE` again.
+7. Roll back: run `dev/cutover.sh BLUE 0s` and reload the account console: you are still logged in, served by `BLUE` again.
 8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
 9. Run `dev/status.sh`: no pending and no failed batches.
 10. Open the Jaeger UI and search for the service `keycloak-blue` or `keycloak-green` and the operation `switchyard dispatch`: each trace follows a batch from the request that changed it through the proxy's queue to the apply on the other cluster, and shows the latency each hop adds.
@@ -145,10 +145,10 @@ The realm `switchyard-ldap` has a user federation for the LDAP directory with im
 Start from mode `BLUE` with `GREEN` running.
 
 1. Open `LDAP_ACCOUNT_URL` (`http://localhost:8080/realms/switchyard-ldap/account/`) in a private browser window, log in as `LDAP_USERNAME` with `LDAP_PASSWORD`, and set up an authenticator app under **Account security** › **Signing in**.
-2. Run `dev/cutover.sh DRAINING_TO_GREEN`, then `dev/cutover.sh GREEN`.
+2. Run `dev/cutover.sh GREEN 5s`.
 3. Sign out and log in again: `GREEN` asks for the code of the authenticator app, which it received from `BLUE`, and checks the password against the directory.
 4. Search the directory for the user, which neither database holds a row for: `ldapsearch -x -H "$LDAP_URL" -D "$LDAP_BIND_DN" -w "$LDAP_BIND_PASSWORD" -b dc=switchyard,dc=test "(uid=$LDAP_USERNAME)"`.
-5. Roll back with `dev/cutover.sh DRAINING_TO_BLUE` and `dev/cutover.sh BLUE`.
+5. Roll back with `dev/cutover.sh BLUE 0s`.
 
 The admin consoles are reached directly and not through the proxy, so each one always shows its own cluster, whatever the mode.
 The account console's logo comes from a sandbox-only theme that each cluster's image provides in its own variant; the realm configuration is the same on both clusters.

@@ -236,7 +236,7 @@ sequenceDiagram
   It also carries the facts a preflight checks: the versions, the encryption key's ID, the dispatch timeout, the providers of each SPI that Switchyard wraps and those whose default is not Switchyard's wrapper.
 - **The preflight endpoint**: the facts that the cluster's database holds come from the extension's preflight endpoint on request, in a transaction that it rolls back, rather than in every report.
   Per realm, it reads whether user-managed access is allowed and, through Keycloak's workflow provider bound to that realm, the enabled workflows with a step whose `after` is a positive duration, a `schedule.after`, or rows in `WORKFLOW_STATE`; the vendor and version come from the JDBC metadata.
-- **The proxy**: it reads each cluster's capture report on every readiness check, sends the desired state again with backoff to a cluster that reports another one or cannot be reached, so a cluster that starts later gets it, and refuses a switch to a draining mode unless both clusters record.
+- **The proxy**: it reads each cluster's capture report on every readiness check, sends the desired state again with backoff to a cluster that reports another one or cannot be reached, so a cluster that starts later gets it, and refuses a request that starts a switch unless both clusters record.
 
 ## The proxy's state
 
@@ -257,6 +257,18 @@ A planned spill of the queue to files keeps it across a graceful stop, but not a
 The proxy marks the `AUTH_SESSION_ID` cookie and the authorization code with the cluster that issued them, and while draining routes a request with a marker to that cluster.
 While Switchyard sleeps, it adds no markers but still strips them, so the cookies and codes that Keycloak sees and issues stay unchanged once the proxy is gone.
 Every other request follows the mode, and works on either cluster because its state is replicated.
+
+### The steps of a switch
+
+An operator requests `GREEN` or `BLUE`, never a draining mode.
+A request for the other cluster's mode starts the drain: the proxy writes the draining mode and the end of the drain, the drain's deadline, to its state file, and routes as the table says until the deadline.
+A new request for the same mode moves the deadline to its own drain time, so a drain time of `0s` ends the drain at once, and a request for the mode the switch left returns to it at once.
+A proxy that restarts during a drain resumes it with the stored deadline, or goes on to the closing step when the deadline has passed.
+
+When the deadline has passed, the closing step runs: the proxy sends nothing more to the drained-from cluster, not even a request with a marker for it, keeps the [hold](#the-hold), and waits until the requests in flight to the drained-from cluster have finished and the queue of the drained-to cluster is empty.
+Then it switches to the new mode.
+The wait is safe because Keycloak answers a request only after the extension has dispatched the batches that the request created, so a request that has finished has its batches in the queue, and a queue that is empty has delivered them.
+The proxy counts the requests in flight per cluster, and counts a request at the moment it routes it, so no request reaches the drained-from cluster without being counted.
 
 ### Protocol steps while draining
 

@@ -5,6 +5,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -26,12 +27,33 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
-    public synchronized boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
+    public synchronized boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters,
+            Instant drainDeadline) {
         State before = state.get();
         if (before.mode() != Objects.requireNonNull(expected)) {
             return false;
         }
-        state.set(before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters));
+        state.set(before.withMode(Objects.requireNonNull(next), clock.instant(), source, by, counters, drainDeadline));
+        return true;
+    }
+
+    @Override
+    public synchronized boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by) {
+        State before = state.get();
+        if (before.mode() != Objects.requireNonNull(expected) || !before.mode().draining()) {
+            return false;
+        }
+        state.set(before.withDeadline(clock.instant(), Objects.requireNonNull(deadline), source, by));
+        return true;
+    }
+
+    @Override
+    public synchronized boolean recordClosing(Mode expected, String by) {
+        State before = state.get();
+        if (before.mode() != Objects.requireNonNull(expected) || !before.mode().draining() || before.closingRecorded()) {
+            return false;
+        }
+        state.set(before.withClosing(clock.instant(), by));
         return true;
     }
 

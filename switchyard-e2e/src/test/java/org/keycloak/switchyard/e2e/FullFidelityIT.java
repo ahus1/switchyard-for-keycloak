@@ -107,7 +107,6 @@ class FullFidelityIT {
             assertNull(credentialId(greenNode, userId, "otp"), "no OTP credential on GREEN");
 
             // Step 4: GREEN's clock runs ahead (D-11), so the refresh moves the last refresh time without waiting.
-            proxy.cutover("DRAINING_TO_GREEN");
             proxy.cutover("GREEN");
             long refreshedBefore = offlineSession(blueNode, userId, sid).get("lastAccess").asLong();
             greenNode.setTimeOffset(10);
@@ -136,7 +135,6 @@ class FullFidelityIT {
             assertSameState(userId, "step 6");
 
             // Step 7
-            proxy.cutover("DRAINING_TO_BLUE");
             proxy.cutover("BLUE");
             admin.delete(path);
             awaitDelivered();
@@ -144,9 +142,6 @@ class FullFidelityIT {
         } finally {
             awaitDelivered();
             String mode = proxy.status().get("mode").asText();
-            if (mode.equals("GREEN")) {
-                proxy.cutover("DRAINING_TO_BLUE");
-            }
             if (!mode.equals("BLUE")) {
                 proxy.cutover("BLUE");
             }

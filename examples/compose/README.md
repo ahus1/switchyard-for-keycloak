@@ -207,28 +207,24 @@ In production, you promote a read replica of the database instead of the dump an
    The proxy queues the changes on `BLUE` and delivers them once `GREEN` is ready.
    Run `bin/status.sh` until both clusters are `ready`, with `pending` `0` and `failed` `0`, and each `keycloakVersion` is the one you chose.
 
-5. **Drain.**
-   New requests go to `GREEN`; a login that a user started on `BLUE` finishes there:
+5. **Switch.**
+   Request `GREEN` with a drain time.
+   New requests go to `GREEN` while the drain lasts, and a login that a user started on `BLUE` finishes there; the logins take a few minutes in practice and no time here, so a few seconds are enough.
+   When the drain ends, the proxy switches to `GREEN` by itself:
 
    ```shell
-   bin/cutover.sh DRAINING_TO_GREEN
-   ```
-
-6. **Switch.**
-   When the logins started on `BLUE` have finished, which takes a few minutes in practice and no time here, request `GREEN`:
-
-   ```shell
-   bin/cutover.sh GREEN
+   bin/cutover.sh GREEN 5s
+   bin/status.sh
    ```
 
    In the browser, reload the account console: `GREEN` serves it with the session it received, so you are still logged in, and the logo is green.
    Changes on `GREEN` now flow to `BLUE`.
 
-7. **Roll back.**
-   Run `bin/cutover.sh DRAINING_TO_BLUE`, and then `bin/cutover.sh BLUE`.
+6. **Roll back.**
+   Run `bin/cutover.sh BLUE 0s`.
    The session is on `BLUE` again, and the logo is blue.
 
-8. **Sleep.**
+7. **Sleep.**
    When you don't need the rollback any more, put Switchyard to sleep:
 
    ```shell
@@ -247,7 +243,7 @@ A request the proxy refuses answers `409` with the reason, for example when `GRE
 
 ### Smoke test
 
-[`../smoke-test.sh`](../smoke-test.sh) runs the walkthrough's switch automatically, with `curl` and `sed` only: it logs in as the test user through the proxy over TLS with the authorization code flow, reads the account as the account console does, refreshes the token, switches to `GREEN` through `DRAINING_TO_GREEN`, refreshes the token and reads the account on `GREEN`, switches back through `DRAINING_TO_BLUE`, and refreshes once more.
+[`../smoke-test.sh`](../smoke-test.sh) runs the walkthrough's switch automatically, with `curl` and `sed` only: it logs in as the test user through the proxy over TLS with the authorization code flow, reads the account as the account console does, refreshes the token, switches to `GREEN` with a short drain, refreshes the token and reads the account on `GREEN`, switches back, and refreshes once more.
 It stops with a message that names the failed step and a non-zero exit code, and it leaves the proxy in mode `BLUE`.
 
 It needs what steps 1 to 4 of the walkthrough create: Switchyard awake, and `BLUE` and `GREEN` running and ready, with `GREEN` on a clone of `BLUE`.
@@ -268,8 +264,8 @@ docker compose up -d --build kc-green
 ```
 
 `BLUE` and the proxy keep running.
-If `bin/status.sh` shows `pending` batches for `GREEN` once it is not ready, they were queued for the old `GREEN`: [purge](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return) them as in step 8, before the clone, not after it.
-If Switchyard sleeps, for example after step 8, wake it as in step 2 before the clone: the clone then records too, and the proxy refuses a switch to `DRAINING_TO_GREEN` unless both clusters record.
+If `bin/status.sh` shows `pending` batches for `GREEN` once it is not ready, they were queued for the old `GREEN`: [purge](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return) them as in step 7, before the clone, not after it.
+If Switchyard sleeps, for example after step 7, wake it as in step 2 before the clone: the clone then records too, and the proxy refuses a switch to `GREEN` unless both clusters record.
 For another version, set `GREEN_VERSION` in `.env` before the last command.
 Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so don't clone over it; see the operations guide.
 
