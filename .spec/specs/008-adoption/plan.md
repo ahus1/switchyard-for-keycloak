@@ -34,7 +34,7 @@ Applied with the plan's approval:
 - `ManagementRoutes.statusPage` adds `<meta http-equiv="refresh" content="2">` while the mode is a draining mode and `10` otherwise, a line "Read at 2026-11-22T17:05:03Z", and a link to `/?refresh=off`; with `refresh=off`, the page has no `meta` refresh and links to `/` to turn it on again.
 - The Content Security Policy stays; a `meta` refresh is not a script.
 - Tests: the existing status page test checks the interval in both modes, the time line and the link.
-- The logo (`R-STA-5`): the proxy's build copies `switchyard.svg` from the repository's root into its JAR, and `ManagementRoutes` serves it at `/switchyard.svg` with `Cache-Control: public, max-age=86400`; the page floats it to the right inside a link to `https://github.com/ahus1/switchyard`, ends with the line "Switchyard on GitHub", and is sent with `Cache-Control: no-store`.
+- The logo (`R-STA-5`): the proxy's build copies `docs/logo/switchyard.svg` into its JAR, and `ManagementRoutes` serves it at `/switchyard.svg` with `Cache-Control: public, max-age=86400`; the page floats it to the right inside a link to `https://github.com/ahus1/switchyard`, ends with the line "Switchyard on GitHub", and is sent with `Cache-Control: no-store`.
 - The Content Security Policy adds `img-src 'self'` for the logo.
 - The version (`R-STA-6`): `ApplyResource` adds `Switchyard-Keycloak-Version` to its capture answers, as to its apply answers, and `CaptureMonitor` records it in `ClusterVersions` on each answer it reads.
 - The proxy's version (`R-STA-7`): `ManagementRoutes` reads `quarkus.application.version`, which Quarkus takes from the POM's version, into `StatusResponse.proxyVersion`.

@@ -70,9 +70,9 @@
             <resource>
                 <directory>src/main/resources</directory>
             </resource>
-            <!-- the status page's logo, from the one copy at the repository's root -->
+            <!-- the status page's logo, from the one copy in docs/logo -->
             <resource>
-                <directory>${project.basedir}/..</directory>
+                <directory>${project.basedir}/../docs/logo</directory>
                 <includes>
                     <include>switchyard.svg</include>
                 </includes>
