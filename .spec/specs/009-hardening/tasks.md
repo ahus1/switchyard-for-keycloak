@@ -119,7 +119,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   `GET /realms/master/switchyard/preflight` with the secret, the workflows per realm with their reasons, user-managed access and the database vendor (`R-PRE-5`, `R-PRE-6`, `R-PRE-8`, `A-64`, `D-172`).
   Done when: `PreflightIT` reads the facts of a workflow with a delayed step, one with `schedule.after` and one that passes, and gets `401` without the secret.
 
-- [ ] **T-147 The proxy's preflight check.**
+- [x] **T-147 The proxy's preflight check.**
   `Preflight` with its checks, statuses and next steps, run on request and before each wake and cutover; the version check refusing wakes, cutovers and batches; the tested minor releases from `supported-versions.json`; the clock check (`R-PRE-1` … `R-PRE-4`, `R-PRE-6`, `R-PRE-7`, `R-PRE-9`, `R-STA-10`, `DV-2`).
   Done when: `PreflightTest` covers each check and status; `PreflightIT` covers scenario steps 1 and 3.
 

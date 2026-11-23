@@ -468,6 +468,15 @@ Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state
 
 The proxy refuses a switch to a draining mode while either cluster does not report `RECORDING`.
 
+### The preflight check
+
+The preflight check reads what both clusters report, and what the extension reads from each database, and lists what could surprise you during the upgrade.
+The proxy runs it before every wake and before every switch to a draining mode, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
+The status JSON and the status page show the result of the last run with its time and the next step of each finding; the page never runs a check.
+Two findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, and, for a cutover, a node that does not record.
+Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
+The [reference](reference.md#preflight-checks) lists the checks.
+
 ## Cutover
 
 The administrator switches the traffic from `BLUE` to `GREEN` and, if needed, back; the on-call SRE watches the status while they do.

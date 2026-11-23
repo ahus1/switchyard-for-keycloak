@@ -78,12 +78,14 @@ public final class Dispatcher {
      */
     String send(BatchSummary summary, byte[] body) {
         try {
-            HttpResponse<Void> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.discarding());
+            HttpResponse<String> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
                 return "sent";
             }
-            dispatchFailed(summary, "the proxy responded " + response.statusCode());
+            // R-STA-10: the proxy's refusal names the reason, such as both Switchyard versions
+            String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
+            dispatchFailed(summary, "the proxy responded " + response.statusCode() + refusal);
             return "rejected";
         } catch (IOException e) {
             dispatchFailed(summary, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
@@ -112,6 +114,10 @@ public final class Dispatcher {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
         Tracing.inject(request);
         return request.build();
+    }
+
+    private static String abbreviate(String text) {
+        return text.length() <= 500 ? text : text.substring(0, 500) + "...";
     }
 
     // R-SPI-25: the line carries the resync request that heals the batch

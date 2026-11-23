@@ -75,7 +75,8 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 |---|---|---|
 | `GET /q/switchyard/status` | The [status JSON](#the-status-json). | `200`. |
 | `POST /q/switchyard/cutover?mode=<mode>` | Requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`. | `200` with the new mode; `400` for a missing or unknown mode; `409` with the reason and the next step, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
-| `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining; `503` when the proxy cannot write its state file, and the state stays. |
+| `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining, or with the reason and the next step when a node's extension comes from another Switchyard release, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the state stays. |
+| `POST /q/switchyard/preflight` | Runs the [preflight check](#preflight-checks) against both clusters, as it runs before every wake and cutover. | `200` with the time and each check as `code`, `status` (`OK`, `WARN` or `ERROR`), `cluster`, `detail` and, unless `OK`, `next`; `401` without the secret. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
 | `POST /q/switchyard/timeline/clear` | Starts a new [timeline](#the-status-json) whose first entry records the clearing and your address; nothing else clears it. | `200` with the new timeline; `503` when the proxy cannot write its state file, and the timeline stays. |
 | `GET /` | The status page, for a browser; it needs no secret unless `switchyard.status.require-secret` is `true`, and then a request without it gets a page with only the name, the logo and that the proxy runs. | `200`. |
@@ -142,6 +143,7 @@ The first column names the code, see [Codes](#codes).
 | `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Go through the draining mode: from `BLUE` to `DRAINING_TO_GREEN` to `GREEN`, and back the same way; from a draining mode you can also return to the mode you came from. |
 | `CLUSTER_NOT_READY` | `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
 | `CLUSTER_NOT_RECORDING` | `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
+| `VERSION_MISMATCH` | `the extension of GREEN runs Switchyard 1.0.0, the proxy 1.1.0`; answered for a wake, for a switch to a draining mode, and for a batch whose `Switchyard-Version` header differs from the proxy's; the extension logs the reason with the failed dispatch. | Run the same Switchyard release in the proxy and on every node, then request again; resync a refused batch from the Keycloak log. |
 | `NODE_NOT_RECORDING` | `cluster GREEN has nodes that do not record or do not report: a, b`; answered for a switch to a draining mode while a member of a reported view of either cluster does not report `RECORDING` or has not reported. | Wake Switchyard on the cluster, start or fix the named nodes, wait until they report `RECORDING`, then request again. |
 | `BACKLOG` | `cluster GREEN has a backlog of 12 queued batches` | Wait until the status shows no pending batches for the cluster. |
 | `MODE_CHANGED_CONCURRENTLY` | `the mode changed concurrently, now …` | Another request changed the mode; read the status and decide again. |
@@ -211,6 +213,7 @@ The first column names the code, see [Codes](#codes).
 | `targets.<cluster>.cacheClusters[].views` | Each view that nodes report, as `id`, `members` and `reportedBy`, all by node name. | One view. |
 | `targets.<cluster>.cacheClusters[].notReporting` | The members that have not reported or have stopped reporting, by node name. | Empty. |
 | `targets.<cluster>.cacheClusters[].otherState` | The members that report another capture state than `RECORDING`, by node name. | Empty while Switchyard records. |
+| `preflight` | The result of the last [preflight check](#preflight-checks): `at` and `checks`, each as in the answer of `POST /q/switchyard/preflight`; absent until a check has run. | No check with `status` `ERROR`. |
 
 A script matches the codes and the schema version, not the free text of a reason.
 
@@ -233,6 +236,29 @@ The status JSON lists these codes per cluster in `codes`; the verdict is the wor
 | `NODES_DIFFER` | A node of the cluster does not report the desired capture state, or has not reported; `cacheClusters` names the nodes. Shown only once a node of the cluster has reported. | `ATTENTION` |
 | `SPLIT_VIEW` | The nodes of a cache cluster of the cluster report different views; `cacheClusters` lists the nodes of each view. Different views of different cache clusters are expected. | `ATTENTION` |
 | `PENDING_BATCHES` | Batches are queued for the cluster. | `ATTENTION` |
+
+### Preflight checks
+
+The [preflight check](operations.md#the-preflight-check) lists one entry per check; a check that finds nothing is one `OK` entry without a cluster, and a check that finds something is one entry per finding with the cluster, a `detail` that names what it found, and the next step.
+Only `VERSION_MISMATCH` and `NODE_NOT_RECORDING` are `ERROR` and refuse a wake or a cutover; every other finding is `WARN` and blocks nothing.
+The status page shows the code, the cluster and the next step, not the detail.
+
+| Code | Meaning | Level |
+|---|---|---|
+| `VERSION_MISMATCH` | A node's extension, or the cluster's answers, come from another Switchyard release than the proxy; refuses a wake and a cutover. | `ERROR` |
+| `NODE_NOT_RECORDING` | While Switchyard records, a member of a reported view does not report `RECORDING`, or has not reported; the cutover refuses it, see [Refusals](#refusals). | `ERROR` |
+| `CLUSTER_NOT_READY` | A cluster does not answer on its capture endpoint, so the proxy could read no facts from it. | `WARN` |
+| `KEY_ID_DIFFERS` | The nodes report different IDs of the encryption key, so one cluster could not decrypt what the other sends. | `WARN` |
+| `CLUSTERS_SHARE_MEMBER` | `BLUE` and `GREEN` list the same node name in a reported view, so they may share a cache cluster; the cache cluster's name is not compared. | `WARN` |
+| `CLOCK_DIFFERS` | A node's clock differs from the proxy's by more than 5 seconds plus half the time the proxy took to receive its report. | `WARN` |
+| `UNTESTED_VERSION` | A cluster runs a Keycloak minor release that no Switchyard test covers; a patch release of a tested minor passes. The tested minors are those of `.github/supported-versions.json` at the release. | `WARN` |
+| `DISPATCH_TIMEOUT_TOO_SHORT` | A node's dispatch timeout does not exceed the proxy's forward timeout, so the extension could give up on a batch that the proxy still forwards. | `WARN` |
+| `CUSTOM_PROVIDER` | A node runs a provider of another vendor for an SPI that Switchyard wraps, which may write without Switchyard seeing it. | `WARN` |
+| `WRAPPER_BYPASSED` | An option makes Keycloak use another provider than Switchyard's wrapper, so Switchyard does not see the writes. | `WARN` |
+| `DATABASE_NOT_TESTED` | A cluster's database is not PostgreSQL, the only database that Switchyard's tests use. | `WARN` |
+| `USER_MANAGED_ACCESS` | A realm has user-managed access on, whose permissions, shared resources and policies Switchyard does not capture yet. | `WARN` |
+| `WORKFLOW_ACROSS_SWITCH` | A realm has a workflow with a delayed step, a schedule or scheduled steps, which can run on both clusters or lapse across the switch; the `detail` names the realm, the workflow and why. | `WARN` |
+| `PREFLIGHT_UNREADABLE` | The proxy could not read the preflight facts of a ready cluster, for example because the extension answers with another secret or an older release. | `WARN` |
 
 ### Advice
 
@@ -265,7 +291,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Keycloak uses the … provider '…' instead of 'switchyard', so Switchyard does not see its writes; …` | Remove the `--spi-…--provider` option that selects another provider for this SPI. |
 | `No … provider to wrap` | Keycloak has no provider for this SPI to wrap; check that the node starts with a supported Keycloak version. |
 | `The user provider method … is in none of Switchyard's lists, …` or `The federated storage method … is in none of Switchyard's lists, …` | This Keycloak version has a method that Switchyard does not know; check that the version is supported, and report it. |
-| `Dispatch failed for batch … ; to resync, send …` | [Resync](operations.md#failed-dispatches-and-resync) with the body the line names, from the cluster that logged it. |
+| `Dispatch failed for batch … ; to resync, send …`, with `the proxy responded 409: …` naming both Switchyard releases when they differ | [Resync](operations.md#failed-dispatches-and-resync) with the body the line names, from the cluster that logged it. |
 | `Guard timed out for batch …, sending it unguarded; to resync, send …` | Resync as for a failed dispatch. |
 | `Capture failed in realm … for …` | Resync the users and sessions it names with a body you write yourself. |
 | `Rejected batch … from … for realm … at item …: …` | The batch does not apply on this cluster; fix the cause, usually a structural change that broke the freeze or another encryption key, and resync. |
@@ -291,6 +317,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `The nodes of cluster … report the capture state …, but the state file of the proxy says …; …` | Check that no other proxy instance runs on the same clusters; the proxy pushes its own state. |
 | `Cutover by … refused: … -> …: …; the previous mode stays`, `Capture change by … refused: … -> …: …; the previous state stays` or `Timeline clearing by … refused: …; the timeline stays` | Make the state directory writable and request the change again. |
 | `Cutover by … refused: …`, `Capture change by … refused: …` or `Purge by … refused: …` | Do what the reason names, and request the change again. |
+| `Batch from … refused: …` | Run the same Switchyard release on every node as in the proxy, then resync the batch from the extension's log; the proxy logs this at most once per cluster and minute. |
 | `Management request from … failed authentication` | Give the caller the proxy's shared secret; if you do not know the address, find out who calls. The proxy logs this at most once per address and minute. |
 | `Cannot write the adopted capture state …, the proxy retries: …` | Make the state directory writable. |
 | `Cannot record the delivery result of seqId …` | Report it; the proxy delivers the batch again. |

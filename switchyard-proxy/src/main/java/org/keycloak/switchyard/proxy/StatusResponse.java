@@ -16,11 +16,12 @@ import org.keycloak.switchyard.common.ResyncRequest;
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
+ * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, Timeline timeline, Map<ClusterName, Target> targets,
-        List<Advice.Step> advice) {
+        List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight) {
 
     public static final int SCHEMA_VERSION = 1;
 

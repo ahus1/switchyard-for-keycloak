@@ -28,14 +28,17 @@ public class NodeReports {
 
     private static final Logger LOG = Logger.getLogger(NodeReports.class);
 
-    /** A stored report, when the proxy received it and whether the node has stopped reporting. */
-    public record Entry(NodeReport report, Instant receivedAt, boolean silent) {
+    /**
+     * A stored report, when the proxy received it, how long it took the proxy to receive it and whether the node has stopped reporting.
+     * The clock check of the preflight reads the first two (R-PRE-3, D-178).
+     */
+    public record Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent) {
     }
 
     private record Key(ClusterName cluster, String nodeName) {
     }
 
-    private record Stored(NodeReport report, Instant receivedAt) {
+    private record Stored(NodeReport report, Instant receivedAt, long tookMillis) {
     }
 
     private final Map<Key, Stored> latest = new ConcurrentHashMap<>();
@@ -48,8 +51,13 @@ public class NodeReports {
 
     /** Keeps the report unless the node's stored one was sent later, which a reordered request can cause. */
     public void put(NodeReport report) {
+        put(report, 0);
+    }
+
+    /** As {@link #put(NodeReport)}, with how long it took the proxy to receive the report. */
+    public void put(NodeReport report, long tookMillis) {
         var key = new Key(report.cluster(), report.nodeName());
-        var stored = new Stored(report, clock.instant());
+        var stored = new Stored(report, clock.instant(), Math.max(0, tookMillis));
         if (latest.putIfAbsent(key, stored) == null) {
             LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
             return;
@@ -66,7 +74,7 @@ public class NodeReports {
                     NodeReport report = e.getValue().report();
                     Instant received = e.getValue().receivedAt();
                     boolean silent = received.plusMillis(2 * report.refreshIntervalMillis()).isBefore(now);
-                    return new Entry(report, received, silent);
+                    return new Entry(report, received, e.getValue().tookMillis(), silent);
                 })
                 .sorted(Comparator.comparing(e -> e.report().nodeName()))
                 .toList();

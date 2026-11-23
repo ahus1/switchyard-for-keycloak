@@ -34,6 +34,7 @@ import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 /**
  * The container environment shared by the end-to-end tests and the developer sandbox (D-3, D-12, R-SBX-1).
@@ -313,6 +314,46 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      */
     public KeycloakNode startSecondBlueNode() {
         return secondBlueNode = startKeycloak("BLUE-2", "BLUE", "kc-blue-2", blueImage, "db-blue", false);
+    }
+
+    /**
+     * Starts an extra node of {@code BLUE} on its database whose extension reports the Switchyard version {@code version}, as a node
+     * of another release would; it replaces the extension's JAR by a copy with that version and lets Keycloak rebuild at its start,
+     * so it needs no image of its own; its short refresh interval lets the proxy drop its report soon after it stops. Stop it with {@link #stopNode}.
+     */
+    public KeycloakNode startBlueNodeWithExtensionVersion(String version) {
+        Path jar = spiJarWithVersion(version);
+        return startKeycloak("BLUE-X", "BLUE", "kc-blue-x", blueImage, "db-blue", false,
+                Map.of("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_REFRESH_INTERVAL", "5s"), container -> container
+                .withCopyFileToContainer(MountableFile.forHostPath(jar), "/opt/keycloak/providers/switchyard-spi.jar")
+                .withCommand("start", "--db=postgres", "--health-enabled=true", "--metrics-enabled=true", "--tracing-enabled=true"));
+    }
+
+    /** Stops a node that {@link #startBlueNodeWithExtensionVersion} started. */
+    public void stopNode(KeycloakNode node) {
+        containers.remove(node.container());
+        node.container().stop();
+    }
+
+    private Path spiJarWithVersion(String version) {
+        Path source = settings.spiJar();
+        Path target = source.resolveSibling("switchyard-spi-" + version + ".jar");
+        String entry = "org/keycloak/switchyard/spi/switchyard.properties";
+        try (var in = new java.util.zip.ZipInputStream(Files.newInputStream(source));
+                var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(target))) {
+            for (var e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
+                out.putNextEntry(new java.util.zip.ZipEntry(e.getName()));
+                if (e.getName().equals(entry)) {
+                    out.write(("version=" + version + "\n").getBytes(StandardCharsets.UTF_8));
+                } else {
+                    in.transferTo(out);
+                }
+                out.closeEntry();
+            }
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        return target;
     }
 
     /**
@@ -658,6 +699,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private KeycloakNode startKeycloak(String name, String cluster, String alias, Future<String> image, String databaseAlias, boolean importRealm,
             Map<String, String> env) {
+        return startKeycloak(name, cluster, alias, image, databaseAlias, importRealm, env, container -> { });
+    }
+
+    private KeycloakNode startKeycloak(String name, String cluster, String alias, Future<String> image, String databaseAlias, boolean importRealm,
+            Map<String, String> env, Consumer<GenericContainer<?>> customize) {
         GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(get(image)))
                 .withNetwork(network)
                 .withNetworkAliases(alias)
@@ -715,6 +761,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         } else {
             container.withCommand("start", "--optimized");
         }
+        customize.accept(container);
         start(container);
         logDebugPort(container, "keycloak-" + name);
         KeycloakNode node = new KeycloakNode(name, container, secrets.adminClientSecret());

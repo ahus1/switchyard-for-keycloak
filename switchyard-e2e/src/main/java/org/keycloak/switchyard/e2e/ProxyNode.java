@@ -64,6 +64,22 @@ public final class ProxyNode {
         return read(response.body());
     }
 
+    /** Sets the desired capture state and returns the response, also when the proxy refuses. */
+    public HttpResponse<String> captureResponse(String state) {
+        return send(authorized("/q/switchyard/capture")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}")));
+    }
+
+    /** Runs {@code POST /q/switchyard/preflight} and returns its result. */
+    public JsonNode preflight() {
+        HttpResponse<String> response = send(authorized("/q/switchyard/preflight").POST(HttpRequest.BodyPublishers.noBody()));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Preflight returned " + response.statusCode() + ": " + response.body());
+        }
+        return read(response.body());
+    }
+
     /** Switches the mode; throws when the proxy refuses the transition. */
     public void cutover(String mode) {
         HttpResponse<String> response = send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));

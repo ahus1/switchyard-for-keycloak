@@ -101,6 +101,9 @@ class CutoverTest {
     @ConfigProperty(name = "quarkus.management.port")
     int managementPort;
 
+    @ConfigProperty(name = "quarkus.application.version")
+    String proxyVersion;
+
     @Inject
     StateStore modes;
 
@@ -305,7 +308,7 @@ class CutoverTest {
 
     private void report(String node, long sentAt) {
         nodeReports.put(new NodeReport(ClusterName.GREEN, node, CaptureState.RECORDING, 3_600_000L, "cutover-kc", new NodeReport.View("v1", List.of("cutover-a", "cutover-b")),
-                List.of(), new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), sentAt));
+                List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), sentAt));
     }
 
     @Test

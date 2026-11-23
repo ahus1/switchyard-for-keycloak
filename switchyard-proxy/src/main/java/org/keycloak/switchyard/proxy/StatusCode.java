@@ -67,10 +67,36 @@ public enum StatusCode {
     /** Finish the switch that is draining. */
     FINISH_SWITCH(Kind.ADVICE),
     /** Return to the cluster that the draining switch left. */
-    RETURN(Kind.ADVICE);
+    RETURN(Kind.ADVICE),
 
-    /** What a code tells; an advice code names a step the operator can take next, see {@link Advice} (D-174). */
-    public enum Kind { STATE, REFUSAL, ADVICE }
+    /** The nodes of the clusters use different encryption key IDs. */
+    KEY_ID_DIFFERS(Kind.CHECK),
+    /** A member of a reported view appears in both clusters. */
+    CLUSTERS_SHARE_MEMBER(Kind.CHECK),
+    /** A node's clock differs from the proxy's by more than the tolerance. */
+    CLOCK_DIFFERS(Kind.CHECK),
+    /** A cluster runs a Keycloak minor release that no Switchyard test covers. */
+    UNTESTED_VERSION(Kind.CHECK),
+    /** An enabled workflow could run twice or not at all across a switch. */
+    WORKFLOW_ACROSS_SWITCH(Kind.CHECK),
+    /** A realm allows user-managed access, which Switchyard does not replicate. */
+    USER_MANAGED_ACCESS(Kind.CHECK),
+    /** A node loads a provider of a wrapped SPI that Keycloak and Switchyard do not ship. */
+    CUSTOM_PROVIDER(Kind.CHECK),
+    /** An option bypasses a wrapper of the extension. */
+    WRAPPER_BYPASSED(Kind.CHECK),
+    /** A cluster's database is not PostgreSQL, on which Switchyard's tests run. */
+    DATABASE_NOT_TESTED(Kind.CHECK),
+    /** A cluster's dispatch timeout does not exceed the proxy's forward timeout. */
+    DISPATCH_TIMEOUT_TOO_SHORT(Kind.CHECK),
+    /** The preflight endpoint of a ready cluster did not answer with its facts. */
+    PREFLIGHT_UNREADABLE(Kind.CHECK);
+
+    /**
+     * What a code tells; an advice code names a step the operator can take next, see {@link Advice} (D-174),
+     * and a check code names a preflight check, see {@link Preflight}; a check also uses the state and refusal codes of the same condition.
+     */
+    public enum Kind { STATE, REFUSAL, ADVICE, CHECK }
 
     private final Kind kind;
 

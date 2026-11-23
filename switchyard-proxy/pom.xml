@@ -82,6 +82,14 @@
                 </includes>
                 <targetPath>META-INF/switchyard</targetPath>
             </resource>
+            <!-- the minor releases that the tests cover, from the one copy in .github -->
+            <resource>
+                <directory>${project.basedir}/../.github</directory>
+                <includes>
+                    <include>supported-versions.json</include>
+                </includes>
+                <targetPath>META-INF/switchyard</targetPath>
+            </resource>
         </resources>
         <plugins>
             <plugin>

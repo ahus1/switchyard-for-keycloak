@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.ToLongFunction;
@@ -23,8 +24,15 @@ public final class Advice {
 
     static final String STATUS_COMMAND = curl("", "/q/switchyard/status");
 
+    static final String PREFLIGHT_COMMAND = curl("-X POST ", "/q/switchyard/preflight");
+
     /** What the proxy knows of one cluster. */
-    record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes) {
+    record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+            boolean versionMismatch) {
+        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes) {
+            this(ready, observed, stats, backlog, nodes, false);
+        }
+
         ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog) {
             this(ready, observed, stats, backlog, List.of());
         }
@@ -69,8 +77,12 @@ public final class Advice {
         ClusterInput otherInput = clusters.get(other);
 
         if (desired == CaptureState.SLEEPING) {
-            steps.add(new Step(StatusCode.WAKE, null, capture(CaptureState.RECORDING),
-                    draining ? List.of(new Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null)) : List.of(), null));
+            var wakeBlockers = new ArrayList<Blocker>();
+            if (draining) {
+                wakeBlockers.add(new Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null));
+            }
+            wakeBlockers.addAll(versionBlockers(clusters));
+            steps.add(new Step(StatusCode.WAKE, null, capture(CaptureState.RECORDING), List.copyOf(wakeBlockers), null));
             if (!draining && !otherInput.ready() && otherInput.stats().pending() > 0) {
                 steps.add(new Step(StatusCode.PURGE_QUEUE, other, purge(other), List.of(), null));
             }
@@ -108,6 +120,7 @@ public final class Advice {
         }
         Mode drainTo = Mode.valueOf("DRAINING_TO_" + other.name());
         var blockedBy = new ArrayList<>(blockers(mode, drainTo, clusters));
+        blockedBy.addAll(0, versionBlockers(clusters));
         if (otherInput.stats().failed() > 0) {
             blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
         }
@@ -127,6 +140,11 @@ public final class Advice {
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
                 c -> clusters.get(c).backlog(), c -> clusters.get(c).nodes());
+    }
+
+    /** An extension of another Switchyard version blocks a wake and the start of a cutover (R-STA-10). */
+    private static List<Blocker> versionBlockers(Map<ClusterName, ClusterInput> clusters) {
+        return Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).versionMismatch()).map(c -> new Blocker(StatusCode.VERSION_MISMATCH, c)).toList();
     }
 
     private static boolean recording(ClusterInput input) {
@@ -179,6 +197,7 @@ public final class Advice {
                 case FAILED_BATCHES -> "batches for " + name + " failed";
                 case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
                 case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
+                case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
                 default -> "the proxy refuses it";
             });
         }

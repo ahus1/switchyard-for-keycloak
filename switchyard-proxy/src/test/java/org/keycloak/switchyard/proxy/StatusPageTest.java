@@ -100,7 +100,7 @@ class StatusPageTest {
 
     private void nodeReport(String node) {
         nodeReports.put(new NodeReport(ClusterName.BLUE, node, CaptureState.RECORDING, 3_600_000L, "page-kc", new NodeReport.View("v1", List.of("secret-host-a", "secret-host-b")),
-                List.of(), new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1));
+                List.of(), new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), 1));
     }
 
     @Test

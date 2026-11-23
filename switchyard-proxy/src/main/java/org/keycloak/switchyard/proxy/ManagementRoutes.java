@@ -34,6 +34,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
 @ApplicationScoped
@@ -43,6 +44,7 @@ public class ManagementRoutes {
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
     private static final long MAX_PURGE_BODY_BYTES = 1024;
     private static final long MAX_NODE_REPORT_BYTES = 64L * 1024;
+    private static final String RECEIVE_STARTED = "switchyard.receiveStarted";
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard";
     private static final String LOGO_PATH = "/switchyard.svg";
     private static final Buffer LOGO = readLogo();
@@ -86,7 +88,11 @@ public class ManagementRoutes {
     @Inject
     SwitchyardConfig config;
 
+    @Inject
+    Preflight preflight;
+
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
+    private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
 
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
@@ -97,6 +103,10 @@ public class ManagementRoutes {
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
                 .handler(this::ingest);
+        router.post("/q/switchyard/nodes").order(-1).handler(ctx -> {
+            ctx.put(RECEIVE_STARTED, System.nanoTime());
+            ctx.next();
+        });
         router.post("/q/switchyard/nodes")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_NODE_REPORT_BYTES))
                 .handler(this::nodeReport);
@@ -107,6 +117,7 @@ public class ManagementRoutes {
         router.post("/q/switchyard/capture")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::capture, false);
+        router.post("/q/switchyard/preflight").blockingHandler(this::runPreflight, false);
         router.post("/q/switchyard/timeline/clear").blockingHandler(this::clearTimeline, false);
         router.post("/q/switchyard/queue/purge")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
@@ -141,7 +152,8 @@ public class ManagementRoutes {
             reject(ctx, "a node report needs a cluster, a node name, a capture state and a positive refresh interval");
             return;
         }
-        nodeReports.put(report);
+        Long started = ctx.get(RECEIVE_STARTED);
+        nodeReports.put(report, started == null ? 0 : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         ctx.response().setStatusCode(204).end();
     }
 
@@ -167,6 +179,14 @@ public class ManagementRoutes {
             }
         }
         versions.record(batch.sourceCluster(), ctx.request()::getHeader);
+        String extensionVersion = ctx.request().getHeader(WireHeaders.SWITCHYARD_VERSION);
+        if (extensionVersion != null && !extensionVersion.isBlank() && !extensionVersion.equals(proxyVersion)) {
+            String reason = "the extension of " + batch.sourceCluster() + " runs Switchyard " + extensionVersion + ", the proxy " + proxyVersion;
+            versionRefusals.warn(batch.sourceCluster().name(), "Batch from %s refused: %s", batch.sourceCluster(), reason);
+            refuse(ctx, 409, StatusCode.VERSION_MISMATCH, reason, "run the Switchyard release of the proxy on every node of " + batch.sourceCluster()
+                    + ", then resync from the Keycloak log");
+            return;
+        }
         ingestion.ingest(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader)).onSuccess(response -> {
             try {
                 ctx.response().setStatusCode(202)
@@ -208,7 +228,7 @@ public class ManagementRoutes {
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
-                            state.captureChangedAt(), state.timeline(), targets, advice(state, Instant.now()))));
+                            state.captureChangedAt(), state.timeline(), targets, advice(state, Instant.now()), preflight.last())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -216,9 +236,10 @@ public class ManagementRoutes {
 
     private List<Advice.Step> advice(StateStore.State state, Instant now) {
         var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
+        var mismatched = preflight.versionMismatches().stream().map(Preflight.Check::cluster).collect(java.util.stream.Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
-                    nodeReports.summary(cluster)));
+                    nodeReports.summary(cluster), mismatched.contains(cluster)));
         }
         return Advice.of(state, clusters, now);
     }
@@ -294,6 +315,7 @@ public class ManagementRoutes {
             page.append("</li>\n");
         }
         page.append("</ul>\n");
+        preflightSection(page);
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Verdict</th></tr>\n");
         page.append(rows);
         page.append("</table>\n");
@@ -303,6 +325,30 @@ public class ManagementRoutes {
         page.append("</table>\n<p>Details are in the authenticated status JSON at <code>/q/switchyard/status</code>.</p>\n");
         page.append("<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
         sendPage(ctx, page.toString());
+    }
+
+    /** The result of the last preflight check with its next steps, never a node, realm, workflow or version (R-STA-11, R-STA-13); the page runs no check. */
+    private void preflightSection(StringBuilder page) {
+        Preflight.Result result = preflight.last();
+        page.append("<h2>Preflight check</h2>\n");
+        if (result == null) {
+            page.append("<p>No preflight check ran since the proxy started. Run one:</p>\n<pre>").append(escape(Advice.PREFLIGHT_COMMAND)).append("</pre>\n");
+            return;
+        }
+        long problems = result.checks().stream().filter(c -> c.status() != Preflight.Status.OK).count();
+        page.append("<p>Last run at ").append(result.at().truncatedTo(ChronoUnit.SECONDS)).append(": ").append(problems == 0 ? "all checks passed" : problems + (problems == 1 ? " check needs" : " checks need") + " attention")
+                .append(".</p>\n");
+        if (problems > 0) {
+            page.append("<ul>\n");
+            for (Preflight.Check check : result.checks()) {
+                if (check.status() != Preflight.Status.OK) {
+                    page.append("<li><strong class=\"").append(check.status() == Preflight.Status.ERROR ? "Problem" : "Attention").append("\">").append(check.status())
+                            .append("</strong> ").append(escape(check.code().name())).append(check.cluster() == null ? "" : " (" + escape(check.cluster().name()) + ")")
+                            .append(": ").append(escape(check.next())).append("</li>\n");
+                }
+            }
+            page.append("</ul>\n");
+        }
     }
 
     /** What a request without the secret sees while the page requires it (R-STA-12): the name, the logo and that the proxy runs. */
@@ -477,6 +523,10 @@ public class ManagementRoutes {
         Mode current = modes.current().mode();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, ingestion::backlog, nodeReports::summary);
+        boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
+        if (next.draining() && allowed && refuseVersionMismatch(refusal, preflight.run())) {
+            return;
+        }
         if (!refusals.isEmpty()) {
             var first = refusals.get(0);
             ClusterName cluster = first.cluster();
@@ -516,6 +566,24 @@ public class ManagementRoutes {
         }
     }
 
+    /** Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10); the other checks block nothing (DV-2). */
+    private static boolean refuseVersionMismatch(Refusal refusal, Preflight.Result result) {
+        var errors = result.errors(StatusCode.VERSION_MISMATCH);
+        if (errors.isEmpty()) {
+            return false;
+        }
+        refusal.conflict(StatusCode.VERSION_MISMATCH, errors.stream().map(Preflight.Check::detail).collect(java.util.stream.Collectors.joining("; ")), errors.get(0).next());
+        return true;
+    }
+
+    private void runPreflight(RoutingContext ctx) {
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json").end(mapper.writeValueAsString(preflight.run()));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
     private StatusResponse.Capture captureStatus(ClusterName cluster) {
         CaptureMonitor.Observed observed = captures.observed(cluster);
         CaptureReport report = observed.report();
@@ -543,9 +611,13 @@ public class ManagementRoutes {
         }
         Mode mode = modes.current().mode();
         CaptureState previous = modes.current().capture();
+        Refusal refusal = new Refusal(ctx, "Capture change", caller, previous + " -> " + next);
         if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
-            new Refusal(ctx, "Capture change", caller, previous + " -> " + next).conflict(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, "the capture state cannot be changed while the mode is " + mode,
+            refusal.conflict(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, "the capture state cannot be changed while the mode is " + mode,
                     "wait until draining ends, then request again");
+            return;
+        }
+        if (next == CaptureState.RECORDING && refuseVersionMismatch(refusal, preflight.run())) {
             return;
         }
         try {
@@ -663,7 +735,7 @@ public class ManagementRoutes {
 
     /** Answers a refusal with its code, the reason and the next step (R-STA-14, R-STA-15). */
     private static void refuse(RoutingContext ctx, int status, StatusCode code, String reason, String next) {
-        if (code.kind() != StatusCode.Kind.REFUSAL) {
+        if (code.kind() == StatusCode.Kind.ADVICE || code.kind() == StatusCode.Kind.CHECK) {
             throw new IllegalArgumentException(code + " is not a refusal code");
         }
         ctx.response().setStatusCode(status).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
