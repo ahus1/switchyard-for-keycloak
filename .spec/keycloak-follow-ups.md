@@ -3,7 +3,7 @@
 Improvements to Keycloak that would let the SPI capture changes without reading state that Keycloak is about to remove, relying on a later snapshot, or wrapping Keycloak's classes.
 Some entries describe behaviour that looks accidental rather than designed; a later Keycloak version may change it, so the SPI and the operations guide name them explicitly.
 This is the current list across all milestones; entries keep their IDs, and an entry that Switchyard no longer needs moves to its own section with one line; the git history keeps its details.
-`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), and `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md).
+`KF-1` … `KF-12` were found while verifying the [002 spec](specs/002-single-upgrade/spec.md) against Keycloak 26.6.4 and 26.8.2, `KF-13` while reviewing the [003 spec](specs/003-multi-node/spec.md), `KF-14` while implementing the [005 spec](specs/005-completeness/spec.md), `KF-15` and `KF-16` while implementing the [006 spec](specs/006-federated-users/spec.md), and `KF-17` while implementing the [009 spec](specs/009-hardening/spec.md).
 Each entry names the current behaviour, the workaround in Switchyard, the proposed improvement, and its status: open, filed upstream with the issue link, or resolved with the Keycloak version.
 None of them blocks a milestone; they are candidates for upstream issues.
 The limitations they would remove are in the [known limitations](known-limitations.md).
@@ -55,6 +55,10 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: admin events and the logout user event, plus `KF-1`.
   - Proposal: a session-removed model event with the session ID, the user ID and the offline flag.
   - Status: open, not filed upstream.
+- **KF-17** No event is emitted when a user session's state changes, for example to `LOGGING_OUT` when a front-channel or brokered logout starts (`AuthenticationManager.browserLogout`, `backchannelLogout`) or to `LOGGED_OUT_UNCONFIRMED` at the end of a logout with the artifact binding (26.6.4 and 26.8.2); `SamlService` stores the notes that answer the application that started a logout in the same request, also without an event.
+  - Workaround: while draining, the proxy pins the logout to the cluster that started it (`D-182`); a logout still open after draining fails on the other cluster (`L-34`) until the extension sends the changed session (`R-SML-3`, `D-184`).
+  - Proposal: a user event or a model event when a user session's state changes, with the session ID, the user ID, and the old and new state, so a listener can send the session with its notes.
+  - Status: open, not filed upstream.
 
 ## Providers
 
@@ -68,7 +72,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: an eviction by realm and user ID in `UserCache` that also clears the user's consents and verifiable credentials.
   - Status: open, not filed upstream.
 
-- **KF-16** Keycloak code reaches the implementation behind a provider, a factory or a model by casting it to a class or an interface, for example `JpaEventStoreProviderFactory.invalidate` to `JpaEventStoreProvider` (`KF-14`) and `UserCredentialManager.getStoreForUser` to `UserCredentialStore` (26.6.4 and 26.8.2), so every wrapper must subclass the class or implement every interface of the delegate.
+- **KF-16** Keycloak code reaches the implementation behind a provider, a factory or a model by casting it to a class or an interface, for example `JpaEventStoreProviderFactory.invalidate` to `JpaEventStoreProvider` (`KF-14`), `UserCredentialManager.getStoreForUser` to `UserCredentialStore`, and `UserSessionPersistentChangelogBasedTransaction` the default `UserSessionProvider` to `PersistentUserSessionProvider` when it imports a session (26.6.4 and 26.8.2), so every wrapper must subclass the class or implement every interface of the delegate.
   - Workaround: the wrapped event store subclasses `JpaEventStoreProvider` (`D-92`), the wrapped federated storage is a dynamic proxy over all the delegate's interfaces (`D-111`), and the user model proxies rely on no code casting a user model to a class (`A-46`).
   - Proposal: an `unwrap(Class<T>)` method, as in JPA's `EntityManager.unwrap`, on providers, factories and models, with a default that returns the object itself when it is an instance of the type; a wrapper overrides it to ask its delegate, and Keycloak calls it instead of casting.
     It also lets wrappers stack, so several extensions can wrap the same provider, and lets an extension reach a delegate's own methods, such as the JPA entity behind a model, without knowing how many wrappers sit in between.
