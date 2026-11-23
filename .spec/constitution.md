@@ -122,10 +122,12 @@ Neither module duplicates its contracts.
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
   The proxy retries it with backoff before any later batch that shares a user ID, a session ID or a single-use key hash with it.
+  Once a batch has failed for longer than a maximum retry time, counted while the target is ready, the proxy stops retrying it, marks it failed and logs the users and sessions to resync (`CA-22`).
 - Delivery to `BLUE` and delivery to `GREEN` are independent of each other.
-- When the proxy accepts a batch for a ready target, it delivers the batch before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout.
-  So in the normal case a change is applied on the peer before the source cluster answers the client.
+- While a cutover runs, from the wait for the target's queue through the drain to its closing step, the proxy delivers a batch for a ready target before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout (`CA-22`).
+  So while both clusters serve traffic, a change is applied on the peer before the source cluster answers the client.
   If the forward timeout expires, the batch stays queued and the proxy answers anyway.
+- Outside a cutover, the proxy answers the SPI once it has queued the batch and delivers it in the background (`CA-22`).
 
 ## C-9 Bidirectional symmetry
 

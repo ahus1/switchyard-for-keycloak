@@ -1,6 +1,6 @@
 # 009 Hardening
 
-Status: in review, with its plan.
+Status: approved.
 
 ## Goal
 

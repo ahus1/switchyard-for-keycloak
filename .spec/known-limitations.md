@@ -23,7 +23,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-29** The single-use records of used client assertions and JWT authorization grants have different keys before and after Keycloak 26.7: 26.6 stores the bare token ID (`jti`), 26.7 and later prefix it with the validator's name, such as `jwtclientvalidator:` (`keycloak/keycloak#50193`).
   Switchyard replicates the records unchanged, so between 26.6 and 26.7 or later, in both directions, a signed client assertion or JWT grant used on one cluster is accepted once more on the other until it expires.
-  - Source: search of Keycloak's issues for upgrade topics; status: open, a translation of the keys like the one for pushed authorization requests is drafted in [009](specs/009-hardening/spec.md).
+  - Source: search of Keycloak's issues for upgrade topics; status: open, planned to be removed by [009](specs/009-hardening/spec.md) through a translation of the keys like the one for pushed authorization requests (`R-APL-29`), after an investigation.
 - **L-21** A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user entities without the user provider, its user models or the federated storage, passes none of the wrappers, so it reaches the other cluster only with the user's next change through the API, which sends the whole user, or a resync (`R-RSY-1`); logins and refreshes send no user, so until then the other cluster keeps the user's previous state.
   Every write through the user provider, the user models it returns and `UserFederatedStorageProvider` reaches the other cluster at once, with or without an event and with or without the user cache, also for users of a user federation without import (`R-SPI-56`, `R-SPI-58`, `R-SPI-61`).
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted (`D-98`, `D-100`); not planned.
@@ -82,6 +82,12 @@ Operators plan around a constraint or do extra work.
   A dispatch that fails or times out is logged with the users and sessions to resync (`R-SPI-12`); a crash leaves nothing behind to log.
   Where the operator cannot tell which users the node touched, they restart the migration: while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as after a crash of the proxy (`L-4`).
   - Source: [008 spec](specs/008-adoption/spec.md); status: accepted, inherent in a dispatch after the commit (`C-3`); not planned.
+- **L-32** After a forced cutover, a batch that the proxy delivers to the new active cluster after the switch can overwrite a change that this cluster made to the same user since.
+  The forced cutover logs the users and sessions of the pending batches, so the operator can purge the queue and resync them instead (`R-PRX-46`).
+  - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, the price of the emergency path; not planned.
+- **L-33** Two proxy instances during a rolling update of the proxy each write the whole state file, so one can drop the other's timeline entry (`R-PRX-51`).
+  The operator updates the proxy only while Switchyard sleeps and changes neither the mode nor the capture state during the update (`R-DOC-37`).
+  - Source: [009 spec](specs/009-hardening/spec.md); status: accepted; not planned.
 
 ## Removed
 

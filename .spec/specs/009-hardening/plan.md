@@ -1,0 +1,208 @@
+# 009 Hardening: technical plan
+
+Status: approved.
+
+This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [008 plan](../008-adoption/plan.md), whose decisions stay in force unless this plan names a change.
+Decisions continue at `D-171` and go into [decisions.md](../../decisions.md) once accepted, with `CA-22` and `DV-2`.
+Facts marked "to verify" are checked in the investigations of the first tasks, in the Keycloak source of 26.6.4, 26.7 and 26.8.2 and in Quarkus 3.40.
+
+## Spec changes
+
+None yet; the investigations below can change `R-CFG-10`, `R-APL-29` and `R-SML-2`, and their tasks then propose the change for review before any code.
+
+## Versions
+
+Unchanged: `BLUE` 26.6.4, `GREEN` 26.8.2, the extension compiled against 26.6.4, Quarkus 3.40.
+The private SPIs this spec reads, the workflows (`A-64`), the transport's view (`A-65`) and `JGROUPS_PING` (`A-66`), get a test per supported version, as the user provider's wrappers did in 006.
+
+## Investigations first
+
+Each is a task of its own that ends with a short note in this plan and, where a result differs from the spec, a proposed spec change:
+
+1. `A-63`: in which order Keycloak's Quarkus request handling commits the transaction, runs the after-completion callbacks and writes the response, also for the admin REST API, the token endpoint, a redirect and a form post; and whether any endpoint answers asynchronously.
+   A test that holds the extension's dispatch on the proxy and measures when the client sees the answer confirms it on each version.
+   If an endpoint answers first, the closing step also waits for the batches that the proxy accepts from the drained-from cluster for one dispatch timeout after the last request has finished (`D-176`).
+2. Quarkus' shutdown: whether `quarkus.shutdown.delay` turns the SmallRye Health readiness down and keeps the routes of the public port and the management interface serving, and whether `quarkus.shutdown.timeout` lets the requests in flight on Vert.x routes finish.
+3. The Vert.x version in Quarkus 3.40: whether its HTTP client offers a maximum lifetime of pooled connections, or the proxy closes them itself.
+4. SmallRye Config: whether a `@ConfigMapping` with the prefix `switchyard` rejects unknown properties under Quarkus, and how environment variables map to it.
+5. Keycloak's `Config.Scope.getPropertyNames()` for a provider: whether it lists the options that Keycloak has no metadata for, from the command line, the environment and `keycloak.conf`, on each version (`R-CFG-10`).
+6. `L-29`: the validators' prefixes in 26.7 and 26.8, and whether the extension can tell a bare token ID of 26.6 from the other single-use keys by its value or its record's notes.
+7. SAML: the front-channel and back-channel logout chains and which state Keycloak keeps for them, and the least test code that drives a SAML login and logout, IdP-initiated SSO first.
+
+## switchyard-common
+
+- `NodeReport`: the per-node report of `R-CAP-12`, a record with the cluster, the node name, the capture state, the cache cluster's name, the view's ID and members, the cache clusters that share the database with their members, the Switchyard and Keycloak versions, the encryption key ID, the dispatch timeout, the loaded providers of the wrapped SPIs with the wrappers that options bypass, and the node's clock.
+- `PreflightFacts`: the answer of the preflight endpoint, the workflows per realm with the reason each may run twice or not at all, the realms that use user-managed access, and the database vendor.
+- Both carry a schema version and ignore unknown fields, so the proxy reads the report of an extension of another Switchyard version far enough to name the version (`R-STA-10`).
+- The wire contract tests cover their round trip.
+
+## switchyard-spi
+
+### Configuration
+
+- `proxy-url` replaces `ingestion-url`; the extension adds `/q/switchyard/events` and `/q/switchyard/nodes` (`R-CFG-3`).
+- `default-capture-state` is removed; without a record, the extension sleeps (`R-CAP-4`, `R-CFG-7`).
+- At startup the extension compares `Config.Scope.getPropertyNames()` with its options and logs a `WARN` line per unknown option with the closest one and, for `ingestion-url` and `default-capture-state`, what replaces them (`R-CFG-10`), as far as investigation 5 allows.
+  A warning and not a refusal, because a provider that fails in `init` stops Keycloak with a message that names the provider, not the option.
+- A secret shorter than 32 bytes in UTF-8 fails `init` with a message that names the option and the minimum (`R-CFG-11`); the constant stays in the extension, and the proxy has its own.
+- A `proxy-url` with `http` logs a `WARN` line at startup (`R-LOG-3`).
+
+### Capture record
+
+- `CaptureSwitch` removes the record on `SLEEPING` instead of storing it, and a stored `SLEEPING` record of an earlier release counts as sleeping until the next wake replaces it (`R-CAP-1`).
+- The capture report of a sleeping cluster has no record and no age (`R-CAP-5`).
+
+### Per-node reports
+
+- A `NodeReporter` sends the node's `NodeReport` to `/q/switchyard/nodes` at start, after the cluster event of a capture change and at each capture refresh interval, from the timer that refreshes the capture state, bounded by the dispatch timeout and failing open with a `DEBUG` line (`R-CAP-12`, `D-171`).
+- The node name comes from Keycloak's node info, and the view from the transport of the embedded cache manager of `InfinispanConnectionProvider`; without a transport, the node reports itself alone (`R-CAP-13`, `A-65`).
+- The cache clusters that share the database come from a native read-only query on `JGROUPS_PING` in a transaction of its own, rows with a `last_update` older than 60 seconds ignored, and the column's presence read once from the JDBC metadata (`R-CAP-14`, `A-66`).
+- The loaded providers come from `KeycloakSessionFactory.getProviderFactory` per wrapped SPI, compared with the extension's own factory IDs.
+
+### Preflight endpoint
+
+- `GET /realms/master/switchyard/preflight` on the realm resource that already serves `apply` and `capture`, authenticated with the shared secret like them, answers `PreflightFacts` (`R-PRE-8`).
+- The workflows come from `WorkflowProvider.getWorkflows()` per realm, with the steps' `after`, the `schedule.after` of the configuration and `WorkflowStateProvider.hasScheduledSteps()`; on a version without the workflow SPI, or with the feature off, the list is empty (`R-PRE-5`, `A-64`).
+- User-managed access is a realm attribute; the database vendor comes from the JDBC metadata.
+
+### Logging
+
+- A failed authentication on `apply`, `capture`, `preflight` or the resync endpoint logs a `WARN` line with the caller's address, at most once per address per minute (`R-LOG-2`, `D-178`).
+
+### Apply of single-use keys
+
+- Depending on investigation 6, the single-use writer stores a used client assertion or JWT authorization grant of the other key format under each key its own version looks up (`R-APL-29`); if the extension cannot tell such a key from the others, the task proposes to keep `L-29` instead.
+
+## switchyard-proxy
+
+### Options
+
+- New options: `switchyard.drain.time` (60 s), `switchyard.delivery.max-retry-time` (5 min), `switchyard.connection.max-lifetime` (2 min), `switchyard.status.require-secret` (false); the reference page and its unit test list them (`R-CFG-7`).
+- Unknown `switchyard.*` properties and `SWITCHYARD_*` variables refuse the start with the closest valid option by edit distance, and for a removed one its replacement (`R-CFG-9`); by SmallRye's own validation if investigation 4 confirms it, else by a startup check over the config sources.
+- A secret shorter than 32 bytes in UTF-8 refuses the start (`R-CFG-11`); a cluster URL with `http` logs a `WARN` line (`R-LOG-3`).
+
+### Lifecycle
+
+- `quarkus-smallrye-health` adds `/q/health/live`, `/q/health/ready` and `/q/health/started` on the management interface, outside the authenticated `/q/switchyard/*`; readiness is up once `FileStateStore.open` has read the state file and the public routes are registered (`R-PRX-49`).
+- Shutdown delay 5 s and shutdown timeout 20 s, within Kubernetes' 30 s grace period, by Quarkus' own settings if investigation 2 confirms them (`R-PRX-50`, `D-177`).
+- `ShutdownReport` logs the lost batches while a cluster records; at start, `FileStateStore` logs that a recording state file is expected only after a restart of the single instance; `CaptureMonitor` logs a node report or capture report whose state differs from the state file until it has pushed its own (`R-PRX-52`).
+- `FileStateStore` writes through `switchyard-state.json.<instance UUID>.tmp` and probes with the same name; a leftover temporary file of another instance stays, since it may be in use (`R-PRX-51`).
+- Both HTTP clients, of `PublicRoutes` and `Deliverer`, close a pooled connection once it has been open for the maximum lifetime and is idle (`R-PRX-48`); the deliverer's pool size is the delivery concurrency (`R-DLV-14`).
+
+### State file
+
+- Format version 2 adds the timeline, the time of the last capture change and the drain's deadline; version 1 is read with an empty timeline, which needs no migration (`R-STA-16`, `R-CAP-18`, `R-PRX-42`).
+- The timeline holds at most 100 entries and a count of dropped ones; `POST /q/switchyard/timeline/clear` starts a new one whose first entry records the clearing and the caller (`R-STA-17`).
+
+### Node reports and the preflight check
+
+- `NodeReports` keeps the latest report per cluster and node name in memory, receives `POST /q/switchyard/nodes` with the shared secret, and counts a node silent after two capture refresh intervals (`R-CAP-15`).
+- From the reports it derives per cluster and cache cluster the members, the recording count, the silent members, a split view and a cache cluster seen in `JGROUPS_PING` that never reported (`R-CAP-16`, `R-CAP-17`).
+- `Preflight` runs the checks on `POST /q/switchyard/preflight`, before every wake and before every cutover: the reports for the per-node facts, one `GET` on each cluster's preflight endpoint for the database's facts (`R-PRE-7`, `D-172`).
+- Each check is a `Check` with a stable code, a status, the cluster, the nodes and the next step; only `VERSION_MISMATCH` and `NODE_NOT_RECORDING` are `ERROR` (`R-PRE-2`).
+- The clock check allows 5 seconds between a node's clock at sending, plus half the time the report took, and the proxy's clock (`R-PRE-3`, `D-178`).
+- The tested minor releases come from `supported-versions.json`, built into the proxy as a resource (`R-PRE-4`).
+- The version check also refuses batches whose `Switchyard-Version` differs from the proxy's with `409`, naming both versions (`R-STA-10`).
+
+### Cutover and drain
+
+- A cutover is a state machine on the proxy, `CutoverRun`, with the steps entry, drain and closing (`D-173`):
+  - Entry: `Ingestion` delivers before it answers for the target, and the request waits until the batches queued toward the target at the request are applied or failed, refusing after 10 seconds or for a batch older than 10 seconds (`R-DLV-12`, `R-DLV-13`).
+    The request answers once the drain begins, or with the refusal.
+  - Drain: the mode is the draining mode, persisted with its deadline; a new request for the same target moves the deadline, one for the origin returns at once (`R-PRX-11`, `R-PRX-42`).
+  - Closing: `Routing` sends nothing to the drained-from cluster, also for a login marker, and `PublicRoutes` counts the requests in flight per cluster; once that count is 0 and the target's queue is empty, the mode becomes the target's mode (`R-PRX-44`, `R-PRX-45`).
+- Requests for a draining mode answer `400` (`R-PRX-43`); the transitions table of `ManagementRoutes` shrinks to `BLUE` and `GREEN`.
+- `force=true` skips the entry step's wait and the closing step's wait for the queue, logs the resync body of the pending batches, and records the pending count in the timeline (`R-PRX-46`).
+- While both clusters sleep, `Markers` adds no markers but still strips them (`R-PRX-47`).
+- A restarted proxy in a draining mode resumes the drain with the stored deadline, or the closing step if it passed.
+
+### Delivery
+
+- `Ingestion` answers after queueing in modes `BLUE` and `GREEN`, and delivers before answering during a cutover's steps (`R-DLV-8`, `CA-22`).
+- `InMemoryEventStore` notes per batch the first failure and the time the target was ready since, and drops it as failed after the maximum retry time, with the resync body in the `WARN` line and in the status JSON (`R-DLV-5`).
+- The resync body of a rejected or dropped batch comes from the items' clear fields (`R-DLV-16`); a failed delivery logs at most one `WARN` line per cluster and status per minute (`R-DLV-15`, `D-178`).
+
+### Status
+
+- `StatusResponse` gets a schema version, codes for each state, advice and refusal, the last preflight result, the node counts, the timeline and the batches' counters (`R-STA-13`, `R-STA-15`, `R-STA-16`).
+- `Advice` derives the next steps and what blocks them from the state, as a list of codes with the command to copy; the page renders the same list (`R-STA-11`, `R-CAP-18`, `D-174`).
+- The page shows counts without names, IDs, reasons, errors or versions; with `require-secret`, a request without the bearer token gets the minimal page (`R-STA-12`, `R-STA-13`).
+- Every `409` and `503` carries a code, the reason and the next step in a JSON body (`R-STA-14`).
+- A cutover, sleep, wake, capture change, purge or clearing logs the caller, the old and the new state (`R-LOG-1`); a failed authentication logs as in the extension (`R-LOG-2`).
+
+## switchyard-e2e
+
+- First, before the answer changes: a helper `SharedEnvironment.awaitDelivered()` that waits until both queues are empty, used wherever a test reads the other cluster outside draining (`R-TST-1`); the suite stays green with it before `R-DLV-8` changes the answer.
+- `PreflightIT`: steps 1 to 3 of the spec's scenario, with an extension of another version from a test image and a workflow created through the admin REST API.
+- `DrainingIT` is rewritten for steps 4 to 8: the automatic drain with `drain=5s`, `400` for a draining mode, the entry step under a load of logins, a target failing with `500` through a test provider and a short maximum retry time, a forced cutover.
+- `MultiNodeIT` gains step 2: the node counts and a stopped node that refuses the cutover.
+- `ApplyIT` gains step 9, a used client assertion that cannot be used again after a switch.
+- `SamlIT`: step 10, with the client and the test code that investigation 7 picks.
+- The other tests that switch request `BLUE` or `GREEN` with `drain=0s` where they did draining modes before.
+
+## Examples
+
+- The Compose and Kubernetes examples set `proxy-url` and drop `default-capture-state`.
+- The Kubernetes proxy runs as a `Deployment` with a rolling update, `maxSurge: 1` and `maxUnavailable: 0`, a `ReadWriteMany` claim for the state directory and probes on the health endpoints (`R-K8S-3`).
+
+## Documentation
+
+- Operations guide: the automatic drain and `drain=`, the forced cutover, the preflight check and its codes, the node counts and the advice, the timeline and its clearing, the maximum retry time, the dispatch and forward timeouts across regions, the bypass at the load balancer, the proxy's update while asleep, the health endpoints (`R-DOC-35` … `R-DOC-37`).
+- Architecture guide: the per-node reports, the cluster views and `JGROUPS_PING`, the cutover's steps and why `A-63` makes the closing step safe, the answer after queueing.
+- Reference page: the new and removed options of both components, the status codes and the status JSON's schema.
+- Threat model: the preflight endpoint, the node reports' endpoint, the forced cutover, `require-secret`, the IDs in the log (`R-DOC-38`), each in the change that adds it.
+- Known limitations: `L-32`, `L-33`, and `L-29` removed or kept by investigation 6.
+- The PRFAQ: a switch is one request, and Switchyard checks the setup before it acts.
+
+## Decisions
+
+- `D-171` Each node pushes its own report to the proxy, because the proxy reaches only one node per request behind a cluster's load balancer; the proxy polling each node was rejected, since it would need each node's address, and one node collecting the others' reports through the cluster was rejected, since it needs Keycloak's cluster provider and fails in a split.
+  Revisit if the reports' load on the proxy shows in its metrics.
+- `D-172` The preflight check reads the facts of the database through one endpoint per cluster on request, because they are the same on every node and change rarely; carrying them in every report was rejected, since it reads the workflows of every realm on every node at each interval.
+- `D-173` The cutover runs as one state machine with the steps entry, drain and closing, where only the drain is a mode that the state file keeps; persisting the entry and closing steps was rejected, since a restarted proxy repeats the entry step's checks on the next request, and the closing step follows from the deadline.
+- `D-174` The advice is computed by the proxy from its state and returned as codes, which the page and the status JSON render the same way; advice written by the page's template was rejected, since scripts and the page would then disagree.
+- `D-175` The status codes, advice and refusal reasons are an enum in the proxy, documented on the reference page and checked by a unit test like its options (`D-159`); free text was rejected, since a script cannot match it across releases.
+- `D-176` The closing step relies on Keycloak answering after the dispatch (`A-63`); a grace of one dispatch timeout after the last request was rejected as a default, since it lengthens every switch, and stays the fallback if investigation 1 finds an endpoint that answers first.
+- `D-177` The proxy's shutdown delay is 5 seconds and its timeout 20 seconds, so a Kubernetes Service has removed the endpoint before the proxy stops accepting, and the requests in flight finish within the default grace period of 30 seconds.
+- `D-178` The rate-limited `WARN` lines log at most one line per key per minute, and the clock check allows 5 seconds, because the logs stay readable under a flood and a clock off by more than a few seconds already shows in tokens' times; per-option settings were rejected as more to explain.
+
+## Deviations
+
+- `DV-2` The preflight check blocks only a Switchyard version mismatch and a node that does not record, and warns about everything else, which deviates from `C-16`'s refusal while any check fails (`R-PRE-2`).
+  Why: the other checks can misjudge a deployment, and an override for them needs its own authentication and audit.
+  Revisit when operators ask to block on a warning, with an override per check (scope of the spec).
+
+## Requirement → verification mapping
+
+| Requirements | Verification |
+|---|---|
+| `R-PRE-1` … `R-PRE-4`, `R-PRE-6`, `R-PRE-7`, `R-PRE-9`, `R-STA-10` | `PreflightTest` (proxy, unit: each check from reports and facts, statuses, codes, the tested minor releases), `PreflightIT` steps 1 and 3 |
+| `R-PRE-5`, `R-PRE-8`, `A-64` | `PreflightIT` (a workflow with a delayed step, one with `schedule.after`, one that passes; `401` without the secret), on each supported version in the upgrade-path matrix |
+| `R-CAP-1`, `R-CAP-4`, `R-CAP-5` | `OperatingIT` (no record while asleep, the record removed on sleep, a stored `SLEEPING` record counts as asleep) |
+| `R-CAP-11` … `R-CAP-17`, `A-65`, `A-66` | `NodeReportsTest` (proxy, unit: counts, silence, split, a missing cache cluster, `401`), `MultiNodeIT` step 2, `StatelessIT` (several cache clusters on one database) |
+| `R-CAP-18`, `R-STA-11` … `R-STA-17` | `StatusTest`, `StatusPageTest`, `StateFileTest` (timeline, its limit and clearing, format version 1 read), `AdviceTest` (proxy, unit: the advice per state) |
+| `R-PRX-11`, `R-PRX-12`, `R-PRX-42` … `R-PRX-46` | `CutoverTest` (proxy, unit: the state machine, `400`, deadline moves, return to the origin, force, restart during a drain), `DrainingIT` steps 4 to 8 |
+| `R-PRX-44`, `A-63` | `DrainingIT` (a held dispatch delays the client's answer, and the switch waits for the request in flight), on each supported version |
+| `R-PRX-47` | `MarkerTest` |
+| `R-PRX-48`, `R-DLV-14` | `DeliveryTest`, `RoutingTest` (a connection replaced after its lifetime; as many deliveries in flight as the concurrency) |
+| `R-PRX-49`, `R-PRX-50`, `R-PRX-52` | `LifecycleTest` (proxy, Quarkus test: health endpoints without the secret, readiness down during the delay, the warnings), the Kubernetes CI job's rolling update |
+| `R-PRX-51` | `FileStateStoreTest` (two instances on one directory) |
+| `R-DLV-5`, `R-DLV-15`, `R-DLV-16` | `DeliveryTest` (the maximum retry time counted only while ready, the rate limit, the resync body), `DrainingIT` step 7 |
+| `R-DLV-8`, `R-DLV-12`, `R-DLV-13`, `CA-22` | `IngestionTest` (the answer per mode), `CutoverTest` (entry step refusals), `DrainingIT` step 6, then the whole suite and the extended tests |
+| `R-LOG-1` … `R-LOG-3` | `ManagementLogTest` (proxy), `ApplyIT` (the extension's line for a wrong secret) |
+| `R-CFG-3`, `R-CFG-7`, `R-CFG-9` … `R-CFG-11` | `ConfigTest`, `SecretTest`, `ReferencePageTest` (proxy and extension), `SwitchyardConfigTest` (extension, unit) |
+| `R-APL-29` | `ApplyIT` step 9 |
+| `R-SML-1`, `R-SML-2` | `SamlIT` |
+| `R-TST-1` | the full suite green after the helper and again after `R-DLV-8` |
+| `R-DOC-35` … `R-DOC-38`, `R-K8S-3` | review, markdownlint, lychee, CheckIds, the Compose and Kubernetes CI jobs |
+
+The extended tests run after the cutover changes, after the answer after queueing and at the end.
+
+## Risks
+
+- The answer after queueing changes what every end-to-end test relies on; the helper of `R-TST-1` lands and stays green first, so the change itself only flips the answer.
+- If `A-63` fails for an endpoint, the closing step can switch while a batch is still on its way; investigation 1 decides before the closing step is built, and `D-176` names the fallback.
+- `JGROUPS_PING`, the transport's view and the workflow SPI are Keycloak internals; each has a test per supported version, and a missing piece degrades to the fallback of `R-CAP-13` and `R-CAP-14` or an empty workflow list, never a failure of Keycloak.
+- The per-node reports add a request per node and interval to the proxy; with 30 seconds and tens of nodes this stays at about one request per second.
+- The cutover's state machine replaces the transitions table, which the multi-node, flow and tracing tests also use; `CutoverTest` covers it before the end-to-end tests change.
+- The full verify takes longer with `PreflightIT` and `SamlIT`; both use the shared environment, and the plan's runtime check after each step reports it.
