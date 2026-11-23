@@ -138,7 +138,7 @@ Verified across the range for this milestone:
   7. cut back to `BLUE`, so the test leaves the environment as it found it.
   Why: the scenario needs a clone and a cutover, which the shared environment already offers; a second environment would add a minute to every run.
   Alternatives: its own environment (slower), a Docker restart of the proxy container (Docker may assign new host ports).
-- **D-82** The shared environment and the sandbox run a Jaeger all-in-one container; the Keycloak images are built with `--tracing-enabled=true` and export to it, and the proxy has tracing enabled.
+- **D-82** The shared environment and the sandbox run a Jaeger all-in-one container; the Keycloak images are built with `--tracing-enabled=true` and export to it, with `quarkus.otel.bsp.max.queue.size=16384` in `conf/quarkus.properties`, as a burst of tests filled the default queue of 2,048 spans, and the proxy has tracing enabled.
   The sandbox does this by default, with no option to set, and prints the Jaeger UI's URL next to the proxy's and the clusters' URLs.
   `TracingIT` logs in while recording and reads the trace from Jaeger's query API: one trace with the request's span, `switchyard dispatch`, `switchyard ingest`, `switchyard deliver` and `switchyard apply`, the attributes of `R-TRC-4`, and no user or session ID in any attribute.
   Why: the sandbox shows the latency Switchyard adds, which is what an operator wants to see; Jaeger starts in parallel with the databases.

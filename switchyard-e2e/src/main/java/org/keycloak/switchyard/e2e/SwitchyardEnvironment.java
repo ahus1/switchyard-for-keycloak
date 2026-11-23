@@ -577,6 +577,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return keycloakImage(cluster, version, features, 0);
     }
 
+    /** The spans each Keycloak node buffers for export to Jaeger, eight times OpenTelemetry's default. */
+    private static final int SPAN_QUEUE_SIZE = 16384;
+
     /** A rebuild gets a tag of its own, so the new container does not start from the image of an earlier build. */
     private Future<String> keycloakImage(String cluster, String version, String features, int rebuild) {
         String tag = E2eSettings.imageTag(version);
@@ -584,7 +587,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
                 + (rebuild == 0 ? "" : ":rebuild-" + rebuild);
         ImageFromDockerfile image = new ImageFromDockerfile(name, true)
-                .withFileFromPath("switchyard-spi.jar", settings.spiJar());
+                .withFileFromPath("switchyard-spi.jar", settings.spiJar())
+                // a burst of tests fills the default queue of 2,048 spans, and the exporter drops the spans that do not fit
+                .withFileFromString("quarkus.properties", "quarkus.otel.bsp.max.queue.size=" + SPAN_QUEUE_SIZE + "\n");
         if (!tag.equals(version)) {
             // the tag nightly moves, so the build pulls it instead of using a cached image (R-CI-11)
             image.withBuildImageCmdModifier(cmd -> cmd.withPull(true));
@@ -598,7 +603,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
         return image.withDockerfileFromBuilder(builder -> {
             builder.from("quay.io/keycloak/keycloak:" + tag)
-                    .copy("switchyard-spi.jar", "/opt/keycloak/providers/");
+                    .copy("switchyard-spi.jar", "/opt/keycloak/providers/")
+                    .copy("quarkus.properties", "/opt/keycloak/conf/");
             if (!tag.equals(version)) {
                 // the nightly build refuses a database that a release migrated, such as BLUE's copy, unless allowed (R-CI-11)
                 builder.env("KC_SPI_DATASTORE__LEGACY__ALLOW_MIGRATE_EXISTING_DATABASE_TO_SNAPSHOT", "true");
