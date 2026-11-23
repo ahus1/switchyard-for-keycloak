@@ -2,6 +2,12 @@
   "realm": "switchyard",
   "enabled": true,
   "revokeRefreshToken": false,
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyInitialCounter": 0,
+  "otpPolicyLookAheadWindow": 3,
   "eventsEnabled": false,
   "eventsListeners": [
     "jboss-logging"

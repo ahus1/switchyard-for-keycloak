@@ -93,44 +93,7 @@ class FederatedUsersIT {
                 () -> value.equals(green.admin().get(REALM_PATH + "/users/" + userId).path("firstName").asText()));
     }
 
-    /** Step 1: a user without import sets up OTP on BLUE, then logs in with an OTP code on GREEN, and on BLUE again after the rollback. */
-    @Test
-    void otpSetUpOnBlueWorksOnGreenAndAfterTheRollback() {
-        ProxyNode proxy = environment.proxy();
-        KeycloakNode blue = environment.blueNode();
-        KeycloakNode green = environment.greenNode();
-        String userId = federatedUser(2);
-        String username = SwitchyardEnvironment.TEST_FEDERATION_USERS.get(2);
-        String password = environment.secrets().userPassword();
-        String clientSecret = environment.secrets().clientSecret();
-        ObjectNode representation = (ObjectNode) blue.admin().get(REALM_PATH + "/users/" + userId);
-        representation.putArray("requiredActions").add("CONFIGURE_TOTP");
-        blue.admin().put(REALM_PATH + "/users/" + userId, representation);
-
-        Browser setUp = new Browser(proxy.publicUrl(), proxy.publicUrl());
-        // Switchyard replicates the used codes (SINGLE_USE_PUT), so each login enters a code of a period that no earlier one used
-        Set<Long> usedPeriods = new HashSet<>(List.of(Browser.period(System.currentTimeMillis())));
-        setUp.login(username, password, clientSecret);
-        usedPeriods.add(Browser.period(System.currentTimeMillis()));
-        String secret = setUp.otpSecret();
-        awaitDelivered();
-        assertEquals(credential(blue, userId, "otp").get("id").asText(), credential(green, userId, "otp").get("id").asText(), "the OTP credential");
-        assertEquals(0, green.admin().get(REALM_PATH + "/users/" + userId).get("requiredActions").size(), "the required action is done on GREEN");
-        try {
-            proxy.cutover("GREEN");
-            JsonNode onGreen = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
-                    .login(username, password, clientSecret);
-            assertEquals(userId, Browser.claims(onGreen.get("access_token").asText()).get("sub").asText());
-
-            awaitDelivered();
-            proxy.cutover("BLUE");
-            JsonNode onBlue = new Browser(proxy.publicUrl(), proxy.publicUrl()).otpCode(Browser.unusedTotp(secret, usedPeriods))
-                    .login(username, password, clientSecret);
-            assertEquals(userId, Browser.claims(onBlue.get("access_token").asText()).get("sub").asText());
-        } finally {
-            restoreBlue();
-        }
-    }
+    // Step 1, OTP set up on BLUE across a switch and a rollback, runs in LdapIT with a user without import of the directory
 
     /** Step 2: an administrator's required action and removed role mapping of a user without import reach GREEN without a login (L-24). */
     @Test
