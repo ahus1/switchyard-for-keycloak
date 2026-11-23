@@ -47,7 +47,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The temporary file and the probe named per instance, and the warnings at shutdown with pending batches, at start with a recording state file, and for nodes reporting another capture state until the proxy has pushed its own (`R-PRX-51`, `R-PRX-52`).
   Done when: `FileStateStoreTest` covers two instances on one directory; `ShutdownReportTest` and `CaptureMonitorTest` cover the warnings.
 
-- [ ] **T-131 Delivery pool and failures.**
+- [x] **T-131 Delivery pool and failures.**
   The deliverer's pool sized to the delivery concurrency, the rate-limited `WARN` line for a failed delivery, and the resync body of a rejected batch in its `WARN` line and in the status JSON (`R-DLV-14` … `R-DLV-16`).
   Done when: `DeliveryTest` covers as many deliveries in flight as the concurrency, the rate limit and the resync body.
 

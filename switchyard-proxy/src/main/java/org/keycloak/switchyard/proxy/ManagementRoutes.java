@@ -164,7 +164,7 @@ public class ManagementRoutes {
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = store.stats(cluster);
             var failures = store.failed(cluster).stream()
-                    .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason()))
+                    .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason(), f.resync()))
                     .toList();
             targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster), stats.pending(), stats.delivered(),
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),

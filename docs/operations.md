@@ -316,7 +316,7 @@ printf %s switchyard-key-id | openssl dgst -sha256 -mac HMAC -macopt hexkey:$(pr
 ```
 
 If the clusters have different keys, every batch fails on the other cluster.
-The proxy counts them as failed in the status and logs `Cluster … rejected batch …` with the reason, and the other cluster logs:
+The proxy counts them as failed in the status and logs `Cluster … rejected batch …` with the reason and the body to resync them, and the other cluster logs:
 
 ```text
 WARN  [org.keycloak.switchyard.spi.apply.ApplyResource] (executor-thread-1) Rejected batch 6f1c… from BLUE for realm switchyard with keyId 999b9b677e9863fd at item 0: the batch is encrypted with key 999b9b677e9863fd, not with key 2a41c0e8d7b35f60
@@ -948,8 +948,8 @@ After a switch, the resync from the log of the previous cluster no longer applie
 A `WARN` line that starts with `Capture failed in realm` means the extension could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
 Resync those users and sessions with a body you write yourself, for example `{"users":["<user ID>"],"sessions":[{"id":"<session ID>","userId":"<user ID>"}]}`.
 
-Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the proxy logs a `WARN` line `Cluster … rejected batch …` with the reason.
-Fix the cause, usually a structural change that broke the freeze or a different [encryption key](#the-encryption-key), and resync the users.
+Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the proxy logs a `WARN` line `Cluster … rejected batch …` with the reason and the body to resync them, which the status JSON lists as `resync` too.
+Fix the cause, usually a structural change that broke the freeze or a different [encryption key](#the-encryption-key), and resync with that body.
 
 ## The race guard
 

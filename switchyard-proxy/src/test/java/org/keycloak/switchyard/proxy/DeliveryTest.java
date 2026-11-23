@@ -120,6 +120,25 @@ class DeliveryTest {
         }
     }
 
+    private static final List<String> LOG_LINES = new CopyOnWriteArrayList<>();
+    private static final java.util.logging.Logger DELIVERER_LOGGER = java.util.logging.Logger.getLogger(Deliverer.class.getName());
+    private static final java.util.logging.Handler LOG_HANDLER = new java.util.logging.Handler() {
+        @Override
+        public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+                LOG_LINES.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+            }
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
     private Stub blueStub;
     private Stub greenStub;
     private SwitchyardEventStore store;
@@ -145,6 +164,19 @@ class DeliveryTest {
     void setUp() throws Exception {
         blueStub = new Stub();
         greenStub = new Stub();
+        LOG_LINES.clear();
+        DELIVERER_LOGGER.addHandler(LOG_HANDLER);
+        start(Map.of());
+    }
+
+    private void restart(Map<String, String> extra) {
+        worker.close();
+        captureMonitor.close();
+        deliverer.close();
+        start(extra);
+    }
+
+    private void start(Map<String, String> extra) {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.secret", "s3cret-s3cret-s3cret-s3cret-s3cret");
         properties.put("switchyard.clusters.blue.url", "http://localhost:" + blueStub.port());
@@ -155,6 +187,7 @@ class DeliveryTest {
         properties.put("switchyard.delivery.max-backoff", MAX_BACKOFF_MS + "ms");
         properties.put("switchyard.delivery.poll-interval", "20ms");
         properties.put("switchyard.readiness.interval", "10ms");
+        properties.putAll(extra);
         SwitchyardConfig config = ConfigTest.map(properties);
 
         store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
@@ -172,6 +205,7 @@ class DeliveryTest {
 
     @AfterEach
     void tearDown() throws Exception {
+        DELIVERER_LOGGER.removeHandler(LOG_HANDLER);
         worker.close();
         captureMonitor.close();
         deliverer.close();
@@ -459,6 +493,61 @@ class DeliveryTest {
         assertEquals(1, failed.size());
         assertEquals("item 1: nope", failed.get(0).reason());
         assertEquals(1, store.stats(ClusterName.GREEN).delivered());
+    }
+
+    @Test
+    void keepsAsManyDeliveriesInFlightAsTheConcurrencyAllows() throws Exception {
+        restart(Map.of("switchyard.delivery.concurrency", "8"));
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        for (int i = 0; i < 9; i++) {
+            toGreen("u" + i, "s" + i);
+        }
+
+        await("eight deliveries in flight", () -> greenStub.arrivals.size() == 8);
+        Thread.sleep(100);
+        assertEquals(8, greenStub.arrivals.size(), "the ninth waits for a free slot");
+        await("all delivered", () -> {
+            greenStub.gates.values().forEach(g -> g.tryComplete(204));
+            return store.stats(ClusterName.GREEN).delivered() == 9;
+        });
+    }
+
+    @Test
+    void logsTheResyncBodyOfARejectedBatchAndKeepsItInTheStatus() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        greenStub.auto = label -> 422;
+        assertEquals(DeliveryOutcome.FAILED, get(toGreen("the-user", "the-session")).outcome());
+
+        String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"the-session\",\"userId\":\"the-user\"}]}"));
+        assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ") && l.contains(": item 1: nope; to resync, send ")
+                && l.endsWith(expected)), LOG_LINES.toString());
+        FailedBatch failed = store.failed(ClusterName.GREEN).get(0);
+        assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(failed.resync()));
+    }
+
+    @Test
+    void logsAFailedDeliveryOncePerClusterAndStatusPerMinute() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        greenStub.auto = label -> 500;
+        toGreen("a", "w1");
+        await("first attempt", () -> greenStub.arrivalsOf("w1") >= 3);
+        toGreen("b", "w2");
+        await("second batch", () -> greenStub.arrivalsOf("w2") >= 2);
+        assertEquals(1, warnings("Delivery to cluster GREEN failed with 500 ").size(), LOG_LINES.toString());
+
+        greenStub.auto = label -> 503;
+        await("another status", () -> warnings("Delivery to cluster GREEN failed with 503 ").size() == 1);
+        assertTrue(warnings("Delivery to cluster GREEN failed with 500 ").get(0).contains("(seqId "));
+        assertTrue(warnings("Delivery to cluster BLUE").isEmpty());
+    }
+
+    private List<String> warnings(String prefix) {
+        return LOG_LINES.stream().filter(l -> l.startsWith(prefix)).toList();
     }
 
     @Test

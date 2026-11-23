@@ -149,7 +149,7 @@ The proxy answers `409` with one of these reasons, and changes nothing.
 | `targets.<cluster>.oldestPendingSeqId` | The `seqId` of the oldest pending batch; `null` when there is none. | `null`, or moving on. |
 | `targets.<cluster>.delivered` | Batches the cluster applied since the proxy started. | Growing with the traffic. |
 | `targets.<cluster>.failed` | Batches the cluster rejected as not applicable since the proxy started. | `0`; otherwise read `failedBatches`, fix the cause and resync. |
-| `targets.<cluster>.failedBatches` | For each failed batch its `seqId`, `batchId`, `realm`, `sourceCluster` and `reason`, without item contents. | Empty. |
+| `targets.<cluster>.failedBatches` | For each failed batch its `seqId`, `batchId`, `realm`, `sourceCluster`, `reason` and `resync`, the body that resyncs its users and sessions, without item contents. | Empty. |
 | `targets.<cluster>.rejected` | Batches the proxy refused because the cluster's queue was full. | `0`; otherwise resync them from the extension's log. |
 | `targets.<cluster>.lastError` | The last delivery error, such as `HTTP 503` or a connection error; `null` when there is none. | `null`, or an old error while everything else is healthy. |
 | `targets.<cluster>.droppedItems` | Session updates that a later sign-out superseded. | Any value. |
@@ -191,7 +191,8 @@ The [operations guide](operations.md) explains the cases in more depth.
 
 | Message | Action |
 |---|---|
-| `Cluster … rejected batch … (seqId …): …` | Fix the cause the reason names, and resync the users of the batch. |
+| `Cluster … rejected batch … (seqId …): …; to resync, send …` | Fix the cause the reason names, and resync with the body the line names. |
+| `Delivery to cluster … failed with … (seqId …), retrying in … ms` | Check that the cluster is up and reachable; the proxy retries, and logs this at most once per cluster, status and minute. |
 | `The queue for … is full (switchyard.queue.max-size) and rejects batches; …` | Make the cluster ready, or [purge](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) the queue of a cluster that will not return; then resync the batches from the extension's log. |
 | `Shutdown discarded queued batch … from … for …: …; to resync, send …` | Resync through the cluster that sent the batch. |
 | `The proxy shuts down while the clusters record; …` | Start the proxy again soon; resync what the clusters log as failed dispatches meanwhile. |

@@ -9,6 +9,7 @@ import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.client.HttpResponse;
 import io.vertx.ext.web.client.WebClient;
+import io.vertx.ext.web.client.WebClientOptions;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 
 /**
@@ -44,6 +46,7 @@ public class Deliverer {
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final Map<Long, Integer> attempts = new ConcurrentHashMap<>();
+    private final RateLimitedLog failureLog = new RateLimitedLog(LOG);
     private final Object claimLock = new Object();
     private final List<Consumer<ClusterName>> finishedListeners = new CopyOnWriteArrayList<>();
 
@@ -55,7 +58,7 @@ public class Deliverer {
         this.mapper = mapper;
         this.versions = versions;
         this.tracing = tracing;
-        this.client = WebClient.create(vertx);
+        this.client = WebClient.create(vertx, new WebClientOptions().setMaxPoolSize(config.delivery().concurrency()));
         for (ClusterName name : ClusterName.values()) {
             slots.put(name, new AtomicInteger());
         }
@@ -142,7 +145,8 @@ public class Deliverer {
                 spanOutcome = "applied";
             } else if (response != null && response.statusCode() == 422) {
                 String reason = rejectionReason(response);
-                LOG.warnf("Cluster %s rejected batch %s (seqId %d): %s", target, queued.batch().batchId(), seqId, reason);
+                LOG.warnf("Cluster %s rejected batch %s (seqId %d): %s; to resync, send %s", target, queued.batch().batchId(), seqId, reason,
+                        resyncBody(queued));
                 store.complete(seqId, DeliveryOutcome.FAILED, reason);
                 attempts.remove(seqId);
                 outcome = DeliveryOutcome.FAILED;
@@ -150,7 +154,10 @@ public class Deliverer {
             } else {
                 String error = response != null ? "HTTP " + response.statusCode() : String.valueOf(cause);
                 Duration backoff = backoff(attempts.merge(seqId, 1, Integer::sum));
-                LOG.debugf("Delivery of seqId %d to %s failed, retrying in %s: %s", seqId, target, backoff, error);
+                String kind = response != null ? String.valueOf(response.statusCode()) : errorKind(cause);
+                if (!failureLog.warn(target + " " + kind, "Delivery to cluster %s failed with %s (seqId %d), retrying in %d ms", target, kind, seqId, backoff.toMillis())) {
+                    LOG.debugf("Delivery of seqId %d to %s failed, retrying in %s: %s", seqId, target, backoff, error);
+                }
                 store.release(seqId, backoff, error);
                 vertx.setTimer(backoff.toMillis() + 5, id -> notifyFinished(target));
                 outcome = DeliveryOutcome.QUEUED;
@@ -173,6 +180,27 @@ public class Deliverer {
             delay = delay.multipliedBy(2);
         }
         return delay.compareTo(max) > 0 ? max : delay;
+    }
+
+    private static String errorKind(Throwable cause) {
+        for (Throwable t = cause; t != null; t = t.getCause()) {
+            if (t instanceof java.util.concurrent.TimeoutException || t instanceof java.net.http.HttpTimeoutException
+                    || t.getClass().getSimpleName().contains("Timeout")) {
+                return "timeout";
+            }
+            if (t instanceof java.net.ConnectException || (t.getMessage() != null && t.getMessage().contains("Connection refused"))) {
+                return "connection refused";
+            }
+        }
+        return cause == null ? "unknown error" : cause.getClass().getSimpleName();
+    }
+
+    private String resyncBody(QueuedBatch queued) {
+        try {
+            return mapper.writeValueAsString(BatchSummary.of(queued.batch().batchId(), queued.batch().realm(), queued.batch().items()).resync());
+        } catch (Exception e) {
+            return "{}";
+        }
     }
 
     private String rejectionReason(HttpResponse<Buffer> response) {

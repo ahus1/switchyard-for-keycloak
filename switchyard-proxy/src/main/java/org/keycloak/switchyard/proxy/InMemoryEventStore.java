@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.stream.Collectors;
+import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
@@ -268,7 +269,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 queue.delivered++;
             } else {
                 queue.failed.put(seqId, new FailedBatch(
-                        seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason));
+                        seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
+                        BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync()));
                 queue.lastError = reason;
             }
         }

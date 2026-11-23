@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.ResyncRequest;
 
 /**
  * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
@@ -47,6 +48,6 @@ public record StatusResponse(String proxyVersion, Mode mode, @JsonInclude(JsonIn
             Capture capture) {
     }
 
-    public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason) {
+    public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason, ResyncRequest resync) {
     }
 }
