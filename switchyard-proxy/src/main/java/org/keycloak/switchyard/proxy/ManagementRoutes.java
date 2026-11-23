@@ -198,7 +198,11 @@ public class ManagementRoutes {
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
                     hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
-                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, captureStatus(cluster)));
+                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, captureStatus(cluster),
+                    nodeReports.reports(cluster).stream()
+                            .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().cacheCluster(),
+                                    e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
+                            .toList()));
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")

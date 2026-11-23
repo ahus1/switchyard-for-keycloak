@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.spi.capture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.NodeReport.CacheCluster;
+import org.keycloak.switchyard.common.NodeReport.View;
+import org.keycloak.switchyard.spi.capture.NodeReporter.Membership;
+import org.keycloak.switchyard.spi.capture.NodeReporter.Row;
+
+class NodeReporterTest {
+
+    private static final Membership MEMBER = new Membership("blue-0", "blue", new View("3", List.of("blue-0", "blue-1")));
+
+    @Test
+    void groupsFreshRowsByCacheClusterAndIgnoresStaleOnes() {
+        List<Row> rows = List.of(new Row("blue-1", "blue", 100L), new Row("blue-0", "blue", 95L), new Row("other-0", "other", 90L),
+                new Row("gone-0", "other", 89L), new Row("old-0", "blue", null));
+
+        assertEquals(List.of(new CacheCluster("blue", List.of("blue-0", "blue-1")), new CacheCluster("other", List.of("other-0"))),
+                NodeReporter.cacheClusters(rows, 90, MEMBER));
+    }
+
+    @Test
+    void reportsOnlyItsOwnCacheClusterWithoutFreshRowsOrTheColumn() {
+        List<CacheCluster> own = List.of(new CacheCluster("blue", List.of("blue-0", "blue-1")));
+
+        assertEquals(own, NodeReporter.cacheClusters(null, 90, MEMBER));
+        assertEquals(own, NodeReporter.cacheClusters(List.of(new Row("old-0", "blue", 10L)), 90, MEMBER));
+        assertEquals(List.of(), NodeReporter.cacheClusters(List.of(), 90, new Membership("local", null, new View(null, List.of("local")))));
+    }
+}

@@ -106,6 +106,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private KeycloakNode blueNode;
     private KeycloakNode greenNode;
     private KeycloakNode secondBlueNode;
+    private KeycloakNode secondGreenNode;
+    private Future<String> statelessGreenImage;
     private Future<String> blueImage;
     /** The build options of both clusters' images on the latest version, or {@code null} for BLUE on the baseline version. */
     private String latestFeatures;
@@ -284,9 +286,20 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             throw new IllegalStateException("Clone the BLUE database first");
         }
         cloned = false;
-        Future<String> image = keycloakImage("GREEN", settings.greenVersion(), "--features=stateless");
-        greenNode = startKeycloak("GREEN", "GREEN", "kc-green", image, "db-green", false, env);
+        statelessGreenImage = keycloakImage("GREEN", settings.greenVersion(), "--features=stateless");
+        greenNode = startKeycloak("GREEN", "GREEN", "kc-green", statelessGreenImage, "db-green", false, env);
         return greenNode;
+    }
+
+    /**
+     * Starts a second stateless node of {@code GREEN} on its database, after {@link #startStatelessGreen}; with another
+     * {@code KC_CACHE_EMBEDDED_CLUSTER_NAME} in {@code env}, it forms a cache cluster of its own on the same database.
+     */
+    public KeycloakNode startSecondStatelessGreen(Map<String, String> env) {
+        if (statelessGreenImage == null) {
+            throw new IllegalStateException("Start the stateless GREEN first");
+        }
+        return secondGreenNode = startKeycloak("GREEN-2", "GREEN", "kc-green-2", statelessGreenImage, "db-green", false, env);
     }
 
     /**
@@ -378,6 +391,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
         if (greenNode != null) {
             out.append(tail("GREEN", greenNode.logs()));
+        }
+        if (secondGreenNode != null) {
+            out.append(tail("GREEN-2", secondGreenNode.logs()));
         }
         return out.toString();
     }

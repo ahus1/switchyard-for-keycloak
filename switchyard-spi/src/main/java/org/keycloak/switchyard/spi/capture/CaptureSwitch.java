@@ -37,6 +37,8 @@ public final class CaptureSwitch {
     // null while the node sleeps: the database has no record, or a SLEEPING record of an earlier release (R-CAP-1, R-CAP-4)
     private volatile CaptureRecord record;
     private volatile boolean recording;
+    private volatile Runnable onChange = () -> {
+    };
 
     CaptureSwitch(SwitchyardConfig config, LongSupplier clock) {
         this.cluster = config.cluster();
@@ -47,6 +49,11 @@ public final class CaptureSwitch {
     /** Whether the node captures and sends its changes (R-CAP-3). */
     public boolean recording() {
         return recording;
+    }
+
+    /** Runs after each change of the node's capture state, such as the node report (R-CAP-12). */
+    public void onChange(Runnable listener) {
+        this.onChange = listener;
     }
 
     public long refreshIntervalMillis() {
@@ -118,6 +125,7 @@ public final class CaptureSwitch {
         if (recording != nowRecording) {
             recording = nowRecording;
             LOG.infof("Switchyard on this node of %s is now %s", cluster, nowRecording ? CaptureState.RECORDING : CaptureState.SLEEPING);
+            onChange.run();
         }
     }
 

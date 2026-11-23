@@ -107,7 +107,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   `NodeReport` in `switchyard-common`, `POST /q/switchyard/nodes` with the secret, and `NodeReports` with silence after two refresh intervals (`R-CAP-15`, `D-171`).
   Done when: `WireContractTest` covers the round trip and unknown fields; `NodeReportsTest` covers storing, replacing, silence and `401`.
 
-- [ ] **T-144 Node reports from the extension.**
+- [x] **T-144 Node reports from the extension.**
   `NodeReporter` with the node name, the view from the transport, the cache clusters from `JGROUPS_PING` and the per-node facts, sent at start, after a capture change and at each refresh interval (`R-CAP-12` … `R-CAP-14`, `A-65`, `A-66`).
   Done when: `MultiNodeIT` shows a report from each node with the same members; `StatelessIT` shows the cache clusters that share the database; the extension works on 26.6.4 without `last_update` and without a transport.
 

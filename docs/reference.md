@@ -195,6 +195,14 @@ The first column names the code, see [Codes](#codes).
 | `targets.<cluster>.capture.stored` | Whether the cluster records after a stored capture state; `false` while it sleeps. | `true` once you wake Switchyard. |
 | `targets.<cluster>.capture.ageMillis` | How long ago the cluster's capture state was set to `RECORDING`; none while it sleeps. | Larger than `refreshIntervalMillis` before you clone or switch. |
 | `targets.<cluster>.capture.refreshIntervalMillis` | How often each node of the cluster reads the capture state again. | The extension's `capture-refresh-interval`. |
+| `targets.<cluster>.nodes` | The latest report of each node of the cluster since the proxy started; each node reports at its start, after each change of its capture state and of its cache cluster, and every capture refresh interval. | One entry per node you run. |
+| `targets.<cluster>.nodes[].name` | The node's name in its cache cluster. | The names of your nodes. |
+| `targets.<cluster>.nodes[].captureState` | The capture state the node acts on. | The desired `capture`. |
+| `targets.<cluster>.nodes[].cacheCluster` | The name of the node's cache cluster; `null` without one, such as with `--cache=local`. | The same for every node of the cluster. |
+| `targets.<cluster>.nodes[].view` | The node's view of its cache cluster: `id` and the `members` by name; without a cache cluster, only the node itself. | The same `members` for every node, listing all of them. |
+| `targets.<cluster>.nodes[].sharedDatabase` | Each cache cluster whose nodes announce themselves in the cluster's database within the last minute, as `name` and `members`; Keycloak before 26.7 records no time for these entries, so the node lists only its own cache cluster. | One cache cluster with all your nodes. |
+| `targets.<cluster>.nodes[].receivedAt` | When the proxy received the node's latest report. | Within the last refresh interval. |
+| `targets.<cluster>.nodes[].silent` | Whether the node has not reported for two capture refresh intervals. | `false`; a node you stopped stays listed until the proxy restarts. |
 
 A script matches the codes and the schema version, not the free text of a reason.
 

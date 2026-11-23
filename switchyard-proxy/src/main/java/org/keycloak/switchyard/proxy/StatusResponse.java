@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.ResyncRequest;
 
 /**
@@ -57,7 +58,16 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
             long inFlight,
             @JsonInclude(JsonInclude.Include.ALWAYS) String lastError,
             List<Failure> failedBatches,
-            Capture capture) {
+            Capture capture,
+            List<Node> nodes) {
+    }
+
+    /**
+     * The latest report of one node of the cluster (R-CAP-12, R-CAP-15): its name, capture state, cache cluster and view, the cache
+     * clusters that share its database, when the proxy received the report, and whether the node has stopped reporting since.
+     */
+    public record Node(String name, CaptureState captureState, @JsonInclude(JsonInclude.Include.ALWAYS) String cacheCluster,
+            NodeReport.View view, List<NodeReport.CacheCluster> sharedDatabase, Instant receivedAt, boolean silent) {
     }
 
     public record Failure(long seqId, UUID batchId, String realm, ClusterName sourceCluster, String reason, ResyncRequest resync) {

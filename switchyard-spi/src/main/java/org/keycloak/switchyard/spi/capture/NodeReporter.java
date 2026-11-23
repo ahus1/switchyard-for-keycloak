@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.spi.capture;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import jakarta.persistence.EntityManager;
+
+import org.infinispan.Cache;
+import org.infinispan.factories.GlobalComponentRegistry;
+import org.infinispan.manager.EmbeddedCacheManager;
+import org.infinispan.notifications.Listener;
+import org.infinispan.notifications.cachemanagerlistener.annotation.ViewChanged;
+import org.infinispan.notifications.cachemanagerlistener.event.ViewChangedEvent;
+import org.infinispan.remoting.transport.Transport;
+import org.jboss.logging.Logger;
+import org.keycloak.common.Version;
+import org.keycloak.common.util.Time;
+import org.keycloak.connections.infinispan.InfinispanConnectionProvider;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
+import org.keycloak.connections.jpa.util.JpaUtils;
+import org.keycloak.events.EventStoreProvider;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.SingleUseObjectProvider;
+import org.keycloak.models.UserProvider;
+import org.keycloak.models.utils.KeycloakModelUtils;
+import org.keycloak.provider.Provider;
+import org.keycloak.provider.ProviderFactory;
+import org.keycloak.provider.Spi;
+import org.keycloak.storage.federated.UserFederatedStorageProvider;
+import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.common.WireHeaders;
+import org.keycloak.switchyard.spi.RateLimit;
+import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.SwitchyardConfig;
+
+/**
+ * Sends the node's report to the proxy at its start, after a capture change or its notification, after a change of its cache
+ * cluster's view, and at each capture refresh interval (R-CAP-12 … R-CAP-14); a failure logs at most one {@code WARN} line per minute and never reaches a request.
+ */
+public final class NodeReporter implements AutoCloseable {
+
+    /** The path of the proxy's node report endpoint, below {@code proxy-url}. */
+    static final String NODES_PATH = "/q/switchyard/nodes";
+    /** Rows of {@code JGROUPS_PING} older than this belong to nodes that no longer run (R-CAP-14). */
+    static final long STALE_SECONDS = 60;
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    // by name, since the revoked token SPI exists only from Keycloak 26.7 (D-41)
+    private static final Set<String> WRAPPED = Set.of(UserProvider.class.getName(), UserFederatedStorageProvider.class.getName(),
+            EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider");
+    private static final Logger LOG = Logger.getLogger(NodeReporter.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final KeycloakSessionFactory factory;
+    private final Dispatcher dispatcher;
+    private final URI url;
+    private final HttpClient http;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "switchyard-node-report");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicBoolean queued = new AtomicBoolean();
+    private final AtomicBoolean listening = new AtomicBoolean();
+    private final RateLimit warnings = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
+    private volatile boolean failing;
+
+    public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
+        this.factory = factory;
+        this.dispatcher = dispatcher;
+        this.url = URI.create(dispatcher.config().proxyUrl().toString().replaceAll("/+$", "") + NODES_PATH);
+        this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build();
+    }
+
+    /** Sends a report soon, on the reporter's own thread; a request for a report while one waits joins it. */
+    public void trigger() {
+        if (queued.compareAndSet(false, true)) {
+            try {
+                executor.execute(this::run);
+            } catch (RejectedExecutionException e) {
+                queued.set(false);
+            }
+        }
+    }
+
+    private void run() {
+        queued.set(false);
+        try {
+            send(KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build));
+        } catch (RuntimeException e) {
+            failed(e.toString());
+        }
+    }
+
+    private NodeReport build(KeycloakSession session) {
+        SwitchyardConfig config = dispatcher.config();
+        Membership membership = membership(session, this);
+        List<NodeReport.CacheCluster> shared = sharedDatabase(membership);
+        return new NodeReport(config.cluster(), membership.nodeName(), dispatcher.capture().report().record().state(),
+                dispatcher.capture().refreshIntervalMillis(), membership.cacheCluster(), membership.view(), shared,
+                facts(session.getKeycloakSessionFactory(), config), System.currentTimeMillis());
+    }
+
+    record Membership(String nodeName, String cacheCluster, NodeReport.View view) {
+    }
+
+    // R-CAP-13: the members of the transport's view carry the names that the node info gives each node
+    private static Membership membership(KeycloakSession session, NodeReporter reporter) {
+        InfinispanConnectionProvider infinispan = session.getProvider(InfinispanConnectionProvider.class);
+        String nodeName = infinispan.getNodeInfo().nodeName();
+        EmbeddedCacheManager manager = cacheManager(infinispan);
+        Transport transport = manager == null ? null : GlobalComponentRegistry.componentOf(manager, Transport.class);
+        if (transport == null || transport.getMembers() == null) {
+            return new Membership(nodeName, null, new NodeReport.View(null, List.of(nodeName)));
+        }
+        if (reporter.listening.compareAndSet(false, true)) {
+            manager.addListener(reporter.new ViewListener());
+        }
+        List<String> members = transport.getMembers().stream().map(Object::toString).sorted().toList();
+        return new Membership(nodeName, manager.getClusterName(), new NodeReport.View(String.valueOf(transport.getViewId()), members));
+    }
+
+    /** Reports a joined or left member at once, rather than at the next refresh interval. */
+    @Listener
+    public final class ViewListener {
+
+        @ViewChanged
+        public void viewChanged(ViewChangedEvent event) {
+            trigger();
+        }
+    }
+
+    private static EmbeddedCacheManager cacheManager(InfinispanConnectionProvider infinispan) {
+        for (String name : InfinispanConnectionProvider.ALL_CACHES_NAME) {
+            try {
+                Cache<Object, Object> cache = infinispan.getCache(name, false);
+                if (cache != null) {
+                    return cache.getCacheManager();
+                }
+            } catch (RuntimeException e) {
+                LOG.debugf("No embedded cache %s: %s", name, e.toString());
+            }
+        }
+        return null;
+    }
+
+    // R-CAP-14: in a transaction of its own, so that a failed read cannot touch the report's transaction
+    private List<NodeReport.CacheCluster> sharedDatabase(Membership membership) {
+        List<Row> rows;
+        try {
+            rows = KeycloakModelUtils.runJobInTransactionWithResult(factory, NodeReporter::readMembershipTable);
+        } catch (RuntimeException e) {
+            LOG.debugf("Cannot read the table JGROUPS_PING: %s", e.toString());
+            rows = null;
+        }
+        return cacheClusters(rows, Time.currentTime() - STALE_SECONDS, membership);
+    }
+
+    record Row(String name, String cacheCluster, Long lastUpdate) {
+    }
+
+    /** The rows of {@code JGROUPS_PING}, or {@code null} without the column {@code last_update}, as in 26.6. */
+    private static List<Row> readMembershipTable(KeycloakSession session) {
+        EntityManager em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
+        String table = JpaUtils.getTableNameForNativeQuery("JGROUPS_PING", em);
+        return em.<Connection, List<Row>>callWithConnection(connection -> {
+            try (Statement statement = connection.createStatement(); ResultSet result = statement.executeQuery("SELECT * FROM " + table)) {
+                ResultSetMetaData meta = result.getMetaData();
+                int name = column(meta, "name");
+                int cluster = column(meta, "cluster_name");
+                int lastUpdate = column(meta, "last_update");
+                if (name < 0 || cluster < 0 || lastUpdate < 0) {
+                    return null;
+                }
+                List<Row> rows = new ArrayList<>();
+                while (result.next()) {
+                    long value = result.getLong(lastUpdate);
+                    rows.add(new Row(result.getString(name), result.getString(cluster), result.wasNull() ? null : value));
+                }
+                return rows;
+            }
+        });
+    }
+
+    private static int column(ResultSetMetaData meta, String name) throws SQLException {
+        for (int i = 1; i <= meta.getColumnCount(); i++) {
+            if (name.equalsIgnoreCase(meta.getColumnName(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The cache clusters of the fresh rows with their members, sorted by name; without rows, or without the column {@code last_update}
+     * ({@code rows} is {@code null}), only the node's own cache cluster (R-CAP-14).
+     */
+    static List<NodeReport.CacheCluster> cacheClusters(List<Row> rows, long cutoffSeconds, Membership membership) {
+        Map<String, TreeSet<String>> clusters = new TreeMap<>();
+        if (rows != null) {
+            rows.stream()
+                    .filter(row -> row.name() != null && row.cacheCluster() != null && row.lastUpdate() != null && row.lastUpdate() >= cutoffSeconds)
+                    .forEach(row -> clusters.computeIfAbsent(row.cacheCluster(), key -> new TreeSet<>()).add(row.name()));
+        }
+        if (clusters.isEmpty()) {
+            return membership.cacheCluster() == null ? List.of()
+                    : List.of(new NodeReport.CacheCluster(membership.cacheCluster(), membership.view().members()));
+        }
+        return clusters.entrySet().stream().map(entry -> new NodeReport.CacheCluster(entry.getKey(), List.copyOf(entry.getValue()))).toList();
+    }
+
+    // R-PRE-6, R-PRE-7: the providers of each wrapped SPI, and the SPIs whose default provider is not Switchyard's wrapper
+    private NodeReport.Facts facts(KeycloakSessionFactory sessionFactory, SwitchyardConfig config) {
+        Map<String, List<String>> providers = new TreeMap<>();
+        List<String> bypassed = new ArrayList<>();
+        for (Spi described : sessionFactory.getSpis().stream().filter(s -> WRAPPED.contains(s.getProviderClass().getName()))
+                .sorted(Comparator.comparing(Spi::getName)).toList()) {
+            Class<? extends Provider> spi = described.getProviderClass();
+            String name = described.getName();
+            providers.put(name, sessionFactory.getProviderFactoriesStream(spi).map(ProviderFactory::getId).sorted().toList());
+            ProviderFactory<?> selected = sessionFactory.getProviderFactory(spi);
+            if (selected == null || !Switchyard.PROVIDER_ID.equals(selected.getId())) {
+                bypassed.add(name);
+            }
+        }
+        return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, dispatcher.cipher().keyId(), config.dispatchTimeout().toMillis(),
+                providers, bypassed);
+    }
+
+    private void send(NodeReport report) {
+        HttpRequest request = HttpRequest.newBuilder(url)
+                .timeout(TIMEOUT)
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + dispatcher.config().secret())
+                .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
+                .header(WireHeaders.SWITCHYARD_VERSION, Switchyard.VERSION)
+                .POST(HttpRequest.BodyPublishers.ofString(json(report)))
+                .build();
+        try {
+            HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
+            if (response.statusCode() / 100 != 2) {
+                failed("the proxy responded " + response.statusCode());
+                return;
+            }
+        } catch (IOException e) {
+            failed(e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+            return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            failed("interrupted");
+            return;
+        }
+        if (failing) {
+            failing = false;
+            LOG.infof("The node report of %s reaches the proxy again", report.nodeName());
+        }
+        LOG.debugf("Sent the node report %s", report);
+    }
+
+    private void failed(String reason) {
+        failing = true;
+        if (warnings.allow("report")) {
+            LOG.warnf("Cannot send the node report to %s: %s", url, reason);
+        } else {
+            LOG.debugf("Cannot send the node report to %s: %s", url, reason);
+        }
+    }
+
+    private static String json(Object value) {
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public void close() {
+        executor.shutdownNow();
+    }
+}

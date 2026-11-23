@@ -83,6 +83,29 @@ class MultiNodeIT {
         }
     }
 
+    // R-CAP-12 … R-CAP-14: each BLUE node reports the same view with both members, and its cache cluster as the one on its database
+    @Test
+    void eachNodeReportsTheSameView() {
+        Await.until(Duration.ofSeconds(30), "both BLUE nodes report one view with both members", () -> {
+            JsonNode nodes = environment.proxy().status().path("targets").path("BLUE").path("nodes");
+            return nodes.size() == 2 && nodes.get(0).path("view").equals(nodes.get(1).path("view"))
+                    && nodes.get(0).path("view").path("members").size() == 2;
+        });
+        JsonNode nodes = environment.proxy().status().path("targets").path("BLUE").path("nodes");
+        List<String> names = List.of(nodes.get(0).get("name").asText(), nodes.get(1).get("name").asText());
+        for (JsonNode node : nodes) {
+            assertFalse(node.get("silent").asBoolean());
+            assertEquals("RECORDING", node.get("captureState").asText());
+            assertEquals(names, new ObjectMapper().convertValue(node.path("view").path("members"), List.class));
+            assertEquals(nodes.get(0).get("cacheCluster"), node.get("cacheCluster"));
+            JsonNode shared = node.get("sharedDatabase");
+            assertEquals(1, shared.size(), shared.toString());
+            assertEquals(node.get("cacheCluster"), shared.get(0).get("name"));
+            assertEquals(node.path("view").path("members"), shared.get(0).get("members"));
+        }
+        assertEquals(1, environment.proxy().status().path("targets").path("GREEN").path("nodes").size());
+    }
+
     private static JsonNode capture(KeycloakNode node) {
         try {
             return new ObjectMapper().readTree(SharedEnvironment.capture(node, "master", environment.secrets().switchyardSecret(), null).body());

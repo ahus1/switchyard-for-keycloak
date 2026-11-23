@@ -19,6 +19,7 @@ import org.keycloak.storage.configuration.ServerConfigStorageProvider;
 import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.NodeReporter;
 import org.keycloak.timer.TimerProvider;
 
 /**
@@ -30,6 +31,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
     private Optional<SwitchyardConfig> config = Optional.empty();
     private Dispatcher dispatcher;
+    private NodeReporter reporter;
 
     @Override
     public void init(Config.Scope scope) {
@@ -76,19 +78,24 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     @Override
     public void postInit(KeycloakSessionFactory factory) {
         if (dispatcher != null) {
-            startCapture(factory, dispatcher.capture());
+            reporter = new NodeReporter(factory, dispatcher);
+            startCapture(factory, dispatcher.capture(), reporter);
         }
     }
 
-    // R-CAP-2, D-74, D-75: read before Keycloak serves requests, on the notification of another node, and every refresh interval
-    private static void startCapture(KeycloakSessionFactory factory, CaptureSwitch capture) {
+    // R-CAP-2, D-74, D-75: read before Keycloak serves requests, on the notification of another node, and every refresh interval;
+    // R-CAP-12: report the node to the proxy at the same times and after each change
+    private static void startCapture(KeycloakSessionFactory factory, CaptureSwitch capture, NodeReporter reporter) {
         KeycloakModelUtils.runJobInTransaction(factory, capture::read);
+        capture.onChange(reporter::trigger);
+        reporter.trigger();
         Runnable reread = () -> {
             try {
                 KeycloakModelUtils.runJobInTransaction(factory, capture::read);
             } catch (RuntimeException e) {
                 LOG.warnf("Cannot read the capture record %s: %s", CaptureSwitch.KEY, e.toString());
             }
+            reporter.trigger();
         };
         KeycloakModelUtils.runJobInTransaction(factory, session -> {
             session.getProvider(ClusterProvider.class).registerListener(CaptureSwitch.TASK_KEY, event -> reread.run());
@@ -111,6 +118,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
     @Override
     public void close() {
+        if (reporter != null) {
+            reporter.close();
+        }
     }
 
     @Override
