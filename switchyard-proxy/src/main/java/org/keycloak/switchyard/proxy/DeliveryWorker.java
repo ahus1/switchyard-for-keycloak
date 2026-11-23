@@ -58,7 +58,9 @@ public class DeliveryWorker {
     }
 
     private void pump(ClusterName target) {
-        if (!readiness.isReady(target)) {
+        boolean ready = readiness.isReady(target);
+        deliverer.expire(target, ready);
+        if (!ready) {
             return;
         }
         List<QueuedBatch> claimed = List.of();

@@ -77,7 +77,7 @@ Applying an older state after a newer one would lose a change, so the order matt
 ## Ordering
 
 The proxy delivers the batches of one target in `seqId` order whenever they share a user, a session or a single-use record, and delivers unrelated batches concurrently.
-A failed delivery is retried with backoff and blocks only the later batches that share something with it.
+A failed delivery is retried with backoff and blocks only the later batches that share something with it, until it has failed for the maximum retry time while the target was ready; the proxy then drops it as failed and frees them.
 
 ### The race guard
 

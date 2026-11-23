@@ -646,4 +646,51 @@ class DeliveryTest {
         greenStub.gate("second").complete(204);
         await("both delivered", () -> store.stats(ClusterName.GREEN).delivered() == 2);
     }
+
+    @Test
+    void givesUpABatchAfterTheMaximumRetryTimeAndLetsTheNextOneOfItsUserThrough() throws Exception {
+        restart(Map.of("switchyard.delivery.max-retry-time", "300ms"));
+        greenStub.ready = true;
+        greenStub.auto = label -> label.equals("a1") ? 500 : 204;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        assertEquals(DeliveryOutcome.QUEUED, get(toGreen("a", "a1")).outcome());
+        toGreen("a", "a2");
+
+        await("a1 given up", () -> store.stats(ClusterName.GREEN).failed() == 1);
+        await("a2 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
+        assertEquals(0, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
+        String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"a1\",\"userId\":\"a\"}]}"));
+        assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
+                && l.contains("HTTP 500") && l.endsWith(expected)), LOG_LINES.toString());
+        assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(store.failed(ClusterName.GREEN).get(0).resync()));
+        assertTrue(greenStub.arrivals.indexOf("a2") > greenStub.arrivals.lastIndexOf("a1"));
+    }
+
+    @Test
+    void countsTheRetryTimeOnlyWhileTheTargetIsReady() {
+        var clock = new InMemoryEventStoreTest.TestClock();
+        var timed = new InMemoryEventStore(new InMemorySequencer(), clock);
+        var limit = java.time.Duration.ofMinutes(5);
+        long seqId = timed.store(batch(ClusterName.BLUE, "a", "a1"));
+        assertEquals(1, timed.claimNext(ClusterName.GREEN, 1).size());
+        timed.release(seqId, java.time.Duration.ofMillis(100), "HTTP 500");
+
+        assertTrue(timed.expire(ClusterName.GREEN, true, limit).isEmpty());
+        clock.advance(java.time.Duration.ofMinutes(4));
+        assertTrue(timed.expire(ClusterName.GREEN, true, limit).isEmpty());
+        clock.advance(java.time.Duration.ofMinutes(10));
+        assertTrue(timed.expire(ClusterName.GREEN, false, limit).isEmpty());
+        clock.advance(java.time.Duration.ofMinutes(10));
+        assertTrue(timed.expire(ClusterName.GREEN, false, limit).isEmpty());
+        assertTrue(timed.expire(ClusterName.GREEN, true, limit).isEmpty(), "the time of the gap does not count");
+        clock.advance(java.time.Duration.ofMinutes(2));
+
+        var expired = timed.expire(ClusterName.GREEN, true, limit);
+        assertEquals(1, expired.size());
+        assertTrue(expired.get(0).reason().contains("HTTP 500"));
+        assertEquals(1, timed.stats(ClusterName.GREEN).failed());
+        assertEquals(0, timed.stats(ClusterName.GREEN).pending());
+        assertTrue(timed.pendingSeqIds(ClusterName.GREEN).isEmpty());
+    }
 }

@@ -177,6 +177,21 @@ public class Deliverer {
         return outcome;
     }
 
+    /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each with its resync body (R-DLV-5). */
+    void expire(ClusterName target, boolean ready) {
+        for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
+            attempts.remove(batch.seqId());
+            String resync;
+            try {
+                resync = mapper.writeValueAsString(batch.resync());
+            } catch (Exception e) {
+                resync = "{}";
+            }
+            LOG.warnf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; to resync, send %s",
+                    batch.batchId(), batch.seqId(), target, batch.reason(), resync);
+        }
+    }
+
     private Duration backoff(int attempt) {
         Duration max = config.delivery().maxBackoff();
         Duration delay = config.delivery().initialBackoff();

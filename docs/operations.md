@@ -511,6 +511,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 The proxy answers `200` with the mode and the time the drain ends, `400` for a draining mode, which names the mode to request instead, or `409` with the reason when it refuses.
 The `drain` parameter sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
+The closing step waits until the queue of the new cluster is empty; a batch that keeps failing ends that wait once it has failed for `switchyard.delivery.max-retry-time`, `5m` by default, counting only the time while the cluster is ready, and the proxy then drops it as failed, so resync it as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 It refuses a request for the mode it is in, one that would send regular traffic to a cluster that is not ready or has pending batches, and a request that starts a switch while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
 
 The procedure:
@@ -858,6 +859,7 @@ Most symptoms are a delay that heals itself; a change is lost only when the prox
 | Page `Problem`; `ready` `false` on a cluster that should run, `pending` growing | The proxy cannot reach the cluster's capture report; the status names the cause. | Fix the cluster or its URL, see [the reasons](reference.md#refusals); if the cluster will not return, stop it and [purge](#purge-the-queue-of-a-cluster-that-will-not-return) its queue. |
 | Page `Problem`; the cluster that the mode routes to is not `ready` | Users get errors from that cluster. | Fix it as any Keycloak outage; if the new version is at fault and the other cluster is ready with `pending` `0`, [roll back](#cutover). |
 | Page `Problem`; `failed` above `0`, `failedBatches` with a reason; proxy log `Cluster … rejected batch …` | The other cluster refused a batch; its changes are lost there. | Fix the cause, usually a broken freeze or another encryption key, and [resync](#failed-dispatches-and-resync) the users of the batch. |
+| Page `Problem`; `failedBatches` with a reason `gave up after …`; proxy log `Gave up delivering batch …` | The cluster failed every delivery of a batch for the maximum retry time while it was ready, and the proxy dropped the batch. | Fix the cluster, then [resync](#failed-dispatches-and-resync) with the body the log line names. |
 | `rejected` above `0`; proxy log `The queue for … is full`; Keycloak log `Dispatch failed for batch … the proxy responded 503` | The queue for that cluster was full and refused batches. | Make the cluster ready, or purge the queue of a cluster that will not return, then resync from the Keycloak log. |
 | Keycloak log `Dispatch failed for batch …` | The proxy did not accept a batch in time. | Resync with the body the line names. |
 | Keycloak log `Guard timed out for batch …` | A batch was sent without the race guard and may deliver an older state. | Resync once the queue has drained, see [The race guard](#the-race-guard). |
@@ -930,6 +932,15 @@ WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Dispa
 The extension logs this line also when the proxy rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
 The proxy then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
 A full queue usually means the other cluster has not been ready for a long time; resync once its queue drains.
+
+The proxy retries a batch whose delivery fails with an error or a status other than `204` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
+When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches`, and logs the body to resync:
+
+```text
+WARN  [org.keycloak.switchyard.proxy.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
+```
+
+Resync it once the cluster applies batches again; the later batches of the same users then proceed, and a switch in its closing step no longer waits for the batch.
 
 The body names users, sessions, revoked tokens and stored events by ID only, without credentials or other personal data, for example `{"users":["1b2c…"],"sessions":[],"revokedTokens":[{"id":"9a7d…","expiresAt":1794778570466}],"events":[{"id":"4e5f…","time":1794778510466}]}`; admin events are listed as `adminEvents` in the same form.
 A resync makes the extension read the current state of these users and sessions and send it to the other cluster.

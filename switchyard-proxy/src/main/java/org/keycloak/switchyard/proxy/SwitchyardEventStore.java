@@ -62,6 +62,12 @@ public interface SwitchyardEventStore {
      */
     void release(long seqId, Duration backoff, String error);
 
+    /**
+     * Counts the time since the previous call toward the retry time of each of the target's batches that failed a delivery, only while the target was ready
+     * at both calls, and moves those that are not claimed and have failed for longer than {@code maxRetryTime} to {@link #failed}; it returns them (R-DLV-5).
+     */
+    List<FailedBatch> expire(ClusterName target, boolean ready, Duration maxRetryTime);
+
     /** The {@code seqId}s of the target's batches that wait for a claim, including backed-off ones. */
     Set<Long> pendingSeqIds(ClusterName target);
 

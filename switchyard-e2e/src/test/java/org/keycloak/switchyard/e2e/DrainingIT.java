@@ -150,6 +150,46 @@ class DrainingIT {
         }
     }
 
+    // scenario step 7: a delivery that keeps failing while GREEN is ready holds the closing step until the maximum retry time drops the batch (R-DLV-5, R-PRX-45)
+    @Test
+    void aBatchThatKeepsFailingIsDroppedAndEndsTheWaitOfTheClosingStep() throws Exception {
+        ProxyNode proxy = environment.proxy();
+        TestUser user = createUser(environment.blueNode());
+        awaitDelivered();
+        long failedBefore = proxy.status().get("targets").get("GREEN").get("failed").asLong();
+
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
+                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "12");
+        try {
+            environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Dropped"));
+            Await.until(Duration.ofSeconds(10), "the batch queued for GREEN", () -> proxy.status().get("targets").get("GREEN").get("pending").asLong()
+                    + proxy.status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
+
+            proxy.cutover("GREEN", Duration.ZERO);
+            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
+            assertTrue(proxy.status().get("cutover").get("codes").toString().contains("PENDING_BATCHES"), proxy.status().get("cutover").toString());
+            assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the batch");
+
+            proxy.awaitMode("GREEN");
+            JsonNode green = proxy.status().get("targets").get("GREEN");
+            assertEquals(failedBefore + 1, green.get("failed").asLong());
+            JsonNode dropped = green.get("failedBatches").get(green.get("failedBatches").size() - 1);
+            assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
+            assertTrue(dropped.get("resync").toString().contains(user.id()), dropped.toString());
+            assertTrue(proxy.logs().contains("Gave up delivering batch " + dropped.get("batchId").asText()), "the WARN line");
+            proxy.cutover("BLUE");
+            HttpResponse<String> resync = environment.blueNode().admin().send("POST", SharedEnvironment.REALM_PATH + "/switchyard/resync", dropped.get("resync").toString());
+            assertEquals(202, resync.statusCode(), resync.body());
+        } finally {
+            lock.join();
+            awaitDelivered();
+            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
+                proxy.cutover("BLUE");
+            }
+        }
+    }
+
     private static java.util.List<String> timelineKinds(ProxyNode proxy) {
         java.util.List<String> kinds = new java.util.ArrayList<>();
         proxy.status().get("timeline").get("entries").forEach(entry -> kinds.add(entry.get("kind").asText()));

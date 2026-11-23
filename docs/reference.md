@@ -32,6 +32,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.delivery.concurrency` | `SWITCHYARD_DELIVERY_CONCURRENCY` | Concurrent deliveries per target; default `8`. |
 | `switchyard.delivery.request-timeout` | `SWITCHYARD_DELIVERY_REQUEST_TIMEOUT` | How long one delivery of a queued batch may take before the proxy retries it; default `30s`. |
 | `switchyard.delivery.initial-backoff` | `SWITCHYARD_DELIVERY_INITIAL_BACKOFF` | The wait before the first retry of a batch whose delivery failed with an error, a timeout or a status other than `204` and `422`; it doubles with each attempt; default `100ms`. A rejected batch, with `422`, is not retried. |
+| `switchyard.delivery.max-retry-time` | `SWITCHYARD_DELIVERY_MAX_RETRY_TIME` | How long a batch may keep failing before the proxy stops retrying it, counts it as failed and logs its resync body; only the time while the cluster is ready counts; default `5m`. |
 | `switchyard.delivery.max-backoff` | `SWITCHYARD_DELIVERY_MAX_BACKOFF` | The longest wait between two retries of a batch; default `10s`. Until the batch applies, later batches of the same users and sessions wait too. |
 | `switchyard.delivery.poll-interval` | `SWITCHYARD_DELIVERY_POLL_INTERVAL` | How often the delivery looks for batches to deliver, besides when a batch arrives or a cluster turns ready; default `1s`. |
 | `switchyard.token-body-limit` | `SWITCHYARD_TOKEN_BODY_LIMIT` | The largest token request body the proxy reads to route a code, and while draining the largest token, revocation, introspection or logout request body it reads to [hold](operations.md#the-hold) a request; default `64K`. |
@@ -187,7 +188,7 @@ The first column names the code, see [Codes](#codes).
 | `targets.<cluster>.oldestPendingSeqId` | The `seqId` of the oldest pending batch; `null` when there is none. | `null`, or moving on. |
 | `targets.<cluster>.oldestPendingAcceptedAt` | When the proxy accepted the oldest pending or in-flight batch, as a timestamp; `null` when there is none. | `null`, or recent. |
 | `targets.<cluster>.delivered` | Batches the cluster applied since the proxy started. | Growing with the traffic. |
-| `targets.<cluster>.failed` | Batches the cluster rejected as not applicable since the proxy started. | `0`; otherwise read `failedBatches`, fix the cause and resync. |
+| `targets.<cluster>.failed` | Batches the cluster rejected as not applicable, and batches the proxy gave up after the maximum retry time, since the proxy started. | `0`; otherwise read `failedBatches`, fix the cause and resync. |
 | `targets.<cluster>.failedBatches` | For each failed batch its `seqId`, `batchId`, `realm`, `sourceCluster`, `reason` and `resync`, the body that resyncs its users and sessions, without item contents. | Empty. |
 | `targets.<cluster>.rejected` | Batches the proxy refused because the cluster's queue was full. | `0`; otherwise resync them from the extension's log. |
 | `targets.<cluster>.lastError` | The last delivery error, such as `HTTP 503` or a connection error; `null` when there is none. | `null`, or an old error while everything else is healthy. |
@@ -314,6 +315,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | Message | Action |
 |---|---|
 | `Cluster … rejected batch … (seqId …): …; to resync, send …` | Fix the cause the reason names, and resync with the body the line names. |
+| `Gave up delivering batch … (seqId …) to cluster …: gave up after … of failing deliveries: …; to resync, send …` | The cluster stayed unreachable or failing for the maximum retry time; fix it, and resync with the body the line names. |
 | `Delivery to cluster … failed with … (seqId …), retrying in … ms` | Check that the cluster is up and reachable; the proxy retries, and logs this at most once per cluster, status and minute. |
 | `The queue for … is full (switchyard.queue.max-size) and rejects batches; …` | Make the cluster ready, or [purge](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) the queue of a cluster that will not return; then resync the batches from the extension's log. |
 | `Shutdown discarded queued batch … from … for …: …; to resync, send …` | Resync through the cluster that sent the batch. |

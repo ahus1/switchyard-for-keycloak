@@ -94,6 +94,10 @@ public interface SwitchyardConfig {
         @WithDefault("10s")
         Duration maxBackoff();
 
+        /** How long a batch may keep failing before the proxy stops retrying it and counts it as failed; only the time while the target is ready counts (R-DLV-5). */
+        @WithDefault("5m")
+        Duration maxRetryTime();
+
         /** Safety-net period of the delivery worker; it also runs on wake-ups. */
         @WithDefault("1s")
         Duration pollInterval();

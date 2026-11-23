@@ -498,6 +498,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
+        if (sandbox == null) {
+            // the tests give up a failing batch within seconds (R-DLV-5); the sandbox keeps the defaults
+            container.withEnv("SWITCHYARD_DELIVERY_REQUEST_TIMEOUT", "3s").withEnv("SWITCHYARD_DELIVERY_MAX_RETRY_TIME", "5s");
+        }
         List<String> ports = bindings == null ? new ArrayList<>() : new ArrayList<>(bindings);
         if (DEBUG) {
             // the proxy's image runs java directly, which reads the agent from this variable; a debugger attaches without suspending it

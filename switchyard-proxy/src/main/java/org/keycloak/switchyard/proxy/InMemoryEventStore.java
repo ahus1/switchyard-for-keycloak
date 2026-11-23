@@ -44,6 +44,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final Context context;
         Instant notBefore = Instant.MIN;
         final Instant acceptedAt;
+        Instant countedUntil;
+        Duration failedFor = Duration.ZERO;
 
         Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context, Instant acceptedAt) {
             this.acceptedAt = acceptedAt;
@@ -72,6 +74,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long droppedItems;
         long echoedLogouts;
         String lastError;
+        Instant lastCheck;
+        boolean lastReady;
     }
 
     private final Object lock = new Object();
@@ -285,9 +289,47 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queueOfClaimed(seqId);
             Entry entry = queue.open.get(seqId);
             entry.claimed = false;
-            entry.notBefore = clock.instant().plus(backoff);
+            Instant now = clock.instant();
+            entry.notBefore = now.plus(backoff);
+            if (entry.countedUntil == null) {
+                entry.countedUntil = now;
+            }
             queue.lastError = error;
         }
+    }
+
+    @Override
+    public List<FailedBatch> expire(ClusterName target, boolean ready, Duration maxRetryTime) {
+        List<FailedBatch> expired = new ArrayList<>();
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Instant now = clock.instant();
+            boolean counts = ready && queue.lastReady && queue.lastCheck != null;
+            for (Entry entry : List.copyOf(queue.open.values())) {
+                if (entry.countedUntil == null) {
+                    continue;
+                }
+                if (counts) {
+                    Instant from = entry.countedUntil.isAfter(queue.lastCheck) ? entry.countedUntil : queue.lastCheck;
+                    if (now.isAfter(from)) {
+                        entry.failedFor = entry.failedFor.plus(Duration.between(from, now));
+                    }
+                }
+                entry.countedUntil = now;
+                if (!entry.claimed && entry.failedFor.compareTo(maxRetryTime) > 0) {
+                    queue.open.remove(entry.seqId);
+                    queue.openBytes -= entry.size;
+                    String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
+                    FailedBatch failed = new FailedBatch(entry.seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
+                            BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync());
+                    queue.failed.put(entry.seqId, failed);
+                    expired.add(failed);
+                }
+            }
+            queue.lastCheck = now;
+            queue.lastReady = ready;
+        }
+        return expired;
     }
 
     @Override
