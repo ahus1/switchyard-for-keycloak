@@ -73,6 +73,10 @@ final class SessionWriter {
                         ? session.sessions().createOfflineClientSession(new DetachedClientSession(realm, client, userSession, snapshot), userSession)
                         : session.sessions().createClientSession(realm, client, userSession);
             }
+            // Keycloak sets the protocol only at a login, and a logout skips client sessions without one.
+            if (clientSession.getProtocol() == null) {
+                clientSession.setProtocol(client.getProtocol());
+            }
             if (snapshot.redirectUri() != null) {
                 clientSession.setRedirectUri(snapshot.redirectUri());
             }

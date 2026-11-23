@@ -191,6 +191,7 @@ The extension replicates them so that a step started on one cluster can finish o
 Keycloak 26 stores online user sessions in its database by default.
 When an administrator removes a single session, Keycloak's event names only the session ID, and the extension reads the session's user from the database, so the proxy can order the removal after that user's other changes.
 The race guard also locks the stored session rows.
+The apply sets the protocol of each client session that it creates to its client's protocol, because Keycloak sets it only at a login, and a logout skips the client sessions without one: their applications would get no front-channel or back-channel logout.
 
 ## Encrypted items
 
