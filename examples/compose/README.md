@@ -168,7 +168,7 @@ Only the Keycloak nodes hold the key.
 
 ## Walkthrough: an upgrade and a rollback
 
-The walkthrough follows the [checklist of the operations guide](../../docs/operations.md#checklist), in the browser and with the helper scripts in `bin/`, run from this directory: `status.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
+The walkthrough follows the [checklist of the operations guide](../../docs/operations.md#checklist), in the browser and with the helper scripts in `bin/`, run from this directory: `status.sh`, `preflight.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
 Each script finds the example's settings in `.generated/sandbox.env` and prints the `curl` request it sends to the proxy's management API, with the secret as `$SWITCHYARD_SECRET`, so you learn the requests for your own runbook.
 
 In production, you promote a read replica of the database instead of the dump and restore that the clone service uses here.
@@ -206,6 +206,7 @@ In production, you promote a read replica of the database instead of the dump an
    `GREEN` migrates the database, which takes a minute.
    The proxy queues the changes on `BLUE` and delivers them once `GREEN` is ready.
    Run `bin/status.sh` until both clusters are `ready`, with `pending` `0` and `failed` `0`, and each `keycloakVersion` is the one you chose.
+   Run `bin/preflight.sh` to see what could surprise you during the switch; the proxy runs the same check before it switches, and refuses only on an `ERROR`.
 
 5. **Switch.**
    Request `GREEN` with a drain time.

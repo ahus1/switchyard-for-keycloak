@@ -110,6 +110,7 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
 
 - `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
   It indents the answer when `jq` is installed.
+- `dev/preflight.sh` runs the [preflight check](operations.md#the-preflight-check) and shows each check, indented when `jq` is installed; the proxy also runs it before every wake and every switch.
 - `dev/cutover.sh <mode> [drain]` requests `BLUE` or `GREEN`, with an optional drain time such as `0s` or `5m`.
   A request for the other cluster's mode drains and then switches by itself; the proxy refuses with `409` a request for the mode it is in, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.

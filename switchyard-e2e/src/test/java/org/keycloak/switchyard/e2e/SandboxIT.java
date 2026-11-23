@@ -96,6 +96,8 @@ class SandboxIT {
             assertTrue(wakeOutput.matches("(?s).*\"capture\": ?\"RECORDING\".*"), wakeOutput);
             String purgeOutput = runScript("purge.sh", envFile, "GREEN");
             assertTrue(purgeOutput.matches("(?s).*\"target\": ?\"GREEN\".*"), purgeOutput);
+            String preflightOutput = runScript("preflight.sh", envFile);
+            assertTrue(preflightOutput.matches("(?s).*\"checks\": ?\\[.*"), preflightOutput);
 
             String issuer = address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
             HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");

@@ -12,6 +12,7 @@ None yet; the investigations below can change `R-CFG-10`, `R-APL-29` and `R-SML-
 
 - `R-SML-3` added after T-154, approved: the extension replicates the user session's logout state, which narrows `L-34` to user sessions that Keycloak keeps only in memory (`D-184`).
 - The section "Restated and withdrawn from earlier specs" added in T-155, approved: it restates or withdraws the requirements of earlier specs that later decisions changed, and makes the user provider's wrapper unconditional (`R-SPI-50`).
+- `R-SBX-10` restated after T-155, on request: the sandbox and the Compose example get `preflight.sh`, which runs the preflight check.
 
 ## Versions
 
@@ -251,6 +252,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 | `R-SML-3` | `SamlIT` (a front-channel logout started on `GREEN` and finished on `BLUE` after the rollback), `CaptureIT` (a state change without an event is sent) |
 | `R-SPI-50` (restated) | `UserProviderProxyTest` (a provider without `UserCredentialStore`) |
 | `R-SPI-8`, `R-SPI-16`, `R-PRX-10`, `R-PRX-23`, `R-PRX-36`, `R-CFG-1`, `R-STA-2` (restated) | the tests that cover them already: `CaptureContextTest`, `SwitchyardConfigTest`, `CutoverTest`, `RoutingTest`, `DeliveryTest`, `ConfigTest`, `StatusPageTest` |
+| `R-SBX-10` (restated) | `SandboxIT` (`dev/preflight.sh` answers with the checks) |
 | `R-TST-1` | the full suite green after the helper and again after `R-DLV-8` |
 | `R-DOC-1` … `R-DOC-3` (restated), `R-DOC-35` … `R-DOC-38`, `R-K8S-3` | review, markdownlint, lychee, CheckIds, the Compose and Kubernetes CI jobs |
 
