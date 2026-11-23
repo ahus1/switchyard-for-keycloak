@@ -25,7 +25,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   Investigations 5 and 6: `Config.Scope.getPropertyNames()` for a provider's options from the command line, the environment and `keycloak.conf` on each version (`R-CFG-10`), and the validators' prefixes of 26.7 and 26.8 with a way to tell a bare token ID of 26.6 from the other single-use keys (`R-APL-29`, `L-29`).
   Done when: the plan holds a short note for each; where the result rules out `R-CFG-10` or `R-APL-29`, the task proposes the spec change for review.
 
-- [ ] **T-126 SAML logout.**
+- [x] **T-126 SAML logout.**
   Investigation 7: the front-channel and back-channel logout chains and the state Keycloak keeps for them, the order of the artifact binding's answer and the extension's dispatch (T-123), and the least test code for a SAML login and logout, IdP-initiated SSO first (`R-SML-1`, `R-SML-2`).
   Done when: the plan holds a short note with the test approach for T-154 and, if a chain cannot complete across a switch, the limitation proposed for the operations guide.
 
