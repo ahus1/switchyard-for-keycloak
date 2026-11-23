@@ -80,6 +80,7 @@ Operators plan around a constraint or do extra work.
   - Source: [004 spec](specs/004-operating/spec.md); status: accepted, bounded by the refresh interval; not planned.
 - **L-31** A Keycloak node that dies between a transaction's commit and the dispatch of its batch loses that batch without a log line, so the other cluster misses the change until the operator resyncs the users it touched.
   A dispatch that fails or times out is logged with the users and sessions to resync (`R-SPI-12`); a crash leaves nothing behind to log.
+  Where the operator cannot tell which users the node touched, they restart the migration: while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as after a crash of the proxy (`L-4`).
   - Source: [008 spec](specs/008-adoption/spec.md); status: accepted, inherent in a dispatch after the commit (`C-3`); not planned.
 
 ## Removed

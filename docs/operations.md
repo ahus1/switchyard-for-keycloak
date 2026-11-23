@@ -856,6 +856,7 @@ Free space on the volume, or make the directory writable again, and request the 
 A Keycloak node sends each batch right after the transaction's commit.
 A node that dies between its commit and its dispatch, for example by a crash, a kill or an out-of-memory error, loses that batch without a log line, because nothing is left to log. <!-- L-31 -->
 The other cluster misses those changes, so resync the users that the node changed in its last seconds, for example those whose logins or changes the access log shows shortly before the crash.
+If you cannot tell which users those are, restart the migration while `BLUE` is active: stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover); while `GREEN` is active, Keycloak cannot downgrade a database, so only a resync helps.
 
 ### Log categories
 

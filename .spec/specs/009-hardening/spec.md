@@ -169,4 +169,4 @@ To be turned into EARS requirements once the open questions are settled.
 
 ## Open questions
 
-- Does a node that dies between its commit and its dispatch need a mitigation, or only a known limitation?
+None open.
