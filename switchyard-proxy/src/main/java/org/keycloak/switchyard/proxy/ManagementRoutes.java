@@ -202,7 +202,8 @@ public class ManagementRoutes {
                     nodeReports.reports(cluster).stream()
                             .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().cacheCluster(),
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
-                            .toList()));
+                            .toList(),
+                    nodeReports.summary(cluster)));
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -216,7 +217,8 @@ public class ManagementRoutes {
     private List<Advice.Step> advice(StateStore.State state, Instant now) {
         var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
-            clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster)));
+            clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
+                    nodeReports.summary(cluster)));
         }
         return Advice.of(state, clusters, now);
     }
@@ -277,6 +279,7 @@ public class ManagementRoutes {
                     .append("</td><td>").append(readiness.isReady(cluster) ? "yes" : "no")
                     .append("</td><td>").append(escape(reported))
                     .append("</td><td>").append(pending)
+                    .append("</td><td>").append(nodesCell(nodeReports.summary(cluster)))
                     .append("</td><td>").append(verdict.html())
                     .append("</td></tr>\n");
         }
@@ -291,7 +294,7 @@ public class ManagementRoutes {
             page.append("</li>\n");
         }
         page.append("</ul>\n");
-        page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Verdict</th></tr>\n");
+        page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Verdict</th></tr>\n");
         page.append(rows);
         page.append("</table>\n");
         page.append("<table><tr><th>Cluster</th><th>Delivered</th><th>In flight</th><th>Failed</th><th>Rejected</th><th>Dropped items</th>"
@@ -324,6 +327,23 @@ public class ManagementRoutes {
                 .putHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'")
                 .putHeader("X-Content-Type-Options", "nosniff")
                 .end(html);
+    }
+
+    /** What the page says of the nodes of a cluster: counts only, never a node name (R-CAP-16). */
+    private static String nodesCell(List<CacheClusterSummary> summaries) {
+        if (summaries.isEmpty()) {
+            return "none reported";
+        }
+        var parts = new ArrayList<String>();
+        for (CacheClusterSummary s : summaries) {
+            String label = summaries.size() > 1 && s.name() != null ? escape(s.name()) + ": " : "";
+            if (!s.reporting()) {
+                parts.add(label + "not reporting");
+            } else {
+                parts.add(label + s.recording() + " of " + s.members() + " record" + (s.split() ? ", split" : ""));
+            }
+        }
+        return String.join("<br>", parts);
     }
 
     enum Level { OK, Attention, Problem }
@@ -385,6 +405,22 @@ public class ManagementRoutes {
             reasons.add("capture state " + reported + ", desired " + current.capture());
             level = level == Level.OK ? Level.Attention : level;
         }
+        var summaries = nodeReports.summary(cluster);
+        if (current.capture() != null && !summaries.isEmpty()) {
+            CaptureState desired = current.capture();
+            boolean differ = summaries.stream().anyMatch(s -> !s.notReporting().isEmpty())
+                    || nodeReports.reports(cluster).stream().anyMatch(e -> !e.silent() && e.report().captureState() != desired);
+            if (differ) {
+                codes.add(StatusCode.NODES_DIFFER);
+                reasons.add("not all nodes report the capture state " + desired);
+                level = level == Level.OK ? Level.Attention : level;
+            }
+        }
+        if (summaries.stream().anyMatch(CacheClusterSummary::split)) {
+            codes.add(StatusCode.SPLIT_VIEW);
+            reasons.add("the nodes of a cache cluster report different views");
+            level = level == Level.OK ? Level.Attention : level;
+        }
         if (pending > 0) {
             codes.add(StatusCode.PENDING_BATCHES);
             reasons.add(pending + (pending == 1 ? " batch" : " batches") + " pending");
@@ -440,7 +476,7 @@ public class ManagementRoutes {
         }
         Mode current = modes.current().mode();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
-        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, ingestion::backlog);
+        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, ingestion::backlog, nodeReports::summary);
         if (!refusals.isEmpty()) {
             var first = refusals.get(0);
             ClusterName cluster = first.cluster();
@@ -452,6 +488,10 @@ public class ManagementRoutes {
                 case CLUSTER_NOT_RECORDING -> refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "cluster " + cluster + " reports the capture state "
                         + captures.observed(cluster).report().record().state() + ", not RECORDING",
                         "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
+                case NODE_NOT_RECORDING -> refusal.conflict(StatusCode.NODE_NOT_RECORDING, "cluster " + cluster
+                        + " has nodes that do not record or do not report: "
+                        + String.join(", ", nodeReports.summary(cluster).stream().flatMap(s -> s.nodesNotRecording().stream()).sorted().distinct().toList()),
+                        "wake Switchyard on cluster " + cluster + ", start or fix those nodes, wait until they report RECORDING, then request again");
                 default -> refusal.conflict(StatusCode.BACKLOG, "cluster " + cluster + " has a backlog of " + ingestion.backlog(cluster) + " queued batches",
                         "wait until the queue of " + cluster + " is empty, read the status for its backlog, then request again");
             }

@@ -269,11 +269,16 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * Starts {@code GREEN} on the cloned database; it migrates the database on startup.
      */
     public KeycloakNode startGreen() {
+        return startGreen(Map.of());
+    }
+
+    /** Starts {@code GREEN} on the cloned database with the runtime options in {@code env}. */
+    public KeycloakNode startGreen(Map<String, String> env) {
         if (!cloned) {
             throw new IllegalStateException("Clone the BLUE database first");
         }
         cloned = false;
-        greenNode = startKeycloak("GREEN", "GREEN", "kc-green", greenImage, "db-green", false);
+        greenNode = startKeycloak("GREEN", "GREEN", "kc-green", greenImage, "db-green", false, env);
         return greenNode;
     }
 

@@ -18,6 +18,10 @@ public enum StatusCode {
     CAPTURE_DIFFERS(Kind.STATE),
     /** Batches are queued for the cluster. */
     PENDING_BATCHES(Kind.STATE),
+    /** A node of the cluster does not report the desired capture state, or has not reported. */
+    NODES_DIFFER(Kind.STATE),
+    /** The nodes of a cache cluster of the cluster report different views. */
+    SPLIT_VIEW(Kind.STATE),
 
     /** A resync batch came from a cluster that the mode does not route to. */
     RESYNC_WRONG_MODE(Kind.REFUSAL),
@@ -27,6 +31,8 @@ public enum StatusCode {
     CLUSTER_NOT_READY(Kind.REFUSAL),
     /** A cluster reports the capture state SLEEPING, so a switch would lose changes. */
     CLUSTER_NOT_RECORDING(Kind.REFUSAL),
+    /** A member of a reported view of a cluster does not report RECORDING or has not reported. */
+    NODE_NOT_RECORDING(Kind.REFUSAL),
     /** The queue of the target cluster still holds batches. */
     BACKLOG(Kind.REFUSAL),
     /** Another request changed the mode first. */

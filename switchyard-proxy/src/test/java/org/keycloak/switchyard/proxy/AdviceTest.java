@@ -208,11 +208,64 @@ class AdviceTest {
                         }
                         Mode requested = step.code() == StatusCode.SWITCH ? Mode.valueOf("DRAINING_TO_" + step.cluster()) : Mode.valueOf(step.cluster().name());
                         var refusals = CutoverCheck.refusals(state.mode(), requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                                c -> clusters.get(c).backlog());
+                                c -> clusters.get(c).backlog(), c -> clusters.get(c).nodes());
                         assertEquals(refusals.isEmpty() ? null : refusals.get(0), step.blockedBy().isEmpty() ? null : step.blockedBy().get(0));
                     }
                 }
             }
         }
+    }
+
+    private static CacheClusterSummary nodes(boolean viewed, int recording, List<String> notReporting, boolean split) {
+        var views = viewed ? List.of(new CacheClusterSummary.View("v1", List.of("n1"), List.of("n1"))) : List.<CacheClusterSummary.View>of();
+        return new CacheClusterSummary("ISPN", recording + notReporting.size(), recording, split, true, views, notReporting, List.of());
+    }
+
+    private static Advice.ClusterInput withNodes(Advice.ClusterInput input, CacheClusterSummary... nodes) {
+        return new Advice.ClusterInput(input.ready(), input.observed(), input.stats(), input.backlog(), List.of(nodes));
+    }
+
+    @Test
+    void withViewsTheCloneWaitsForAllNodesInsteadOfAnInterval() {
+        var state = state(Mode.BLUE, CaptureState.RECORDING, NOW.minusSeconds(10));
+        var green = cluster(false, null, 0, 0, 0);
+
+        var partial = step(advice(state, withNodes(healthy(), nodes(true, 1, List.of("n2"), false)), green), StatusCode.CLONE_DATABASE);
+        assertNull(partial.notBefore());
+        assertEquals(List.of(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.BLUE)), partial.blockedBy());
+        assertEquals("Clone the database of BLUE and start the other cluster on it, once all its nodes record. Not yet: not all nodes of BLUE record.",
+                Advice.sentence(partial, c -> 0, NOW));
+
+        var all = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), false)), green), StatusCode.CLONE_DATABASE);
+        assertTrue(all.blockedBy().isEmpty() && all.doableAt(NOW));
+
+        var split = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), true)), green), StatusCode.CLONE_DATABASE);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), split.blockedBy());
+        assertTrue(Advice.sentence(split, c -> 0, NOW).endsWith("Not yet: the cache cluster of BLUE is split."));
+
+        var noViews = step(advice(state, withNodes(healthy(), nodes(false, 1, List.of(), false)), green), StatusCode.CLONE_DATABASE);
+        assertEquals(NOW.minusSeconds(10).plusMillis(REFRESH), noViews.notBefore());
+        assertTrue(Advice.sentence(noViews, c -> 0, NOW).contains("once one capture refresh interval has passed since the wake."));
+    }
+
+    @Test
+    void aSplitCacheClusterOfEitherClusterBlocksTheSwitchAdviceOnly() {
+        var state = state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
+        var sw = step(advice(state, healthy(), withNodes(healthy(), nodes(true, 2, List.of(), true))), StatusCode.SWITCH);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.GREEN)), sw.blockedBy());
+        var blueSplit = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), true)), healthy()), StatusCode.SWITCH);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), blueSplit.blockedBy());
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.DRAINING_TO_GREEN, c -> true, c -> healthy().observed(), c -> 0L,
+                c -> List.of(nodes(true, 2, List.of(), true))));
+    }
+
+    @Test
+    void aCutoverIsRefusedWhileAMemberDoesNotRecordOrReport() {
+        var refusals = CutoverCheck.refusals(Mode.BLUE, Mode.DRAINING_TO_GREEN, c -> true, c -> healthy().observed(), c -> 0L,
+                c -> c == ClusterName.GREEN ? List.of(nodes(true, 1, List.of("n2"), false)) : List.of(nodes(true, 1, List.of(), false)));
+        assertEquals(List.of(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.GREEN)), refusals);
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.DRAINING_TO_GREEN, c -> true, c -> healthy().observed(), c -> 0L, c -> List.of()));
+        assertEquals(List.of(), CutoverCheck.refusals(Mode.DRAINING_TO_GREEN, Mode.BLUE, c -> true, c -> healthy().observed(), c -> 0L,
+                c -> List.of(nodes(true, 1, List.of("n2"), false))));
     }
 }

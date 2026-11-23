@@ -5,11 +5,17 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
 
@@ -64,5 +70,106 @@ public class NodeReports {
                 })
                 .sorted(Comparator.comparing(e -> e.report().nodeName()))
                 .toList();
+    }
+
+    /**
+     * How the nodes of each cache cluster of the cluster record (R-CAP-16, R-CAP-17), sorted by name, a node without a transport last.
+     * A node that no reporting node of its cache cluster lists any more has left it, and a cache cluster that the database no longer lists is gone:
+     * their reports are removed.
+     */
+    public List<CacheClusterSummary> summary(ClusterName cluster) {
+        List<Entry> entries = reports(cluster);
+        var live = entries.stream().filter(e -> !e.silent()).map(Entry::report).toList();
+
+        var groups = new LinkedHashMap<String, List<Entry>>();
+        for (Entry e : entries) {
+            String name = e.report().cacheCluster();
+            groups.computeIfAbsent(name == null ? "\0" + e.report().nodeName() : "n:" + name, k -> new ArrayList<>()).add(e);
+        }
+
+        var summaries = new ArrayList<CacheClusterSummary>();
+        var known = new LinkedHashSet<String>();
+        for (List<Entry> group : groups.values()) {
+            String name = group.get(0).report().cacheCluster();
+            var liveGroup = group.stream().filter(e -> !e.silent()).map(Entry::report).toList();
+            // without a cache cluster, no view names the node, so another live node of the cluster replaces it, such as after a restart under a new name
+            if (name == null && liveGroup.isEmpty() && !live.isEmpty()
+                    || name != null && liveGroup.isEmpty()
+                    && live.stream().anyMatch(r -> !r.sharedDatabase().isEmpty() && r.sharedDatabase().stream().noneMatch(c -> name.equals(c.name())))) {
+                group.forEach(e -> evict(cluster, e));
+                continue;
+            }
+            if (name != null && !liveGroup.isEmpty()) {
+                var inView = new TreeSet<String>();
+                liveGroup.forEach(r -> inView.addAll(members(r)));
+                var kept = new ArrayList<Entry>();
+                for (Entry e : group) {
+                    if (e.silent() && !inView.contains(e.report().nodeName())) {
+                        evict(cluster, e);
+                    } else {
+                        kept.add(e);
+                    }
+                }
+                group = kept;
+            }
+            if (name != null) {
+                known.add(name);
+            }
+            summaries.add(summarize(name, group));
+        }
+
+        var missing = new LinkedHashMap<String, Set<String>>();
+        for (NodeReport report : live) {
+            for (NodeReport.CacheCluster shared : report.sharedDatabase()) {
+                if (shared.name() != null && !known.contains(shared.name())) {
+                    missing.computeIfAbsent(shared.name(), k -> new TreeSet<>()).addAll(shared.members());
+                }
+            }
+        }
+        missing.forEach((name, members) -> summaries.add(new CacheClusterSummary(name, members.size(), 0, false, false, List.of(), List.copyOf(members), List.of())));
+
+        summaries.sort(Comparator.comparing(CacheClusterSummary::name, Comparator.nullsLast(Comparator.naturalOrder())));
+        return summaries;
+    }
+
+    private void evict(ClusterName cluster, Entry entry) {
+        latest.remove(new Key(cluster, entry.report().nodeName()));
+        LOG.infof("Node %s of %s no longer belongs to its cache cluster, its report is removed", entry.report().nodeName(), cluster);
+    }
+
+    private static List<String> members(NodeReport report) {
+        return report.view() == null || report.view().members() == null ? List.of() : report.view().members();
+    }
+
+    private static CacheClusterSummary summarize(String name, List<Entry> group) {
+        var liveEntries = group.stream().filter(e -> !e.silent()).toList();
+        boolean reporting = !liveEntries.isEmpty();
+        var source = reporting ? liveEntries : group;
+        var members = new TreeSet<String>();
+        var viewsByKey = new LinkedHashMap<String, List<NodeReport>>();
+        for (Entry e : source) {
+            NodeReport r = e.report();
+            members.add(r.nodeName());
+            members.addAll(members(r));
+            String id = r.view() == null ? null : r.view().id();
+            viewsByKey.computeIfAbsent(id + "|" + new TreeSet<>(members(r)), k -> new ArrayList<>()).add(r);
+        }
+        var views = viewsByKey.values().stream()
+                .map(reports -> new CacheClusterSummary.View(reports.get(0).view() == null ? null : reports.get(0).view().id(),
+                        new TreeSet<>(members(reports.get(0))).stream().toList(),
+                        reports.stream().map(NodeReport::nodeName).sorted().toList()))
+                .filter(v -> v.id() != null || !v.members().isEmpty())
+                .sorted(Comparator.comparing(CacheClusterSummary.View::reportedBy, (a, b) -> a.get(0).compareTo(b.get(0))))
+                .toList();
+        var recordingNodes = new TreeSet<String>();
+        var otherState = new TreeSet<String>();
+        for (Entry e : liveEntries) {
+            (e.report().captureState() == CaptureState.RECORDING ? recordingNodes : otherState).add(e.report().nodeName());
+        }
+        var notReporting = new TreeSet<>(members);
+        notReporting.removeAll(recordingNodes);
+        notReporting.removeAll(otherState);
+        boolean split = viewsByKey.size() > 1 && reporting;
+        return new CacheClusterSummary(name, members.size(), recordingNodes.size(), split, reporting, views, List.copyOf(notReporting), List.copyOf(otherState));
     }
 }

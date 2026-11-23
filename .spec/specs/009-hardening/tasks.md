@@ -111,7 +111,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   `NodeReporter` with the node name, the view from the transport, the cache clusters from `JGROUPS_PING` and the per-node facts, sent at start, after a capture change and at each refresh interval (`R-CAP-12` … `R-CAP-14`, `A-65`, `A-66`).
   Done when: `MultiNodeIT` shows a report from each node with the same members; `StatelessIT` shows the cache clusters that share the database; the extension works on 26.6.4 without `last_update` and without a transport.
 
-- [ ] **T-145 Node counts and the cutover refusal.**
+- [x] **T-145 Node counts and the cutover refusal.**
   The node counts per cluster and cache cluster in the status, the names in the status JSON only, a split view, a silent cache cluster, and the cutover refused for a member that does not record or report (`R-CAP-11`, `R-CAP-16`, `R-CAP-17`).
   Done when: `NodeReportsTest` covers the counts, the split and the silent cache cluster; `MultiNodeIT` covers scenario step 2.
 

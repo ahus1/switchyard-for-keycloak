@@ -141,6 +141,7 @@ The first column names the code, see [Codes](#codes).
 | `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Go through the draining mode: from `BLUE` to `DRAINING_TO_GREEN` to `GREEN`, and back the same way; from a draining mode you can also return to the mode you came from. |
 | `CLUSTER_NOT_READY` | `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
 | `CLUSTER_NOT_RECORDING` | `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
+| `NODE_NOT_RECORDING` | `cluster GREEN has nodes that do not record or do not report: a, b`; answered for a switch to a draining mode while a member of a reported view of either cluster does not report `RECORDING` or has not reported. | Wake Switchyard on the cluster, start or fix the named nodes, wait until they report `RECORDING`, then request again. |
 | `BACKLOG` | `cluster GREEN has a backlog of 12 queued batches` | Wait until the status shows no pending batches for the cluster. |
 | `MODE_CHANGED_CONCURRENTLY` | `the mode changed concurrently, now …` | Another request changed the mode; read the status and decide again. |
 | `CAPTURE_CHANGE_WHILE_DRAINING` | `the capture state cannot be changed while the mode is DRAINING_TO_GREEN` | Finish the switch, or return to the mode you came from, first. |
@@ -202,7 +203,13 @@ The first column names the code, see [Codes](#codes).
 | `targets.<cluster>.nodes[].view` | The node's view of its cache cluster: `id` and the `members` by name; without a cache cluster, only the node itself. | The same `members` for every node, listing all of them. |
 | `targets.<cluster>.nodes[].sharedDatabase` | Each cache cluster whose nodes announce themselves in the cluster's database within the last minute, as `name` and `members`; Keycloak before 26.7 records no time for these entries, so the node lists only its own cache cluster. | One cache cluster with all your nodes. |
 | `targets.<cluster>.nodes[].receivedAt` | When the proxy received the node's latest report. | Within the last refresh interval. |
-| `targets.<cluster>.nodes[].silent` | Whether the node has not reported for two capture refresh intervals. | `false`; a node you stopped stays listed until the proxy restarts. |
+| `targets.<cluster>.nodes[].silent` | Whether the node has not reported for two capture refresh intervals. | `false`; a node you stopped drops out once no reporting node of its cache cluster lists it, or once the database no longer lists its cache cluster. |
+| `targets.<cluster>.cacheClusters` | One entry per cache cluster of the cluster, or per node without one: `name` (`null` without a cache cluster), `members` and `recording` (how many of the members of the reported views report `RECORDING`), `split`, `reporting`, `views`, `notReporting` and `otherState`. | `recording` equals `members`, `split` is `false` and `reporting` is `true`. |
+| `targets.<cluster>.cacheClusters[].split` | Whether the reporting nodes of the cache cluster report different views, so it has not merged. | `false`. |
+| `targets.<cluster>.cacheClusters[].reporting` | `false` while no node of the cache cluster has reported lately, or none has reported although the database lists the cache cluster. | `true`. |
+| `targets.<cluster>.cacheClusters[].views` | Each view that nodes report, as `id`, `members` and `reportedBy`, all by node name. | One view. |
+| `targets.<cluster>.cacheClusters[].notReporting` | The members that have not reported or have stopped reporting, by node name. | Empty. |
+| `targets.<cluster>.cacheClusters[].otherState` | The members that report another capture state than `RECORDING`, by node name. | Empty while Switchyard records. |
 
 A script matches the codes and the schema version, not the free text of a reason.
 
@@ -222,6 +229,8 @@ The status JSON lists these codes per cluster in `codes`; the verdict is the wor
 | `NOT_READY` | The cluster does not answer on its capture endpoint while Switchyard needs it: it serves, a switch is draining, or Switchyard records. | `PROBLEM` |
 | `FAILED_BATCHES` | The cluster could not apply one or more batches; `failedBatches` names them. | `PROBLEM` |
 | `CAPTURE_DIFFERS` | The cluster reports another capture state than the desired one, for example because a node has not read the new state yet. | `ATTENTION` |
+| `NODES_DIFFER` | A node of the cluster does not report the desired capture state, or has not reported; `cacheClusters` names the nodes. Shown only once a node of the cluster has reported. | `ATTENTION` |
+| `SPLIT_VIEW` | The nodes of a cache cluster of the cluster report different views; `cacheClusters` lists the nodes of each view. Different views of different cache clusters are expected. | `ATTENTION` |
 | `PENDING_BATCHES` | Batches are queued for the cluster. | `ATTENTION` |
 
 ### Advice
@@ -236,8 +245,8 @@ The status page shows the same steps in words; the commands use the variables `S
 | `WAKE` | Wake Switchyard before an upgrade; blocked by `CAPTURE_CHANGE_WHILE_DRAINING` while a switch drains. | Set the capture state to `RECORDING`. |
 | `PURGE_QUEUE` | The other cluster is not ready and batches are queued for it: if it will not return, purge its queue. | Purge the queue of that cluster. |
 | `REMOVE_PROXY` | Removing the proxy is safe once Keycloak's login timeout, a realm setting that is 30 minutes by default, has passed since Switchyard went to sleep (`notBefore`); blocked by `PENDING_BATCHES` while batches are queued, purge them first. | None. |
-| `CLONE_DATABASE` | Clone the database of the serving cluster (`cluster`) and start the other cluster on it, once one capture refresh interval has passed since the wake (`notBefore`); blocked by `CLUSTER_NOT_RECORDING` while that cluster does not record. | None, it happens outside the proxy. |
-| `SWITCH` | Switch the traffic to the other cluster (`cluster`); `blockedBy` has the refusals the cutover request would get now, and `FAILED_BATCHES` while that cluster has failed batches. | Request `DRAINING_TO_<cluster>`. |
+| `CLONE_DATABASE` | Clone the database of the serving cluster (`cluster`) and start the other cluster on it, once all its nodes record, or without reported views, once one capture refresh interval has passed since the wake (`notBefore`); blocked by `CLUSTER_NOT_RECORDING` while that cluster does not record, `NODE_NOT_RECORDING` while a member of a reported view does not record or has not reported, and `SPLIT_VIEW` while its cache cluster is split. | None, it happens outside the proxy. |
+| `SWITCH` | Switch the traffic to the other cluster (`cluster`); `blockedBy` has the refusals the cutover request would get now, `FAILED_BATCHES` while that cluster has failed batches, and `SPLIT_VIEW` while a cache cluster of either cluster is split. | Request `DRAINING_TO_<cluster>`. |
 | `SLEEP` | A switch completed since the wake: when you no longer need the rollback, put Switchyard to sleep. | Set the capture state to `SLEEPING`. |
 | `FINISH_SWITCH` | While draining: when the logins started on the other cluster have finished, request the mode of `cluster`; `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |
 | `RETURN` | While draining: return to the cluster the switch left (`cluster`); `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |

@@ -28,7 +28,8 @@ final class CutoverCheck {
 
     /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
     static List<Advice.Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
-            Function<ClusterName, CaptureMonitor.Observed> captures, ToLongFunction<ClusterName> backlog) {
+            Function<ClusterName, CaptureMonitor.Observed> captures, ToLongFunction<ClusterName> backlog,
+            Function<ClusterName, List<CacheClusterSummary>> nodes) {
         var refusals = new ArrayList<Advice.Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
             return List.of(new Advice.Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
@@ -40,6 +41,11 @@ final class CutoverCheck {
                     refusals.add(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, cluster));
                 } else if (!observed.recording()) {
                     refusals.add(new Advice.Blocker(StatusCode.CLUSTER_NOT_RECORDING, cluster));
+                }
+            }
+            for (ClusterName cluster : ClusterName.values()) {
+                if (nodes.apply(cluster).stream().anyMatch(CacheClusterSummary::hasNodesNotRecording)) {
+                    refusals.add(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, cluster));
                 }
             }
         }

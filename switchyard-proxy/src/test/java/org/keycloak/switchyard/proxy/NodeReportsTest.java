@@ -100,6 +100,106 @@ class NodeReportsTest {
         assertFalse(unit.reports(ClusterName.BLUE).get(0).silent());
     }
 
+    private static NodeReport viewed(String node, String cache, String viewId, List<String> members, CaptureState state, List<NodeReport.CacheCluster> shared) {
+        return new NodeReport(ClusterName.BLUE, node, state, 1000L, cache, new NodeReport.View(viewId, members), shared,
+                new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1);
+    }
+
+    @Test
+    void summaryCountsRecordingOtherStateAndNotReportingMembers() {
+        var members = List.of("n1", "n2", "n3");
+        unit.put(viewed("n1", "kc", "v1", members, CaptureState.RECORDING, List.of()));
+        unit.put(viewed("n2", "kc", "v1", members, CaptureState.SLEEPING, List.of()));
+
+        var summary = unit.summary(ClusterName.BLUE).get(0);
+        assertEquals("kc", summary.name());
+        assertEquals(3, summary.members());
+        assertEquals(1, summary.recording());
+        assertEquals(List.of("n3"), summary.notReporting());
+        assertEquals(List.of("n2"), summary.otherState());
+        assertTrue(summary.reporting());
+        assertFalse(summary.split());
+        assertEquals(List.of(new CacheClusterSummary.View("v1", members, List.of("n1", "n2"))), summary.views());
+        assertTrue(unit.summary(ClusterName.GREEN).isEmpty());
+    }
+
+    @Test
+    void summaryShowsDifferentViewsOfOneCacheClusterAsSplit() {
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("n2", "kc", "v2", List.of("n2"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("m1", "other", "w1", List.of("m1"), CaptureState.RECORDING, List.of()));
+
+        var summaries = unit.summary(ClusterName.BLUE);
+        assertEquals(List.of("kc", "other"), summaries.stream().map(CacheClusterSummary::name).toList());
+        assertTrue(summaries.get(0).split());
+        assertEquals(2, summaries.get(0).views().size());
+        assertFalse(summaries.get(1).split());
+    }
+
+    @Test
+    void aNodeOutsideEveryLiveViewIsEvictedButAMemberStaysAsNotReporting() {
+        unit.put(viewed("n1", "kc", "v1", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("n2", "kc", "v1", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("gone", "kc", "v1", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("left", "kc", "v1", List.of("n1", "n2", "left"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        unit.put(viewed("n1", "kc", "v2", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("n2", "kc", "v2", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        unit.put(viewed("n1", "kc", "v2", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("n2", "kc", "v2", List.of("n1", "n2", "gone"), CaptureState.RECORDING, List.of()));
+
+        var summary = unit.summary(ClusterName.BLUE).get(0);
+        assertEquals(List.of("gone"), summary.notReporting());
+        assertEquals(List.of("gone", "n1", "n2"), unit.reports(ClusterName.BLUE).stream().map(e -> e.report().nodeName()).toList());
+    }
+
+    @Test
+    void aSilentCacheClusterStaysUnlessTheDatabaseNoLongerListsIt() {
+        var shared = List.of(new NodeReport.CacheCluster("kc", List.of("n1")), new NodeReport.CacheCluster("old", List.of("o1")));
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING, shared));
+        unit.put(viewed("o1", "old", "w1", List.of("o1"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING, shared));
+        clock.now = clock.now.plusMillis(1500);
+
+        var old = unit.summary(ClusterName.BLUE).get(1);
+        assertEquals("old", old.name());
+        assertFalse(old.reporting());
+        assertEquals(List.of("o1"), old.notReporting());
+
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING, List.of(new NodeReport.CacheCluster("kc", List.of("n1")))));
+        assertEquals(List.of("kc"), unit.summary(ClusterName.BLUE).stream().map(CacheClusterSummary::name).toList());
+        assertEquals(1, unit.reports(ClusterName.BLUE).size());
+    }
+
+    @Test
+    void aSilentNodeWithoutACacheClusterIsEvictedOnceAnotherNodeOfTheClusterReports() {
+        unit.put(viewed("before-restart", null, null, List.of("before-restart"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(2500);
+        assertEquals(List.of("before-restart"), unit.summary(ClusterName.BLUE).get(0).notReporting());
+
+        unit.put(viewed("after-restart", null, null, List.of("after-restart"), CaptureState.RECORDING, List.of()));
+        var summaries = unit.summary(ClusterName.BLUE);
+        assertEquals(1, summaries.size());
+        assertEquals(1, summaries.get(0).recording());
+        assertEquals(List.of("after-restart"), unit.reports(ClusterName.BLUE).stream().map(e -> e.report().nodeName()).toList());
+    }
+
+    @Test
+    void aCacheClusterOfTheDatabaseWithoutAReportIsNeverReported() {
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING,
+                List.of(new NodeReport.CacheCluster("kc", List.of("n1")), new NodeReport.CacheCluster("silent", List.of("s2", "s1")))));
+
+        var never = unit.summary(ClusterName.BLUE).get(1);
+        assertEquals("silent", never.name());
+        assertFalse(never.reporting());
+        assertEquals(2, never.members());
+        assertEquals(List.of("s1", "s2"), never.notReporting());
+        assertTrue(never.views().isEmpty());
+        assertTrue(never.hasNodesNotRecording());
+    }
+
     @ConfigProperty(name = "quarkus.management.port")
     int managementPort;
 

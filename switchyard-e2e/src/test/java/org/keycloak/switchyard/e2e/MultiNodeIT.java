@@ -3,6 +3,8 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
@@ -55,7 +57,8 @@ class MultiNodeIT {
         second = environment.startSecondBlueNode();
         Await.until(TIMEOUT, "both BLUE nodes form one cluster", () -> TWO_MEMBERS.matcher(second.logs()).find());
         environment.cloneBlueDatabase();
-        environment.startGreen();
+        // a short refresh interval on GREEN, so the proxy counts its node as not reporting after 10 seconds
+        environment.startGreen(Map.of("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_REFRESH_INTERVAL", "5s"));
         clientSecret = environment.secrets().clientSecret();
         awaitDelivered();
     }
@@ -104,6 +107,49 @@ class MultiNodeIT {
             assertEquals(node.path("view").path("members"), shared.get(0).get("members"));
         }
         assertEquals(1, environment.proxy().status().path("targets").path("GREEN").path("nodes").size());
+    }
+
+    // R-CAP-11, R-CAP-16 (scenario step 2): the status counts every node of each cluster as recording; a GREEN node that stops
+    // reporting counts as not reporting after two refresh intervals and refuses a cutover
+    @Test
+    void aNodeThatStopsReportingRefusesTheCutover() {
+        Await.until(Duration.ofSeconds(30), "every node of both clusters records", () -> {
+            JsonNode targets = environment.proxy().status().path("targets");
+            return allRecord(targets.path("BLUE"), 2) && allRecord(targets.path("GREEN"), 1);
+        });
+        KeycloakNode green = environment.greenNode();
+        String greenName = environment.proxy().status().path("targets").path("GREEN").path("nodes").get(0).get("name").asText();
+        try {
+            green.pause();
+            Await.until(Duration.ofSeconds(30), "the GREEN node counts as not reporting", () -> {
+                JsonNode cacheClusters = environment.proxy().status().path("targets").path("GREEN").path("cacheClusters");
+                return cacheClusters.size() == 1 && !cacheClusters.get(0).get("reporting").asBoolean()
+                        && List.of(greenName).equals(new ObjectMapper().convertValue(cacheClusters.get(0).get("notReporting"), List.class));
+            });
+            IllegalStateException refused = assertThrows(IllegalStateException.class, () -> environment.proxy().cutover("GREEN"));
+            assertTrue(refused.getMessage().contains("returned 409"), refused.getMessage());
+            JsonNode switchStep = null;
+            for (JsonNode step : environment.proxy().status().path("advice")) {
+                if ("SWITCH".equals(step.get("code").asText())) {
+                    switchStep = step;
+                }
+            }
+            assertNotNull(switchStep);
+            assertTrue(switchStep.get("blockedBy").toString().contains("{\"code\":\"NODE_NOT_RECORDING\",\"cluster\":\"GREEN\"}"),
+                    switchStep.toString());
+        } finally {
+            green.unpause();
+            Await.until(Duration.ofSeconds(60), "the GREEN node reports again", () -> allRecord(environment.proxy().status().path("targets").path("GREEN"), 1));
+            awaitDelivered();
+        }
+        assertEquals("BLUE", environment.proxy().status().get("mode").asText());
+    }
+
+    private static boolean allRecord(JsonNode target, int nodes) {
+        JsonNode cacheClusters = target.path("cacheClusters");
+        return cacheClusters.size() == 1 && cacheClusters.get(0).get("members").asInt() == nodes
+                && cacheClusters.get(0).get("recording").asInt() == nodes && cacheClusters.get(0).get("notReporting").isEmpty()
+                && cacheClusters.get(0).get("otherState").isEmpty() && !cacheClusters.get(0).get("split").asBoolean();
     }
 
     private static JsonNode capture(KeycloakNode node) {

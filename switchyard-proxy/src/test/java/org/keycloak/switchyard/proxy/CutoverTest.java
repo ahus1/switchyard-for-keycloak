@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -114,6 +115,9 @@ class CutoverTest {
 
     @Inject
     CaptureMonitor captures;
+
+    @Inject
+    NodeReports nodeReports;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -297,6 +301,24 @@ class CutoverTest {
             setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);
         }
         assertEquals(200, cutover(Mode.DRAINING_TO_BLUE).statusCode());
+    }
+
+    private void report(String node, long sentAt) {
+        nodeReports.put(new NodeReport(ClusterName.GREEN, node, CaptureState.RECORDING, 3_600_000L, "cutover-kc", new NodeReport.View("v1", List.of("cutover-a", "cutover-b")),
+                List.of(), new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), sentAt));
+    }
+
+    @Test
+    void rejectsADrainingModeWhileAMemberOfAReportedViewDoesNotReport() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        report("cutover-a", 1);
+        Refusals.assertRefusal(cutover(Mode.DRAINING_TO_GREEN), 409, StatusCode.NODE_NOT_RECORDING, "cluster GREEN has nodes that do not record or do not report: cutover-b",
+                "start or fix those nodes");
+        assertEquals(Mode.BLUE, modes.current().mode());
+
+        report("cutover-b", 1);
+        assertEquals(200, cutover(Mode.DRAINING_TO_GREEN).statusCode());
     }
 
     @Test

@@ -111,7 +111,7 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
    Check: no node logs a `WARN` or `ERROR` line from `org.keycloak.switchyard` at startup, and `/realms/master/switchyard/capture` answers `401` without the secret on the cluster's URL from the proxy's network.
 4. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, [put it in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers=forwarded`.
    Check: the [status](#cutover) shows `mode` `BLUE`, `BLUE` `ready`, its `switchyardVersion` equal to `proxyVersion`, and its capture `state` `SLEEPING`; a login through the public URL works.
-5. **Wake Switchyard** with the capture state `RECORDING`, and wait one capture refresh interval, see [Wake before an upgrade](#wake-before-an-upgrade).
+5. **Wake Switchyard** with the capture state `RECORDING`, and wait until the status shows that all nodes record, see [Wake before an upgrade](#wake-before-an-upgrade).
    Check: the status shows `capture` `RECORDING`, and `BLUE`'s capture `state` `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
 6. **Clone `BLUE`'s database and start `GREEN`** on it, with the extension and the cluster name `GREEN`, see step 2 of the [cutover procedure](#cutover).
    Check: the status shows `GREEN` `ready`, with its `keycloakVersion` the new version, `pending` `0` and `failed` `0`.
@@ -435,6 +435,8 @@ While it records, it captures every change and sends it to the proxy.
 
 You set one capture state for both clusters through the proxy.
 Every running node follows it within a second, and at the latest within the capture refresh interval.
+Each node reports its capture state to the proxy, and the status shows how many nodes of each cache cluster record; the advice tells you when all of them do, or, for nodes without a cache cluster, when one capture refresh interval has passed.
+The proxy refuses a cutover while a node that the reports of either cluster list does not record, or has not reported for two capture refresh intervals.
 A cluster keeps its capture state across restarts, and a cluster started on a clone of another cluster's database starts in that cluster's capture state, so it records from its first request if the other cluster recorded.
 A new installation sleeps until you set the capture state through the proxy.
 
@@ -503,7 +505,7 @@ It refuses a transition it doesn't allow, one that would send regular traffic to
 
 The procedure:
 
-1. [Install Switchyard](#install-asleep) if it is not in place yet, and [wake it](#wake-before-an-upgrade): set the capture state `RECORDING` and wait one capture refresh interval.
+1. [Install Switchyard](#install-asleep) if it is not in place yet, and [wake it](#wake-before-an-upgrade): set the capture state `RECORDING` and wait until the status shows that all nodes record.
 2. Clone `BLUE`'s database and start `GREEN`, the new version, on the clone, with the extension and the cluster name `GREEN`.
    In production, a clone is usually a read replica promoted to a writer.
    Before `GREEN` starts, remove `BLUE`'s JGroups discovery rows and certificate from the clone:

@@ -20,7 +20,9 @@ import java.util.Map;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -47,6 +49,9 @@ class StatusPageTest {
 
     @Inject
     ClusterVersions versions;
+
+    @Inject
+    NodeReports nodeReports;
 
     @Inject
     SwitchyardEventStore store;
@@ -91,6 +96,25 @@ class StatusPageTest {
         assertTrue(body.contains("Desired capture state"));
         assertTrue(body.contains("http://localhost:18082"));
         assertTrue(body.contains("<th>Ready</th>") && body.contains("<th>Capture state</th>") && body.contains("<th>Pending batches</th>"));
+    }
+
+    private void nodeReport(String node) {
+        nodeReports.put(new NodeReport(ClusterName.BLUE, node, CaptureState.RECORDING, 3_600_000L, "page-kc", new NodeReport.View("v1", List.of("secret-host-a", "secret-host-b")),
+                List.of(), new NodeReport.Facts("1.0.0", "26.6.4", "key", 300L, Map.of(), List.of()), 1));
+    }
+
+    @Test
+    void pageCountsRecordingNodesWithoutNamingThemAndTheJsonNamesTheMissing() throws Exception {
+        nodeReport("secret-host-a");
+        String page = get("/").body();
+        assertTrue(row(page, "<th>Nodes</th>", "BLUE").contains("1 of 2 record"), page);
+        assertFalse(page.contains("secret-host"), page);
+        var json = get("/q/switchyard/status", SECRET).body();
+        assertTrue(json.contains("\"cacheClusters\":[{\"name\":\"page-kc\",\"members\":2,\"recording\":1,\"split\":false,\"reporting\":true"), json);
+        assertTrue(json.contains("\"notReporting\":[\"secret-host-b\"]"), json);
+
+        nodeReport("secret-host-b");
+        assertTrue(row(get("/").body(), "<th>Nodes</th>", "BLUE").contains("2 of 2 record"));
     }
 
     @Test

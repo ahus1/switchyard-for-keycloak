@@ -24,7 +24,10 @@ public final class Advice {
     static final String STATUS_COMMAND = curl("", "/q/switchyard/status");
 
     /** What the proxy knows of one cluster. */
-    record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog) {
+    record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes) {
+        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog) {
+            this(ready, observed, stats, backlog, List.of());
+        }
     }
 
     /** What blocks a step: a state or refusal code and the cluster it concerns, null when it concerns none. */
@@ -89,14 +92,29 @@ public final class Advice {
 
         if (!otherInput.ready()) {
             var report = servedInput.observed().report();
-            Instant notBefore = changedAt == null || report == null ? null : changedAt.plusMillis(report.refreshIntervalMillis());
-            steps.add(new Step(StatusCode.CLONE_DATABASE, served, null,
-                    recording(servedInput) ? List.of() : List.of(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, served)), notBefore));
+            boolean views = servedInput.nodes().stream().anyMatch(CacheClusterSummary::hasViews);
+            Instant notBefore = views || changedAt == null || report == null ? null : changedAt.plusMillis(report.refreshIntervalMillis());
+            var cloneBlockers = new ArrayList<Blocker>();
+            if (!recording(servedInput)) {
+                cloneBlockers.add(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, served));
+            }
+            if (servedInput.nodes().stream().anyMatch(CacheClusterSummary::hasNodesNotRecording)) {
+                cloneBlockers.add(new Blocker(StatusCode.NODE_NOT_RECORDING, served));
+            }
+            if (servedInput.nodes().stream().anyMatch(CacheClusterSummary::split)) {
+                cloneBlockers.add(new Blocker(StatusCode.SPLIT_VIEW, served));
+            }
+            steps.add(new Step(StatusCode.CLONE_DATABASE, served, null, List.copyOf(cloneBlockers), notBefore));
         }
         Mode drainTo = Mode.valueOf("DRAINING_TO_" + other.name());
         var blockedBy = new ArrayList<>(blockers(mode, drainTo, clusters));
         if (otherInput.stats().failed() > 0) {
             blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
+        }
+        for (ClusterName cluster : ClusterName.values()) {
+            if (clusters.get(cluster).nodes().stream().anyMatch(CacheClusterSummary::split)) {
+                blockedBy.add(new Blocker(StatusCode.SPLIT_VIEW, cluster));
+            }
         }
         steps.add(new Step(StatusCode.SWITCH, other, cutover(drainTo), List.copyOf(blockedBy), null));
         if (switchedSince(state, changedAt)) {
@@ -108,7 +126,7 @@ public final class Advice {
     /** The reasons the proxy refuses the request for {@code requested} now. */
     static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
         return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
-                c -> clusters.get(c).backlog());
+                c -> clusters.get(c).backlog(), c -> clusters.get(c).nodes());
     }
 
     private static boolean recording(ClusterInput input) {
@@ -137,7 +155,8 @@ public final class Advice {
             case WAKE -> "Wake Switchyard before an upgrade.";
             case PURGE_QUEUE -> cluster + " is not ready and " + batches + " queued for it: if it will not return, purge its queue.";
             case REMOVE_PROXY -> "Removing the proxy is safe once Keycloak's login timeout, 30 minutes by default, has passed since Switchyard went to sleep.";
-            case CLONE_DATABASE -> "Clone the database of " + cluster + " and start the other cluster on it, once one capture refresh interval has passed since the wake.";
+            case CLONE_DATABASE -> "Clone the database of " + cluster + " and start the other cluster on it, once "
+                    + (step.notBefore() == null ? "all its nodes record." : "one capture refresh interval has passed since the wake.");
             case SWITCH -> step.blockedBy().isEmpty()
                     ? cluster + " is ready and " + batches + " pending: you can switch to " + cluster + "."
                     : "Switch to " + cluster + ".";
@@ -155,6 +174,8 @@ public final class Advice {
                 case CLUSTER_NOT_RECORDING -> name + " does not record";
                 case BACKLOG, PENDING_BATCHES -> queued > 0 ? queued + (queued == 1 ? " batch is" : " batches are") + " queued for " + name
                         : "batches are queued for " + name;
+                case NODE_NOT_RECORDING -> "not all nodes of " + name + " record";
+                case SPLIT_VIEW -> "the cache cluster of " + name + " is split";
                 case FAILED_BATCHES -> "batches for " + name + " failed";
                 case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
                 case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
