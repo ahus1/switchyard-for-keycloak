@@ -184,6 +184,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Cannot read the capture record …` or `Replacing the capture record … that cannot be read` | Set the capture state again through the proxy. |
 | `User … has verifiable credentials on the source's Keycloak …, which this Keycloak version does not store` | None; the user's verifiable credentials return after the next switch to a version that stores them. |
 | `Skipped the stored … event … of the unknown type … from Keycloak …` | None; this Keycloak version does not know the event type. |
+| `A request to … from … failed authentication: …; further failures from this address are not logged for a minute` | Give the caller the same shared secret as this node; if the address is not your proxy, find out who calls. |
 | `Switchyard cannot reach the verifiable credentials of this Keycloak version, …` | Check that the Keycloak version is supported. |
 
 ### The proxy
@@ -193,9 +194,11 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Cluster … rejected batch … (seqId …): …` | Fix the cause the reason names, and resync the users of the batch. |
 | `The queue for … is full (switchyard.queue.max-size) and rejects batches; …` | Make the cluster ready, or [purge](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) the queue of a cluster that will not return; then resync the batches from the extension's log. |
 | `Shutdown discarded queued batch … from … for …: …; to resync, send …` | Resync through the cluster that sent the batch. |
-| `Cutover to … failed, the previous mode … stays: …` or `Capture change to … failed, the previous state stays: …` | Make the state directory writable and request the change again. |
+| `Cutover by … refused: … -> …: …; the previous mode stays` or `Capture change by … refused: … -> …: …; the previous state stays` | Make the state directory writable and request the change again. |
+| `Cutover by … refused: …`, `Capture change by … refused: …` or `Purge by … refused: …` | Do what the reason names, and request the change again. |
+| `Management request from … failed authentication` | Give the caller the proxy's shared secret; if you do not know the address, find out who calls. The proxy logs this at most once per address and minute. |
 | `Cannot write the adopted capture state …, the proxy retries: …` | Make the state directory writable. |
 | `Cannot record the delivery result of seqId …` | Report it; the proxy delivers the batch again. |
-| `Purged … queued batches for …, seqId range …` | None; this records a purge you requested. |
+| `Cutover by …: … -> …`, `Capture change by …: … -> …` or `Purge by …: target …, … batches dropped, seqId range …` | None; this records a change you requested and the address that asked for it. |
 | `The option switchyard.clusters.….management-url is no longer used and the proxy ignores it; …` | Remove the option. |
 | An `ERROR` at startup about the state file | Make the state directory writable, or repair or remove an unreadable state file, and start the proxy again. |

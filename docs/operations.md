@@ -296,6 +296,9 @@ It has at least 32 bytes in UTF-8, or the proxy and Keycloak refuse to start.
 Generate it, for example with `openssl rand -hex 32`, and give the same value to the proxy as `SWITCHYARD_SECRET` and to every node of both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET`.
 Keep it in your secret store, and pass it as an environment variable, never as a command-line option, which process listings show.
 Changing it needs a restart of the proxy and of every Keycloak node. <!-- L-15 -->
+A request with a missing or wrong secret logs a `WARN` line with the caller's address, in the proxy or on the Keycloak node it reached, at most once per address and minute.
+
+The proxy logs every cutover, sleep, wake and purge, done or refused, with the caller's address and the old and the new state, so the log shows who changed what.
 
 ### The encryption key
 

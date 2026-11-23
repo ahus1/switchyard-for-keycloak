@@ -83,6 +83,8 @@ public class ManagementRoutes {
     @Inject
     SwitchyardConfig config;
 
+    private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
+
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
 
@@ -108,8 +110,15 @@ public class ManagementRoutes {
         if (auth.matches(ctx.request().getHeader(HttpHeaders.AUTHORIZATION))) {
             ctx.next();
         } else {
+            String caller = caller(ctx);
+            authFailures.warn(caller, "Management request from %s failed authentication", caller);
             ctx.response().setStatusCode(401).putHeader("WWW-Authenticate", "Bearer").end();
         }
+    }
+
+    private static String caller(RoutingContext ctx) {
+        var address = ctx.request().remoteAddress();
+        return address == null ? "unknown" : address.hostAddress() != null ? address.hostAddress() : address.host();
     }
 
     private void ingest(RoutingContext ctx) {
@@ -299,6 +308,7 @@ public class ManagementRoutes {
     }
 
     private void changeMode(RoutingContext ctx) {
+        String caller = caller(ctx);
         Mode next;
         try {
             next = Mode.valueOf(String.valueOf(ctx.request().getParam("mode")));
@@ -307,19 +317,20 @@ public class ManagementRoutes {
             return;
         }
         Mode current = modes.current().mode();
+        Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(next)) {
-            conflict(ctx, "transition " + current + " -> " + next + " is not allowed");
+            refusal.conflict("transition " + current + " -> " + next + " is not allowed");
             return;
         }
         if (next == Mode.DRAINING_TO_GREEN || next == Mode.DRAINING_TO_BLUE) {
             for (ClusterName cluster : ClusterName.values()) {
                 CaptureMonitor.Observed observed = captures.observed(cluster);
                 if (!observed.reachable()) {
-                    conflict(ctx, notReady(cluster));
+                    refusal.conflict(notReady(cluster));
                     return;
                 }
                 if (!observed.recording()) {
-                    conflict(ctx, "cluster " + cluster + " reports the capture state " + observed.report().record().state()
+                    refusal.conflict("cluster " + cluster + " reports the capture state " + observed.report().record().state()
                             + ", not RECORDING; wake Switchyard and wait one capture refresh interval");
                     return;
                 }
@@ -327,25 +338,25 @@ public class ManagementRoutes {
         }
         ClusterName target = Routing.defaultCluster(next);
         if (!readiness.isReady(target)) {
-            conflict(ctx, notReady(target));
+            refusal.conflict(notReady(target));
             return;
         }
         long backlog = ingestion.backlog(target);
         if (backlog > 0) {
-            conflict(ctx, "cluster " + target + " has a backlog of " + backlog + " queued batches");
+            refusal.conflict("cluster " + target + " has a backlog of " + backlog + " queued batches");
             return;
         }
         try {
             if (!modes.compareAndSet(current, next, "cutover")) {
-                conflict(ctx, "the mode changed concurrently, now " + modes.current().mode());
+                refusal.conflict("the mode changed concurrently, now " + modes.current().mode());
                 return;
             }
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Cutover to %s failed, the previous mode %s stays: %s", next, current, e.getMessage());
+            LOG.warnf("Cutover by %s refused: %s -> %s: %s; the previous mode stays", caller, current, next, e.getMessage());
             ctx.response().setStatusCode(503).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain").end(e.getMessage());
             return;
         }
-        LOG.infof("Cutover mode changed from %s to %s", current, next);
+        LOG.infof("Cutover by %s: %s -> %s", caller, current, next);
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(Map.of("mode", next)));
@@ -371,6 +382,7 @@ public class ManagementRoutes {
     }
 
     private void changeCapture(RoutingContext ctx) {
+        String caller = caller(ctx);
         CaptureState next;
         try {
             next = CaptureState.valueOf(mapper.readTree(ctx.body().buffer().getBytes()).path("state").asText());
@@ -379,18 +391,19 @@ public class ManagementRoutes {
             return;
         }
         Mode mode = modes.current().mode();
+        CaptureState previous = modes.current().capture();
         if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
-            conflict(ctx, "the capture state cannot be changed while the mode is " + mode);
+            new Refusal(ctx, "Capture change", caller, previous + " -> " + next).conflict("the capture state cannot be changed while the mode is " + mode);
             return;
         }
         try {
             modes.setCapture(next, "capture");
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Capture change to %s failed, the previous state stays: %s", next, e.getMessage());
+            LOG.warnf("Capture change by %s refused: %s -> %s: %s; the previous state stays", caller, previous, next, e.getMessage());
             ctx.response().setStatusCode(503).putHeader(HttpHeaders.CONTENT_TYPE, "text/plain").end(e.getMessage());
             return;
         }
-        LOG.infof("Desired capture state set to %s", next);
+        LOG.infof("Capture change by %s: %s -> %s", caller, previous, next);
         try {
             captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
@@ -420,6 +433,7 @@ public class ManagementRoutes {
     }
 
     private void purgeTarget(RoutingContext ctx) {
+        String caller = caller(ctx);
         ClusterName target;
         try {
             target = ClusterName.valueOf(mapper.readTree(ctx.body().buffer().getBytes()).path("target").asText());
@@ -428,20 +442,21 @@ public class ManagementRoutes {
             return;
         }
         Mode mode = modes.current().mode();
+        Refusal refusal = new Refusal(ctx, "Purge", caller, "target " + target);
         if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
-            conflict(ctx, "the queue cannot be purged while the mode is " + mode);
+            refusal.conflict("the queue cannot be purged while the mode is " + mode);
             return;
         }
         if (Routing.defaultCluster(mode) == target) {
-            conflict(ctx, "the queue of " + target + " cannot be purged while the mode " + mode + " routes to it");
+            refusal.conflict("the queue of " + target + " cannot be purged while the mode " + mode + " routes to it");
             return;
         }
         if (readiness.isReady(target)) {
-            conflict(ctx, "cluster " + target + " is ready; stop it before purging its queue");
+            refusal.conflict("cluster " + target + " is ready; stop it before purging its queue");
             return;
         }
         SwitchyardEventStore.Purged purged = store.purge(target);
-        LOG.warnf("Purged %d queued batches for %s, seqId range %s", purged.count(), target,
+        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s", caller, target, purged.count(),
                 purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId());
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -452,6 +467,14 @@ public class ManagementRoutes {
     }
 
     record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId) {
+    }
+
+    /** Answers 409 and logs the refusal with the caller and what it asked for, at WARN. */
+    private record Refusal(RoutingContext ctx, String action, String caller, String change) {
+        void conflict(String reason) {
+            LOG.warnf("%s by %s refused: %s: %s", action, caller, change, reason);
+            ManagementRoutes.conflict(ctx, reason);
+        }
     }
 
     private static void conflict(RoutingContext ctx, String reason) {

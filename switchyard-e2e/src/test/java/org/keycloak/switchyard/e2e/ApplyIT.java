@@ -443,6 +443,9 @@ class ApplyIT {
         assertEquals(401, apply(target, "wrong", batch(upsert)).statusCode());
         assertEquals(401, apply(target, null, batch(upsert)).statusCode());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty());
+        // R-LOG-2: the first failure from this address in a minute logs a WARN line, maybe from another test of this class
+        assertTrue(target.logs().lines().anyMatch(line -> line.contains("WARN") && line.contains("/switchyard/") && line.contains("failed authentication")),
+                "the WARN line");
     }
 
     // R-CAP-1, R-CAP-6: the capture endpoint lives only in the admin realm, behind the shared secret

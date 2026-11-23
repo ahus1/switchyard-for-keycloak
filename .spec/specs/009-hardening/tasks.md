@@ -39,7 +39,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The minimum of 32 UTF-8 bytes for the shared secret in the extension and in the proxy, each with its own constant, and the startup `WARN` for an `http` URL on either side (`R-CFG-11`, `R-LOG-3`).
   Done when: `SecretTest` and `SwitchyardConfigTest` cover a short secret and an `http` URL; the examples' and tests' secrets meet the minimum.
 
-- [ ] **T-129 Audit and authentication logs.**
+- [x] **T-129 Audit and authentication logs.**
   The caller, the old and the new state for each cutover, sleep, wake, capture change, purge and later clearing of the timeline, and the rate-limited `WARN` line for a failed authentication in the proxy and in the extension (`R-LOG-1`, `R-LOG-2`, `D-178`).
   Done when: `ManagementLogTest` covers each action, a refusal and the rate limit; `ApplyIT` shows the extension's line for a wrong secret.
 

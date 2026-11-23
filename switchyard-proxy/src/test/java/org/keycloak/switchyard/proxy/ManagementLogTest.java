@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
+import jakarta.inject.Inject;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
+
+/** The audit lines of the management interface name the caller and the change (R-LOG-1), and failed authentication logs at most once a minute per address (R-LOG-2). */
+@QuarkusTest
+@TestProfile(ManagementLogTest.Profile.class)
+class ManagementLogTest {
+
+    private static final int BLUE_PORT = 19097;
+    private static final int GREEN_PORT = 19098;
+    private static final String SECRET = "Bearer test-secret-at-least-32-bytes-long";
+
+    public static class Profile implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of("switchyard.initial-mode", "BLUE",
+                    "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
+                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.readiness.interval", "20ms");
+        }
+    }
+
+    private static volatile boolean greenReady;
+    private static Vertx vertx;
+
+    @BeforeAll
+    static void startStubs() throws Exception {
+        vertx = Vertx.vertx();
+        for (var entry : Map.of(BLUE_PORT, ClusterName.BLUE, GREEN_PORT, ClusterName.GREEN).entrySet()) {
+            vertx.createHttpServer().requestHandler(request -> {
+                if (entry.getValue() == ClusterName.GREEN && !greenReady || !request.path().equals("/realms/master/switchyard/capture")) {
+                    request.response().setStatusCode(503).end();
+                    return;
+                }
+                request.body().onSuccess(body -> request.response().putHeader("Content-Type", "application/json").end(
+                        "{\"cluster\":\"" + entry.getValue() + "\",\"record\":{\"state\":\"RECORDING\",\"storedAt\":1},"
+                                + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}"));
+            }).listen(entry.getKey()).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @AfterAll
+    static void stopStubs() throws Exception {
+        greenReady = false;
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
+    @Inject
+    ReadinessMonitor readiness;
+
+    @Inject
+    StateStore modes;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final List<String> lines = new CopyOnWriteArrayList<>();
+    private final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(ManagementRoutes.class.getName());
+    private final Handler handler = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            lines.add(record.getLevel() + " " + new java.util.logging.SimpleFormatter().formatMessage(record));
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    @BeforeEach
+    void capture() {
+        logger.setLevel(Level.INFO);
+        logger.addHandler(handler);
+    }
+
+    @AfterEach
+    void release() {
+        logger.removeHandler(handler);
+    }
+
+    private HttpResponse<String> post(String path, String body, String authorization) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path)).POST(HttpRequest.BodyPublishers.ofString(body));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> cutover(String mode) throws Exception {
+        return post("/q/switchyard/cutover?mode=" + mode, "", SECRET);
+    }
+
+    private void awaitReady(boolean green) throws Exception {
+        greenReady = green;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (readiness.isReady(ClusterName.GREEN) != green || !readiness.isReady(ClusterName.BLUE)) {
+            assertTrue(System.nanoTime() < deadline, "readiness did not settle");
+            Thread.sleep(10);
+        }
+    }
+
+    private List<String> matching(String text) {
+        return lines.stream().filter(l -> l.contains(text)).toList();
+    }
+
+    private static void assertSingle(List<String> found, String expected) {
+        assertEquals(1, found.size(), found.toString());
+        assertTrue(found.get(0).contains(expected), found.get(0));
+    }
+
+    @Test
+    void logsACutoverAndARefusedCutover() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        awaitReady(true);
+        assertEquals(409, cutover("GREEN").statusCode());
+        var refused = matching("Cutover by");
+        assertSingle(refused, "WARN Cutover by 127.0.0.1 refused: BLUE -> GREEN: transition BLUE -> GREEN is not allowed");
+
+        lines.clear();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (cutover("DRAINING_TO_GREEN").statusCode() != 200) {
+            assertTrue(System.nanoTime() < deadline, "the cutover never succeeded");
+            Thread.sleep(50);
+        }
+        assertEquals(200, cutover("BLUE").statusCode());
+        var done = matching("INFO Cutover by");
+        assertEquals(2, done.size(), lines.toString());
+        assertTrue(done.get(0).contains("INFO Cutover by 127.0.0.1: BLUE -> DRAINING_TO_GREEN"), done.get(0));
+        assertTrue(done.get(1).contains("INFO Cutover by 127.0.0.1: DRAINING_TO_GREEN -> BLUE"), done.get(1));
+        assertFalse(lines.toString().contains("test-secret"));
+    }
+
+    @Test
+    void logsSleepAndWake() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"SLEEPING\"}", SECRET).statusCode());
+        assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}", SECRET).statusCode());
+        var changes = matching("Capture change by");
+        assertEquals(2, changes.size(), lines.toString());
+        assertTrue(changes.get(0).startsWith("INFO Capture change by 127.0.0.1: "), changes.get(0));
+        assertTrue(changes.get(0).endsWith(" -> SLEEPING"), changes.get(0));
+        assertEquals("INFO Capture change by 127.0.0.1: SLEEPING -> RECORDING", changes.get(1));
+
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test"));
+        try {
+            lines.clear();
+            assertEquals(409, post("/q/switchyard/capture", "{\"state\":\"SLEEPING\"}", SECRET).statusCode());
+            assertSingle(matching("Capture change by"), "WARN Capture change by 127.0.0.1 refused: RECORDING -> SLEEPING: the capture state cannot be changed");
+        } finally {
+            assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.BLUE, "test"));
+        }
+    }
+
+    @Test
+    void logsAPurgeAndARefusedPurge() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        awaitReady(true);
+        assertEquals(409, post("/q/switchyard/queue/purge", "{\"target\":\"GREEN\"}", SECRET).statusCode());
+        assertSingle(matching("Purge by"), "WARN Purge by 127.0.0.1 refused: target GREEN: cluster GREEN is ready");
+
+        awaitReadyKeepingBlue();
+        lines.clear();
+        assertEquals(200, post("/q/switchyard/queue/purge", "{\"target\":\"GREEN\"}", SECRET).statusCode());
+        assertSingle(matching("Purge by"), "INFO Purge by 127.0.0.1: target GREEN, ");
+        assertTrue(matching("Purge by").get(0).contains(" batches dropped"));
+    }
+
+    private void awaitReadyKeepingBlue() throws Exception {
+        greenReady = false;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (readiness.isReady(ClusterName.GREEN)) {
+            assertTrue(System.nanoTime() < deadline, "GREEN stayed ready");
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    void warnsOncePerMinuteAboutFailedAuthentication() throws Exception {
+        assertEquals(401, post("/q/switchyard/cutover?mode=BLUE", "", null).statusCode());
+        assertEquals(401, post("/q/switchyard/events", "{}", "Bearer wrong").statusCode());
+        var warnings = matching("failed authentication");
+        assertSingle(warnings, "WARN Management request from 127.0.0.1 failed authentication");
+        assertFalse(warnings.get(0).contains("wrong"));
+    }
+}

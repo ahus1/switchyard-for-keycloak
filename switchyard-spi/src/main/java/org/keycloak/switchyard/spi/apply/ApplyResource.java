@@ -4,6 +4,8 @@ package org.keycloak.switchyard.spi.apply;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +38,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.WireHeaders;
+import org.keycloak.switchyard.spi.RateLimit;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
@@ -51,6 +54,7 @@ final class ApplyResource implements RealmResourceProvider {
 
     private static final Logger LOG = Logger.getLogger(ApplyResource.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final RateLimit FAILED_AUTHENTICATIONS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
 
     private final KeycloakSession session;
     private final Optional<SwitchyardConfig> config;
@@ -211,10 +215,17 @@ final class ApplyResource implements RealmResourceProvider {
     }
 
     private boolean authorized(String authorization) {
-        if (config.isEmpty() || authorization == null) {
-            return false;
+        boolean authorized = config.isPresent() && authorization != null
+                && MessageDigest.isEqual(("Bearer " + config.get().secret()).getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8));
+        if (!authorized) {
+            // R-LOG-2: at most one line per address and minute (D-178)
+            String address = session.getContext().getConnection().getRemoteAddr();
+            if (FAILED_AUTHENTICATIONS.allow(address)) {
+                LOG.warnf("A request to %s from %s failed authentication: %s; further failures from this address are not logged for a minute",
+                        session.getContext().getUri().getPath(), address,
+                        config.isEmpty() ? "Switchyard is not configured" : authorization == null ? "no secret" : "wrong secret");
+            }
         }
-        byte[] expected = ("Bearer " + config.get().secret()).getBytes(StandardCharsets.UTF_8);
-        return MessageDigest.isEqual(expected, authorization.getBytes(StandardCharsets.UTF_8));
+        return authorized;
     }
 }
