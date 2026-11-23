@@ -120,6 +120,7 @@ The extension captures through Keycloak's own extension points, so Keycloak runs
 | Wrapped single-use store | device and CIBA requests, pushed authorization requests, SAML artifacts, used action tokens, OTP codes, client assertions and DPoP proofs |
 | Wrapped revoked token store | revoked tokens with Keycloak 26.7 and later, also with the `stateless` feature |
 | Wrapped event store | the user and admin events that Keycloak stores, as written |
+| Listener on the stored session rows | a user session's state and notes and a client session's logout action, which change without an event, such as when a SAML single logout starts |
 
 The wrappers delegate to the provider that Keycloak would otherwise select, so its options keep working; the delegate is the provider of the SPI with the highest order after the wrapper, which can be a custom user provider, federated storage or event store.
 Selecting a provider by option bypasses the wrapper, and the extension warns at startup.
@@ -193,6 +194,12 @@ When an administrator removes a single session, Keycloak's event names only the 
 The race guard also locks the stored session rows.
 The apply sets the protocol of each client session that it creates to its client's protocol, because Keycloak sets it only at a login, and a logout skips the client sessions without one: their applications would get no front-channel or back-channel logout.
 
+A SAML single logout changes the user session's state to `LOGGING_OUT`, keeps the application that started it in the user session's notes, and marks each client session it reaches, all without an event. <!-- R-SML-3, D-184 -->
+The extension registers a Hibernate listener on the stored rows of user and client sessions, which compares the old and the new data of each updated row and adds the session to the request's batch when one of these changed.
+The batch is sent when the request's Keycloak session closes, after the commit, because Keycloak writes the rows while it commits.
+The item carries the session's state, and the apply writes the state and the notes that differ, so the other cluster continues an open logout from where the first one stopped and asks the applications not yet reached once more.
+Online sessions that Keycloak keeps only in memory have no rows, so their state stays on the cluster that changed it. <!-- L-34 -->
+
 ## Encrypted items
 
 Each item of a batch travels as its type, a few clear fields, a nonce and an encrypted body.
@@ -236,7 +243,7 @@ sequenceDiagram
   Without a record, a node sleeps, so a new installation sleeps until the operator wakes it; a `SLEEPING` record that an earlier release stored counts as no record until the next wake replaces it.
 - **The notification and the refresh**: the storing node tells the other nodes of its cluster with a cluster event, and each reads the record again in a transaction of its own.
   Each node also reads the record at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old record and join after the notification, and a cluster event can be lost in a network split.
-- **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the wrapped user provider, user models and federated storage, the single-use and revoked-token stores and the resync endpoint, returns at once while it sleeps.
+- **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the wrapped user provider, user models and federated storage, the single-use and revoked-token stores, the listener on the session rows and the resync endpoint, returns at once while it sleeps.
   A sleeping node takes no lock, reads nothing and sends no batches, but still applies the batches it receives.
 - **The node report**: each node also reports to the proxy on its own thread, also while it sleeps: at startup, after each change of its capture state, after each change of its Infinispan view and after each refresh, coalescing requests that arrive while one is sent.
   The report carries the node's name from Keycloak's node info, the view and cluster name of its Infinispan transport, and the cache clusters whose nodes announce themselves in the `JGROUPS_PING` table of the node's database within the last minute, the staleness timeout of `KEYCLOAK_JDBC_PING2`.
@@ -295,7 +302,7 @@ While draining, each protocol step goes to the cluster where it works:
 | Pushed authorization request, then authorization | mode | the request record is replicated; the authorization request starts a browser flow on the drained-to cluster |
 | SAML artifact resolution | mode | the artifact record and the client session note that holds the response are replicated |
 | OIDC logout confirmation, shown for a logout without an ID token hint | `AUTH_SESSION_ID` marker | routed to where the logout started, which alone has the logout's authentication session <!-- D-183 --> |
-| SAML single logout: the `LogoutResponse` of each application to the realm's SAML endpoint, with a `SAMLResponse` in the query or the form | `AUTH_SESSION_ID` marker | routed to where the logout started, which alone keeps the logout's progress: the user session's state `LOGGING_OUT` and an authentication session; a front-channel logout that outlasts the drain fails at its next application, while a back-channel logout completes within one request <!-- L-34, D-182 --> |
+| SAML single logout: the `LogoutResponse` of each application to the realm's SAML endpoint, with a `SAMLResponse` in the query or the form | `AUTH_SESSION_ID` marker | routed to where the logout started, which alone keeps the logout's authentication session; after the drain, the other cluster continues from the replicated state `LOGGING_OUT` of the user session, which with sessions only in memory stays where the logout started, and a front-channel logout that outlasts the drain then fails at its next application <!-- L-34, D-182, D-184 --> |
 | Action token link from an email | `AUTH_SESSION_ID` marker if the browser has one, otherwise mode | routed to where it started, or the token is signed with the shared keys and its single-use record is replicated; a token bound to a login that only the other cluster has starts a new flow, or fails for an identity provider account link <!-- L-16 --> |
 
 ### The hold
@@ -348,6 +355,7 @@ Inside Keycloak, the extension uses:
 | The message `Maximum allowed refresh token reuse exceeded` of the `REFRESH_TOKEN` error event | Keycloak detaches the client session on a reused refresh token and reports it only with this error. <!-- KF-12 --> | Tests. |
 | The resource paths of admin events, such as `users/{id}/logout`, `users/{id}/consents/{client}` and `sessions/{id}`, and the `offline` field of a removed session's representation | The sign-outs, revoked grants and removed sessions that an administrator causes. <!-- KF-1, KF-5 --> | Tests. |
 | `UserSessionPersisterProvider`, and the session provider loading a session from the database | The apply writes sessions with the source's start times through the persister and lets the session provider load them, which needs Keycloak's persistent sessions; the removal of a session reads its user from the stored row. | Tests; the operations guide asks to [keep online sessions in the database](operations.md#keep-online-sessions-in-the-database). |
+| Hibernate's listener registry, `PostUpdateEventListener`, and the entities `PersistentUserSessionEntity` and `PersistentClientSessionEntity` with the fields `state`, `notes` and `action` in their `DATA` JSON | The [listener on the session rows](#sessions-in-the-database) sees a logout's state, which raises no event. <!-- KF-17 --> | Tests on both versions; fail open: an error is logged with a `WARN` line, and a missing field counts as a change. |
 | `UserSessionModel` and `AuthenticatedClientSessionModel` implemented by detached models | The persister reads the replicated session from them. | Build; tests. |
 | `UserSessionManager` | The apply revokes offline tokens and removes a client from an offline session as Keycloak does. | Build; tests. |
 | `UserStoragePrivateUtil.userLocalStorage` and `UserManager.removeUser` | The apply and the snapshot read and write the user's local copy, past the user cache and the federation, and remove it with Keycloak's events. | Build; tests. |

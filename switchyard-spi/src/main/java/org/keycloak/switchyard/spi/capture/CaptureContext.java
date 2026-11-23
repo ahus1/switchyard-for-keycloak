@@ -20,6 +20,7 @@ import org.keycloak.Config;
 import org.keycloak.common.Version;
 import org.keycloak.events.Details;
 import org.keycloak.events.Event;
+import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.AuthDetails;
@@ -53,6 +54,7 @@ import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
+import org.keycloak.utils.KeycloakSessionUtil;
 import org.keycloak.util.TokenUtil;
 
 /**
@@ -96,6 +98,9 @@ public final class CaptureContext {
     }
 
     private static final ThreadLocal<List<Pending>> PENDING = new ThreadLocal<>();
+
+    // D-184: the apply on this thread, whose session writes Keycloak 26.6.4 commits from a Keycloak session of its own
+    private static final ThreadLocal<KeycloakSession> APPLYING = new ThreadLocal<>();
 
     private CaptureContext(KeycloakSession session, Dispatcher dispatcher, String realmId) {
         this.session = session;
@@ -165,6 +170,9 @@ public final class CaptureContext {
      * listener calls it when its session closes, after the transaction has ended.
      */
     public static void closed(KeycloakSession session) {
+        if (APPLYING.get() == session) {
+            APPLYING.remove();
+        }
         List<Pending> pending = PENDING.get();
         if (pending == null) {
             return;
@@ -174,11 +182,57 @@ public final class CaptureContext {
         if (pending.isEmpty()) {
             PENDING.remove();
         }
+        Map<String, CaptureContext> changed = new LinkedHashMap<>();
         for (Pending entry : ready) {
+            if (entry.origin() == null) {
+                changed(session, changed, entry);
+                continue;
+            }
             CaptureContext context = new CaptureContext(session, entry.dispatcher(), entry.realmId());
             context.captureSession(entry.target());
             context.sendAfterCommit();
         }
+        changed.values().forEach(CaptureContext::sendAfterCommit);
+    }
+
+    // D-184: one batch per realm, without the sessions that the request's own batch already sent
+    private static void changed(KeycloakSession session, Map<String, CaptureContext> changed, Pending entry) {
+        Target target = entry.target();
+        String key = (target.offline() ? "offline:" : "session:") + target.sessionId();
+        CaptureContext sent = session.getAttribute(CaptureContext.class.getName() + "." + entry.realmId(), CaptureContext.class);
+        if (sent != null && sent.targets.containsKey(key)) {
+            return;
+        }
+        changed.computeIfAbsent(entry.realmId(), realmId -> new CaptureContext(session, entry.dispatcher(), realmId)).targets.putIfAbsent(key, target);
+    }
+
+    /**
+     * Records a user session whose state, notes or client session action changed without an event (R-SML-3, D-184); the listener
+     * calls it while Keycloak writes the session's rows, and the event listener of the current Keycloak session sends it from
+     * {@link #closed(KeycloakSession)}, after the transaction has ended.
+     */
+    static void sessionChanged(Dispatcher dispatcher, String realmId, String userId, String sessionId, boolean offline) {
+        KeycloakSession current = KeycloakSessionUtil.getKeycloakSession();
+        if (realmId == null || sessionId == null || current == null || APPLYING.get() != null || mirrored(current)) {
+            return;
+        }
+        // creating the event listener lets the session close it, which sends the session
+        current.getProvider(EventListenerProvider.class, Switchyard.PROVIDER_ID);
+        List<Pending> pending = PENDING.get();
+        if (pending == null) {
+            pending = new ArrayList<>();
+            PENDING.set(pending);
+        }
+        pending.add(new Pending(null, dispatcher, realmId, Target.session(Kind.SESSION, userId, sessionId, offline, false)));
+    }
+
+    /**
+     * Marks the thread while the apply's Keycloak session writes, so the replicated sessions are not sent back (C-7, D-184); the
+     * mark ends when the session's event listener closes, after Keycloak has written the sessions.
+     */
+    public static void applying(KeycloakSession session) {
+        APPLYING.set(session);
+        session.getProvider(EventListenerProvider.class, Switchyard.PROVIDER_ID);
     }
 
     // R-SPI-27: ending an application's sessions emits LOGOUT per online or offline session, also when it only detached the client

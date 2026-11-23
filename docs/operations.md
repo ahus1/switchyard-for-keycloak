@@ -1260,7 +1260,8 @@ Delivery and switching:
 
 Logins and email links:
 
-- A SAML single logout through the browser, the front channel, that is still open when draining ends fails at the next application, because only the cluster that started it knows how far it got. <!-- L-34 -->
+- With online sessions kept only in memory, a SAML single logout through the browser, the front channel, that is still open when draining ends fails at the next application, because only the cluster that started it knows how far it got. <!-- L-34 -->
+  With [sessions in the database](#keep-online-sessions-in-the-database), the other cluster continues the logout.
   This affects only a logout that takes longer than the whole drain, as the proxy sends each step of the logout to that cluster while draining.
   The user stays signed in to Keycloak on the new cluster, and the applications that the logout did not reach yet keep their sessions until the user signs out again.
   A back-channel logout, where Keycloak calls each application directly, completes within one request and is not affected; a chain with at least one front-channel application is.

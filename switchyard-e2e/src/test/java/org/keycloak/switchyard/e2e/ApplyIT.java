@@ -129,7 +129,7 @@ class ApplyIT {
         int lastAccess = (int) (source.get("lastAccess").asLong() / 1000);
         Map<String, String> clientNotes = Map.of("startedAt", Integer.toString(started), "userSessionStartedAt", Integer.toString(started));
         SessionSync sync = new SessionSync(sid, userId, user.username(), source.get("ipAddress").asText(), "openid-connect", false,
-                started, lastAccess, Map.of(), List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI,
+                started, lastAccess, "LOGGED_IN", Map.of(), List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI,
                         "AUTHENTICATE", started, lastAccess, clientNotes)));
         // The target's clock runs a minute ahead, so a start time set by the target would differ from the original (D-11).
         target.setTimeOffset(60);
@@ -268,7 +268,7 @@ class ApplyIT {
         String userId = userId(target, SwitchyardEnvironment.USERNAME);
         String sid = UUID.randomUUID().toString();
         int now = (int) (System.currentTimeMillis() / 1000);
-        SessionSync sync = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, now, now, Map.of(),
+        SessionSync sync = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 List.of());
         assertEquals(204, apply(target, secret, batch(sync)).statusCode());
         assertTrue(hasSession(userId, sid));
@@ -313,7 +313,7 @@ class ApplyIT {
         ClientSessionSnapshot consent = new ClientSessionSnapshot("switchyard-consent", SwitchyardEnvironment.REDIRECT_URI, "AUTHENTICATE", now, now,
                 Map.of());
         SessionSync both = new SessionSync(sid, userId, one.loginUsername(), one.ipAddress(), one.authMethod(), one.rememberMe(), one.started(),
-                one.lastSessionRefresh(), one.notes(), List.of(one.clientSessions().get(0), consent), null);
+                one.lastSessionRefresh(), one.state(), one.notes(), List.of(one.clientSessions().get(0), consent), null);
         assertEquals(204, apply(target, secret, batch(both)).statusCode());
         assertEquals(List.of(SwitchyardEnvironment.CLIENT_ID, "switchyard-consent"), clients(target, userId, sid));
 
@@ -323,7 +323,7 @@ class ApplyIT {
 
     private static SessionSync sessionForm(String sid, String userId, int started, int lastRefresh, Boolean offline) {
         Map<String, String> clientNotes = Map.of("startedAt", Integer.toString(started), "userSessionStartedAt", Integer.toString(started));
-        return new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, started, lastRefresh, Map.of(),
+        return new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, started, lastRefresh, "LOGGED_IN", Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI, "AUTHENTICATE", started,
                         lastRefresh, clientNotes)), offline);
     }
@@ -491,7 +491,7 @@ class ApplyIT {
         int now = (int) (System.currentTimeMillis() / 1000);
         String username = "carol-" + userId;
         UserUpsert upsert = basic(userId, username, null, null, null, null, true, null, List.of());
-        SessionSync sync = new SessionSync(UUID.randomUUID().toString(), userId, username, "127.0.0.1", "openid-connect", false, now, now, Map.of(),
+        SessionSync sync = new SessionSync(UUID.randomUUID().toString(), userId, username, "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 List.of(new ClientSessionSnapshot("no-such-client", null, null, now, now, Map.of())));
 
         HttpResponse<String> response = apply(target, secret, batch(upsert, sync));

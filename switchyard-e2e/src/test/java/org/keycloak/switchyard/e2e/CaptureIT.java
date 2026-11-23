@@ -422,6 +422,24 @@ class CaptureIT {
      * Logs in online and then requests an offline token with the SSO session, so that both session forms exist on the source.
      * A login that requests the offline token right away makes Keycloak remove the online session in the code exchange.
      */
+    /** R-SML-3, D-184: a SAML single logout starts without an event, yet the user session's new state is sent. */
+    @Test
+    void aSessionStateChangeWithoutAnEventIsCaptured() {
+        KeycloakNode blueNode = environment.blueNode();
+        TestUser user = createUser(blueNode);
+        Browser browser = new Browser(environment.publicUrl(), blueNode.baseUrl());
+        browser.login(user.username(), user.password(), environment.secrets().clientSecret());
+        browser.samlIdpInitiated("saml-a");
+        browser.samlIdpInitiated("saml-b");
+        awaitDelivered();
+
+        long before = accepted("GREEN");
+        var toB = browser.samlRedirect("SAMLRequest", SamlIT.logoutRequest(SamlIT.CLIENT_A, user.username()));
+        assertEquals(302, toB.statusCode(), toB.body());
+        assertTrue(toB.headers().firstValue("Location").orElse("").startsWith("https://saml-b.example/logout?"), "the logout is open");
+        assertTrue(accepted("GREEN") > before, "the state LOGGING_OUT, which raises no event, is sent");
+    }
+
     private static JsonNode offlineLogin(Browser browser, TestUser user) {
         String clientSecret = environment.secrets().clientSecret();
         browser.login(user.username(), user.password(), clientSecret);

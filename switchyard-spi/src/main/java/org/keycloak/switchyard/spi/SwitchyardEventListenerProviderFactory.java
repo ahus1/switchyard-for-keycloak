@@ -7,6 +7,7 @@ import java.util.Set;
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.cluster.ClusterProvider;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.EventListenerProviderFactory;
@@ -20,6 +21,7 @@ import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.NodeReporter;
+import org.keycloak.switchyard.spi.capture.SessionRowListener;
 import org.keycloak.timer.TimerProvider;
 
 /**
@@ -80,6 +82,8 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
         if (dispatcher != null) {
             reporter = new NodeReporter(factory, dispatcher);
             startCapture(factory, dispatcher.capture(), reporter);
+            // R-SML-3, D-184
+            SessionRowListener.register(factory, dispatcher);
         }
     }
 
@@ -107,7 +111,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     // R-CAP-2: the record is read in postInit, after the database has its schema
     @Override
     public Set<Class<? extends Provider>> dependsOn() {
-        return Set.of(ServerConfigStorageProvider.class, ClusterProvider.class);
+        return Set.of(ServerConfigStorageProvider.class, ClusterProvider.class, JpaConnectionProvider.class);
     }
 
     // D-27: Keycloak sends every realm's user and admin events to a global listener, as the model events of D-20

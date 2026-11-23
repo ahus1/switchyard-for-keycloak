@@ -25,12 +25,13 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 /**
  * SAML across a switch and a rollback (R-SML-1, R-SML-2, scenario step 10): SAML sessions continue on the other cluster,
  * and while draining, an application's {@code LogoutResponse} reaches the cluster that runs the single logout, by the
- * {@code AUTH_SESSION_ID} marker, so the logout chain completes.
+ * {@code AUTH_SESSION_ID} marker, so the logout chain completes; after draining, the other cluster continues it from the
+ * replicated logout state (R-SML-3).
  * Back-channel logout by {@code SessionIndex} is not covered, as Keycloak 26.8 accepts it only with a client signature.
  */
 class SamlIT {
 
-    private static final String CLIENT_A = "switchyard-saml-a";
+    static final String CLIENT_A = "switchyard-saml-a";
     private static final String CLIENT_B = "switchyard-saml-b";
     private static final Pattern SESSION_INDEX = Pattern.compile("SessionIndex=\"([^\"]+)\"");
     private static final Pattern ID = Pattern.compile("\\sID=\"([^\"]+)\"");
@@ -48,6 +49,61 @@ class SamlIT {
     @Test
     void aSingleLogoutOpenAsTheRollbackStartsCompletesOnTheClusterThatRunsIt() {
         ProxyNode proxy = environment.proxy();
+        try {
+            OpenLogout logout = startLogoutOnGreen();
+
+            proxy.cutover("BLUE", Duration.ofMinutes(10));
+            assertEquals("DRAINING_TO_BLUE", proxy.status().get("mode").asText());
+            HttpResponse<String> toA = logout.browser().samlPost("SAMLResponse", logoutResponse(CLIENT_B, id(logout.requestToB())));
+            String locationA = toA.headers().firstValue("Location").orElse("");
+            assertEquals(302, toA.statusCode(), "GREEN, which alone knows the logout's progress, answers: " + toA.body());
+            assertTrue(locationA.startsWith("https://saml-a.example/logout?SAMLResponse="), "GREEN answers client a: " + locationA);
+
+            proxy.cutover("BLUE");
+            awaitDelivered();
+            assertSessionGone(logout);
+        } finally {
+            backToBlue(proxy);
+        }
+    }
+
+    /** R-SML-3: the user session's logout state and notes reach BLUE, so BLUE continues the logout that GREEN started. */
+    @Test
+    void aSingleLogoutStillOpenAfterTheRollbackCompletesOnTheOtherCluster() {
+        ProxyNode proxy = environment.proxy();
+        try {
+            OpenLogout logout = startLogoutOnGreen();
+
+            proxy.cutover("BLUE");
+            HttpResponse<String> toB = logout.browser().samlPost("SAMLResponse", logoutResponse(CLIENT_B, id(logout.requestToB())));
+            String locationB = toB.headers().firstValue("Location").orElse("");
+            assertEquals(302, toB.statusCode(), "BLUE continues the logout: " + toB.body());
+            assertTrue(locationB.startsWith("https://saml-b.example/logout?"),
+                    "BLUE, without GREEN's logout session, asks client b once more: " + locationB);
+
+            HttpResponse<String> toA = logout.browser().samlPost("SAMLResponse",
+                    logoutResponse(CLIENT_B, id(Browser.samlRedirectMessage(locationB, "SAMLRequest"))));
+            String locationA = toA.headers().firstValue("Location").orElse("");
+            assertEquals(302, toA.statusCode(), toA.body());
+            assertTrue(locationA.startsWith("https://saml-a.example/logout?SAMLResponse="),
+                    "BLUE answers client a, which started the logout, from the user session's notes: " + locationA);
+
+            awaitDelivered();
+            assertSessionGone(logout);
+        } finally {
+            backToBlue(proxy);
+        }
+    }
+
+    private record OpenLogout(Browser browser, TestUser user, String sid, String requestToB) {
+    }
+
+    /**
+     * Logs in on BLUE to both SAML clients, switches to GREEN and starts a single logout from client a there, which
+     * GREEN redirects to client b.
+     */
+    private static OpenLogout startLogoutOnGreen() {
+        ProxyNode proxy = environment.proxy();
         TestUser user = createUser(environment.blueNode());
         Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
         String sid = Browser.claims(browser.login(user.username(), user.password(), environment.secrets().clientSecret())
@@ -56,36 +112,29 @@ class SamlIT {
         assertTrue(sessionIndex(browser.samlIdpInitiated("saml-b")).startsWith(sid + "::"), "the SAML session of client b on BLUE");
         awaitDelivered();
 
-        try {
-            proxy.cutover("GREEN");
-            assertTrue(sessionIndex(browser.samlIdpInitiated("saml-a")).startsWith(sid + "::"), "GREEN continues the SAML session without a login");
-            awaitDelivered();
-            assertTrue(clients(environment.greenNode(), user.id(), sid).containsAll(List.of(CLIENT_A, CLIENT_B)),
-                    "the session on GREEN holds both SAML clients: " + clients(environment.greenNode(), user.id(), sid));
+        proxy.cutover("GREEN");
+        assertTrue(sessionIndex(browser.samlIdpInitiated("saml-a")).startsWith(sid + "::"), "GREEN continues the SAML session without a login");
+        awaitDelivered();
+        assertTrue(clients(environment.greenNode(), user.id(), sid).containsAll(List.of(CLIENT_A, CLIENT_B)),
+                "the session on GREEN holds both SAML clients: " + clients(environment.greenNode(), user.id(), sid));
 
-            HttpResponse<String> toB = browser.samlRedirect("SAMLRequest", logoutRequest(CLIENT_A, user.username()));
-            String locationB = toB.headers().firstValue("Location").orElse("");
-            assertEquals(302, toB.statusCode(), toB.body());
-            assertTrue(locationB.startsWith("https://saml-b.example/logout?"), "GREEN asks client b to log out: " + locationB);
-            assertTrue(browser.cookie("AUTH_SESSION_ID").endsWith("~sy-green"), "the logout's cookie names GREEN: " + browser.cookie("AUTH_SESSION_ID"));
-            String requestToB = Browser.samlRedirectMessage(locationB, "SAMLRequest");
-            awaitDelivered();
+        HttpResponse<String> toB = browser.samlRedirect("SAMLRequest", logoutRequest(CLIENT_A, user.username()));
+        String locationB = toB.headers().firstValue("Location").orElse("");
+        assertEquals(302, toB.statusCode(), toB.body());
+        assertTrue(locationB.startsWith("https://saml-b.example/logout?"), "GREEN asks client b to log out: " + locationB);
+        assertTrue(browser.cookie("AUTH_SESSION_ID").endsWith("~sy-green"), "the logout's cookie names GREEN: " + browser.cookie("AUTH_SESSION_ID"));
+        awaitDelivered();
+        return new OpenLogout(browser, user, sid, Browser.samlRedirectMessage(locationB, "SAMLRequest"));
+    }
 
-            proxy.cutover("BLUE", Duration.ofMinutes(10));
-            assertEquals("DRAINING_TO_BLUE", proxy.status().get("mode").asText());
-            HttpResponse<String> toA = browser.samlPost("SAMLResponse", logoutResponse(CLIENT_B, id(requestToB)));
-            String locationA = toA.headers().firstValue("Location").orElse("");
-            assertEquals(302, toA.statusCode(), "GREEN, which alone knows the logout's progress, answers: " + toA.body());
-            assertTrue(locationA.startsWith("https://saml-a.example/logout?SAMLResponse="), "GREEN answers client a: " + locationA);
+    private static void assertSessionGone(OpenLogout logout) {
+        assertNull(session(environment.greenNode(), logout.user().id(), logout.sid()), "the session is gone on GREEN");
+        assertNull(session(environment.blueNode(), logout.user().id(), logout.sid()), "the session is gone on BLUE");
+    }
 
+    private static void backToBlue(ProxyNode proxy) {
+        if (!"BLUE".equals(proxy.status().get("mode").asText())) {
             proxy.cutover("BLUE");
-            awaitDelivered();
-            assertNull(session(environment.greenNode(), user.id(), sid), "the session is gone on GREEN");
-            assertNull(session(environment.blueNode(), user.id(), sid), "the session is gone on BLUE");
-        } finally {
-            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
-                proxy.cutover("BLUE");
-            }
         }
     }
 
@@ -102,7 +151,7 @@ class SamlIT {
         return matcher.group(1);
     }
 
-    private static String logoutRequest(String issuer, String username) {
+    static String logoutRequest(String issuer, String username) {
         return "<samlp:LogoutRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\""
                 + " ID=\"_" + UUID.randomUUID() + "\" Version=\"2.0\" IssueInstant=\"" + Instant.now() + "\">"
                 + "<saml:Issuer>" + issuer + "</saml:Issuer>"

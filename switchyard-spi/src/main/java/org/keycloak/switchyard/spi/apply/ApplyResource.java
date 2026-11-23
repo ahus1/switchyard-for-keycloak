@@ -40,6 +40,7 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.RateLimit;
 import org.keycloak.switchyard.spi.Switchyard;
+import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.ItemCipher;
@@ -150,6 +151,7 @@ final class ApplyResource implements RealmResourceProvider {
 
     private Response applyBatch(byte[] body) {
         session.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
+        CaptureContext.applying(session);
         RealmModel realm = session.getContext().getRealm();
         SwitchyardBatch batch;
         try {

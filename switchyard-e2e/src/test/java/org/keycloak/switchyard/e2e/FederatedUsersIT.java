@@ -195,7 +195,7 @@ class FederatedUsersIT {
         SwitchyardPayload stale = new FederatedUserUpsert(userId, SwitchyardEnvironment.TEST_FEDERATION_ID, 0, Map.of("firstName", List.of("Stale")),
                 List.of("VERIFY_EMAIL"), List.of(), List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
         SwitchyardPayload session = new SessionSync(leftover, userId, SwitchyardEnvironment.TEST_FEDERATION_USERS.get(6), "127.0.0.1",
-                "openid-connect", false, now, now, Map.of(),
+                "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now, Map.of())), null);
         assertEquals(204, apply(green, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(userId), List.of(leftover), null,
                 List.of(stale, session), null, null)).statusCode());

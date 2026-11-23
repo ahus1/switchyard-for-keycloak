@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.spi.apply;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -35,6 +36,7 @@ final class SessionWriter {
         if (data.started() == null) {
             throw new NotApplicableException("session " + data.sessionId() + " does not exist and the item has no start time");
         }
+        state(data);
         UserSessionPersisterProvider persister = session.getProvider(UserSessionPersisterProvider.class);
         DetachedUserSession detached = new DetachedUserSession(realm, user, data, offline);
         persister.createUserSession(detached, offline);
@@ -61,7 +63,34 @@ final class SessionWriter {
         if (data.lastSessionRefresh() != null && data.lastSessionRefresh() > userSession.getLastSessionRefresh()) {
             userSession.setLastSessionRefresh(data.lastSessionRefresh());
         }
+        // R-SML-3: a logout in progress continues on this cluster from the state and the notes that it stored on the source
+        UserSessionModel.State state = state(data);
+        if (state != current(userSession)) {
+            userSession.setState(state);
+        }
+        if (data.notes() != null) {
+            data.notes().forEach((name, value) -> {
+                if (!Objects.equals(value, userSession.getNote(name))) {
+                    userSession.setNote(name, value);
+                }
+            });
+        }
         upsertClientSessions(session, realm, userSession, data);
+    }
+
+    static UserSessionModel.State state(SessionSync data) {
+        if (data.state() == null) {
+            throw new NotApplicableException("session " + data.sessionId() + " has no state");
+        }
+        try {
+            return UserSessionModel.State.valueOf(data.state());
+        } catch (IllegalArgumentException e) {
+            throw new NotApplicableException("session " + data.sessionId() + " has the unknown state " + data.state());
+        }
+    }
+
+    private static UserSessionModel.State current(UserSessionModel userSession) {
+        return userSession.getState() == null ? UserSessionModel.State.LOGGED_IN : userSession.getState();
     }
 
     private void upsertClientSessions(KeycloakSession session, RealmModel realm, UserSessionModel userSession, SessionSync data) {

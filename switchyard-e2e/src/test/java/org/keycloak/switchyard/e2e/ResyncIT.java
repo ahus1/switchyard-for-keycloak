@@ -157,7 +157,7 @@ class ResyncIT {
     }
 
     private static SessionSync leftover(String sid, TestUser user, int now, Boolean offline, String... clientIds) {
-        return new SessionSync(sid, user.id(), user.username(), "127.0.0.1", "openid-connect", false, now, now, Map.of(),
+        return new SessionSync(sid, user.id(), user.username(), "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN", Map.of(),
                 Arrays.stream(clientIds).map(clientId -> new ClientSessionSnapshot(clientId, null, null, now, now, Map.of())).toList(), offline);
     }
 

@@ -428,7 +428,7 @@ class InMemoryEventStoreTest {
     }
 
     static SessionSync sync(String session, String user, boolean offline, String... clients) {
-        return new SessionSync(session, user, user, null, null, null, 1, 1, null,
+        return new SessionSync(session, user, user, null, null, null, 1, 1, "LOGGED_IN", null,
                 java.util.Arrays.stream(clients).map(c -> new ClientSessionSnapshot(c, null, null, 1, 1, null)).toList(), offline ? true : null);
     }
 

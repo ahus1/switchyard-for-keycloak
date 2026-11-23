@@ -127,7 +127,7 @@ final class DetachedUserSession implements UserSessionModel {
 
     @Override
     public State getState() {
-        return State.LOGGED_IN;
+        return SessionWriter.state(data);
     }
 
     @Override

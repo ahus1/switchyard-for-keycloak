@@ -188,8 +188,14 @@ final class SnapshotReader {
         }
         Map<String, String> notes = new HashMap<>(userSession.getNotes());
         return new SessionSync(userSession.getId(), userSession.getUser().getId(), userSession.getLoginUsername(), userSession.getIpAddress(),
-                userSession.getAuthMethod(), userSession.isRememberMe(), userSession.getStarted(), userSession.getLastSessionRefresh(), notes, clients,
+                userSession.getAuthMethod(), userSession.isRememberMe(), userSession.getStarted(), userSession.getLastSessionRefresh(), state(userSession), notes, clients,
                 userSession.isOffline() ? Boolean.TRUE : null);
+    }
+
+    // R-SML-3: Keycloak leaves the state unset until a logout starts
+    private static String state(UserSessionModel userSession) {
+        UserSessionModel.State state = userSession.getState();
+        return (state == null ? UserSessionModel.State.LOGGED_IN : state).name();
     }
 
     // DV-1: the only deprecated Keycloak API the SPI uses.

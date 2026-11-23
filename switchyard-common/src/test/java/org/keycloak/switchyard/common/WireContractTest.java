@@ -60,7 +60,7 @@ class WireContractTest {
         List<SwitchyardPayload> payloads = List.of(
                         upsert,
                         new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1_700_000_000, 1_700_000_010,
-                                Map.of("n", "v"), List.of(new ClientSessionSnapshot("switchyard-app", "https://app.example/callback", null,
+                                "LOGGED_IN", Map.of("n", "v"), List.of(new ClientSessionSnapshot("switchyard-app", "https://app.example/callback", null,
                                         1_700_000_000, 1_700_000_010, Map.of("startedAt", "1700000000"))), true),
                         new SessionLogout("s1", "u1", true),
                         new SessionLogout("s1", null, false),
@@ -273,7 +273,7 @@ class WireContractTest {
     /** D-106: one value per type, read by the proxy, and nothing that the body alone should carry. */
     @Test
     void clearFieldsOfEachType() {
-        SessionSync sync = new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1, 2, Map.of("n", "v"),
+        SessionSync sync = new SessionSync("s1", "u1", "alice", "10.0.0.1", "openid-connect", false, 1, 2, "LOGGED_IN", Map.of("n", "v"),
                 List.of(new ClientSessionSnapshot("app", null, null, 1, 2, Map.of()), new ClientSessionSnapshot("other", null, null, 1, 2, Map.of())), true);
         assertEquals(new ClearFields("u1", "s1", true, List.of("app", "other"), null, null, null, null, null, null, null), ClearFields.of(sync));
         assertEquals(new ClearFields("u1", "s1", null, null, null, null, null, null, null, null, null), ClearFields.of(new SessionLogout("s1", "u1")));
