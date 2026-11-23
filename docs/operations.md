@@ -366,13 +366,13 @@ The proxy can now stay in place; `GREEN` does not exist yet, so the status shows
 
 ### Block the extension's endpoints
 
-The extension adds endpoints to Keycloak's public port: the apply and capture endpoints at `/realms/*/switchyard/…`, which the proxy calls with the shared secret, and the resync endpoint at `/admin/realms/*/switchyard/…` for administrators.
+The extension adds endpoints to Keycloak's public port: the apply, capture and preflight endpoints at `/realms/*/switchyard/…`, which the proxy calls with the shared secret, and the resync endpoint at `/admin/realms/*/switchyard/…` for administrators.
 The proxy's public port answers `404` for them, but a client that reaches Keycloak without the proxy can try them with a stolen secret, see [Bypassing the proxy](threat-model.md#tm-3-bypassing-the-proxy) in the threat model.
 
 In every load balancer or reverse proxy in front of Keycloak's public port that clients can reach without the Switchyard proxy, block `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them.
 Match the path after percent-decoding and normalization, as Keycloak resolves it, and expose Keycloak only through that load balancer or the proxy.
 Add the rule before the first node starts with the extension; it covers the time while you install the extension before you add the proxy, and the time after you take the proxy out of the traffic path.
-Don't block these paths on the cluster's URL that the proxy uses on the internal network: the proxy delivers batches and reads the capture report there, and you send resync requests there.
+Don't block these paths on the cluster's URL that the proxy uses on the internal network: the proxy delivers batches and reads the capture report and the preflight facts there, and you send resync requests there.
 
 ### The status page
 

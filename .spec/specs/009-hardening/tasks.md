@@ -115,7 +115,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The node counts per cluster and cache cluster in the status, the names in the status JSON only, a split view, a silent cache cluster, and the cutover refused for a member that does not record or report (`R-CAP-11`, `R-CAP-16`, `R-CAP-17`).
   Done when: `NodeReportsTest` covers the counts, the split and the silent cache cluster; `MultiNodeIT` covers scenario step 2.
 
-- [ ] **T-146 The extension's preflight endpoint.**
+- [x] **T-146 The extension's preflight endpoint.**
   `GET /realms/master/switchyard/preflight` with the secret, the workflows per realm with their reasons, user-managed access and the database vendor (`R-PRE-5`, `R-PRE-6`, `R-PRE-8`, `A-64`, `D-172`).
   Done when: `PreflightIT` reads the facts of a workflow with a delayed step, one with `schedule.after` and one that passes, and gets `401` without the secret.
 

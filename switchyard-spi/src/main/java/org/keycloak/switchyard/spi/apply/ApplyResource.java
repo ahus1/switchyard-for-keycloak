@@ -48,7 +48,8 @@ import org.keycloak.switchyard.spi.capture.Tracing;
 
 /**
  * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in the request's transaction (R-APL-1);
- * {@code GET} and {@code POST /realms/master/switchyard/capture}: reports and stores the cluster's capture state (R-CAP-1, R-CAP-5, D-73).
+ * {@code GET} and {@code POST /realms/master/switchyard/capture}: reports and stores the cluster's capture state (R-CAP-1, R-CAP-5, D-73);
+ * {@code GET /realms/master/switchyard/preflight}: reports the facts that the cluster's database holds (R-PRE-8, D-172).
  */
 final class ApplyResource implements RealmResourceProvider {
 
@@ -130,6 +131,21 @@ final class ApplyResource implements RealmResourceProvider {
             return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING");
         }
         return versioned(json(200, dispatcher.get().capture().store(session, state)));
+    }
+
+    @GET
+    @Path("preflight")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response preflight(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!authorized(authorization)) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        // read-only: nothing that the read touches may commit
+        session.getTransactionManager().setRollbackOnly();
+        return versioned(json(200, DatabaseFactsReader.read(session)));
     }
 
     private Response applyBatch(byte[] body) {

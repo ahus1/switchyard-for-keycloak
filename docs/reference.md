@@ -122,6 +122,7 @@ They are listed so you can allow them in network policies and the rules of other
 |---|---|---|
 | `POST /realms/<realm>/switchyard/apply` | The proxy delivers a batch, with the shared secret as a bearer token. | `204` when applied; `400` for a malformed batch; `401` for a wrong secret, or when the extension is not configured; `422` with the reason when the batch does not apply, for example because a role it names does not exist. |
 | `GET` and `POST /realms/master/switchyard/capture` | The proxy reads and sets the capture state, with the shared secret as a bearer token. | `200` with the capture report; `400` for a missing or unknown state; `401` for a wrong secret, or when the extension is not configured; `404` in a realm other than `master`. |
+| `GET /realms/master/switchyard/preflight` | The proxy reads the facts that the cluster's database holds for its preflight check, with the shared secret as a bearer token; the read changes nothing. | `200` with the database's vendor and version, and each realm that allows user-managed access or has an enabled workflow with a delayed step, a `schedule.after` or scheduled steps, with those workflows and why; `401` for a wrong secret, or when the extension is not configured; `404` in a realm other than `master`. |
 
 ## Refusals
 

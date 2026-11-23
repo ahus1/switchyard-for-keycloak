@@ -50,6 +50,7 @@ Out of scope:
 | Status page (`:9000/`) | Operators with a browser | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
+| Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The proxy | Shared secret as a bearer token |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Clone of `BLUE`'s database | Operators | Database access |
 | The proxy's state directory | The proxy, operators | File system permissions |
@@ -83,9 +84,9 @@ An attacker on the internal network reads the secret or the replicated credentia
 
 ### TM-3 Bypassing the proxy
 
-A client reaches a Keycloak node directly and skips the proxy's routing, its marker handling and its block of the extension's paths, which include the apply, capture and resync endpoints.
+A client reaches a Keycloak node directly and skips the proxy's routing, its marker handling and its block of the extension's paths, which include the apply, capture, preflight and resync endpoints.
 
-- Mitigation: the [precondition](operations.md#preconditions) that all traffic goes through the proxy and that the Keycloak instances are reachable only on the internal network; <!-- C-14 --> the apply and capture endpoints still need the secret <!-- R-APL-2 --> and the resync endpoint an admin token with `manage-users`.
+- Mitigation: the [precondition](operations.md#preconditions) that all traffic goes through the proxy and that the Keycloak instances are reachable only on the internal network; <!-- C-14 --> the apply, capture and preflight endpoints still need the secret <!-- R-APL-2 --> and the resync endpoint an admin token with `manage-users`.
   Where the extension runs without the proxy in the traffic path, for example between upgrades, after the proxy's removal or while it is installed asleep, the operator blocks `/realms/*/switchyard` and `/admin/realms/*/switchyard` in the load balancer or reverse proxy in front of Keycloak, matching decoded and normalized paths. <!-- R-DOC-4 -->
 - Residual: none beyond the precondition and the operator's rule.
 
