@@ -87,11 +87,6 @@ public class CaptureMonitor {
 
     @PostConstruct
     void start() {
-        for (ClusterName name : ClusterName.values()) {
-            config.clusters().of(name).managementUrl().ifPresent(url -> LOG.warnf(
-                    "The option switchyard.clusters.%s.management-url is no longer used and the proxy ignores it; readiness comes from the capture report of the extension on the cluster's URL",
-                    name.name().toLowerCase(Locale.ROOT)));
-        }
         for (ClusterName name : insecureClusters(config)) {
             LOG.warnf(
                     "The URL of cluster %s (switchyard.clusters.%s.url) uses http, so the shared secret crosses the network in clear text; use https outside a test environment",

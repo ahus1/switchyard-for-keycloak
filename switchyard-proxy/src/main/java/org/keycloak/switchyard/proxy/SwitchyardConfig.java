@@ -133,9 +133,5 @@ public interface SwitchyardConfig {
     interface Cluster {
         /** Base URL of the cluster's public Keycloak endpoint. */
         URI url();
-
-        /** Deprecated and ignored: readiness comes from the capture report on {@link #url()}; the proxy logs a warning when it is set. */
-        @Deprecated
-        Optional<URI> managementUrl();
     }
 }

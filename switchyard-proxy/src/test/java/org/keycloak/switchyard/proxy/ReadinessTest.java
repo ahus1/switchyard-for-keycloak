@@ -135,7 +135,7 @@ class ReadinessTest {
     }
 
     @Test
-    void warnsAtStartupForEachClusterThatSetsTheDeprecatedManagementUrl() {
+    void warnsAtStartupForEachClusterWithAnHttpUrl() {
         List<String> warnings = new CopyOnWriteArrayList<>();
         Handler handler = new Handler() {
             @Override
@@ -155,7 +155,7 @@ class ReadinessTest {
         };
         java.util.logging.Logger logger = java.util.logging.Logger.getLogger(CaptureMonitor.class.getName());
         logger.addHandler(handler);
-        CaptureMonitor withOption = new CaptureMonitor(vertx, config(Map.of("switchyard.clusters.blue.management-url", "http://blue:9000")),
+        CaptureMonitor withOption = new CaptureMonitor(vertx, config(Map.of()),
                 new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(), new ObjectMapper(), new ClusterVersions());
         try {
             withOption.start();
@@ -163,9 +163,6 @@ class ReadinessTest {
             withOption.close();
             logger.removeHandler(handler);
         }
-        var deprecated = warnings.stream().filter(w -> w.contains("no longer used")).toList();
-        assertEquals(1, deprecated.size(), warnings.toString());
-        assertTrue(deprecated.get(0).contains("switchyard.clusters.blue.management-url"), deprecated.get(0));
         var insecure = warnings.stream().filter(w -> w.contains("uses http")).toList();
         assertEquals(2, insecure.size(), warnings.toString());
         assertTrue(insecure.get(0).contains("cluster BLUE (switchyard.clusters.blue.url)"), insecure.get(0));

@@ -69,7 +69,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The record removed on `SLEEPING`, a stored `SLEEPING` record counted as asleep until the next wake, and a capture report without record or age while asleep (`R-CAP-1`, `R-CAP-4`, `R-CAP-5`).
   Done when: `OperatingIT` covers a new installation asleep, the record removed on sleep and an old `SLEEPING` record.
 
-- [ ] **T-136 Unknown proxy options.**
+- [x] **T-136 Unknown proxy options.**
   The proxy refuses to start with an unknown `switchyard.*` property or `SWITCHYARD_*` variable, naming the closest option and the replacement of a removed one, by the mechanism of T-124; the drain time, maximum retry time, maximum lifetime and `require-secret` options are defined here or in their tasks (`R-CFG-7`, `R-CFG-9`).
   Done when: `ConfigTest` covers a misspelled property, a misspelled variable and a removed option.
 

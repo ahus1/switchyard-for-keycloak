@@ -8,7 +8,9 @@ import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class ConfigTest {
@@ -56,11 +58,28 @@ class ConfigTest {
     }
 
     @Test
-    void acceptsTheDeprecatedManagementUrl() {
-        assertTrue(map(REQUIRED).clusters().blueCluster().managementUrl().isEmpty());
-        var properties = new java.util.HashMap<>(REQUIRED);
-        properties.put("switchyard.clusters.blue.management-url", "http://blue:9000");
-        assertEquals(URI.create("http://blue:9000"), map(properties).clusters().blueCluster().managementUrl().orElseThrow());
+    void refusesUnknownAndRemovedOptions() {
+        var valid = UnknownOptions.validNames();
+        assertTrue(valid.containsAll(Set.of("switchyard.secret", "switchyard.clusters.blue.url", "switchyard.delivery.concurrency",
+                "switchyard.state.enabled", "switchyard.connection.max-lifetime")));
+        assertTrue(UnknownOptions.check(Set.of("switchyard.secret", "%test.switchyard.state.enabled", "switchyard.trusted-proxies[0]", "quarkus.http.port"),
+                Set.of("SWITCHYARD_SECRET", "SWITCHYARD_CLUSTERS_BLUE_URL", "PATH"), valid).isEmpty());
+        // Kubernetes service links for Services named switchyard and switchyard-proxy
+        assertTrue(UnknownOptions.check(Set.of(), Set.of("SWITCHYARD_SERVICE_HOST", "SWITCHYARD_PORT", "SWITCHYARD_PROXY_SERVICE_PORT_HTTPS",
+                "SWITCHYARD_PROXY_PORT_9000_TCP_ADDR", "SWITCHYARD_PROXY_PORT_8443_TCP"), valid).isEmpty());
+
+        assertEquals(List.of("Unknown option switchyard.delivery.concurrenzy; did you mean switchyard.delivery.concurrency?"),
+                UnknownOptions.check(Set.of("switchyard.delivery.concurrenzy"), Set.of(), valid));
+        assertEquals(List.of("Unknown environment variable SWITCHYARD_DELIVERY_CONCURRENZY; did you mean SWITCHYARD_DELIVERY_CONCURRENCY?"),
+                UnknownOptions.check(Set.of(), Set.of("SWITCHYARD_DELIVERY_CONCURRENZY"), valid));
+
+        var removed = UnknownOptions.check(Set.of("switchyard.clusters.blue.management-url"), Set.of("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL"), valid);
+        assertEquals(2, removed.size(), removed.toString());
+        assertTrue(removed.get(0).startsWith("The option switchyard.clusters.blue.management-url was removed; ")
+                && removed.get(0).contains("switchyard.clusters.blue.url"), removed.get(0));
+        assertTrue(removed.get(1).contains("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL") && removed.get(1).contains("switchyard.clusters.green.url"), removed.get(1));
+
+        assertEquals(2, UnknownOptions.check(Set.of("switchyard.secrett", "switchyard.hold.timout"), Set.of(), valid).size());
     }
 
     @Test

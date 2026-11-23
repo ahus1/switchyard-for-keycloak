@@ -21,6 +21,7 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 ## Options of the proxy
 
 The proxy is a Quarkus application; each option is a property or an environment variable.
+The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHYARD_*` that is not one of these options, apart from the variables that Kubernetes sets for a Service named `switchyard` or `switchyard-*`.
 
 | Property | Environment variable | Value |
 |---|---|---|
@@ -210,5 +211,5 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Cannot write the adopted capture state …, the proxy retries: …` | Make the state directory writable. |
 | `Cannot record the delivery result of seqId …` | Report it; the proxy delivers the batch again. |
 | `Cutover by …: … -> …`, `Capture change by …: … -> …` or `Purge by …: target …, … batches dropped, seqId range …` | None; this records a change you requested and the address that asked for it. |
-| `The option switchyard.clusters.….management-url is no longer used and the proxy ignores it; …` | Remove the option. |
+| `The proxy refuses to start with unknown options: …` | Fix each option to the name the message suggests, or replace a removed option as the message says, and start the proxy again. |
 | An `ERROR` at startup about the state file | Make the state directory writable, or repair or remove an unreadable state file, and start the proxy again. |
