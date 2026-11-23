@@ -70,7 +70,7 @@ Refresh token rotation may stay on; it behaves as on a single cluster.
 
 **What is synchronized?**
 Users, including users of a user federation, with their credentials, role, group and organization memberships, consents, identity provider links and verifiable credentials; sessions, online and offline, including those of service accounts, and logouts; single-use records and revoked tokens, such as device codes and used action tokens; and the stored user and admin events.
-The resources of user-managed access (UMA) that users own and the permissions they share come in a later version.
+The resources of user-managed access (UMA) that users own and the permissions they share are not synchronized; a later version refuses changes to them while Switchyard records, and replicating them may follow if users ask for it.
 Realm settings, clients, roles, groups and the other structural configuration are not synchronized, which is why they are frozen during an upgrade.
 
 **What is Switchyard not?**
@@ -133,7 +133,7 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue; from Milestone 3, a graceful stop delivers or saves it, and only a crash loses it.
 
 **What are we deliberately not doing yet?**
-User-managed access (UMA) permissions, such as the resources that users share with others, and a proxy that enforces the freeze on structural edits come in Milestone 2f, metrics that show how much Switchyard will queue, even while asleep, in Milestone 2g, and transient sessions in Milestone 2h.
+A proxy that refuses changes to user-managed access (UMA) permissions, such as the resources that users share with others, while Switchyard records, and that enforces the freeze on structural edits, comes in Milestone 2f, metrics that show how much Switchyard will queue, even while asleep, in Milestone 2g, and transient sessions in Milestone 2h.
 A spill of the queue to files, so a long outage of one cluster costs disk instead of memory, comes in Milestone 3.
 Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
