@@ -162,9 +162,7 @@ class PurgeTest {
         store(ClusterName.BLUE, "purge-draining");
         setMode(Mode.DRAINING_TO_GREEN);
         for (ClusterName target : ClusterName.values()) {
-            var response = purge(target.name());
-            assertEquals(409, response.statusCode(), target.toString());
-            assertTrue(response.body().contains("DRAINING_TO_GREEN"));
+            Refusals.assertRefusal(purge(target.name()), 409, "DRAINING_TO_GREEN", "wait until draining ends");
         }
         assertEquals(1, store.pendingSeqIds(ClusterName.GREEN).size());
         setMode(Mode.BLUE);
@@ -175,13 +173,11 @@ class PurgeTest {
     void rejectsAPurgeForTheClusterTheModeRoutesTo() throws Exception {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
-        var response = purge("BLUE");
-        assertEquals(409, response.statusCode());
-        assertTrue(response.body().contains("routes to it"));
+        Refusals.assertRefusal(purge("BLUE"), 409, "routes to it", "switch to a mode that does not route to BLUE");
 
         setMode(Mode.GREEN);
         store(ClusterName.BLUE, "purge-routed");
-        assertEquals(409, purge("GREEN").statusCode());
+        Refusals.assertRefusal(purge("GREEN"), 409, "routes to it", "switch to a mode");
         assertEquals(1, store.pendingSeqIds(ClusterName.GREEN).size());
         assertEquals(200, purge("BLUE").statusCode());
         setMode(Mode.BLUE);
@@ -194,9 +190,7 @@ class PurgeTest {
         store.purge(ClusterName.GREEN);
         awaitGreenReady(true);
         try {
-            var response = purge("GREEN");
-            assertEquals(409, response.statusCode());
-            assertTrue(response.body().contains("is ready"));
+            Refusals.assertRefusal(purge("GREEN"), 409, "is ready", "stop cluster GREEN");
         } finally {
             awaitGreenReady(false);
         }

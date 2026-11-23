@@ -51,7 +51,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The deliverer's pool sized to the delivery concurrency, the rate-limited `WARN` line for a failed delivery, and the resync body of a rejected batch in its `WARN` line and in the status JSON (`R-DLV-14` … `R-DLV-16`).
   Done when: `DeliveryTest` covers as many deliveries in flight as the concurrency, the rate limit and the resync body.
 
-- [ ] **T-132 Reasons and next steps in refusals.**
+- [x] **T-132 Reasons and next steps in refusals.**
   Every `409` and `503` of the proxy names the reason and the next step in a JSON body (`R-STA-14`).
   Done when: `CutoverTest`, `StatusTest` and `PublicBlockIT` read the reason and the next step of each refusal they cause.
 

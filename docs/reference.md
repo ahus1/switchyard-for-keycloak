@@ -70,7 +70,7 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | Endpoint | Purpose | Answers |
 |---|---|---|
 | `GET /q/switchyard/status` | The [status JSON](#the-status-json). | `200`. |
-| `POST /q/switchyard/cutover?mode=<mode>` | Requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`. | `200` with the new mode; `400` for a missing or unknown mode; `409` with the reason, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
+| `POST /q/switchyard/cutover?mode=<mode>` | Requests a mode: `BLUE`, `DRAINING_TO_GREEN`, `GREEN` or `DRAINING_TO_BLUE`. | `200` with the new mode; `400` for a missing or unknown mode; `409` with the reason and the next step, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the mode stays. |
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining; `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
 | `GET /` | The status page, for a browser; it needs no secret. | `200`. |
@@ -118,19 +118,24 @@ They are listed so you can allow them in network policies and the rules of other
 ## Refusals
 
 The proxy answers `409` with one of these reasons, and changes nothing.
+Every `409` and `503` of the proxy has a JSON body with the reason and the next step, for example:
+
+```json
+{"reason":"cluster GREEN has a backlog of 12 queued batches","next":"wait until the queue of GREEN is empty, read the status for its backlog, then request again"}
+```
 
 | Reason | Fix |
 |---|---|
 | `a resync batch from BLUE is accepted only in mode BLUE, the mode is …` | Resync from the cluster that the mode routes to, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
 | `transition BLUE -> GREEN is not allowed` | Go through the draining mode: from `BLUE` to `DRAINING_TO_GREEN` to `GREEN`, and back the same way; from a draining mode you can also return to the mode you came from. |
 | `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
-| `cluster GREEN reports the capture state SLEEPING, not RECORDING; …` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
+| `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
 | `cluster GREEN has a backlog of 12 queued batches` | Wait until the status shows no pending batches for the cluster. |
 | `the mode changed concurrently, now …` | Another request changed the mode; read the status and decide again. |
 | `the capture state cannot be changed while the mode is DRAINING_TO_GREEN` | Finish the switch, or return to the mode you came from, first. |
 | `the queue cannot be purged while the mode is DRAINING_TO_GREEN` | Finish the switch first. |
 | `the queue of GREEN cannot be purged while the mode GREEN routes to it` | Purge only the queue of a cluster that the mode does not route to. |
-| `cluster BLUE is ready; stop it before purging its queue` | Stop the cluster and wait until the status shows it as not ready. |
+| `cluster BLUE is ready` | Stop the cluster and wait until the status shows it as not ready. |
 
 ## The status JSON
 

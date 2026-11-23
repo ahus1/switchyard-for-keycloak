@@ -140,7 +140,9 @@ class OperatingIT {
         assertEquals(sid, Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText());
 
         // Step 7: neither the cluster that the mode routes to nor a cluster that is ready can be purged (R-PRX-38).
-        assertEquals(409, restarted.purge("GREEN").statusCode());
+        var purgeGreen = restarted.purge("GREEN");
+        assertEquals(409, purgeGreen.statusCode());
+        assertTrue(purgeGreen.body().contains("\"reason\"") && purgeGreen.body().contains("\"next\""), purgeGreen.body());
         assertEquals(409, restarted.purge("BLUE").statusCode());
 
         // Step 8: back to BLUE, where the session still works, and its logout reaches GREEN (R-E2E-1 steps 10 to 13).
