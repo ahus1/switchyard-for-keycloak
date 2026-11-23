@@ -97,7 +97,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   The page's counters per cluster without IDs, reasons or versions, and `require-secret` with the minimal page (`R-STA-12`, `R-STA-13`).
   Done when: `StatusPageTest` covers the counters, the absence of IDs and both page variants.
 
-- [ ] **T-142 Advice.**
+- [x] **T-142 Advice.**
   The advice from the proxy's state, with what blocks each step and the command to copy, in the status JSON and on the page (`R-STA-11`, `R-CAP-18`, `D-174`).
   Done when: `AdviceTest` covers the advice per state; `StatusPageTest` shows it on the page.
 

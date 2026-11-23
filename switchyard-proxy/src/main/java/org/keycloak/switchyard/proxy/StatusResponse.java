@@ -14,10 +14,12 @@ import org.keycloak.switchyard.common.ResyncRequest;
  * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
+ * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, Timeline timeline, Map<ClusterName, Target> targets) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, Timeline timeline, Map<ClusterName, Target> targets,
+        List<Advice.Step> advice) {
 
     public static final int SCHEMA_VERSION = 1;
 

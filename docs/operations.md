@@ -380,6 +380,7 @@ The management port serves a status page at `/` for a browser, which refreshes i
 It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
 `OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.
 A second table counts, for each cluster, the batches delivered, in flight, failed and rejected, the items dropped because a logout supersedes them, the requests held and the holds that timed out, and shows how long ago the proxy accepted the oldest pending batch.
+An advice section lists the next steps for the current state, what blocks each and the command to copy; the status JSON lists the same steps in `advice`.
 The page names no causes, IDs, realms or versions; the [status JSON](#cutover) and the proxy's log do.
 
 By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-without-credentials) in the threat model.

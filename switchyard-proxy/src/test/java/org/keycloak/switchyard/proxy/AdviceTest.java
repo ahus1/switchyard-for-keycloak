@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+
+/** The advice per state (R-STA-11, R-CAP-18, D-174). */
+class AdviceTest {
+
+    private static final Instant NOW = Instant.parse("2026-05-01T12:00:00Z");
+    private static final long REFRESH = 60_000;
+
+    private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
+        var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L), true, 5L, REFRESH);
+        var stats = new TargetStats(pending, 0, 0, failed, rejected, 0, 0, OptionalLong.empty(), Optional.empty(), null);
+        return new Advice.ClusterInput(ready, new CaptureMonitor.Observed(report, ready, null), stats, pending);
+    }
+
+    private static Advice.ClusterInput healthy() {
+        return cluster(true, CaptureState.RECORDING, 0, 0, 0);
+    }
+
+    private static List<Advice.Step> advice(StateStore.State state, Advice.ClusterInput blue, Advice.ClusterInput green) {
+        var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
+        clusters.put(ClusterName.BLUE, blue);
+        clusters.put(ClusterName.GREEN, green);
+        return Advice.of(state, clusters, NOW);
+    }
+
+    private static StateStore.State state(Mode mode, CaptureState capture, Instant captureChangedAt, Timeline timeline) {
+        return new StateStore.State(mode, capture, null, null, captureChangedAt, null, timeline);
+    }
+
+    private static StateStore.State state(Mode mode, CaptureState capture, Instant captureChangedAt) {
+        return state(mode, capture, captureChangedAt, Timeline.empty());
+    }
+
+    private static Advice.Step step(List<Advice.Step> steps, StatusCode code) {
+        return steps.stream().filter(s -> s.code() == code).findFirst().orElse(null);
+    }
+
+    private static List<StatusCode> codes(List<Advice.Step> steps) {
+        return steps.stream().map(Advice.Step::code).toList();
+    }
+
+    @Test
+    void neverSetMeansSleepingAndAdvisesToWake() {
+        var steps = advice(state(Mode.BLUE, null, null), healthy(), healthy());
+        assertEquals(List.of(StatusCode.WAKE), codes(steps));
+        var wake = steps.get(0);
+        assertTrue(wake.blockedBy().isEmpty());
+        assertTrue(wake.command().contains("--data '{\"state\":\"RECORDING\"}' \"$MANAGEMENT_URL/q/switchyard/capture\""), wake.command());
+        assertFalse(wake.command().contains("test-secret"));
+    }
+
+    @Test
+    void sleepingAfterAnUpgradeAdvisesToPurgeAndToRemoveTheProxyAfterTheLoginTimeout() {
+        Instant slept = NOW.minus(Duration.ofMinutes(5));
+        var steps = advice(state(Mode.GREEN, CaptureState.SLEEPING, slept), cluster(false, null, 3, 0, 0), healthy());
+        assertEquals(List.of(StatusCode.WAKE, StatusCode.PURGE_QUEUE, StatusCode.REMOVE_PROXY), codes(steps));
+        var purge = step(steps, StatusCode.PURGE_QUEUE);
+        assertEquals(ClusterName.BLUE, purge.cluster());
+        assertTrue(purge.command().contains("{\"target\":\"BLUE\"}") && purge.command().endsWith("/q/switchyard/queue/purge\""));
+        var remove = step(steps, StatusCode.REMOVE_PROXY);
+        assertEquals(slept.plus(Duration.ofMinutes(30)), remove.notBefore());
+        assertEquals(List.of(new Advice.Blocker(StatusCode.PENDING_BATCHES, ClusterName.BLUE)), remove.blockedBy());
+        assertNull(remove.command());
+    }
+
+    @Test
+    void removingTheProxyIsNotBlockedWithoutPendingBatches() {
+        var steps = advice(state(Mode.GREEN, CaptureState.SLEEPING, NOW.minus(Duration.ofHours(1))), healthy(), healthy());
+        assertEquals(List.of(StatusCode.WAKE, StatusCode.REMOVE_PROXY), codes(steps));
+        var remove = step(steps, StatusCode.REMOVE_PROXY);
+        assertTrue(remove.blockedBy().isEmpty());
+        assertTrue(remove.doableAt(NOW));
+    }
+
+    @Test
+    void justWokenAdvisesToCloneAfterOneRefreshIntervalAndBlocksWhileTheClusterSleeps() {
+        Instant woke = NOW.minusSeconds(10);
+        var state = state(Mode.BLUE, CaptureState.RECORDING, woke);
+        var waiting = step(advice(state, cluster(true, CaptureState.RECORDING, 0, 0, 0), cluster(false, null, 0, 0, 0)), StatusCode.CLONE_DATABASE);
+        assertEquals(ClusterName.BLUE, waiting.cluster());
+        assertEquals(woke.plusMillis(REFRESH), waiting.notBefore());
+        assertTrue(waiting.blockedBy().isEmpty());
+        assertFalse(waiting.doableAt(NOW));
+        assertNull(waiting.command());
+
+        var asleep = step(advice(state, cluster(true, CaptureState.SLEEPING, 0, 0, 0), cluster(false, null, 0, 0, 0)), StatusCode.CLONE_DATABASE);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.BLUE)), asleep.blockedBy());
+
+        var unknown = step(advice(state(Mode.BLUE, CaptureState.RECORDING, null), cluster(true, CaptureState.RECORDING, 0, 0, 0),
+                cluster(false, null, 0, 0, 0)), StatusCode.CLONE_DATABASE);
+        assertNull(unknown.notBefore());
+    }
+
+    @Test
+    void readyClusterWithoutBacklogCanBeSwitchedTo() {
+        var steps = advice(state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1))), healthy(), healthy());
+        assertEquals(List.of(StatusCode.SWITCH), codes(steps));
+        var sw = steps.get(0);
+        assertEquals(ClusterName.GREEN, sw.cluster());
+        assertTrue(sw.doableAt(NOW));
+        assertEquals("curl -sS --fail-with-body -X POST -H \"Authorization: Bearer $SWITCHYARD_SECRET\" \"$MANAGEMENT_URL/q/switchyard/cutover?mode=DRAINING_TO_GREEN\"",
+                sw.command());
+        assertEquals("GREEN is ready and 0 batches are pending: you can switch to GREEN.", Advice.sentence(sw, c -> 0, NOW));
+    }
+
+    @Test
+    void aSwitchNamesWhatBlocksIt() {
+        var state = state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
+        var backlog = step(advice(state, healthy(), cluster(true, CaptureState.RECORDING, 4, 0, 0)), StatusCode.SWITCH);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.BACKLOG, ClusterName.GREEN)), backlog.blockedBy());
+        assertTrue(Advice.sentence(backlog, c -> c == ClusterName.GREEN ? 4 : 0, NOW).contains("Not yet: 4 batches are queued for GREEN."));
+        var down = step(advice(state, healthy(), cluster(false, null, 0, 0, 0)), StatusCode.SWITCH);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.blockedBy());
+        assertTrue(Advice.sentence(down, c -> 0, NOW).contains("Not yet: GREEN is not ready."));
+        var asleep = step(advice(state, healthy(), cluster(true, CaptureState.SLEEPING, 0, 0, 0)), StatusCode.SWITCH);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.GREEN)), asleep.blockedBy());
+        assertTrue(Advice.sentence(asleep, c -> 0, NOW).contains("Not yet: GREEN does not record."));
+        var failed = step(advice(state, healthy(), cluster(true, CaptureState.RECORDING, 0, 2, 0)), StatusCode.SWITCH);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), failed.blockedBy());
+        assertTrue(Advice.sentence(failed, c -> 0, NOW).contains("Not yet: batches for GREEN failed."));
+    }
+
+    @Test
+    void sleepIsAdvisedOnlyAfterASwitchSinceTheWake() {
+        Instant woke = NOW.minus(Duration.ofHours(2));
+        var switched = new Timeline.Entry(NOW.minus(Duration.ofHours(1)), Timeline.Kind.MODE, "DRAINING_TO_GREEN", "GREEN", "test", null, null);
+        var earlier = new Timeline.Entry(woke.minusSeconds(60), Timeline.Kind.MODE, "DRAINING_TO_GREEN", "GREEN", "test", null, null);
+        var after = advice(state(Mode.GREEN, CaptureState.RECORDING, woke, new Timeline(List.of(switched), 0)), healthy(), healthy());
+        var sleep = step(after, StatusCode.SLEEP);
+        assertTrue(sleep.blockedBy().isEmpty());
+        assertTrue(sleep.command().contains("{\"state\":\"SLEEPING\"}"));
+        assertNull(step(advice(state(Mode.GREEN, CaptureState.RECORDING, woke, new Timeline(List.of(earlier), 0)), healthy(), healthy()), StatusCode.SLEEP));
+        assertNull(step(advice(state(Mode.GREEN, CaptureState.RECORDING, woke), healthy(), healthy()), StatusCode.SLEEP));
+    }
+
+    @Test
+    void drainingAdvisesToFinishOrReturnWithTheirBlockers() {
+        var state = state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
+        var ok = advice(state, healthy(), healthy());
+        assertEquals(List.of(StatusCode.FINISH_SWITCH, StatusCode.RETURN), codes(ok));
+        assertEquals(ClusterName.GREEN, ok.get(0).cluster());
+        assertTrue(ok.get(0).command().endsWith("/q/switchyard/cutover?mode=GREEN\""));
+        assertEquals(ClusterName.BLUE, ok.get(1).cluster());
+        assertTrue(ok.get(1).command().endsWith("/q/switchyard/cutover?mode=BLUE\""));
+        assertTrue(ok.stream().allMatch(s -> s.blockedBy().isEmpty()));
+
+        var blocked = advice(state, cluster(true, CaptureState.RECORDING, 2, 0, 0), cluster(true, CaptureState.RECORDING, 1, 0, 0));
+        assertEquals(List.of(new Advice.Blocker(StatusCode.BACKLOG, ClusterName.GREEN)), blocked.get(0).blockedBy());
+        assertEquals(List.of(new Advice.Blocker(StatusCode.BACKLOG, ClusterName.BLUE)), blocked.get(1).blockedBy());
+        var down = advice(state, healthy(), cluster(false, null, 0, 0, 0));
+        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.get(0).blockedBy());
+        assertTrue(down.get(1).blockedBy().isEmpty());
+    }
+
+    @Test
+    void failedOrRejectedBatchesAdviseToResyncFirst() {
+        var steps = advice(state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1))), cluster(true, CaptureState.RECORDING, 0, 0, 1), healthy());
+        assertEquals(StatusCode.RESYNC, steps.get(0).code());
+        assertEquals(ClusterName.BLUE, steps.get(0).cluster());
+        assertEquals(Advice.STATUS_COMMAND, steps.get(0).command());
+        assertTrue(Advice.sentence(steps.get(0), c -> 0, NOW).contains("/q/switchyard/status"));
+        var failed = advice(state(Mode.BLUE, CaptureState.RECORDING, null), healthy(), cluster(true, CaptureState.RECORDING, 0, 1, 0));
+        assertEquals(ClusterName.GREEN, failed.get(0).cluster());
+    }
+
+    @Test
+    void wakingWhileDrainingIsBlocked() {
+        var steps = advice(state(Mode.DRAINING_TO_BLUE, CaptureState.SLEEPING, NOW.minusSeconds(1)), healthy(), healthy());
+        assertEquals(List.of(StatusCode.WAKE), codes(steps));
+        assertEquals(List.of(new Advice.Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null)), steps.get(0).blockedBy());
+        assertTrue(Advice.sentence(steps.get(0), c -> 0, NOW).contains("Not yet: a switch is draining."));
+    }
+
+    @Test
+    void theFirstBlockerOfAStepIsWhatTheCutoverRefusesWith() {
+        var states = List.of(
+                state(Mode.BLUE, CaptureState.RECORDING, null),
+                state(Mode.GREEN, CaptureState.RECORDING, null),
+                state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, null));
+        var variants = List.of(healthy(), cluster(false, null, 0, 0, 0), cluster(true, CaptureState.SLEEPING, 0, 0, 0), cluster(true, CaptureState.RECORDING, 3, 0, 0));
+        for (var state : states) {
+            for (var blue : variants) {
+                for (var green : variants) {
+                    var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
+                    clusters.put(ClusterName.BLUE, blue);
+                    clusters.put(ClusterName.GREEN, green);
+                    for (var step : Advice.of(state, clusters, NOW)) {
+                        if (step.code() != StatusCode.SWITCH && step.code() != StatusCode.FINISH_SWITCH && step.code() != StatusCode.RETURN) {
+                            continue;
+                        }
+                        Mode requested = step.code() == StatusCode.SWITCH ? Mode.valueOf("DRAINING_TO_" + step.cluster()) : Mode.valueOf(step.cluster().name());
+                        var refusals = CutoverCheck.refusals(state.mode(), requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
+                                c -> clusters.get(c).backlog());
+                        assertEquals(refusals.isEmpty() ? null : refusals.get(0), step.blockedBy().isEmpty() ? null : step.blockedBy().get(0));
+                    }
+                }
+            }
+        }
+    }
+}

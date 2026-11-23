@@ -160,6 +160,14 @@ The first column names the code, see [Codes](#codes).
 | `mode` | The current mode. | The mode you requested. |
 | `capture` | The desired capture state; absent until it is set or adopted from the clusters. | `RECORDING` during an upgrade, `SLEEPING` between upgrades. |
 | `captureSince` | When the capture state last changed, as a UTC time; absent until the capture state is known. Read it with `capture` as "recording since" or "sleeping since". | Matches the start of your upgrade, or of the sleep after it. |
+| `advice` | The next steps for the current state, see [Advice](#advice). | The steps you expect next. |
+| `advice[].code` | The [advice code](#advice) of the step. | A step of your upgrade. |
+| `advice[].cluster` | The cluster the step concerns; `null` when it concerns none. | The cluster you expect. |
+| `advice[].command` | The command to copy, with the variables `SWITCHYARD_SECRET` and `MANAGEMENT_URL`; `null` when the step has none. | A command for the step. |
+| `advice[].blockedBy` | What blocks the step, each as `code` and `cluster`; empty when nothing does. | Empty for the step you do next. |
+| `advice[].blockedBy[].code` | The state or refusal code of the blocker. | None for the step you do next. |
+| `advice[].blockedBy[].cluster` | The cluster the blocker concerns; `null` when it concerns none. | None for the step you do next. |
+| `advice[].notBefore` | The UTC time before which the step is not safe; `null` when there is none. | `null`, or past. |
 | `timeline.entries` | The latest 100 changes of mode and capture state, oldest first. Each has `at` (UTC time), `kind` (`MODE`, `CAPTURE` or `CLEARED`), `from` and `to` (the mode or capture state; absent for `CLEARED`) and `by` (the address of the caller, or `adoption` for a capture state the proxy took from the clusters at start). A `MODE` entry has `counters`: `pending`, `delivered`, `failed` and `rejected` of each cluster at the switch, and, when it leaves a draining mode, `drainMillis`, the duration of the drain in milliseconds. The proxy keeps it in its state file across restarts, sleeps and wakes. | The changes you made. |
 | `timeline.dropped` | How many older entries the proxy dropped since the timeline was last cleared. | `0`. |
 | `targets.<cluster>.keycloakVersion` | The Keycloak version the cluster last reported; `null` until it answers. | The version you run on it. |
@@ -206,6 +214,24 @@ The status JSON lists these codes per cluster in `codes`; the verdict is the wor
 | `FAILED_BATCHES` | The cluster could not apply one or more batches; `failedBatches` names them. | `PROBLEM` |
 | `CAPTURE_DIFFERS` | The cluster reports another capture state than the desired one, for example because a node has not read the new state yet. | `ATTENTION` |
 | `PENDING_BATCHES` | Batches are queued for the cluster. | `ATTENTION` |
+
+### Advice
+
+The status JSON lists these codes in `advice`, in the order of the steps, each with the `cluster` it concerns, the `command` to copy, the `blockedBy` entries, each a `code` (a [state code](#states) or a [refusal code](#refusals)) with the `cluster` it concerns and `notBefore`, a UTC time.
+A step with an empty `blockedBy` and no `notBefore` in the future can be done now.
+The status page shows the same steps in words; the commands use the variables `SWITCHYARD_SECRET` and `MANAGEMENT_URL` of the [operations guide](operations.md).
+
+| Code | Meaning | Command |
+|---|---|---|
+| `RESYNC` | Batches for the cluster failed or were rejected; read `failedBatches` and the log, fix the cause and resync. | The status request. |
+| `WAKE` | Wake Switchyard before an upgrade; blocked by `CAPTURE_CHANGE_WHILE_DRAINING` while a switch drains. | Set the capture state to `RECORDING`. |
+| `PURGE_QUEUE` | The other cluster is not ready and batches are queued for it: if it will not return, purge its queue. | Purge the queue of that cluster. |
+| `REMOVE_PROXY` | Removing the proxy is safe once Keycloak's login timeout, a realm setting that is 30 minutes by default, has passed since Switchyard went to sleep (`notBefore`); blocked by `PENDING_BATCHES` while batches are queued, purge them first. | None. |
+| `CLONE_DATABASE` | Clone the database of the serving cluster (`cluster`) and start the other cluster on it, once one capture refresh interval has passed since the wake (`notBefore`); blocked by `CLUSTER_NOT_RECORDING` while that cluster does not record. | None, it happens outside the proxy. |
+| `SWITCH` | Switch the traffic to the other cluster (`cluster`); `blockedBy` has the refusals the cutover request would get now, and `FAILED_BATCHES` while that cluster has failed batches. | Request `DRAINING_TO_<cluster>`. |
+| `SLEEP` | A switch completed since the wake: when you no longer need the rollback, put Switchyard to sleep. | Set the capture state to `SLEEPING`. |
+| `FINISH_SWITCH` | While draining: when the logins started on the other cluster have finished, request the mode of `cluster`; `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |
+| `RETURN` | While draining: return to the cluster the switch left (`cluster`); `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |
 
 ## Log messages
 

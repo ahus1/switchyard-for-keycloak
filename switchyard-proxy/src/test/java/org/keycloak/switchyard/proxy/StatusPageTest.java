@@ -93,6 +93,15 @@ class StatusPageTest {
     }
 
     @Test
+    void pageShowsTheAdviceWithTheCommand() throws Exception {
+        String body = get("/").body();
+        assertTrue(body.contains("<h2>Advice</h2>"), body);
+        assertTrue(body.contains("Wake Switchyard before an upgrade."), body);
+        assertTrue(body.contains("<pre>curl -sS --fail-with-body -X POST -H &quot;Authorization: Bearer $SWITCHYARD_SECRET&quot;"), body);
+        assertFalse(body.contains("test-secret"));
+    }
+
+    @Test
     void pageRefreshesAndOffersToPauseAndResume() throws Exception {
         assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
         String body = get("/").body();

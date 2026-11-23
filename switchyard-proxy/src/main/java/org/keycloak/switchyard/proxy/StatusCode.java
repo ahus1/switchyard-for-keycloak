@@ -42,10 +42,29 @@ public enum StatusCode {
     /** The state file cannot be written, so the proxy keeps the previous state (503). */
     STATE_FILE_NOT_WRITABLE(Kind.REFUSAL),
     /** The queue of the target cluster is full (503). */
-    QUEUE_FULL(Kind.REFUSAL);
+    QUEUE_FULL(Kind.REFUSAL),
 
-    /** What a code tells; advice codes join the kinds with the advice of the status (D-174). */
-    public enum Kind { STATE, REFUSAL }
+    /** Batches for a cluster failed or were rejected: fix the cause and resync. */
+    RESYNC(Kind.ADVICE),
+    /** Wake Switchyard before an upgrade. */
+    WAKE(Kind.ADVICE),
+    /** Purge the queue of a cluster that will not return. */
+    PURGE_QUEUE(Kind.ADVICE),
+    /** Remove the proxy once Keycloak's login timeout has passed since the sleep. */
+    REMOVE_PROXY(Kind.ADVICE),
+    /** Clone the database of the serving cluster and start the other cluster on it. */
+    CLONE_DATABASE(Kind.ADVICE),
+    /** Switch the traffic to the other cluster. */
+    SWITCH(Kind.ADVICE),
+    /** Put Switchyard to sleep once the rollback is no longer needed. */
+    SLEEP(Kind.ADVICE),
+    /** Finish the switch that is draining. */
+    FINISH_SWITCH(Kind.ADVICE),
+    /** Return to the cluster that the draining switch left. */
+    RETURN(Kind.ADVICE);
+
+    /** What a code tells; an advice code names a step the operator can take next, see {@link Advice} (D-174). */
+    public enum Kind { STATE, REFUSAL, ADVICE }
 
     private final Kind kind;
 

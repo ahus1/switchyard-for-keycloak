@@ -45,13 +45,6 @@ public class ManagementRoutes {
     private static final String LOGO_PATH = "/switchyard.svg";
     private static final Buffer LOGO = readLogo();
 
-    /** The transition table (R-PRX-11). */
-    private static final Map<Mode, Set<Mode>> ALLOWED = Map.of(
-            Mode.BLUE, Set.of(Mode.DRAINING_TO_GREEN),
-            Mode.DRAINING_TO_GREEN, Set.of(Mode.GREEN, Mode.BLUE),
-            Mode.GREEN, Set.of(Mode.DRAINING_TO_BLUE),
-            Mode.DRAINING_TO_BLUE, Set.of(Mode.BLUE, Mode.GREEN));
-
     /** Serializes the routes that change the state, so a disk write never blocks the event loop and two changes never interleave. */
     private final Object stateChange = new Object();
 
@@ -185,10 +178,18 @@ public class ManagementRoutes {
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
-                            state.captureChangedAt(), state.timeline(), targets)));
+                            state.captureChangedAt(), state.timeline(), targets, advice(state, Instant.now()))));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private List<Advice.Step> advice(StateStore.State state, Instant now) {
+        var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
+        for (ClusterName cluster : ClusterName.values()) {
+            clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster)));
+        }
+        return Advice.of(state, clusters, now);
     }
 
     /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): a fixed template, every value escaped, no version, error or control. */
@@ -251,6 +252,16 @@ public class ManagementRoutes {
                     .append("</td></tr>\n");
         }
         page.append("<p>Overall: ").append(new Verdict(overall.level()).html()).append("</p>\n");
+        Instant now = Instant.now();
+        page.append("<h2>Advice</h2>\n<ul>\n");
+        for (Advice.Step step : advice(current, now)) {
+            page.append("<li>").append(escape(Advice.sentence(step, cluster -> store.stats(cluster).pending(), now)));
+            if (step.command() != null) {
+                page.append("<pre>").append(escape(step.command())).append("</pre>");
+            }
+            page.append("</li>\n");
+        }
+        page.append("</ul>\n");
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Verdict</th></tr>\n");
         page.append(rows);
         page.append("</table>\n");
@@ -400,35 +411,21 @@ public class ManagementRoutes {
         }
         Mode current = modes.current().mode();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
-        if (!ALLOWED.getOrDefault(current, Set.of()).contains(next)) {
-            refusal.conflict(StatusCode.TRANSITION_NOT_ALLOWED, "transition " + current + " -> " + next + " is not allowed",
-                    "request one of the allowed modes: " + ALLOWED.getOrDefault(current, Set.of()).stream().map(Mode::name).sorted().toList());
-            return;
-        }
-        if (next == Mode.DRAINING_TO_GREEN || next == Mode.DRAINING_TO_BLUE) {
-            for (ClusterName cluster : ClusterName.values()) {
-                CaptureMonitor.Observed observed = captures.observed(cluster);
-                if (!observed.reachable()) {
-                    refusal.conflict(StatusCode.CLUSTER_NOT_READY, notReady(cluster), "start cluster " + cluster + " and wait until it is ready, then request again");
-                    return;
-                }
-                if (!observed.recording()) {
-                    refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "cluster " + cluster + " reports the capture state " + observed.report().record().state()
-                            + ", not RECORDING",
-                            "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
-                    return;
-                }
+        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, ingestion::backlog);
+        if (!refusals.isEmpty()) {
+            var first = refusals.get(0);
+            ClusterName cluster = first.cluster();
+            switch (first.code()) {
+                case TRANSITION_NOT_ALLOWED -> refusal.conflict(StatusCode.TRANSITION_NOT_ALLOWED, "transition " + current + " -> " + next + " is not allowed",
+                        "request one of the allowed modes: " + CutoverCheck.ALLOWED.getOrDefault(current, Set.of()).stream().map(Mode::name).sorted().toList());
+                case CLUSTER_NOT_READY -> refusal.conflict(StatusCode.CLUSTER_NOT_READY, notReady(cluster),
+                        "start cluster " + cluster + " and wait until it is ready, then request again");
+                case CLUSTER_NOT_RECORDING -> refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "cluster " + cluster + " reports the capture state "
+                        + captures.observed(cluster).report().record().state() + ", not RECORDING",
+                        "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
+                default -> refusal.conflict(StatusCode.BACKLOG, "cluster " + cluster + " has a backlog of " + ingestion.backlog(cluster) + " queued batches",
+                        "wait until the queue of " + cluster + " is empty, read the status for its backlog, then request again");
             }
-        }
-        ClusterName target = Routing.defaultCluster(next);
-        if (!readiness.isReady(target)) {
-            refusal.conflict(StatusCode.CLUSTER_NOT_READY, notReady(target), "start cluster " + target + " and wait until it is ready, then request again");
-            return;
-        }
-        long backlog = ingestion.backlog(target);
-        if (backlog > 0) {
-            refusal.conflict(StatusCode.BACKLOG, "cluster " + target + " has a backlog of " + backlog + " queued batches",
-                    "wait until the queue of " + target + " is empty, read the status for its backlog, then request again");
             return;
         }
         try {

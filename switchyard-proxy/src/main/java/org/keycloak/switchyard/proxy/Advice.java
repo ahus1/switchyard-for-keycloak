@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.ToLongFunction;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+
+/**
+ * What the operator can do next, from the proxy's state, what blocks each step and the command to run (R-STA-11, R-CAP-18, D-174).
+ * It returns codes; the status JSON and the page render the same list.
+ * What blocks a switch is the check of the cutover endpoint itself, so the advice never promises a step that the proxy refuses.
+ */
+public final class Advice {
+
+    /** Keycloak's default login timeout, a realm setting (R-CAP-18). */
+    static final Duration LOGIN_TIMEOUT = Duration.ofMinutes(30);
+
+    static final String STATUS_COMMAND = curl("", "/q/switchyard/status");
+
+    /** What the proxy knows of one cluster. */
+    record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog) {
+    }
+
+    /** What blocks a step: a state or refusal code and the cluster it concerns, null when it concerns none. */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Blocker(StatusCode code, ClusterName cluster) {
+    }
+
+    /**
+     * One step.
+     * {@code blockedBy} is empty and {@code notBefore} null or past when the step can be done now.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Step(StatusCode code, ClusterName cluster, String command, List<Blocker> blockedBy, Instant notBefore) {
+        boolean doableAt(Instant now) {
+            return blockedBy.isEmpty() && (notBefore == null || !notBefore.isAfter(now));
+        }
+    }
+
+    private Advice() {
+    }
+
+    static List<Step> of(StateStore.State state, Map<ClusterName, ClusterInput> clusters, Instant now) {
+        var steps = new ArrayList<Step>();
+        Mode mode = state.mode();
+        boolean draining = mode.draining();
+        CaptureState desired = state.capture() == null ? CaptureState.SLEEPING : state.capture();
+        Instant changedAt = state.captureChangedAt();
+
+        for (ClusterName cluster : ClusterName.values()) {
+            TargetStats stats = clusters.get(cluster).stats();
+            if (stats.failed() > 0 || stats.rejected() > 0) {
+                steps.add(new Step(StatusCode.RESYNC, cluster, STATUS_COMMAND, List.of(), null));
+            }
+        }
+
+        ClusterName served = Routing.defaultCluster(mode);
+        ClusterName other = other(served);
+        ClusterInput servedInput = clusters.get(served);
+        ClusterInput otherInput = clusters.get(other);
+
+        if (desired == CaptureState.SLEEPING) {
+            steps.add(new Step(StatusCode.WAKE, null, capture(CaptureState.RECORDING),
+                    draining ? List.of(new Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null)) : List.of(), null));
+            if (!draining && !otherInput.ready() && otherInput.stats().pending() > 0) {
+                steps.add(new Step(StatusCode.PURGE_QUEUE, other, purge(other), List.of(), null));
+            }
+            if (!draining && changedAt != null) {
+                steps.add(new Step(StatusCode.REMOVE_PROXY, null, null,
+                        otherInput.stats().pending() > 0 ? List.of(new Blocker(StatusCode.PENDING_BATCHES, other)) : List.of(), changedAt.plus(LOGIN_TIMEOUT)));
+            }
+            return steps;
+        }
+
+        if (draining) {
+            ClusterName origin = other;
+            steps.add(new Step(StatusCode.FINISH_SWITCH, served, cutover(Mode.valueOf(served.name())),
+                    blockers(mode, Mode.valueOf(served.name()), clusters), null));
+            steps.add(new Step(StatusCode.RETURN, origin, cutover(Mode.valueOf(origin.name())),
+                    blockers(mode, Mode.valueOf(origin.name()), clusters), null));
+            return steps;
+        }
+
+        if (!otherInput.ready()) {
+            var report = servedInput.observed().report();
+            Instant notBefore = changedAt == null || report == null ? null : changedAt.plusMillis(report.refreshIntervalMillis());
+            steps.add(new Step(StatusCode.CLONE_DATABASE, served, null,
+                    recording(servedInput) ? List.of() : List.of(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, served)), notBefore));
+        }
+        Mode drainTo = Mode.valueOf("DRAINING_TO_" + other.name());
+        var blockedBy = new ArrayList<>(blockers(mode, drainTo, clusters));
+        if (otherInput.stats().failed() > 0) {
+            blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
+        }
+        steps.add(new Step(StatusCode.SWITCH, other, cutover(drainTo), List.copyOf(blockedBy), null));
+        if (switchedSince(state, changedAt)) {
+            steps.add(new Step(StatusCode.SLEEP, null, capture(CaptureState.SLEEPING), List.of(), null));
+        }
+        return steps;
+    }
+
+    /** The reasons the proxy refuses the request for {@code requested} now. */
+    static List<Blocker> blockers(Mode current, Mode requested, Map<ClusterName, ClusterInput> clusters) {
+        return CutoverCheck.refusals(current, requested, c -> clusters.get(c).ready(), c -> clusters.get(c).observed(),
+                c -> clusters.get(c).backlog());
+    }
+
+    private static boolean recording(ClusterInput input) {
+        return input.observed().recording();
+    }
+
+    /** Whether a switch completed since the capture state last changed, so a rollback exists that sleeping would end. */
+    private static boolean switchedSince(StateStore.State state, Instant changedAt) {
+        if (changedAt == null) {
+            return false;
+        }
+        return state.timeline().entries().stream().anyMatch(e -> e.kind() == Timeline.Kind.MODE && state.mode().name().equals(e.to())
+                && !e.at().isBefore(changedAt));
+    }
+
+    /**
+     * The sentence of a step for the page: fixed English built only from cluster names, counts and times, never an ID, reason or error (R-STA-13).
+     * {@code pendingOf} gives the number of batches queued for a cluster.
+     */
+    static String sentence(Step step, ToLongFunction<ClusterName> pendingOf, Instant now) {
+        String cluster = step.cluster() == null ? "" : step.cluster().name();
+        long pending = step.cluster() == null ? 0 : pendingOf.applyAsLong(step.cluster());
+        String batches = pending + (pending == 1 ? " batch is" : " batches are");
+        String text = switch (step.code()) {
+            case RESYNC -> "Batches for " + cluster + " failed or were rejected: read the authenticated status JSON at /q/switchyard/status, fix the cause and resync.";
+            case WAKE -> "Wake Switchyard before an upgrade.";
+            case PURGE_QUEUE -> cluster + " is not ready and " + batches + " queued for it: if it will not return, purge its queue.";
+            case REMOVE_PROXY -> "Removing the proxy is safe once Keycloak's login timeout, 30 minutes by default, has passed since Switchyard went to sleep.";
+            case CLONE_DATABASE -> "Clone the database of " + cluster + " and start the other cluster on it, once one capture refresh interval has passed since the wake.";
+            case SWITCH -> step.blockedBy().isEmpty()
+                    ? cluster + " is ready and " + batches + " pending: you can switch to " + cluster + "."
+                    : "Switch to " + cluster + ".";
+            case SLEEP -> "When you no longer need the rollback, put Switchyard to sleep.";
+            case FINISH_SWITCH -> "When the logins started on the other cluster have finished, finish the switch to " + cluster + ".";
+            case RETURN -> "Or return to " + cluster + ".";
+            default -> throw new IllegalArgumentException(step.code() + " is not an advice code");
+        };
+        var waits = new ArrayList<String>();
+        for (Blocker blocker : step.blockedBy()) {
+            String name = blocker.cluster() == null ? "" : blocker.cluster().name();
+            long queued = blocker.cluster() == null ? 0 : pendingOf.applyAsLong(blocker.cluster());
+            waits.add(switch (blocker.code()) {
+                case CLUSTER_NOT_READY -> name + " is not ready";
+                case CLUSTER_NOT_RECORDING -> name + " does not record";
+                case BACKLOG, PENDING_BATCHES -> queued > 0 ? queued + (queued == 1 ? " batch is" : " batches are") + " queued for " + name
+                        : "batches are queued for " + name;
+                case FAILED_BATCHES -> "batches for " + name + " failed";
+                case CAPTURE_CHANGE_WHILE_DRAINING -> "a switch is draining";
+                case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
+                default -> "the proxy refuses it";
+            });
+        }
+        if (!waits.isEmpty()) {
+            text += " Not yet: " + String.join(", ", waits) + ".";
+        }
+        if (step.notBefore() != null && step.notBefore().isAfter(now)) {
+            text += " Not before " + step.notBefore().truncatedTo(java.time.temporal.ChronoUnit.SECONDS) + ".";
+        }
+        return text;
+    }
+
+    private static ClusterName other(ClusterName cluster) {
+        return cluster == ClusterName.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
+    }
+
+    private static String cutover(Mode mode) {
+        return curl("-X POST ", "/q/switchyard/cutover?mode=" + mode.name());
+    }
+
+    private static String capture(CaptureState state) {
+        return post("{\"state\":\"" + state.name() + "\"}", "/q/switchyard/capture");
+    }
+
+    private static String purge(ClusterName target) {
+        return post("{\"target\":\"" + target.name() + "\"}", "/q/switchyard/queue/purge");
+    }
+
+    private static String post(String json, String path) {
+        return "curl -sS --fail-with-body -X POST -H \"Authorization: Bearer $SWITCHYARD_SECRET\" -H 'Content-Type: application/json' --data '"
+                + json + "' \"$MANAGEMENT_URL" + path + "\"";
+    }
+
+    private static String curl(String flags, String path) {
+        return "curl -sS --fail-with-body " + flags + "-H \"Authorization: Bearer $SWITCHYARD_SECRET\" \"$MANAGEMENT_URL" + path + "\"";
+    }
+}

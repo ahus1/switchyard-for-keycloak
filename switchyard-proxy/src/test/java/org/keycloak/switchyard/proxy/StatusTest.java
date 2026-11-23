@@ -104,6 +104,12 @@ class StatusTest {
 
         JsonNode root = status();
         assertEquals(modes.current().mode().name(), root.get("mode").asText());
+        JsonNode advice = root.get("advice");
+        assertTrue(advice.isArray() && advice.size() > 0);
+        for (String field : List.of("code", "cluster", "command", "blockedBy", "notBefore")) {
+            assertTrue(advice.get(0).has(field), field);
+        }
+        assertTrue(advice.get(0).get("blockedBy").isArray());
         assertEquals(ConfigProvider.getConfig().getValue("quarkus.application.version", String.class), root.get("proxyVersion").asText());
         JsonNode target = root.get("targets").get("GREEN");
         assertFalse(target.get("ready").asBoolean());
