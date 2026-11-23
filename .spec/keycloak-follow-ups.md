@@ -56,7 +56,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Proposal: a session-removed model event with the session ID, the user ID and the offline flag.
   - Status: open, not filed upstream.
 - **KF-17** No event is emitted when a user session's state changes, for example to `LOGGING_OUT` when a front-channel or brokered logout starts (`AuthenticationManager.browserLogout`, `backchannelLogout`) or to `LOGGED_OUT_UNCONFIRMED` at the end of a logout with the artifact binding (26.6.4 and 26.8.2); `SamlService` stores the notes that answer the application that started a logout in the same request, also without an event.
-  - Workaround: while draining, the proxy pins the logout to the cluster that started it (`D-182`); a logout still open after draining fails on the other cluster (`L-34`) until the extension sends the changed session (`R-SML-3`, `D-184`).
+  - Workaround: while draining, the proxy pins the logout to the cluster that started it (`D-182`); a Hibernate listener on the session rows sends the changed session (`R-SML-3`, `D-184`), which needs the sessions in the database; with sessions only in memory, a logout still open after draining fails on the other cluster (`L-34`).
   - Proposal: a user event or a model event when a user session's state changes, with the session ID, the user ID, and the old and new state, so a listener can send the session with its notes.
   - Status: open, not filed upstream.
 
@@ -76,6 +76,8 @@ The limitations they would remove are in the [known limitations](known-limitatio
   - Workaround: the wrapped event store subclasses `JpaEventStoreProvider` (`D-92`), the wrapped federated storage is a dynamic proxy over all the delegate's interfaces (`D-111`), and the user model proxies rely on no code casting a user model to a class (`A-46`).
   - Proposal: an `unwrap(Class<T>)` method, as in JPA's `EntityManager.unwrap`, on providers, factories and models, with a default that returns the object itself when it is an instance of the type; a wrapper overrides it to ask its delegate, and Keycloak calls it instead of casting.
     It also lets wrappers stack, so several extensions can wrap the same provider, and lets an extension reach a delegate's own methods, such as the JPA entity behind a model, without knowing how many wrappers sit in between.
+    Providers and factories can come first and models later: a wrapped `UserSessionProvider` that returns Keycloak's own models, notes the state and notes of each session it hands out and compares them after the commit, would capture a session's state changes for every session store (`D-184`) and needs only the provider cast gone.
+    Models follow for wrappers of the models themselves, such as the user session casts to `UserSessionAdapter` in `ClientSessionPersistentChangelogBasedTransaction` and `InfinispanUserSessionProvider` (26.8.2).
   - Status: open, not filed upstream.
 
 ## No longer needed

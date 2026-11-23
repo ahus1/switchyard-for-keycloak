@@ -10,6 +10,8 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 
 None yet; the investigations below can change `R-CFG-10`, `R-APL-29` and `R-SML-2`, and their tasks then propose the change for review before any code.
 
+- `R-SML-3` added after T-154, approved: the extension replicates the user session's logout state, which narrows `L-34` to user sessions that Keycloak keeps only in memory (`D-184`).
+
 ## Versions
 
 Unchanged: `BLUE` 26.6.4, `GREEN` 26.8.2, the extension compiled against 26.6.4, Quarkus 3.40.
@@ -62,6 +64,8 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   The proxy pins only `login-actions` and `broker` requests by the cookie's marker, so while draining the response goes to the drained-to cluster: a chain that a mode change interrupts fails at the next application, the user stays signed in to Keycloak on the new cluster, and the applications not yet reached keep their sessions until the user signs out again.
   The proxy therefore also treats a request to `/realms/{realm}/protocol/saml` with a `SAMLResponse` parameter, in the query or the form, as a flow continuation, since Keycloak receives a `SAMLResponse` there only for logout; the cookie's marker names the cluster that started the chain in both versions, as Keycloak sets the cookie when it creates the logout's authentication session.
   A chain then fails only when it is still open as draining ends, as an open login does, which the operations guide names as a limitation (`L-34`, `D-182`).
+  T-156 narrows that limitation to user sessions that Keycloak keeps only in memory (`R-SML-3`, `D-184`): `handleSamlResponse` needs only the user session in the state `LOGGING_OUT`, `browserLogout` then joins or creates a logout session on the cluster that receives the response, skips the applications whose client session's action is `LOGGED_OUT`, and answers the application that started the chain from the user session's notes.
+  The same state blocks a broker's logout callback (`OIDCIdentityProvider`, `SAMLEndpoint`) and leaves a stuck logout signed in on the other cluster, and the artifact binding leaves a session in `LOGGED_OUT_UNCONFIRMED` after the chain, so the extension replicates every change of the state rather than `LOGGING_OUT` alone.
   A back-channel logout over SOAP is one request that removes the session and fires `LOGOUT`, so it works on either cluster; while draining it reaches the drained-to cluster unheld, which misses only a session whose first batch is still queued, and step 3 of the switch waits for an empty queue.
   The artifact binding enlists its `AsyncResponseTransaction` only after `handleSamlRequest` or `handleSamlResponse` has returned, and these send the login or logout event and store the artifact, which enlists the extension's callback first, so the dispatch precedes the answer as for the other endpoints.
   The test for T-154 needs no SAML library and no application: two SAML clients without client signatures, each with an IdP-initiated SSO URL name and a redirect-binding logout URL, and a browser login through the OIDC test client; a `GET` of `/protocol/saml/clients/{name}` for each answers with an auto-post form whose `SAMLResponse` holds the assertion and its `SessionIndex`.
@@ -190,7 +194,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 - Architecture guide: the per-node reports, the cluster views and `JGROUPS_PING`, the cutover's steps and why `A-63` makes the closing step safe, the answer after queueing.
 - Reference page: the new and removed options of both components, the status codes and the status JSON's schema.
 - Threat model: the preflight endpoint, the node reports' endpoint, the forced cutover, `require-secret`, the IDs in the log (`R-DOC-38`), each in the change that adds it.
-- Known limitations: `L-32`, `L-33`, `L-34`, and `L-29` removed, as investigation 6 found.
+- Known limitations: `L-32`, `L-33`, `L-34`; `L-29` removed, as investigation 6 found, and `L-34` narrowed by T-156 to user sessions kept only in memory.
 - The PRFAQ: a switch is one request, and Switchyard checks the setup before it acts.
 
 ## Decisions
@@ -208,6 +212,13 @@ Each is a task of its own that ends with a short note in this plan and, where a 
   Revisit with the replication of authentication sessions.
 - `D-183` While draining, the proxy pins the confirmation of an OIDC logout, `logout-confirm`, to the cluster named by the `AUTH_SESSION_ID` marker, because the confirmation needs the logout's authentication session, which only the cluster that showed the page has; without it, a logout confirmed after the drain started fails and the user stays signed in, for any drain time.
   Naming it as a limitation was rejected, since the fix is the same one-line routing rule as for a login; revisit with the replication of authentication sessions (`D-133`).
+- `D-184` The extension adds a Hibernate listener to Keycloak's persistence unit at startup, as Keycloak adds its own (`AsyncCommitIntegrator` in 26.8.2), which sees each update of a user session's row and of its client sessions' rows; when the user session's state or notes, or a client session's action, differ from the row's previous data, it records the session on the thread, and Switchyard's event listener sends a `SESSION_SYNC` for it in a batch of its own when the request's Keycloak session closes, after the commit and before the response, as for a reuse error (`D-44`).
+  The batch leaves out a session that the request's own batch already sent; the apply marks its thread, so its own writes are not sent back (`R-SPI-4`, `C-7`); `SessionSync` carries the state as a required field, and the apply sets the state and the notes.
+  Why: Keycloak fires no event when a front-channel or brokered logout starts (`KF-17`), and it writes the session rows while the request commits, on the request's thread, where the extension can no longer enlist a step but can still send when the session closes; the notes hold where to answer the application that started the logout, and the client sessions' actions hold which applications are done.
+  Alternatives: a wrapped `UserSessionProvider`, rejected since Keycloak casts the default session provider to its own class when it imports a session from the database (`KF-16`); proxies of the user session models, as for users (`D-98`), rejected since Keycloak's session provider casts the models to its own adapter and throws otherwise; comparing the timestamps too, rejected since they change with every refresh, and comparing them would send a session on every request; an optional state for mixed versions, rejected since the proxy and the extension always run the same version (`R-PRE-2`).
+  Keycloak writes no rows for user sessions that it keeps only in memory, so those keep `L-34`; the operations guide already asks to keep the sessions in the database.
+  `D-182` stays: its pin keeps a logout on the cluster that holds the authentication session while draining, which saves the other cluster sending a `LogoutRequest` again to the applications already done.
+  Revisit with the replication of authentication sessions (`D-133`), or when Keycloak removes the cast (`KF-16`) or emits an event (`KF-17`).
 
 ## Deviations
 
@@ -236,6 +247,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 | `R-CFG-3`, `R-CFG-7`, `R-CFG-9` … `R-CFG-11` | `ConfigTest`, `SecretTest`, `ReferencePageTest` (proxy and extension), `SwitchyardConfigTest` (extension, unit) |
 | `R-APL-29` | `ApplyIT` step 9 |
 | `R-SML-1`, `R-SML-2` | `SamlIT` |
+| `R-SML-3` | `SamlIT` (a front-channel logout started on `BLUE` and finished on `GREEN` after the drain), `CaptureIT` (a state change without an event is sent) |
 | `R-TST-1` | the full suite green after the helper and again after `R-DLV-8` |
 | `R-DOC-35` … `R-DOC-38`, `R-K8S-3` | review, markdownlint, lychee, CheckIds, the Compose and Kubernetes CI jobs |
 

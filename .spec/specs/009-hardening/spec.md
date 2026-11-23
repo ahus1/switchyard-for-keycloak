@@ -169,6 +169,7 @@ Breaking changes to options, endpoints and modes are allowed until Milestone 2 i
 - **R-SML-1** THE end-to-end tests SHALL cover a SAML client like the OIDC ones: a login on one cluster, the session used across the switch on the other, single logout, and a rollback.
 - **R-SML-2** WHEN a SAML single logout spans several applications and the switch happens between its steps, THE chain SHALL complete on either cluster, or the operations guide SHALL name the limitation.
   The plan starts with an investigation of the front-channel chain, whose progress Keycloak keeps in the user session that it removes at the end, and of a back-channel SOAP logout from an application.
+- **R-SML-3** WHEN a request changes the state or the notes of a user session that Keycloak stores in its database, or the action of one of its client sessions, THE extension SHALL send the user session with its state after the request's transaction and before the response, unless the request's batch already sends it, so a logout started on one cluster continues on the other, also after draining ends.
 
 ### Tests
 
@@ -192,7 +193,7 @@ Breaking changes to options, endpoints and modes are allowed until Milestone 2 i
 5. Per-node reports and the preflight check: `R-CAP-11` … `R-CAP-17`, `R-PRE-1` … `R-PRE-9`, `R-STA-10`.
 6. Cutover and drain: `R-PRX-11`, `R-PRX-12`, `R-PRX-42` … `R-PRX-46`, `R-DLV-5`.
 7. The answer after queueing: `R-DLV-8`, `R-DLV-12`, `R-DLV-13`, `R-TST-1`.
-8. `R-APL-29`, then SAML: `R-SML-1`, `R-SML-2`.
+8. `R-APL-29`, then SAML: `R-SML-1`, `R-SML-2`, `R-SML-3`.
 9. Documentation: `R-DOC-35` … `R-DOC-38`, with each step's own docs.
 
 Each step leaves a working system.
@@ -208,7 +209,7 @@ Each step leaves a working system.
 7. With `GREEN` failing every delivery with `500`, a cutover to `GREEN` stays in the closing step until the maximum retry time, set short in the test, drops the batch with a `WARN` line and its resync body.
 8. A forced cutover back to `BLUE` with batches pending toward `BLUE` switches, logs the resync body and records it in the timeline.
 9. A used client assertion on 26.6.4 cannot be used again on 26.8.2 after a switch.
-10. A SAML login on `BLUE` keeps its session on `GREEN` after a switch, and its single logout ends it on both.
+10. A SAML login on `BLUE` keeps its session on `GREEN` after a switch, and its single logout ends it on both; a front-channel logout started on `BLUE` and still open when the drain to `GREEN` ends finishes on `GREEN`.
 
 ## Assumptions
 
@@ -230,7 +231,7 @@ None.
 - `L-32`: after a forced cutover, a batch delivered to the new active cluster can overwrite a change that it made to the same user since (`R-PRX-46`).
 - `L-33`: two proxy instances in a rolling update can drop each other's timeline entry (`R-PRX-51`).
 
-This spec removes `L-29` (`R-APL-29`).
+This spec removes `L-29` (`R-APL-29`) and narrows `L-34` to user sessions that Keycloak keeps only in memory (`R-SML-3`).
 
 ## Traceability
 

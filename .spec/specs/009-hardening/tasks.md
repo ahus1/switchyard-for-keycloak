@@ -157,6 +157,12 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   A SAML client in the end-to-end realm and `SamlIT` with the approach of T-126: a login on one cluster, the session across the switch, single logout and a rollback (`R-SML-1`, `R-SML-2`); `Routing` pins a SAML `LogoutResponse` by its cookie marker while draining (`D-182`), with a case in `RoutingTest`.
   Done when: `SamlIT` covers scenario step 10; a logout chain that cannot complete across a switch is named in the operations guide and the known limitations.
 
+- [ ] **T-156 Logout state.**
+  A `SamlIT` test first, failing without the change: a front-channel logout started on `BLUE` whose next `LogoutResponse` reaches `GREEN` after the drain ends.
+  Then the Hibernate listener on the session rows and the send when the request's session closes (`D-184`), the required `state` in `SessionSync`, the state and notes written at the apply and the state returned by `DetachedUserSession` (`R-SML-3`).
+  `L-34` narrows to user sessions that Keycloak keeps only in memory; the operations guide, the architecture guide and the threat model follow.
+  Done when: `SamlIT` covers the rest of scenario step 10 on each supported version, and `CaptureIT` a state change without an event.
+
 ## Phase J: documentation and closing
 
 - [ ] **T-155 Guides, PRFAQ and closing.**
