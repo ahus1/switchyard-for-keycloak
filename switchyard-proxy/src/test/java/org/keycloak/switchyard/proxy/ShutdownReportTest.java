@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SingleUseKeys;
@@ -24,6 +26,25 @@ import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 
 class ShutdownReportTest {
+
+    private static StateStore states() {
+        return new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
+    }
+
+    // R-PRX-52
+    @Test
+    void warnsAboutShuttingDownWhileTheClustersRecordEvenWithAnEmptyQueue() {
+        InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        StateStore states = states();
+        assertTrue(new ShutdownReport(store, new ObjectMapper(), states).recordingLine().isEmpty());
+        states.setCapture(CaptureState.SLEEPING, "test");
+        assertTrue(new ShutdownReport(store, new ObjectMapper(), states).recordingLine().isEmpty());
+        states.setCapture(CaptureState.RECORDING, "test");
+        var report = new ShutdownReport(store, new ObjectMapper(), states);
+        assertEquals(List.of(), report.lines());
+        assertEquals("The proxy shuts down while the clusters record; changes they capture until a proxy runs again do not reach the peer cluster",
+                report.recordingLine().orElseThrow());
+    }
 
     // R-DLV-9
     @Test
@@ -42,7 +63,7 @@ class ShutdownReportTest {
                         + "to resync, send {\"users\":[\"u1\"],\"sessions\":[]}",
                 "Shutdown discarded queued batch 2 from BLUE for GREEN: batch " + second + " of realm realm with [SESSION_LOGOUT s1 of u2]; "
                         + "to resync, send {\"users\":[],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u2\"}]}"),
-                new ShutdownReport(store, new ObjectMapper()).lines());
+                new ShutdownReport(store, new ObjectMapper(), states()).lines());
     }
 
     // R-DLV-9, R-CFG-4
@@ -58,7 +79,7 @@ class ShutdownReportTest {
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
                 + "SINGLE_USE_PUT " + SingleUseKeys.hash("secret-key") + " expires 9, SINGLE_USE_REMOVE " + SingleUseKeys.hash("secret-key")
                 + ", TOKEN_REVOKE t1 expires 7]; to resync, send {\"users\":[],\"sessions\":[],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}"),
-                new ShutdownReport(store, new ObjectMapper()).lines());
+                new ShutdownReport(store, new ObjectMapper(), states()).lines());
     }
 
     // R-DLV-9, R-CFG-4
@@ -75,6 +96,6 @@ class ShutdownReportTest {
         assertEquals(List.of("Shutdown discarded queued batch 1 from BLUE for GREEN: batch " + id + " of realm realm with ["
                 + "STORED_EVENT e1 LOGIN at 5, STORED_ADMIN_EVENT a1 UPDATE at 6]; to resync, send {\"users\":[],\"sessions\":[],"
                 + "\"events\":[{\"id\":\"e1\",\"time\":5}],\"adminEvents\":[{\"id\":\"a1\",\"time\":6}]}"),
-                new ShutdownReport(store, new ObjectMapper()).lines());
+                new ShutdownReport(store, new ObjectMapper(), states()).lines());
     }
 }

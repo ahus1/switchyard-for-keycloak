@@ -194,6 +194,9 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Cluster … rejected batch … (seqId …): …` | Fix the cause the reason names, and resync the users of the batch. |
 | `The queue for … is full (switchyard.queue.max-size) and rejects batches; …` | Make the cluster ready, or [purge](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) the queue of a cluster that will not return; then resync the batches from the extension's log. |
 | `Shutdown discarded queued batch … from … for …: …; to resync, send …` | Resync through the cluster that sent the batch. |
+| `The proxy shuts down while the clusters record; …` | Start the proxy again soon; resync what the clusters log as failed dispatches meanwhile. |
+| `The state file … says that a cluster records; this is expected only after a restart of the single proxy instance, …` | None after a restart of the only proxy; otherwise stop the other proxy instance, which must not run while Switchyard records. |
+| `The nodes of cluster … report the capture state …, but the state file of the proxy says …; …` | Check that no other proxy instance runs on the same clusters; the proxy pushes its own state. |
 | `Cutover by … refused: … -> …: …; the previous mode stays` or `Capture change by … refused: … -> …: …; the previous state stays` | Make the state directory writable and request the change again. |
 | `Cutover by … refused: …`, `Capture change by … refused: …` or `Purge by … refused: …` | Do what the reason names, and request the change again. |
 | `Management request from … failed authentication` | Give the caller the proxy's shared secret; if you do not know the address, find out who calls. The proxy logs this at most once per address and minute. |

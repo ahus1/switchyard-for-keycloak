@@ -69,6 +69,7 @@ class CaptureMonitorTest {
 
     @BeforeAll
     static void createStubs() {
+        LOGGER.addHandler(HANDLER);
         vertx = Vertx.vertx();
         blue = new FakeCluster(vertx, ClusterName.BLUE, BLUE_PORT, CaptureState.SLEEPING, false);
         green = new FakeCluster(vertx, ClusterName.GREEN, GREEN_PORT, CaptureState.RECORDING, true);
@@ -76,6 +77,7 @@ class CaptureMonitorTest {
 
     @AfterAll
     static void stopStubs() throws Exception {
+        LOGGER.removeHandler(HANDLER);
         blue.stop();
         green.stop();
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -91,6 +93,23 @@ class CaptureMonitorTest {
 
     @Inject
     CaptureMonitor monitor;
+
+    private static final java.util.List<String> LINES = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.logging.Logger LOGGER = java.util.logging.Logger.getLogger(CaptureMonitor.class.getName());
+    private static final java.util.logging.Handler HANDLER = new java.util.logging.Handler() {
+        @Override
+        public void publish(java.util.logging.LogRecord record) {
+            LINES.add(record.getLevel() + " " + new java.util.logging.SimpleFormatter().formatMessage(record));
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
 
     @Test
     @Order(1)
@@ -109,6 +128,10 @@ class CaptureMonitorTest {
         await(() -> blue.state == CaptureState.RECORDING);
         assertEquals(java.util.List.of(CaptureState.RECORDING), blue.posts, "the adopted state reaches the sleeping cluster");
         assertTrue(green.posts.isEmpty(), "the recording cluster is not sent anything");
+        // R-PRX-52
+        assertEquals(1, LINES.stream().filter(l -> l.contains("report the capture state")).count(), LINES.toString());
+        assertTrue(LINES.contains("WARN The nodes of cluster BLUE report the capture state SLEEPING, but the state file of the proxy says RECORDING; "
+                + "the proxy pushes its own state, and another proxy instance that shares the clusters may have changed it"), LINES.toString());
     }
 
     @Test

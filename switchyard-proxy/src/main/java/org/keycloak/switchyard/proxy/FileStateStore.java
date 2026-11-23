@@ -16,6 +16,8 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
+import org.jboss.logging.Logger;
 
 /**
  * A {@link StateStore} that persists every change to a state file before it publishes the change (R-PRX-31).
@@ -24,9 +26,9 @@ import java.util.Objects;
 public final class FileStateStore implements StateStore {
 
     static final String FILE_NAME = "switchyard-state.json";
-    static final String TEMP_FILE_NAME = FILE_NAME + ".tmp";
     static final int FORMAT_VERSION = 1;
 
+    private static final Logger LOG = Logger.getLogger(FileStateStore.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Path file;
@@ -34,11 +36,15 @@ public final class FileStateStore implements StateStore {
     private final Clock clock;
     private volatile State state;
 
-    private FileStateStore(Path directory, State state, Clock clock) {
+    private FileStateStore(Path directory, State state, Clock clock, UUID instance) {
         this.file = directory.resolve(FILE_NAME);
-        this.temp = directory.resolve(TEMP_FILE_NAME);
+        this.temp = directory.resolve(tempName(instance));
         this.state = state;
         this.clock = clock;
+    }
+
+    private static String tempName(UUID instance) {
+        return FILE_NAME + "." + instance + ".tmp";
     }
 
     /**
@@ -48,7 +54,8 @@ public final class FileStateStore implements StateStore {
      */
     public static FileStateStore open(Path directory, Mode initialMode, Clock clock) {
         Path dir = directory.toAbsolutePath();
-        Path temp = dir.resolve(TEMP_FILE_NAME);
+        UUID instance = UUID.randomUUID();
+        Path temp = dir.resolve(tempName(instance));
         try {
             Files.createDirectories(dir);
             Files.writeString(temp, "probe");
@@ -67,7 +74,11 @@ public final class FileStateStore implements StateStore {
         } else {
             state = new State(initialMode, null, null, null);
         }
-        return new FileStateStore(dir, state, clock);
+        if (state.capture() == CaptureState.RECORDING) {
+            LOG.warnf("The state file %s says that a cluster records; this is expected only after a restart of the single proxy instance, "
+                    + "so check that no other proxy instance runs on the same clusters", file);
+        }
+        return new FileStateStore(dir, state, clock, instance);
     }
 
     private static State read(Path file) throws IOException {

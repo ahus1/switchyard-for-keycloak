@@ -51,6 +51,8 @@ public class CaptureMonitor {
         boolean backingOff;
         long nextPushAt;
         int failures;
+        // whether the cluster has stored the proxy's own state since the proxy started
+        boolean pushed;
     }
 
     private final Vertx vertx;
@@ -61,6 +63,7 @@ public class CaptureMonitor {
     private final ClusterVersions versions;
     private final WebClient client;
     private final Map<ClusterName, Cluster> clusters = new EnumMap<>(ClusterName.class);
+    private final RateLimitedLog divergence = new RateLimitedLog(LOG);
     private volatile boolean closed;
 
     @Inject
@@ -127,7 +130,11 @@ public class CaptureMonitor {
             return;
         }
         CaptureState desired = states.current().capture();
-        exchange(name, desired != null && due(name, desired) ? desired : null).onComplete(result -> {
+        boolean push = desired != null && due(name, desired);
+        if (push) {
+            warnDivergence(name, desired);
+        }
+        exchange(name, push ? desired : null).onComplete(result -> {
             if (desired == null) {
                 adopt();
             }
@@ -135,6 +142,22 @@ public class CaptureMonitor {
                 vertx.setTimer(Math.max(1, config.readiness().interval().toMillis()), id -> tick(name));
             }
         });
+    }
+
+    /** Warns, before the proxy has stored its own state on the cluster, that the nodes report another state than the state file says. */
+    private void warnDivergence(ClusterName name, CaptureState desired) {
+        Cluster cluster = clusters.get(name);
+        CaptureReport report = cluster.observed.report();
+        boolean pushed;
+        synchronized (cluster) {
+            pushed = cluster.pushed;
+        }
+        if (!pushed && report != null && report.record().state() != desired) {
+            divergence.warn(name + " " + report.record().state(),
+                    "The nodes of cluster %s report the capture state %s, but the state file of the proxy says %s; the proxy pushes its own state, "
+                            + "and another proxy instance that shares the clusters may have changed it",
+                    name, report.record().state(), desired);
+        }
     }
 
     private boolean due(ClusterName name, CaptureState desired) {
@@ -198,6 +221,9 @@ public class CaptureMonitor {
             }
             if (push != null) {
                 synchronized (cluster) {
+                    if (answered && report.record().state() == push) {
+                        cluster.pushed = true;
+                    }
                     cluster.failures = answered && report.record().state() == push ? 0 : cluster.failures + 1;
                     cluster.backingOff = cluster.failures > 0;
                     if (cluster.backingOff) {

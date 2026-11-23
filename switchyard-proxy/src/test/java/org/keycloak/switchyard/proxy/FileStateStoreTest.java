@@ -13,11 +13,18 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.SimpleFormatter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,6 +39,64 @@ class FileStateStoreTest {
         return dir.resolve("switchyard-state.json");
     }
 
+    private static List<Path> tempFiles(Path directory) {
+        try (var files = Files.list(directory)) {
+            return files.filter(f -> f.getFileName().toString().endsWith(".tmp")).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // R-PRX-51
+    @Test
+    void twoInstancesOnOneDirectoryNeitherOverwriteNorDeleteTheirTemporaryFiles() throws IOException {
+        Path other = Files.writeString(dir.resolve("switchyard-state.json." + UUID.randomUUID() + ".tmp"), "in use by another instance");
+        var first = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        var second = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertEquals("in use by another instance", Files.readString(other), "the startup probe leaves a foreign temporary file alone");
+        assertTrue(first.compareAndSet(Mode.BLUE, Mode.GREEN, "first"));
+        assertEquals("in use by another instance", Files.readString(other));
+        assertTrue(second.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "second"));
+        assertEquals("in use by another instance", Files.readString(other));
+        assertEquals(List.of(other), tempFiles(dir));
+        assertEquals(Mode.DRAINING_TO_GREEN, FileStateStore.open(dir, Mode.BLUE, CLOCK).current().mode(), "the last rename wins");
+    }
+
+    // R-PRX-52
+    @Test
+    void warnsAtStartWhenTheStateFileSaysAClusterRecords() throws IOException {
+        var lines = new ArrayList<String>();
+        var logger = java.util.logging.Logger.getLogger(FileStateStore.class.getName());
+        var handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                lines.add(record.getLevel() + " " + new SimpleFormatter().formatMessage(record));
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            FileStateStore.open(dir, Mode.BLUE, CLOCK);
+            assertTrue(lines.isEmpty(), lines.toString());
+            Files.writeString(file(), "{\"formatVersion\":1,\"mode\":\"BLUE\",\"capture\":\"SLEEPING\",\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"capture\"}");
+            FileStateStore.open(dir, Mode.BLUE, CLOCK);
+            assertTrue(lines.isEmpty(), lines.toString());
+            Files.writeString(file(), "{\"formatVersion\":1,\"mode\":\"BLUE\",\"capture\":\"RECORDING\",\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"capture\"}");
+            FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).startsWith("WARN ") && lines.get(0).contains("expected only after a restart of the single proxy instance"), lines.get(0));
+    }
+
     @Test
     void missingFileStartsInTheInitialModeWithUnknownCapture() {
         Path nested = dir.resolve("a/b");
@@ -39,7 +104,7 @@ class FileStateStoreTest {
         assertEquals(new StateStore.State(Mode.GREEN, null, null, null), store.current());
         assertTrue(Files.isDirectory(nested));
         assertFalse(Files.exists(nested.resolve("switchyard-state.json")));
-        assertFalse(Files.exists(nested.resolve("switchyard-state.json.tmp")));
+        assertTrue(tempFiles(nested).isEmpty());
     }
 
     @Test
@@ -66,7 +131,7 @@ class FileStateStoreTest {
         assertEquals("2026-01-02T03:04:05Z", json.get("changedAt").asText());
         assertEquals("cutover", json.get("changedBy").asText());
         assertEquals(5, json.size());
-        assertFalse(Files.exists(dir.resolve("switchyard-state.json.tmp")));
+        assertTrue(tempFiles(dir).isEmpty());
 
         var again = FileStateStore.open(dir, Mode.BLUE, CLOCK);
         assertEquals(store.current(), again.current());

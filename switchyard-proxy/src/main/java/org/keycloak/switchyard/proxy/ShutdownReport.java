@@ -9,9 +9,11 @@ import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
@@ -25,11 +27,13 @@ public class ShutdownReport {
 
     private final SwitchyardEventStore store;
     private final ObjectMapper mapper;
+    private final StateStore states;
 
     @Inject
-    public ShutdownReport(SwitchyardEventStore store, ObjectMapper mapper) {
+    public ShutdownReport(SwitchyardEventStore store, ObjectMapper mapper, StateStore states) {
         this.store = store;
         this.mapper = mapper;
+        this.states = states;
     }
 
     void onShutdown(@Observes ShutdownEvent event) {
@@ -38,6 +42,15 @@ public class ShutdownReport {
         if (!lines.isEmpty()) {
             LOG.warnf("Shutdown discarded %d batches; resync them through the cluster that sent them", lines.size());
         }
+        recordingLine().ifPresent(LOG::warn);
+    }
+
+    /** The warning for a shutdown while the clusters record: what they capture until a proxy runs again does not reach the peer. */
+    Optional<String> recordingLine() {
+        if (states.current().capture() != CaptureState.RECORDING) {
+            return Optional.empty();
+        }
+        return Optional.of("The proxy shuts down while the clusters record; changes they capture until a proxy runs again do not reach the peer cluster");
     }
 
     List<String> lines() {
