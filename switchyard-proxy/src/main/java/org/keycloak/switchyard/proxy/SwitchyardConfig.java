@@ -44,6 +44,8 @@ public interface SwitchyardConfig {
 
     StateFile state();
 
+    Status status();
+
     /** Addresses and CIDR ranges of upstream proxies whose forwarding headers name the client (R-PRX-17); none by default. */
     Optional<List<String>> trustedProxies();
 
@@ -54,6 +56,12 @@ public interface SwitchyardConfig {
     enum TrustedProxyHeaders {
         FORWARDED,
         XFORWARDED
+    }
+
+    interface Status {
+        /** Whether the status page shows in full only with the shared secret as a bearer token; without it, only the name, the logo and that the proxy runs (R-STA-12). */
+        @WithDefault("false")
+        boolean requireSecret();
     }
 
     interface StateFile {

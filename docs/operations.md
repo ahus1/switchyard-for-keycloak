@@ -379,9 +379,12 @@ Don't block these paths on the cluster's URL that the proxy uses on the internal
 The management port serves a status page at `/` for a browser, which refreshes itself.
 It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
 `OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.
-The page names no causes, IDs or versions; the [status JSON](#cutover) and the proxy's log do.
+A second table counts, for each cluster, the batches delivered, in flight, failed and rejected, the items dropped because a logout supersedes them, the requests held and the holds that timed out, and shows how long ago the proxy accepted the oldest pending batch.
+The page names no causes, IDs, realms or versions; the [status JSON](#cutover) and the proxy's log do.
 
-The page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-without-credentials) in the threat model.
+By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-without-credentials) in the threat model.
+Set `switchyard.status.require-secret` to `true` to show the page in full only to a request with the shared secret as a bearer token; any other request sees only the name Switchyard, the logo and that the proxy runs.
+A browser cannot send the header by itself, so use it with a tool that adds the header, such as `curl`, or a proxy in front of the management port.
 
 ### Health and shutdown
 

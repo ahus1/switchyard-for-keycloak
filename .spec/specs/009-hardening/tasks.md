@@ -93,7 +93,7 @@ Investigations, SPI tasks and the cutover's state machine run in the main loop, 
   State file format version 2 with the timeline, the time of the last capture change and the drain's deadline; the limit of 100 entries with the dropped count; the clearing endpoint (`R-STA-16`, `R-STA-17`, `R-CAP-18`).
   Done when: `StateFileTest` covers the timeline across restarts, its limit, its clearing and reading format version 1; `OperatingIT` reads the timeline of a sleep and a wake.
 
-- [ ] **T-141 Status page counters and the secret option.**
+- [x] **T-141 Status page counters and the secret option.**
   The page's counters per cluster without IDs, reasons or versions, and `require-secret` with the minimal page (`R-STA-12`, `R-STA-13`).
   Done when: `StatusPageTest` covers the counters, the absence of IDs and both page variants.
 

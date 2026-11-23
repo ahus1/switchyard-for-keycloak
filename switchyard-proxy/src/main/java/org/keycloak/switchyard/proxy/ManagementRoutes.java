@@ -15,6 +15,7 @@ import jakarta.inject.Inject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -179,7 +180,7 @@ public class ManagementRoutes {
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
                     hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
-                    stats.inFlight(), stats.lastError(), failures, captureStatus(cluster)));
+                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, captureStatus(cluster)));
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -192,6 +193,10 @@ public class ManagementRoutes {
 
     /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): a fixed template, every value escaped, no version, error or control. */
     private void statusPage(RoutingContext ctx) {
+        if (config.status().requireSecret() && !auth.matches(ctx.request().getHeader(HttpHeaders.AUTHORIZATION))) {
+            minimalPage(ctx);
+            return;
+        }
         var current = modes.current();
         boolean refreshOff = "off".equals(ctx.request().getParam("refresh"));
         var page = new StringBuilder("""
@@ -214,13 +219,26 @@ public class ManagementRoutes {
         page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
                 .append("</strong></p>\n");
         var rows = new StringBuilder();
+        var counters = new StringBuilder();
         Verdict overall = new Verdict(Level.OK);
         for (ClusterName cluster : ClusterName.values()) {
             CaptureMonitor.Observed observed = captures.observed(cluster);
             String reported = observed.report() == null ? "unknown"
                     : observed.reachable() ? observed.report().record().state().name() : "unreachable";
-            long pending = store.stats(cluster).pending();
+            TargetStats stats = store.stats(cluster);
+            long pending = stats.pending();
             Verdict verdict = verdict(cluster);
+            counters.append("<tr><td>").append(escape(cluster.name()))
+                    .append("</td><td>").append(stats.delivered())
+                    .append("</td><td>").append(stats.inFlight())
+                    .append("</td><td>").append(stats.failed())
+                    .append("</td><td>").append(stats.rejected())
+                    .append("</td><td>").append(stats.droppedItems())
+                    .append("</td><td>").append(hold.held(cluster))
+                    .append("</td><td>").append(hold.timeouts(cluster))
+                    .append("</td><td>").append(stats.oldestPendingAcceptedAt()
+                            .map(at -> Math.max(0, Duration.between(at, Instant.now()).toSeconds()) + " s").orElse("none"))
+                    .append("</td></tr>\n");
             if (verdict.level().compareTo(overall.level()) > 0) {
                 overall = verdict;
             }
@@ -235,14 +253,37 @@ public class ManagementRoutes {
         page.append("<p>Overall: ").append(new Verdict(overall.level()).html()).append("</p>\n");
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Verdict</th></tr>\n");
         page.append(rows);
-        page.append("</table>\n<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
+        page.append("</table>\n");
+        page.append("<table><tr><th>Cluster</th><th>Delivered</th><th>In flight</th><th>Failed</th><th>Rejected</th><th>Dropped items</th>"
+                + "<th>Held requests</th><th>Hold timeouts</th><th>Oldest pending batch, accepted</th></tr>\n");
+        page.append(counters);
+        page.append("</table>\n<p>Details are in the authenticated status JSON at <code>/q/switchyard/status</code>.</p>\n");
+        page.append("<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
+        sendPage(ctx, page.toString());
+    }
+
+    /** What a request without the secret sees while the page requires it (R-STA-12): the name, the logo and that the proxy runs. */
+    private void minimalPage(RoutingContext ctx) {
+        sendPage(ctx, """
+                <!DOCTYPE html>
+                <html lang="en"><head><meta charset="utf-8"><title>Switchyard</title>
+                <style>body{font-family:sans-serif;margin:2em}</style></head>
+                <body>
+                <img src="%s" alt="Switchyard" width="480">
+                <h1>Switchyard</h1>
+                <p>The proxy runs.</p>
+                </body></html>
+                """.formatted(LOGO_PATH));
+    }
+
+    private static void sendPage(RoutingContext ctx, String html) {
         ctx.response()
                 .putHeader(HttpHeaders.CONTENT_TYPE, "text/html; charset=utf-8")
                 // the page shows the state as it is now, so no browser or intermediary serves an old copy
                 .putHeader(HttpHeaders.CACHE_CONTROL, "no-store")
                 .putHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'")
                 .putHeader("X-Content-Type-Options", "nosniff")
-                .end(page.toString());
+                .end(html);
     }
 
     enum Level { OK, Attention, Problem }

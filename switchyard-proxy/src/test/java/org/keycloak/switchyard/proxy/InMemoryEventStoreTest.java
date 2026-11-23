@@ -270,13 +270,32 @@ class InMemoryEventStoreTest {
 
     @Test
     void claimNextHonorsTheLimit() {
+        Instant accepted = clock.instant();
         long a = store.store(batch(ClusterName.BLUE, "a"));
+        clock.advance(Duration.ofSeconds(5));
         long b = store.store(batch(ClusterName.BLUE, "b"));
         long c = store.store(batch(ClusterName.BLUE, "c"));
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), null), store.stats(ClusterName.GREEN));
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), null),
+                store.stats(ClusterName.GREEN));
+    }
+
+    @Test
+    void oldestPendingAcceptedAtFollowsTheOldestOpenBatch() {
+        Instant first = clock.instant();
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        clock.advance(Duration.ofSeconds(7));
+        Instant second = clock.instant();
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        assertEquals(java.util.Optional.of(first), store.stats(ClusterName.GREEN).oldestPendingAcceptedAt());
+        store.claimNext(ClusterName.GREEN, 1);
+        store.complete(a, DeliveryOutcome.APPLIED, null);
+        assertEquals(java.util.Optional.of(second), store.stats(ClusterName.GREEN).oldestPendingAcceptedAt());
+        store.claimNext(ClusterName.GREEN, 1);
+        store.complete(b, DeliveryOutcome.APPLIED, null);
+        assertEquals(java.util.Optional.empty(), store.stats(ClusterName.GREEN).oldestPendingAcceptedAt());
     }
 
     @Test

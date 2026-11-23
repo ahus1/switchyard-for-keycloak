@@ -193,11 +193,12 @@ Someone with write access to the proxy's state directory, or a volume left from 
 
 ### TM-17 The status page without credentials
 
-The status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness and pending batches, and the internal URLs of both clusters, including that an upgrade is underway.
+By default the status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness, pending batches and counters, and the internal URLs of both clusters, including that an upgrade is underway.
 
-- Mitigation: the page shows no secret, Keycloak version, error message, batch detail or control, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo; <!-- R-STA-3, R-STA-5 --> it is read-only, and the endpoints that change anything still need the secret. <!-- R-STA-2 -->
+- Mitigation: the page shows no secret, Keycloak or Switchyard version, error message, batch, user or node ID, realm or control, only counts, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo; <!-- R-STA-3, R-STA-5 --> it is read-only, and the endpoints that change anything still need the secret. <!-- R-STA-2 -->
   The health endpoints need no secret either; they tell only whether the proxy is up and ready, and name no cluster, URL or state. <!-- R-PRX-49 -->
-- Residual: the management port is exposed only on the internal network, as the operations guide says for [the status page](operations.md#the-status-page); whoever reaches it sees the page, and there is no option to turn it off.
+- Mitigation: the option `switchyard.status.require-secret` shows a request without the secret only the name, the logo and that the proxy runs. <!-- R-STA-12 -->
+- Residual: the management port is exposed only on the internal network, as the operations guide says for [the status page](operations.md#the-status-page); without the option, whoever reaches it sees the page.
 
 ### TM-18 Stored events in batches
 

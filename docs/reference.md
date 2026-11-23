@@ -45,6 +45,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
 | `switchyard.state.directory` | `SWITCHYARD_STATE_DIRECTORY` | The directory of the [state file](operations.md#the-state-file), relative to the working directory; default `data`. |
 | `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
+| `switchyard.status.require-secret` | `SWITCHYARD_STATUS_REQUIRE_SECRET` | Whether the status page shows in full only with the shared secret as a bearer token; without it, the page shows only the name Switchyard, the logo and that the proxy runs; default `false`. |
 | `quarkus.http.port` | `QUARKUS_HTTP_PORT` | The public port; default `8080`. |
 | `quarkus.management.port` | `QUARKUS_MANAGEMENT_PORT` | The management port; default `9000`. |
 | `quarkus.shutdown.delay` | `QUARKUS_SHUTDOWN_DELAY` | How long the proxy reports not ready and keeps serving after it is asked to stop, see [Health and shutdown](operations.md#health-and-shutdown); default `5s`, and `0s` in the Quarkus `dev` and `test` profiles. |
@@ -66,7 +67,7 @@ The public port, `8080` by default, serves all traffic to Keycloak.
 It answers `404` for `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them, without contacting a cluster, in every form Keycloak resolves to them, such as percent-encoded characters, dot segments, repeated slashes and path parameters, and `400` for a path that does not decode as UTF-8 percent-encoding.
 
 The management port, `9000` by default, serves the endpoints below.
-Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it; the health endpoints and the status page need no secret.
+Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it; the health endpoints need no secret, and the status page needs none unless `switchyard.status.require-secret` is `true`.
 
 ### For operators
 
@@ -77,7 +78,7 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining; `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
 | `POST /q/switchyard/timeline/clear` | Starts a new [timeline](#the-status-json) whose first entry records the clearing and your address; nothing else clears it. | `200` with the new timeline; `503` when the proxy cannot write its state file, and the timeline stays. |
-| `GET /` | The status page, for a browser; it needs no secret. | `200`. |
+| `GET /` | The status page, for a browser; it needs no secret unless `switchyard.status.require-secret` is `true`, and then a request without it gets a page with only the name, the logo and that the proxy runs. | `200`. |
 | `GET /q/health/ready` | Readiness, for a load balancer or a Kubernetes probe: whether the proxy has read its state file and serves public traffic, not whether the clusters are ready; it needs no secret. | `200` with `UP`; `503` with `DOWN` before the proxy serves and while it stops. |
 | `GET /q/health/live` and `GET /q/health/started` | Liveness and startup, for Kubernetes probes; they need no secret. | `200` with `UP`; `503` with `DOWN`. |
 
@@ -169,6 +170,7 @@ The first column names the code, see [Codes](#codes).
 | `targets.<cluster>.pending` | Batches queued for the cluster. | `0`, or falling; it grows while the cluster is not ready. |
 | `targets.<cluster>.inFlight` | Batches being delivered now. | Low, at most `switchyard.delivery.concurrency`. |
 | `targets.<cluster>.oldestPendingSeqId` | The `seqId` of the oldest pending batch; `null` when there is none. | `null`, or moving on. |
+| `targets.<cluster>.oldestPendingAcceptedAt` | When the proxy accepted the oldest pending or in-flight batch, as a timestamp; `null` when there is none. | `null`, or recent. |
 | `targets.<cluster>.delivered` | Batches the cluster applied since the proxy started. | Growing with the traffic. |
 | `targets.<cluster>.failed` | Batches the cluster rejected as not applicable since the proxy started. | `0`; otherwise read `failedBatches`, fix the cause and resync. |
 | `targets.<cluster>.failedBatches` | For each failed batch its `seqId`, `batchId`, `realm`, `sourceCluster`, `reason` and `resync`, the body that resyncs its users and sessions, without item contents. | Empty. |

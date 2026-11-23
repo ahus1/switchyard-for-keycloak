@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
@@ -42,8 +43,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         boolean claimed;
         final Context context;
         Instant notBefore = Instant.MIN;
+        final Instant acceptedAt;
 
-        Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context) {
+        Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context, Instant acceptedAt) {
+            this.acceptedAt = acceptedAt;
             this.context = context;
             this.seqId = seqId;
             this.batch = batch;
@@ -100,7 +103,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             SwitchyardBatch stored = dropSuperseded(origin, queue, batch);
             long seqId = sequencer.next();
-            queue.open.put(seqId, new Entry(seqId, stored, size, keys(batch), context));
+            queue.open.put(seqId, new Entry(seqId, stored, size, keys(batch), context, clock.instant()));
             queue.openBytes += size;
             if (draining) {
                 echo(origin, batch);
@@ -201,7 +204,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         SwitchyardBatch echo = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
                 batch.keyId(), batch.realm(), clock.millis(), userIds, sessionIds, null, logouts, null, null);
         long seqId = sequencer.next();
-        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root()));
+        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root(), clock.instant()));
         origin.echoedLogouts += logouts.size();
     }
 
@@ -345,8 +348,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queues.get(target);
             long inFlight = queue.open.values().stream().filter(e -> e.claimed).count();
             OptionalLong oldest = queue.open.isEmpty() ? OptionalLong.empty() : OptionalLong.of(queue.open.firstKey());
+            Optional<Instant> oldestAccepted = queue.open.values().stream().map(e -> e.acceptedAt).min(Comparator.naturalOrder());
             return new TargetStats(queue.open.size() - inFlight, inFlight, queue.delivered, queue.failed.size(), queue.rejected,
-                    queue.droppedItems, queue.echoedLogouts, oldest, queue.lastError);
+                    queue.droppedItems, queue.echoedLogouts, oldest, oldestAccepted, queue.lastError);
         }
     }
 

@@ -10,6 +10,9 @@ import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
 import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -17,6 +20,10 @@ import java.util.Map;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
 @QuarkusTest
 @TestProfile(StatusPageTest.Profile.class)
@@ -41,11 +48,35 @@ class StatusPageTest {
     @Inject
     ClusterVersions versions;
 
+    @Inject
+    SwitchyardEventStore store;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> get(String path) throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path)).build(),
-                HttpResponse.BodyHandlers.ofString());
+        return get(path, null);
+    }
+
+    private HttpResponse<String> get(String path, String authorization) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static final String SECRET = "Bearer test-secret-at-least-32-bytes-long";
+
+    private long queue(String realm, String user, String session) {
+        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
+                "0123456789abcdef", realm, 1L, List.of(user), List.of(session), null,
+                List.of(SwitchyardItem.of(new SessionLogout(session, user), TestBodies.NONCE, TestBodies.BODY)), null, null));
+    }
+
+    private static String row(String body, String table, String cluster) {
+        int from = body.indexOf(table);
+        int start = body.indexOf("<tr><td>" + cluster + "</td>", from);
+        return body.substring(start, body.indexOf("</tr>", start));
     }
 
     @Test
@@ -135,6 +166,47 @@ class StatusPageTest {
         String body = get("/").body().toLowerCase();
         for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "version", "error"}) {
             assertFalse(body.contains(forbidden), forbidden);
+        }
+    }
+
+    @Test
+    void pageShowsTheCountersPerClusterWithoutIdsReasonsOrVersions() throws Exception {
+        long failed = queue("secret-realm-x", "secret-user-x", "secret-session-x");
+        store.claim(ClusterName.GREEN, failed).orElseThrow();
+        store.complete(failed, DeliveryOutcome.FAILED, "boom-reason-x");
+        long delivered = queue("secret-realm-x", "secret-user-y", "secret-session-y");
+        store.claim(ClusterName.GREEN, delivered).orElseThrow();
+        store.complete(delivered, DeliveryOutcome.APPLIED, null);
+        queue("secret-realm-x", "secret-user-z", "secret-session-z");
+        long retried = queue("secret-realm-x", "secret-user-w", "secret-session-w");
+        store.claim(ClusterName.GREEN, retried).orElseThrow();
+        store.release(retried, Duration.ofHours(1), "retry-reason-x");
+        try {
+            String body = get("/").body();
+            String counters = "<th>Delivered</th>";
+            assertTrue(body.contains(counters), body);
+            for (String header : new String[] {"In flight", "Failed", "Rejected", "Dropped items", "Held requests", "Hold timeouts",
+                    "Oldest pending batch, accepted"}) {
+                assertTrue(body.contains("<th>" + header + "</th>"), header);
+            }
+            assertTrue(row(body, counters, "GREEN").matches("(?s)<tr><td>GREEN</td><td>\\d+</td><td>0</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>\\d+ s</td>"),
+                    row(body, counters, "GREEN"));
+            assertTrue(row(body, counters, "BLUE").endsWith("<td>none</td>"), row(body, counters, "BLUE"));
+            assertTrue(body.contains("<code>/q/switchyard/status</code>"), body);
+            for (String forbidden : new String[] {"secret-realm", "secret-user", "secret-session", "boom-reason", "retry-reason", "26.6.4",
+                    "0123456789abcdef", "seqId"}) {
+                assertFalse(body.contains(forbidden), forbidden);
+            }
+        } finally {
+            store.purge(ClusterName.GREEN);
+        }
+    }
+
+    @Test
+    void pageShowsInFullWithOrWithoutTheSecretWhileTheOptionIsOff() throws Exception {
+        for (String authorization : new String[] {null, "Bearer wrong", SECRET}) {
+            String body = get("/", authorization).body();
+            assertTrue(body.contains("<th>Pending batches</th>") && body.contains("<th>Delivered</th>"), body);
         }
     }
 
