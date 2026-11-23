@@ -18,6 +18,8 @@ public class StageDist {
     private static final String REPOSITORY = "https://github.com/ahus1/switchyard/blob/v%s/%s";
     // docs that need a checkout or are not for the people who run a release
     private static final Set<String> EXCLUDED_DOCS = Set.of("prfaq.md", "sandbox.md", "spike-multi-node-race.md");
+    // the logo and its page, which are for people who use the logo
+    private static final String EXCLUDED_DOCS_FOLDER = "logo";
     // helper scripts that need a checkout
     private static final Pattern LINK = Pattern.compile("(\\]\\()([^)\\s]+)((?:\\s+\"[^\"]*\")?\\))");
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");
@@ -38,7 +40,7 @@ public class StageDist {
         try (Stream<Path> docs = Files.walk(repo.resolve("docs"))) {
             for (Path p : (Iterable<Path>) docs.filter(f -> f.toString().endsWith(".md"))::iterator) {
                 Path rel = repo.resolve("docs").relativize(p);
-                if (!EXCLUDED_DOCS.contains(rel.toString())) {
+                if (!EXCLUDED_DOCS.contains(rel.toString()) && !rel.startsWith(EXCLUDED_DOCS_FOLDER)) {
                     copy(p, out.resolve("docs").resolve(rel));
                 }
             }
