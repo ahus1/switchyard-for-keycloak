@@ -79,6 +79,7 @@ Test images, the test release and the issues of forced failures are deleted once
   The task commits squashed into a few focused commits, the maintainer's force-push of `main`, the deletion of the test issues and of the pre-release `nightly` built from a commit that no longer exists.
   Done when: no test release, tag, image tag or issue remains; `ci.yml` on the new head of `main` is green; `nightly.yml` started by hand publishes a snapshot of it; the maintainer has made `summary` a required check of `main` and is ready to start the release of `0.1.0`.
 
-- [ ] **T-122 Run the matrix and the examples on their changes, and every job nightly.**
+- [x] **T-122 Run the matrix and the examples on their changes, and every job nightly.**
   `changes.sh` with the outputs `compose`, `kubernetes` and `matrix`, the label `full-ci`, `ci.yml` as a reusable workflow, the job `test` in `nightly.yml`, and the docs that said every change (`R-CI-2`, `R-CI-9`, `R-CMP-4`, `R-K8S-2`, `D-169`).
   Done when: a pull request run on a change to the proxy runs `verify` without the matrix and the examples; a re-run after adding `full-ci` runs every job; `nightly.yml` started by hand on `main` runs every job before it publishes the snapshot.
+  Verified on `main` and the nightly only, by the maintainer's choice, to save CI minutes: CI on `main` ran every job after the change to `ci.yml`, and `nightly.yml` started by hand on `c7e002f` ran every job and published the snapshot and the image; the first pull request checks the label `full-ci` and the scope of a change to the proxy.
