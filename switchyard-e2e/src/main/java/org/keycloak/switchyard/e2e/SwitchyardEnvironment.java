@@ -23,6 +23,10 @@ import java.util.function.Consumer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.dockerjava.api.model.AccessMode;
+import com.github.dockerjava.api.model.Bind;
+import com.github.dockerjava.api.model.SELContext;
+import com.github.dockerjava.api.model.Volume;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.Container;
 import org.testcontainers.DockerClientFactory;
@@ -74,6 +78,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     /** {@code -Dswitchyard.debug=true} opens a debug port in the proxy and in each Keycloak container. */
     static final boolean DEBUG = Boolean.getBoolean("switchyard.debug");
     private static final String STATE_FILE = "/home/build/data/switchyard-state.json";
+    private static final String SANDBOX_RULES_DIRECTORY = "/home/build/rules";
     private static final String DATABASE = "keycloak";
     private static final String DUMP = "/tmp/keycloak.dump";
     private static final String SANDBOX_THEME = "switchyard";
@@ -83,6 +88,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private final E2eSettings settings;
     private final Secrets secrets;
     private final SandboxAddress sandbox;
+    /** The sandbox's directory of the rules file on the host, which the proxy mounts (R-SBX-22). */
+    private Path sandboxRules;
     /** Where the sandbox reports each component that is ready (R-SBX-14); the tests report nothing. */
     private Consumer<String> progress = line -> {
     };
@@ -152,10 +159,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * have no time offset provider (D-11), and container logs are not forwarded to the console; each component that is
      * ready is reported to {@code progress} instead (R-SBX-14).
      */
-    public static SwitchyardEnvironment startSandbox(SandboxAddress address, Consumer<String> progress) {
+    public static SwitchyardEnvironment startSandbox(SandboxAddress address, Path rulesDirectory, Consumer<String> progress) {
         E2eSettings settings = E2eSettings.load();
         SwitchyardEnvironment environment = new SwitchyardEnvironment(settings, Secrets.sandbox(address.loopback()), address);
         environment.progress = progress;
+        environment.sandboxRules = rulesDirectory.toAbsolutePath();
         return start(environment);
     }
 
@@ -504,6 +512,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             // an empty rules file, which a test replaces and reloads (ProxyNode.replaceRules)
             container.withEnv("SWITCHYARD_RULES_FILE", ProxyNode.RULES_FILE)
                     .withCopyToContainer(Transferable.of(ProxyNode.EMPTY_RULES.getBytes(StandardCharsets.UTF_8), 0666), ProxyNode.RULES_FILE);
+        } else {
+            // the directory, not the file, so a reload reads a file that an editor replaced on saving; relabelled for SELinux
+            container.withEnv("SWITCHYARD_RULES_FILE", SANDBOX_RULES_DIRECTORY + "/" + SandboxMain.RULES_FILE_NAME)
+                    .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(new Bind(sandboxRules.toString(),
+                            new Volume(SANDBOX_RULES_DIRECTORY), AccessMode.ro, SELContext.shared)));
         }
         List<String> ports = bindings == null ? new ArrayList<>() : new ArrayList<>(bindings);
         if (DEBUG) {

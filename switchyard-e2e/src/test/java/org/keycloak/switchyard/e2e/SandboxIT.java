@@ -21,6 +21,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -40,8 +41,8 @@ import org.testcontainers.DockerClientFactory;
 
 /**
  * Runs the developer sandbox without interaction: start, check the sandbox file, the fixed passwords, the scripts, the URLs, the
- * directory user's login and the console commands, stop, and check that its containers and network are gone (R-SBX-9, R-SBX-12,
- * R-SBX-16, R-SBX-17).
+ * directory user's login, the rules file and its reload, and the console commands, stop, and check that its containers and network are gone
+ * and the edited rules file stays (R-SBX-9, R-SBX-12, R-SBX-16, R-SBX-17, R-SBX-22, R-SBX-23).
  */
 class SandboxIT {
 
@@ -52,6 +53,9 @@ class SandboxIT {
         SandboxAddress address = SandboxAddress.of("http://localhost:" + freePorts());
         Path envFile = Path.of("target", "sandbox", "sandbox.env").toAbsolutePath();
         Files.deleteIfExists(envFile);
+        Path rulesDirectory = envFile.getParent().resolve("rules");
+        Path rulesFile = rulesDirectory.resolve(SandboxMain.RULES_FILE_NAME);
+        Files.deleteIfExists(rulesFile);
         PipedOutputStream console = new PipedOutputStream();
         BufferedReader input = new BufferedReader(new InputStreamReader(new PipedInputStream(console), StandardCharsets.UTF_8));
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -98,6 +102,17 @@ class SandboxIT {
             assertTrue(purgeOutput.matches("(?s).*\"target\": ?\"GREEN\".*"), purgeOutput);
             String preflightOutput = runScript("preflight.sh", envFile);
             assertTrue(preflightOutput.matches("(?s).*\"checks\": ?\\[.*"), preflightOutput);
+
+            // the example rules file, which the proxy reads from the mounted directory, also after an editor replaced it (R-SBX-22, R-SBX-23)
+            assertEquals(SandboxMain.EXAMPLE_RULES, Files.readString(rulesFile));
+            assertEquals(0, environment.get().proxy().status().get("writes").get("rules").get("rules").size());
+            replace(rulesFile, EDITED_RULES);
+            String reloadOutput = runScript("reload-rules.sh", envFile);
+            assertTrue(reloadOutput.contains("\"added\":[\"POST /realms/{realm}/sandbox-test/**\"]"), reloadOutput);
+            replace(rulesFile, "rules:\n  - path: /realms/{realm}/sandbox-test/**\n    category: maybe\n");
+            String refusedOutput = runScript(22, "reload-rules.sh", envFile);
+            assertTrue(refusedOutput.contains("RULES_INVALID") && refusedOutput.contains("rule 1"), refusedOutput);
+            replace(rulesFile, EDITED_RULES);
 
             String issuer = address.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM;
             HttpResponse<String> discovery = get(issuer + "/.well-known/openid-configuration");
@@ -148,16 +163,32 @@ class SandboxIT {
         assertTrue(docker.listContainersCmd().withShowAll(true).withIdFilter(containers).exec().isEmpty(), "containers left");
         assertTrue(docker.listNetworksCmd().withIdFilter(network).exec().isEmpty(), "network left");
         assertFalse(Files.exists(envFile), "the sandbox file outlived the sandbox");
+        // the next start keeps the edited rules file
+        SandboxMain.writeRulesFileIfMissing(rulesDirectory);
+        assertEquals(EDITED_RULES, Files.readString(rulesFile));
+    }
+
+    private static final String EDITED_RULES = "rules:\n  - path: /realms/{realm}/sandbox-test/**\n    methods: [POST]\n    category: open\n";
+
+    /** Replaces a file as editors that save atomically do, so the mount of the file's directory shows the new file. */
+    private static void replace(Path file, String content) throws IOException {
+        Path next = Files.writeString(file.resolveSibling(file.getFileName() + ".new"), content);
+        Files.setPosixFilePermissions(next, PosixFilePermissions.fromString("rw-r--r--"));
+        Files.move(next, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static String runScript(String script, Path envFile, String... args) throws IOException, InterruptedException {
+        return runScript(0, script, envFile, args);
+    }
+
+    private static String runScript(int exitCode, String script, Path envFile, String... args) throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of(Path.of("..", "dev", script).toString()));
         command.addAll(List.of(args));
         ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("SANDBOX_ENV_FILE", envFile.toString());
         Process process = builder.start();
         String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertEquals(0, process.waitFor(), out);
+        assertEquals(exitCode, process.waitFor(), out);
         return out;
     }
 

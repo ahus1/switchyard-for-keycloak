@@ -33,6 +33,27 @@ import java.util.function.Consumer;
 public final class SandboxMain {
 
     public static final Path DEFAULT_ENV_FILE = Path.of("dev", ".generated", "sandbox.env");
+    static final String RULES_FILE_NAME = "switchyard-rules.yaml";
+
+    /** The rules file that the sandbox writes when it is missing: a commented example with no active rules (R-SBX-22). */
+    static final String EXAMPLE_RULES = """
+            # The rules file of the sandbox's proxy (R-SBX-22): rules that classify writes to custom endpoints as open or frozen,
+            # ahead of the built-in rules, while Switchyard records. The operations guide describes the format.
+            # Edit this file in place and run dev/reload-rules.sh; the sandbox keeps it across restarts and writes it again only when it is missing.
+            #
+            # responses:
+            #   my-refusal:
+            #     status: 403
+            #     message: Switchyard freezes the settings of my-extension during the upgrade
+            # rules:
+            #   - path: /realms/{realm}/my-extension/**
+            #     methods: [POST, PUT]
+            #     category: open
+            #   - path: /admin/realms/{realm}/my-extension/settings
+            #     category: frozen
+            #     response: my-refusal
+            rules: []
+            """;
 
     private SandboxMain() {
     }
@@ -59,7 +80,8 @@ public final class SandboxMain {
         out.println("Starting the sandbox at " + address.publicUrl() + "; the first start downloads the images and takes a few minutes …");
         long start = System.nanoTime();
         // R-SBX-14: one line per component that is ready, also while GREEN starts later
-        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address,
+        Path rules = writeRulesFileIfMissing(envFile.toAbsolutePath().getParent().resolve("rules"));
+        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address, rules,
                 line -> out.printf("[%4ds] %s%n", Duration.ofNanos(System.nanoTime() - start).toSeconds(), line));
         AtomicBoolean closed = new AtomicBoolean();
         CountDownLatch stopped = new CountDownLatch(1);
@@ -81,6 +103,7 @@ public final class SandboxMain {
             out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'rebuild-green')");
             out.println("Jaeger UI:         " + address.jaegerUrl());
             out.println("Credentials:       " + envFile.toAbsolutePath());
+            out.println("Rules file:        " + rules.resolve(RULES_FILE_NAME) + " (run dev/reload-rules.sh after an edit)");
             if (SwitchyardEnvironment.DEBUG) {
                 out.println("Debug ports:       BLUE " + address.host() + ":" + address.debugPort("BLUE")
                         + ", GREEN " + address.host() + ":" + address.debugPort("GREEN") + " (after 'rebuild-green')"
@@ -157,6 +180,24 @@ public final class SandboxMain {
         } catch (RuntimeException e) {
             out.println("Starting GREEN failed: " + e.getMessage());
         }
+    }
+
+    /**
+     * Writes the example rules file into {@code directory} unless the file exists, so a contributor's edits survive a restart (R-SBX-22);
+     * returns the directory. Both are readable by all, as the proxy's user in its container differs from the owner.
+     */
+    static Path writeRulesFileIfMissing(Path directory) {
+        Path file = directory.resolve(RULES_FILE_NAME);
+        try {
+            Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")));
+            if (!Files.exists(file)) {
+                Files.writeString(file, EXAMPLE_RULES);
+                Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return directory;
     }
 
     /** Writes the sandbox file in shell {@code KEY=value} format, readable by the owner only (R-SBX-3). */

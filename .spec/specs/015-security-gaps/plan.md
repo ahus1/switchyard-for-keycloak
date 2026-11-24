@@ -9,7 +9,7 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 ## Spec changes
 
 - Added after acceptance, approved: `R-PRE-13` … `R-PRE-15`, SSF streams that deliver by poll and custom resource providers in the preflight check, and the SCIM API's groups in `R-PRX-55`, with a `PATCH` that changes only members open.
-- Proposed: `R-SBX-22` puts the sandbox's rules file at `dev/.generated/rules/switchyard-rules.yaml` and mounts the directory `dev/.generated/rules/`, not the file.
+- Added after acceptance, approved: `R-SBX-22` puts the sandbox's rules file at `dev/.generated/rules/switchyard-rules.yaml` and mounts the directory `dev/.generated/rules/`, not the file.
   Why: editors that save atomically, such as IntelliJ IDEA and vim, replace the file, and a bind mount of a single file keeps showing the replaced one to the container, so a reload would read the old rules.
   Mounting all of `dev/.generated/` was rejected, since it holds the sandbox's secrets.
 - Added after acceptance, approved: `R-LOG-6`, the `azp` and `sid` of a bearer token in the lines about refused and unknown writes, and `R-LOG-7`, the other log lines that hold a value a caller sends, escaped.

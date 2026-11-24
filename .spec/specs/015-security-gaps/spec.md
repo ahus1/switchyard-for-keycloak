@@ -102,7 +102,7 @@ Out of scope:
 
 ### Sandbox
 
-- **R-SBX-22** THE sandbox SHALL give the proxy a rules file at `dev/.generated/switchyard-rules.yaml`, mounted into the proxy's container, and SHALL write it from a commented example with no active rules when it is missing, so a contributor edits it in place and the edits survive a restart of the sandbox.
+- **R-SBX-22** THE sandbox SHALL give the proxy a rules file at `dev/.generated/rules/switchyard-rules.yaml`, its directory mounted into the proxy's container, and SHALL write it from a commented example with no active rules when it is missing, so a contributor edits it in place and the edits survive a restart of the sandbox.
 - **R-SBX-23** THE SYSTEM SHALL provide `dev/reload-rules.sh`, which calls the proxy's reload of the rules file (`R-CFG-13`) like the scripts of `R-SBX-10` and prints the rule and the error when the proxy refuses the file; THE sandbox guide SHALL name the file and the script.
 
 ### Tests
