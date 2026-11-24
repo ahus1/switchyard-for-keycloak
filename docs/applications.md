@@ -38,8 +38,7 @@ Both clusters use the same public hostname, the same signing keys and the same r
   If your application uses user-managed access (UMA), the proxy refuses changes to the resources that users own, the permissions they share, the permission requests they receive and their user-managed policies during the window, with `409` and `temporarily_unavailable` from the protection API, because Switchyard does not copy them. <!-- L-26 -->
   A permission request at the token endpoint during the window is not refused, but it may be missing after a switch; this grants no access, and the requesting party asks again.
 - **Organization invitations.**
-  Switchyard does not copy organization invitations, so the proxy refuses sending or removing them during the window. <!-- L-35 -->
-  An invitation sent before the window that a user accepts during it can still be accepted once more on the other cluster after a switch.
+  Switchyard does not copy organization invitations, so the proxy refuses sending or removing them during the window; accepting an invitation keeps working. <!-- R-PRX-55 -->
 - **Security event tokens.**
   If your application receives Shared Signals Framework (SSF) events from Keycloak by polling, it misses the events still pending on the other cluster after a switch, and the events of a cluster that the operator stops before they were delivered. <!-- L-36 -->
   Events that Keycloak pushes to your application are lost only if the operator stops a cluster before it delivered them.

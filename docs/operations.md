@@ -513,7 +513,7 @@ It sorts each write into one of three kinds, by the rules of your [rules file](#
 - **Open** writes change what Switchyard replicates, or nothing, and always pass: users with their credentials, role mappings, group and organization memberships, consents and identity provider links, sessions and sign-outs, logins, tokens and the account console, except its sharing of resources.
 - **Frozen** writes change what Switchyard does not replicate, and are refused while Switchyard records: realm settings, clients, client scopes, roles, groups, identity providers, authentication flows, components such as user federations and keys, organizations, workflows, the user profile's configuration, dynamic client registration, SSF streams and SCIM group writes other than membership changes.
   The user-managed access (UMA) writes of users and resource servers are frozen too: the resources that users own, the permission tickets with which they share them, and the user-managed policies, through the protection API and the account console. <!-- L-26 -->
-  Organization invitations are frozen, because Switchyard does not replicate them. <!-- L-35 -->
+  Organization invitations are frozen, because Switchyard does not replicate them; an invitation sent before the window and accepted during it stays pending on the other cluster, which is harmless, as the membership it grants is replicated. <!-- R-PRX-55 -->
 - **Unknown** writes match no rule, for example the writes to the endpoints of your own extensions, and are refused while Switchyard records, so an endpoint that the built-in rules miss cannot change one cluster only. <!-- R-PRX-57 -->
 
 The proxy decides on the path as Keycloak resolves it, so an encoded or dotted path cannot turn a frozen write into an open one.
@@ -1447,14 +1447,13 @@ Users:
   An edit that bypasses the proxy, that a rule of your rules file opens, or that an extension's endpoint makes on a `GET`, reaches only one cluster, such as a disabled client, a rotated client secret, a removed role or a changed authentication flow, so after a switch a revoked client or permission works again.
   A realm import at startup changes only the cluster that starts with it; a switch runs none.
   Keep the freeze yourself for these, and make an [urgent edit](#an-urgent-edit-while-switchyard-records) on both clusters.
-- Organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one that is used or deleted on one cluster still holds on the other. <!-- L-35 -->
-  The proxy refuses invitation writes while Switchyard records, so what remains are invitations sent before the window that a user accepts, or an administrator deletes, during it.
 - SSF's security event tokens are not replicated: each cluster keeps the tokens of its own changes in its outbox, from which it pushes them or answers a poll, see [Registered nodes and SSF](#registered-nodes-and-ssf). <!-- L-36 -->
   After a switch, a receiver that polls misses the tokens still pending on the other cluster, and a cluster stopped before its outbox is empty loses them; the preflight check warns about each stream that delivers by poll.
 - Switchyard does not replicate the state of Keycloak's workflows, which are enabled by default: each running workflow's state, with the step that is due next and when, stays on the cluster where an event started it, and the scheduled task that runs due steps runs on both clusters. <!-- L-28 -->
   A step that is due may run twice, once on each cluster, such as an email sent twice or a user disabled on both clusters, or not at all after a switch, because the serving cluster lacks the workflow's state.
   Workflows that an event starts run once, on the serving cluster.
-  The preflight check warns about each enabled workflow; disabling a workflow does not help, because a disabled workflow still lacks its state on the other cluster after a switch, so avoid scheduled workflow steps during the migration window.
+  The preflight check warns about each enabled workflow; disabling a workflow does not help, because a disabled workflow still lacks its state on the other cluster after a switch.
+  Judge for each workflow what a step that runs twice or not at all means in your environment, and plan for it: for example, schedule the migration window so that no step falls due in it, accept a duplicate email, or check after the window which steps ran.
 
 Changes that need a resync:
 

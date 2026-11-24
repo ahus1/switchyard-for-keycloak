@@ -177,7 +177,7 @@ None.
 
 ## Known limitations
 
-- `L-35`: organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one deleted on one cluster still holds on the other; the proxy refuses invitation writes while Switchyard records (`R-PRX-55`).
+- `L-35`, removed within this feature: organization invitations are not replicated, so an invitation sent on one cluster would be invalid on the other after a switch, and one deleted on one cluster would still hold on the other; the proxy refuses invitation writes while Switchyard records (`R-PRX-55`), and an invitation sent before the window and accepted during it stays pending on the other cluster, which is harmless, since the membership is replicated and the token's single-use record too (user decision).
 - `L-36`: SSF's security event tokens are not replicated: Keycloak keeps a SET in the outbox of the cluster where the change happened, which pushes it or answers a poll with it; after a switch, a poll receiver misses the SETs still pending on the other cluster, and a cluster stopped before its outbox is empty loses them.
 
 This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open rules and custom endpoints that change data on a `GET`, and `L-26` to permission requests at the token endpoint.
