@@ -84,11 +84,11 @@ Markdown files have one sentence per line.
 CI checks the Markdown, the links and anchors, and that each ID is defined only once:
 
 ```shell
-npm ci
-npx markdownlint-cli2
-lychee --no-progress '**/*.md'
-java .github/scripts/CheckIds.java
+dev/ci.sh docs
 ```
+
+`dev/ci.sh` runs every job of CI on your machine through the same scripts under `.github/scripts/`, or only the jobs you name, such as `verify`, `upgrade-paths`, `compose`, `kubernetes`, `docs`, `lint` and `dco`.
+It fails a job whose tool is missing rather than skipping it, and writes each job's log to `dev/.generated/ci/`.
 
 CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor at its version there.
 A weekly workflow opens an issue when one of them has a release that is a week old; update the version and its checksum together.

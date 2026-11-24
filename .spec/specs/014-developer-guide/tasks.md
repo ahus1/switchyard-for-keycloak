@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-161, dev/ci.sh, with a sub-agent; it tears the Compose example down after its run.
+Next: T-168, AGENTS.md slimmed and its size checked.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -35,11 +35,11 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   `ci-verify.sh`, `ci-upgrade-path.sh`, `ci-compose.sh`, `ci-docs.sh` and `ci-lint.sh` under `.github/scripts/`, the start of minikube moved into `examples/kubernetes/ci.sh`, and each job of `ci.yml` reduced to its setup and its script (`R-DEV-15`, `D-187`).
   Done when: each script runs locally on its own and passes; actionlint, zizmor and ShellCheck pass on the new `ci.yml` and scripts.
 
-- [ ] **T-161 dev/ci.sh.**
+- [x] **T-161 dev/ci.sh.**
   `dev/ci.sh [JOB...]` per the plan: the Java version first, the tool check per job that fails a job with the missing tool's name (`D-188`), a warning on a tool whose version differs from `tools.env`, the logs in `dev/.generated/ci/`, one line per job with its result and duration, and a non-zero exit when a job failed (`R-DEV-8`).
   Done when: `dev/ci.sh` runs every job green locally, with the runtime reported, and a job with a tool removed from the `PATH` fails with its name.
 
-- [ ] **T-162 CI on a branch.**
+- [x] **T-162 CI on a branch.**
   With the maintainer's agreement, a push of a branch and a run of CI and of `tool-updates.yml` on demand.
   Done when: every job of CI is green with the thin `ci.yml`; the on-demand run with one version lowered on the branch opens one issue, and a second run opens none; the issue is closed and the lowered version reverted.
 
