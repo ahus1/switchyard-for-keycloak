@@ -109,7 +109,7 @@ Start with the page for your role:
 Switchyard is a separate project from [Keycloak](https://www.keycloak.org/): it extends Keycloak through its provider interfaces and some of its [internals](docs/architecture.md#keycloak-internals), and runs next to it, and the Keycloak project does not ship it.
 It is maintained by the people in [`MAINTAINERS.md`](MAINTAINERS.md).
 Its Maven group and Java packages are `org.keycloak.switchyard`, because Switchyard is meant to become a sub-project of Keycloak; they stay the same before and after, so no reference to them breaks. <!-- D-157 -->
-Report problems with Switchyard here, not in Keycloak's repository; [`CONTRIBUTING.md`](CONTRIBUTING.md) says how.
+Report problems with Switchyard here, not in Keycloak's repository; [`CONTRIBUTING.md`](CONTRIBUTING.md) says how, and the [Code of Conduct](CODE_OF_CONDUCT.md) applies to everyone who takes part.
 
 ## Trademarks
 

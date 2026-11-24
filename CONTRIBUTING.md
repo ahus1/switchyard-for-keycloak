@@ -1,6 +1,7 @@
 # Contributing to Switchyard
 
 Thank you for helping with Switchyard.
+Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 This guide says how to report a problem, how a change finds its way into the specifications and the code, and what a code contribution needs.
 Coding agents follow [`AGENTS.md`](AGENTS.md), which holds the same rules in the form they need.
 The [developer guide](docs/development/README.md) maps the code, explains the tests and the pitfalls, and has a recipe for each common kind of change.

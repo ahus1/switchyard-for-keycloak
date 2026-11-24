@@ -137,6 +137,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 ## Contributing and documentation
 
 - `CONTRIBUTING.md`: issues, the spec flow, the build from source moved from the operations guide, the full verify, one test, the extended tests, debugging the extension and the proxy in the sandbox and the test containers, and the sign-off (`R-DOC-7`, `R-DOC-12`).
+- `CODE_OF_CONDUCT.md`: the CNCF Code of Conduct, reports and appeals to the maintainers, linked from `CONTRIBUTING.md` and the README (`R-DOC-42`).
 - `SwitchyardEnvironment` opens Keycloak's debug port in each Keycloak container, without suspending, when the system property `switchyard.debug` is `true`, and logs the port it maps to, so a contributor can attach a debugger to the extension in the test containers (`R-DOC-7`).
 - With `switchyard.debug`, the proxy's container also opens a debug port, through `JAVA_TOOL_OPTIONS` with the JDWP agent, as its image runs `java` directly.
   `dev/sandbox.sh --debug` passes the property to `exec:java`, which runs in Maven's JVM; the sandbox binds the debug ports of `BLUE`, `GREEN` and the proxy to the sixth, seventh and eighth port after the public port, 8086 to 8088 by default, and prints them with its URLs (`R-SBX-13`, `D-156`).
@@ -180,7 +181,7 @@ On `workflow_dispatch` with the input `version` only; the daily check waits for 
 | `R-CI-9` … `R-CI-13` | `workflow_dispatch` of `nightly.yml`, `weekly.yml` and `keycloak-nightly.yml`, once with a forced failure |
 | `R-REL-1`, `R-REL-2`, `R-REL-4`, `R-REL-7` … `R-REL-9`, `R-REL-15` | the release workflow on a fork with its own registry repository, then the release of `0.1.0`; `sha256sum -c` of each file |
 | `R-REL-10` | `workflow_dispatch` of `respin.yml` on the fork |
-| `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-CI-18` | review |
+| `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18` | review |
 | `R-SBX-13`, `R-SBX-14` | `SandboxIT` for the progress lines; `dev/sandbox.sh --debug` by hand, with `jdb` attached to each of the three ports |
 
 ## Risks
