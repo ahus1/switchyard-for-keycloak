@@ -1,6 +1,6 @@
 # 014 Developer guide
 
-Status: draft; not reviewed.
+Status: approved.
 
 ## Goal
 
@@ -41,8 +41,7 @@ Out of scope:
   - `recipes/`, one page per recipe (`R-DEV-2`), named after the change, such as `new-item-type.md`, `new-proxy-endpoint.md`, `new-option.md`, `new-keycloak-minor.md` and `new-requirement.md`;
   - `keycloak-research.md` (`R-DEV-3`);
   - `testing.md` (`R-DEV-4`);
-  - `pitfalls.md` (`R-DEV-5`);
-  - `roadmap.md`, the parts of Milestone 2 still to come and the later milestones, which `AGENTS.md` lists today.
+  - `pitfalls.md` (`R-DEV-5`).
 - **R-DEV-13** EACH page of the developer guide SHALL start with one sentence that says which changes need it, SHALL link to the other pages and guides instead of repeating them (`R-DEV-6`), and SHALL name packages, not classes, so a renamed class does not leave a page stale.
 - **R-DEV-1** THE developer guide SHALL contain a code map: per module, the main packages and what each holds, and the path of one captured change from the extension's capture through the proxy's queue and delivery to the other cluster's apply, each step naming its package.
 - **R-DEV-2** THE developer guide SHALL contain a recipe for each of these changes: a new item type, from the wire contract to the capture, the apply, the proxy, the tests, the reference and the threat model; a new endpoint, status code or refusal of the proxy; a new option of the extension or of the proxy; a new supported Keycloak minor release; and a new requirement or decision, including restating or withdrawing one of an earlier spec; each recipe that users or operators notice SHALL end with its line in the coming release notes.
@@ -52,7 +51,7 @@ Out of scope:
 - **R-DEV-5** THE developer guide SHALL list the pitfalls that cost much effort or changed the design, each with its symptom, why it happens and a link to the decision that resolved it, such as Keycloak casting a provider or a model to its own class, which led to the model proxies (`D-98`), the race between the nodes of one cluster, which led to the row lock (`docs/spike-multi-node-race.md`), and the user cache that the `stateless` feature disables, so Keycloak sends no invalidations (`L-21`); a contributor who hits such a pitfall SHALL add it in the same change.
   A pitfall that a script, a check or a test helper now prevents, such as a stale extension JAR in `target/`, a time-based one-time password used twice, or an image pulled from Docker Hub, does not belong in the list: the code is its remedy.
 - **R-DEV-6** THE developer guide SHALL link to the architecture guide for concepts and to `.spec/` for requirements and decisions instead of repeating them, so that each fact has one home.
-- **R-DEV-7** `CONTRIBUTING.md` and `AGENTS.md` SHALL link to the developer guide; `AGENTS.md` SHALL keep only the rules that an agent follows in every session, such as the phase gates, commits, style and the commands it must not run, and a pointer to each guide, and the developer guide SHALL take over what an agent needs only for some changes: the module layout goes to `code-map.md`, the milestones to `roadmap.md`, and the build and test commands, which `CONTRIBUTING.md` already holds, leave `AGENTS.md` except the rules an agent follows when it runs them, such as the JDK, the runtime budget and where working files go.
+- **R-DEV-7** `CONTRIBUTING.md` and `AGENTS.md` SHALL link to the developer guide; `AGENTS.md` SHALL keep only the rules that an agent follows in every session, such as the phase gates, commits, style and the commands it must not run, and a pointer to each guide, and the developer guide SHALL take over what an agent needs only for some changes: the module layout goes to `code-map.md`, the milestones to `.spec/roadmap.md`, beside the known limitations and the decisions, and the build and test commands, which `CONTRIBUTING.md` already holds, leave `AGENTS.md` except the rules an agent follows when it runs them, such as the JDK, the runtime budget and where working files go.
 - **R-DEV-14** `AGENTS.md` SHALL hold a table from the kind of change to the page of the developer guide that an agent reads before it starts, so it opens the page without reading the index.
 - **R-DEV-18** `AGENTS.md` SHALL tell agents to look up an ID, such as `D-*`, `L-*`, `R-*`, `TM-*` or `KF-*`, by searching for it, and to read `.spec/decisions.md`, `docs/reference.md` and the accepted specs only in the parts that a search finds, not whole.
   Why: these files hold one entry per line or row, so a search returns the whole entry, and reading them whole costs more context than the rest of a session's reading; it is a rule for every session, so it belongs in `AGENTS.md`, not in the developer guide.
@@ -62,13 +61,14 @@ Out of scope:
 
 - **R-DEV-8** THE repository SHALL provide a script under `dev/` that runs the jobs of CI locally, the verify, the upgrade paths of `.github/supported-versions.json`, the Compose and Kubernetes examples, and the lint, documentation and sign-off checks, each selectable on its own, and that prints one line per job with its result and duration.
 - **R-DEV-15** EACH job of `.github/workflows/ci.yml` SHALL keep only its setup, such as the checkout, the JDK, the cache and the uploads, and call one script under `.github/scripts/` for its work, which the local script of `R-DEV-8` calls too, so the two cannot drift; the local script SHALL check that the tools a job needs are installed instead of setting them up.
+- **R-DEV-22** THE version, and where the tool publishes one the checksum, of each tool that CI and the local script download instead of taking from an action or a manifest SHALL be kept in one file under `.github/`, which both read, and WHEN a newer release of such a tool has been out for 7 days, A weekly workflow SHALL open an issue that names the tool, the pinned and the new version, unless one is open already, since Dependabot updates only the pinned actions.
 - **R-DEV-9** WHEN `CheckIds.java` passes, THE check SHALL print the next free number of each kind of ID, such as `D-`, `L-`, `A-` and `KF-`, and of each requirement prefix.
 
 ### Upkeep
 
-- **R-DEV-11** WHEN a feature's tasks are done, THE feature's last task SHALL review the living documents against the feature's commits before the feature is accepted: the release notes, the PRFAQ, the architecture and operations guides, the reference, the threat model, the known limitations, the personas, the developer guide and `AGENTS.md`, and update what the feature changed.
+- **R-DEV-11** WHEN a feature's tasks are done, THE feature's last task SHALL review the living documents against the feature's commits before the feature is accepted: the release notes, the PRFAQ, the architecture and operations guides, the reference, the threat model, the known limitations, the roadmap, the personas, the developer guide and `AGENTS.md`, and update what the feature changed.
 - **R-DEV-19** WHEN a feature's tasks are written, ITS `tasks.md` SHALL end with the task that reviews the living documents (`R-DEV-11`), so the review does not depend on someone remembering it.
-- **R-DEV-20** WHEN `CheckIds.java` runs, THE check SHALL fail if every task box of a `tasks.md` is ticked while its `Status:` line is not `accepted`, or if its status is `accepted` while a box is open.
+- **R-DEV-20** WHEN `CheckIds.java` runs, THE check SHALL fail if every task box of a `tasks.md` is ticked while its `Status:` line is neither `accepted` nor `done, awaiting acceptance`, or if its status is `accepted` while a box is open.
 - **R-DEV-21** WHEN CI checks the docs, THE check SHALL fail if `AGENTS.md` exceeds 10 KB, so a new rule that does not apply to every session goes to the developer guide (`R-DEV-7`).
 
 ### Handover
@@ -86,6 +86,10 @@ Out of scope:
 None.
 
 ## Decisions from the review
+
+- The tools pinned outside actions and manifests are kept in one file and checked weekly against their latest release (`R-DEV-22`), not left to manual upkeep, since they go stale without notice, and not handed to Renovate, which would add a second bot with its own configuration and permissions next to Dependabot (user decision).
+
+- The milestones go to `.spec/roadmap.md`, not to the developer guide (`R-DEV-7`): they are planning state that changes with specs and decisions, like the known limitations, while the developer guide describes how to change the code (user decision).
 
 - The developer guide is one page per topic (`R-DEV-12`), not one page: an agent reads only the page its change needs, so moving text out of `AGENTS.md` saves context instead of moving the cost to one long page (user decision).
 

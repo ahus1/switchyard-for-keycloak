@@ -28,7 +28,7 @@ The specifications are the source of truth, and the code follows them.
 - `.spec/personas.md`: the people who meet Switchyard, what each needs and which spec covers it.
   A spec names the personas it serves; a review or walkthrough checks a change against them.
 
-Current feature: `.spec/specs/010-public/` (ideas for when the repository is public, spec draft), `.spec/specs/011-metrics/` (Milestone 2g, spec draft), `.spec/specs/012-canary/` (canary routing, future milestone, spec draft), `.spec/specs/013-completeness/` (Milestone 2i, spec draft) and `.spec/specs/014-developer-guide/` (developer guide for contributors and agents, spec draft); previous, all accepted: `001` to `006` (Milestones 1 and 2a to 2e), `007-release` (release), `008-adoption` (adoption docs) and `009-hardening` (hardening for operators and security review).
+Current feature: `.spec/specs/010-public/` (ideas for when the repository is public, spec draft), `.spec/specs/011-metrics/` (Milestone 2g, spec draft), `.spec/specs/012-canary/` (canary routing, future milestone, spec draft), `.spec/specs/013-completeness/` (Milestone 2i, spec draft) and `.spec/specs/014-developer-guide/` (developer guide for contributors and agents, plan draft); previous, all accepted: `001` to `006` (Milestones 1 and 2a to 2e), `007-release` (release), `008-adoption` (adoption docs) and `009-hardening` (hardening for operators and security review).
 
 ## Milestones
 
@@ -83,7 +83,7 @@ Don't implement anything from a later milestone while working on an earlier one.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
   Well-specified tasks with fast tests, such as the Quarkus and Vert.x proxy tasks, go to Sonnet sub-agents, in parallel when they do not depend on each other; the coordinator reviews and commits.
 - Keep the release notes current: a change that users or operators notice, such as an option, an endpoint, a code, a behaviour, a fix or an upgrade step, adds its line to `docs/release-notes/<next version>.md` in the same commit, under Highlights, Fixes, Upgrading or Known issues.
-- Keep the living documents current: a feature's last task reviews them against the feature's commits before the feature is accepted, and updates what the feature changed: the release notes, `docs/prfaq.md`, the architecture and operations guides, `docs/reference.md`, the threat model, `.spec/known-limitations.md`, `.spec/personas.md` and this file.
+- Keep the living documents current: a feature's last task reviews them against the feature's commits before the feature is accepted, and updates what the feature changed: the release notes, `docs/prfaq.md`, the architecture and operations guides, `docs/reference.md`, the threat model, `.spec/known-limitations.md`, `.spec/personas.md`, the milestones and this file.
 - Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
   Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
 - Commits are signed off (`git commit -s`).
