@@ -25,12 +25,18 @@ public record DatabaseFacts(String databaseVendor, String databaseVersion, List<
      * @param name              the realm's name
      * @param userManagedAccess whether the realm allows user-managed access (R-PRE-6, L-26)
      * @param workflows         the enabled workflows that could run twice or not at all across a switch, sorted by name (R-PRE-5, L-28)
+     * @param ssfPollClients    the client IDs of the enabled SSF receivers whose stream delivers by poll, sorted (R-PRE-14, L-36)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Realm(String name, boolean userManagedAccess, List<Workflow> workflows) {
+    public record Realm(String name, boolean userManagedAccess, List<Workflow> workflows, List<String> ssfPollClients) {
 
         public Realm {
             workflows = workflows == null ? List.of() : List.copyOf(workflows);
+            ssfPollClients = ssfPollClients == null ? List.of() : List.copyOf(ssfPollClients);
+        }
+
+        public Realm(String name, boolean userManagedAccess, List<Workflow> workflows) {
+            this(name, userManagedAccess, workflows, List.of());
         }
     }
 
@@ -52,11 +58,17 @@ public record DatabaseFacts(String databaseVendor, String databaseVersion, List<
     /**
      * A reason why a workflow could run twice or not at all.
      *
-     * @param code   what the workflow does
-     * @param detail the duration of a delayed step or of the schedule; {@code null} for scheduled steps
+     * @param code     what the workflow does
+     * @param detail   the duration of a delayed step or of the schedule; {@code null} for scheduled steps
+     * @param position the delayed step's position in the workflow, from 1; {@code null} for the other reasons (R-PRE-10)
+     * @param stepType the delayed step's provider ID, such as {@code notify-user} or {@code disable-user}; {@code null} for the other reasons
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Reason(WorkflowReason code, String detail) {
+    public record Reason(WorkflowReason code, String detail, Integer position, String stepType) {
+
+        public Reason(WorkflowReason code, String detail) {
+            this(code, detail, null, null);
+        }
     }
 
     /** Why a workflow could run twice or not at all across a switch (R-PRE-5). */

@@ -61,7 +61,7 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
      * @param keycloakVersion       the Keycloak version
      * @param keyId                 the ID of the encryption key, never the key
      * @param dispatchTimeoutMillis the dispatch timeout
-     * @param providers             the loaded provider IDs of each SPI the extension wraps, by SPI ID
+     * @param providers             the loaded provider IDs of each SPI the extension wraps and of the realm and admin realm resource SPIs, by SPI ID
      * @param bypassedWrappers      the wrappers that an option bypasses (R-PRE-6)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)

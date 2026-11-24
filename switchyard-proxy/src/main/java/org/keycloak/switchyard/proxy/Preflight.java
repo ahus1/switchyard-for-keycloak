@@ -58,6 +58,8 @@ public class Preflight {
 
     /** The provider IDs that Keycloak ships for the SPIs the extension wraps, and the extension's own; any other ID is a custom provider. */
     private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "switchyard");
+    /** Reported for the custom endpoints (R-PRE-13), not wrapped, so the check of custom providers leaves them out. */
+    static final Set<String> RESOURCE_SPIS = Set.of("realm-restapi-extension", "admin-realm-restapi-extension");
     private static final Pattern MINOR = Pattern.compile("^(\\d+)\\.(\\d+)(?:[.\\-+].*)?$");
 
     public enum Status { OK, WARN, ERROR }
@@ -429,8 +431,9 @@ public class Preflight {
             var custom = new TreeMap<String, Set<String>>();
             for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
                 if (entry.report().facts() != null) {
-                    entry.report().facts().providers().forEach((spi, ids) -> ids.stream().filter(id -> !KNOWN_PROVIDERS.contains(id))
-                            .forEach(id -> custom.computeIfAbsent(spi, k -> new TreeSet<>()).add(id)));
+                    entry.report().facts().providers().entrySet().stream().filter(e -> !RESOURCE_SPIS.contains(e.getKey()))
+                            .forEach(e -> e.getValue().stream().filter(id -> !KNOWN_PROVIDERS.contains(id))
+                            .forEach(id -> custom.computeIfAbsent(e.getKey(), k -> new TreeSet<>()).add(id)));
                 }
             }
             if (!custom.isEmpty()) {

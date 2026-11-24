@@ -73,6 +73,8 @@ public final class NodeReporter implements AutoCloseable {
     // by name, since the revoked token SPI exists only from Keycloak 26.7 (D-41)
     private static final Set<String> WRAPPED = Set.of(UserProvider.class.getName(), UserFederatedStorageProvider.class.getName(),
             EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider");
+    // reported, not wrapped, so the preflight check finds custom endpoints (R-PRE-13)
+    private static final Set<String> RESOURCE_SPIS = Set.of("realm-restapi-extension", "admin-realm-restapi-extension");
     private static final Logger LOG = Logger.getLogger(NodeReporter.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -234,15 +236,19 @@ public final class NodeReporter implements AutoCloseable {
         return clusters.entrySet().stream().map(entry -> new NodeReport.CacheCluster(entry.getKey(), List.copyOf(entry.getValue()))).toList();
     }
 
-    // R-PRE-6, R-PRE-7: the providers of each wrapped SPI, and the SPIs whose default provider is not Switchyard's wrapper
+    // R-PRE-6, R-PRE-7, R-PRE-13: the providers of each wrapped SPI and of the two resource SPIs, and the wrapped SPIs whose default provider is not Switchyard's wrapper
     private NodeReport.Facts facts(KeycloakSessionFactory sessionFactory, SwitchyardConfig config) {
         Map<String, List<String>> providers = new TreeMap<>();
         List<String> bypassed = new ArrayList<>();
-        for (Spi described : sessionFactory.getSpis().stream().filter(s -> WRAPPED.contains(s.getProviderClass().getName()))
+        for (Spi described : sessionFactory.getSpis().stream()
+                .filter(s -> WRAPPED.contains(s.getProviderClass().getName()) || RESOURCE_SPIS.contains(s.getName()))
                 .sorted(Comparator.comparing(Spi::getName)).toList()) {
             Class<? extends Provider> spi = described.getProviderClass();
             String name = described.getName();
             providers.put(name, sessionFactory.getProviderFactoriesStream(spi).map(ProviderFactory::getId).sorted().toList());
+            if (RESOURCE_SPIS.contains(name)) {
+                continue;
+            }
             ProviderFactory<?> selected = sessionFactory.getProviderFactory(spi);
             if (selected == null || !Switchyard.PROVIDER_ID.equals(selected.getId())) {
                 bypassed.add(name);

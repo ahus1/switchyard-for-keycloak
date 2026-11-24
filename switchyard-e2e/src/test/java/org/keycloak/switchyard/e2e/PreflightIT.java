@@ -21,12 +21,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DatabaseFacts;
 import org.keycloak.switchyard.common.DatabaseFacts.Reason;
 import org.keycloak.switchyard.common.DatabaseFacts.WorkflowReason;
 
 /**
- * The extension's preflight endpoint reports the facts that a cluster's database holds (T-146, R-PRE-5, R-PRE-6, R-PRE-8, A-64),
+ * The extension's preflight endpoint reports the facts that a cluster's database holds on both versions (T-146, T-183, R-PRE-5, R-PRE-6, R-PRE-8,
+ * R-PRE-10, R-PRE-14, A-64),
  * and the proxy's preflight check refuses a wake while an extension of another Switchyard release runs, and warns of a workflow
  * without blocking the cutover (T-147, scenario steps 1 and 3, R-PRE-1 … R-PRE-4, R-STA-10).
  */
@@ -45,15 +49,24 @@ class PreflightIT {
         environment = SharedEnvironment.get();
     }
 
-    @Test
-    void reportsTheWorkflowsThatCouldRunTwiceAndUserManagedAccess() throws IOException {
-        KeycloakNode node = environment.blueNode();
+    @ParameterizedTest
+    @EnumSource(ClusterName.class)
+    void reportsTheWorkflowsThatCouldRunTwiceUserManagedAccessAndSsfPollReceivers(ClusterName cluster) throws IOException {
+        KeycloakNode node = cluster == ClusterName.BLUE ? environment.blueNode() : environment.greenNode();
         String realm = "preflight-" + UUID.randomUUID().toString().substring(0, 8);
-        node.admin().post("", Map.of("realm", realm, "enabled", true, "userManagedAccessAllowed", true));
+        // without SSF enabled, the attributes of a transmitter and its receivers stand in for a real stream (T-173)
+        node.admin().post("", Map.of("realm", realm, "enabled", true, "userManagedAccessAllowed", true,
+                "attributes", Map.of("ssf.transmitterEnabled", "true")));
         try {
+            node.admin().post("/" + realm + "/clients", Map.of("clientId", "poll-receiver", "attributes",
+                    Map.of("ssf.enabled", "true", "ssf.stream.delivery.method", "urn:ietf:rfc:8936")));
+            node.admin().post("/" + realm + "/clients", Map.of("clientId", "push-receiver", "attributes",
+                    Map.of("ssf.enabled", "true", "ssf.stream.delivery.method", "urn:ietf:rfc:8935")));
+            node.admin().post("/" + realm + "/clients", Map.of("clientId", "disabled-poll-receiver", "enabled", false, "attributes",
+                    Map.of("ssf.enabled", "true", "ssf.stream.delivery.method", "https://schemas.openid.net/secevent/risc/delivery-method/poll")));
             String path = "/" + realm + "/workflows";
             node.admin().post(path, Map.of("name", "delayed", "on", "user-created",
-                    "steps", List.of(Map.of("uses", "disable-user", "after", "30d"))));
+                    "steps", List.of(Map.of("uses", "disable-user"), Map.of("uses", "delete-user", "after", "30d"))));
             node.admin().post(path, Map.of("name", "periodic", "schedule", Map.of("after", "1d"),
                     "steps", List.of(Map.of("uses", "disable-user"))));
             node.admin().post(path, Map.of("name", "immediate", "on", "user-created",
@@ -67,8 +80,9 @@ class PreflightIT {
             assertTrue(reported.userManagedAccess());
             assertEquals(List.of("delayed", "periodic"), reported.workflows().stream().map(DatabaseFacts.Workflow::name).toList(),
                     "the workflow without a delay or schedule passes");
-            assertEquals(List.of(new Reason(WorkflowReason.DELAYED_STEP, "30d")), reported.workflows().get(0).reasons());
+            assertEquals(List.of(new Reason(WorkflowReason.DELAYED_STEP, "30d", 2, "delete-user")), reported.workflows().get(0).reasons());
             assertEquals(List.of(new Reason(WorkflowReason.SCHEDULE, "1d")), reported.workflows().get(1).reasons());
+            assertEquals(List.of("poll-receiver"), reported.ssfPollClients(), "a push stream and a disabled client pass");
         } finally {
             node.admin().delete("/" + realm);
         }
@@ -117,6 +131,8 @@ class PreflightIT {
             assertEquals("BLUE", warning.get("cluster").asText());
             assertTrue(warning.get("detail").asText().contains("disable-inactive-users"), warning.toString());
             assertFalse(hasError(result, "VERSION_MISMATCH") || hasError(result, "NODE_NOT_RECORDING"), result.toString());
+            assertFalse(has(result, "CUSTOM_PROVIDER", "WARN"),
+                    "the shipped providers of the resource SPIs, which the nodes of both versions report (T-183), are no custom providers: " + result);
             assertTrue(proxy.status().has("preflight"), "the status shows the result");
 
             proxy.cutover("GREEN");
@@ -127,8 +143,12 @@ class PreflightIT {
     }
 
     private static boolean hasError(JsonNode result, String code) {
+        return has(result, code, "ERROR");
+    }
+
+    private static boolean has(JsonNode result, String code, String status) {
         for (JsonNode check : result.get("checks")) {
-            if (check.get("code").asText().equals(code) && check.get("status").asText().equals("ERROR")) {
+            if (check.get("code").asText().equals(code) && check.get("status").asText().equals(status)) {
                 return true;
             }
         }
