@@ -312,6 +312,25 @@ The proxy reads the user (`sub`) and the session (`sid`) from the `KEYCLOAK_IDEN
 It reads them without checking signatures, because they only delay the request.
 While a batch queued for that cluster names the user or the session, the proxy holds the request, up to the hold timeout, and then forwards it.
 
+## The freeze at the proxy
+
+Switchyard replicates users, sessions and a few short-lived records, not the realm configuration, so while it records, the proxy refuses the writes it does not replicate. <!-- C-14, D-126 -->
+The check runs first in the interceptor of the public listener, before the cutover's admission and [the hold](#the-hold), so a refused write never counts as a request in flight and never waits for a batch. <!-- D-193 -->
+It looks only at `POST`, `PUT`, `PATCH` and `DELETE` under `/admin/` and `/realms/{realm}/`, which HTTP does not define as safe.
+
+The proxy splits the path into segments in every form that Keycloak resolves, decoded before and after the split, without matrix parameters, empty and `.` segments, and with `..` resolved, as it does for the extension's paths.
+It matches each form against the operator's rules and then the built-in rules, segment by segment, the first matching rule deciding; a write is frozen when any form is frozen, and unknown when any form is unknown and none is frozen. <!-- R-PRX-58, D-195 -->
+The built-in rules are a YAML resource in the format of the operator's file, one set for every supported Keycloak version, because the proxy serves two versions at once. <!-- D-197 -->
+Only SCIM's group membership needs the body: the proxy reads up to 1 MiB of a `PATCH` of a SCIM group, opens it when it changes only `members`, and sets the body back for Keycloak. <!-- D-198 -->
+
+A refusal answers from the interceptor without contacting a cluster, and keeps the connection open, so the admin console keeps its connection. <!-- D-204 -->
+Its body holds a message and a reference: the first bytes of an HMAC of the rule's name or the unknown key, under a key the proxy draws at each start, so the log names the rule for the reference while the caller learns nothing about it. <!-- D-205 -->
+
+The proxy enforces the freeze at its edge and not inside Keycloak, by wrapping the client, realm, role and group providers, for two reasons.
+Keycloak writes structural data itself at runtime, such as a client's registered nodes, `notBefore`, a client secret's rotation and default roles, so a wrapper that rejects writes inside Keycloak's transactions would break logins and token requests.
+And the proxy sees every request at one place, independent of Keycloak's internals, which change between versions; a provider wrapper would see only the writes of the providers it wraps, while an unknown endpoint at the proxy fails closed. <!-- D-126 -->
+The price is that traffic which bypasses the proxy is not refused, which the operator's freeze still covers. <!-- L-27 -->
+
 ## Tracing
 
 With tracing enabled, each hop of a batch records an OpenTelemetry span and passes its context on in the W3C `traceparent` header:

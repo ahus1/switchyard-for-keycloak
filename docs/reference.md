@@ -45,7 +45,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.trusted-proxies` | `SWITCHYARD_TRUSTED_PROXIES` | Upstream proxies whose forwarding headers name the client; none by default. |
 | `switchyard.trusted-proxy-headers` | `SWITCHYARD_TRUSTED_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
 | `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
-| `switchyard.rules-file` | `SWITCHYARD_RULES_FILE` | The path of a YAML file with rules that classify writes to custom endpoints as open or frozen, ahead of the built-in rules; none by default. The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file. |
+| `switchyard.rules-file` | `SWITCHYARD_RULES_FILE` | The path of a YAML [rules file](#the-rules-file) with rules that classify writes to custom endpoints as open or frozen, ahead of the built-in rules; none by default. The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file. |
 | `switchyard.freeze.message` | `SWITCHYARD_FREEZE_MESSAGE` | What a [refused write](#refused-writes) tells its caller, before its reference; default `This change is paused while Keycloak is being upgraded; try again later or contact your administrator`. The proxy does not start with a blank message. |
 | `switchyard.state.directory` | `SWITCHYARD_STATE_DIRECTORY` | The directory of the [state file](operations.md#the-state-file), relative to the working directory; default `data`. |
 | `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
@@ -82,7 +82,7 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | `POST /q/switchyard/capture` with `{"state":"RECORDING"}` or `{"state":"SLEEPING"}` | Sets the capture state of both clusters. | `200` with the desired state and what each cluster reports; `400` for a missing or unknown state; `409` while draining, or with the reason and the next step when a node's extension comes from another Switchyard release, see [Refusals](#refusals); `503` when the proxy cannot write its state file, and the state stays. |
 | `POST /q/switchyard/preflight` | Runs the [preflight check](#preflight-checks) against both clusters, as it runs before every wake and cutover. | `200` with the time and each check as `code`, `status` (`OK`, `WARN` or `ERROR`), `cluster`, `detail` and, unless `OK`, `next`; `401` without the secret. |
 | `POST /q/switchyard/queue/purge` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Removes the batches queued for a cluster that will not return. | `200` with the number of batches and their `seqId` range; `400` for a missing or unknown target; `409` with the reason, see [Refusals](#refusals). |
-| `POST /q/switchyard/rules/reload` | Reads the [rules file](#options-of-the-proxy) again and uses it if it is valid; the counts of refused writes stay, and the logged lines of refused and unknown writes start again at once. | `200` with `sha256` and the lists `added`, `removed` and `changed` of rule names, empty for an unchanged file; `400` with the rule and the error when the file is invalid or unreadable, and the rules in use stay; `409` when the option is not set, see [Refusals](#refusals). |
+| `POST /q/switchyard/rules/reload` | Reads the [rules file](#the-rules-file) again and uses it if it is valid; the counts of refused writes stay, and the logged lines of refused and unknown writes start again at once. | `200` with `sha256` and the lists `added`, `removed` and `changed` of rule names, empty for an unchanged file; `400` with the rule and the error when the file is invalid or unreadable, and the rules in use stay; `409` when the option is not set, see [Refusals](#refusals). |
 | `POST /q/switchyard/timeline/clear` | Starts a new [timeline](#the-status-json) whose first entry records the clearing and your address; nothing else clears it. | `200` with the new timeline; `503` when the proxy cannot write its state file, and the timeline stays. |
 | `GET /` | The status page, for a browser; it shows the numbers of refused and unknown writes, and no paths, realms or keys, and it needs no secret unless `switchyard.status.require-secret` is `true`, and then a request without it gets a page with only the name, the logo and that the proxy runs. | `200`. |
 | `GET /q/health/ready` | Readiness, for a load balancer or a Kubernetes probe: whether the proxy has read its state file and serves public traffic, not whether the clusters are ready; it needs no secret. | `200` with `UP`; `503` with `DOWN` before the proxy serves and while it stops. |
@@ -178,6 +178,68 @@ A refused write answers in the format that Keycloak uses for its own errors at t
 Dynamic client registration, the UMA protection API and the stream management of SSF answer `{"error":"temporarily_unavailable","error_description":"…"}` with the same text.
 A rule with its own media type and body answers that body, with each `{reference}` in it replaced by the reference.
 The reference stands for the rule, or for the key of an unknown write, and changes when the proxy restarts: search the proxy's log for it to find the rule, and turn on `DEBUG` for the category `org.keycloak.switchyard.proxy.WriteGate` to see each refused request with its method, path and caller.
+
+## The rules file
+
+The option `switchyard.rules-file` names a YAML file with rules that classify writes, `POST`, `PUT`, `PATCH` and `DELETE`, under `/admin/` and `/realms/{realm}/` as open or frozen.
+The proxy reads the operator's rules first and the [built-in rules](#built-in-rules) second, and the first rule that matches decides; a write that no rule matches is unknown.
+The [operations guide](operations.md#the-freeze) describes when the proxy refuses which writes.
+
+```yaml
+responses:
+  settings-frozen:
+    status: 403
+    message: The settings of my-extension are frozen during the upgrade
+rules:
+  - path: /realms/{realm}/my-extension/**
+    methods: [POST, PUT]
+    category: open
+  - path: /admin/realms/{realm}/my-extension/settings
+    category: frozen
+    response: settings-frozen
+  - path: /admin/realms/{realm}/my-extension/reports/{report}
+    methods: [DELETE]
+    category: frozen
+    mediaType: application/json
+    body: '{"error":"paused","ref":"{reference}"}'
+```
+
+| Key | Meaning |
+|---|---|
+| `responses` | Optional; a mapping of names to responses, each with the optional fields `status`, `message`, `mediaType` and `body` of a rule, so several rules share one. |
+| `rules` | Required; the list of rules in the order the proxy tries them, which may be empty. |
+| `path` | Required; the path from the root, starting with `/`. A segment `{name}` matches any one segment, and `**`, allowed only alone as the last segment, matches the rest of the path, also nothing; every other segment matches itself, case-sensitive. |
+| `methods` | Optional; a list of `POST`, `PUT`, `PATCH` and `DELETE`; all four by default. |
+| `category` | Required; `open` forwards the write, `frozen` refuses it while Switchyard records. |
+| `response` | Optional, for a frozen rule; the name of a response of `responses`. |
+| `status` | Optional, for a frozen rule; the status of the refusal, from `400` to `599`; `409` by default. |
+| `message` | Optional, for a frozen rule; replaces `switchyard.freeze.message` in the refusal. |
+| `mediaType`, `body` | Optional, for a frozen rule, and only together; the proxy answers this body with this media type instead of the [refusal's JSON](#refused-writes), with each `{reference}` replaced by the reference. |
+
+The proxy matches a rule against the path as Keycloak resolves it, without the query, matrix parameters, empty segments and `.` segments, and with `..` resolved, and against the path decoded before and after it is split into segments; a write is frozen when any of these forms is frozen, and unknown when any is unknown and none is frozen.
+A frozen rule of the operator refuses with the code `STRUCTURAL_FREEZE`.
+The proxy names each rule by its methods and path, such as `POST,PUT /realms/{realm}/my-extension/**`, in its log lines, its status JSON and its errors.
+
+The proxy does not start with an invalid file, and a [reload](#endpoints-of-the-proxy) of an invalid file keeps the rules in use; the error names the rule.
+A file is invalid when it is larger than 1 MiB, does not parse, uses YAML anchors or aliases, has a field that the table does not list, or has a rule that:
+
+- has the same path and methods as another rule;
+- has a path that does not start with `/`, has an empty segment, or has `**` anywhere but alone as its last segment;
+- has an unknown category or method;
+- is open and sets a response or any of its fields;
+- names an unknown response, or names one and sets fields of its own;
+- sets a status outside `400` to `599`, or a media type without a body or a body without a media type.
+
+The proxy logs `Using the rules file … with … rules, SHA-256 …` at start, and records the file's SHA-256 hash in the timeline when it differs from the last one there.
+
+## Built-in rules
+
+The proxy holds its built-in rules, for every supported Keycloak version, and tries them after the operator's rules, in their order.
+They are in the format of the [rules file](#the-rules-file), in [builtin-rules.yaml](../switchyard-proxy/src/main/resources/builtin-rules.yaml), which the release ZIP holds as `builtin-rules.yaml` for reference; the proxy does not read that copy.
+Two fields appear only in the built-in rules: `code`, `STRUCTURAL_FREEZE` or `UMA_FREEZE`, and `errorStyle: oauth`, which answers `{"error":"temporarily_unavailable","error_description":"…"}` instead of `{"errorMessage":"…"}`.
+
+One exception is not in the file: a `PATCH` of `/realms/{realm}/scim/v2/Groups/{id}` that changes only the group's `members` is open, and the proxy reads up to 1 MiB of its body to tell, so a larger, compressed or unreadable body stays frozen.
+Every other write under `/admin/` or `/realms/{realm}/` that no rule matches is unknown, such as the writes to the endpoints of an extension; its key is its method and its path up to the provider's segment, such as `POST /admin/realms/{realm}/my-extension/…`.
 
 ## The status JSON
 

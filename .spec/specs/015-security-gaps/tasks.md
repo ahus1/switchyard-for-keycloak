@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-187, Guides and decisions.
+Next: T-188, Living documents and closing.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -100,7 +100,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Phase G: documentation and closing
 
-- [ ] **T-187 Guides and decisions.**
+- [x] **T-187 Guides and decisions.**
   The operations guide, the reference, the architecture guide, the threat model, the sandbox guide, `L-35` and `L-36`, `L-26` and `L-27` narrowed, and `D-193` … `D-205` and `CA-23` in `decisions.md` (`R-DOC-39` … `R-DOC-41`).
   Done when: markdownlint, lychee and `CheckIds.java` pass; each requirement of `R-DOC-39` … `R-DOC-41` has its section.
 

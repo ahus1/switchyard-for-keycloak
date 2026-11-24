@@ -34,6 +34,10 @@
             <source>../switchyard-proxy/target/switchyard-proxy-${project.version}-runner.jar</source>
         </file>
         <file>
+            <!-- the proxy's built-in rules, as a reference for the operator's rules file -->
+            <source>../switchyard-proxy/src/main/resources/builtin-rules.yaml</source>
+        </file>
+        <file>
             <source>../switchyard-spi/target/licenses/THIRD-PARTY.txt</source>
             <outputDirectory>licenses</outputDirectory>
             <destName>switchyard-spi-THIRD-PARTY.txt</destName>

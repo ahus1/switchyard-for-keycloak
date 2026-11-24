@@ -64,6 +64,7 @@ flowchart LR
   The clone gives both clusters the same keys and the same realm configuration, and both use the same public hostname, so a session, a token or a cookie from one cluster works on the other.
 - **The freeze.**
   Switchyard replicates users and their sessions, not the realm configuration, so realm settings, clients, roles, groups, flows and keys stay frozen during the migration window, from the clone until you no longer need the rollback.
+  While Switchyard records, the proxy refuses such edits through it, see [The freeze](#the-freeze).
 - **Recording and sleeping.**
   The extension captures and sends changes only while Switchyard records; while it sleeps, it adds no overhead.
   You wake it before you clone `BLUE`'s database, so every change after the clone reaches `GREEN`.
@@ -139,7 +140,8 @@ Before you install anything, check that your deployment keeps these during the m
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   Switchyard replicates users, their memberships and their sessions, not the realm configuration.
-- Don't use **Remove imported users** or **Unlink users** of a user federation; they change users in bulk, without naming them.
+  While Switchyard records, the proxy refuses these edits through it, see [The freeze](#the-freeze); keep the freeze yourself for traffic that bypasses the proxy, and for the writes that your rules open.
+- Don't use **Remove imported users** or **Unlink users** of a user federation; they change users in bulk, without naming them, and the proxy refuses them while Switchyard records.
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
 - Give each cluster one URL for the proxy, a load balancer that routes only to ready nodes, see [A load balancer in front of each cluster](#a-load-balancer-in-front-of-each-cluster).
 - Keep the proxy's management port and the Keycloak instances on the internal network.
@@ -466,7 +468,7 @@ Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state
 
 ### Wake before an upgrade
 
-The [timeline](reference.md#the-status-json) records each change of mode and capture state with the caller's address, and is the report of a migration.
+The [timeline](reference.md#the-status-json) records each change of mode and capture state with the caller's address, each change of the [rules file](#the-rules-file), and each start and graceful stop of the proxy while Switchyard records or a drain is open, and is the report of a migration.
 Before each new migration, hand the last one's timeline to whoever signs it off, then clear it, so the new timeline holds only the new migration: <!-- R-DOC-37 -->
 
 ```shell
@@ -475,6 +477,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 ```
 
 1. Check that every node of the running cluster, here `BLUE`, runs the extension; a node without it does not capture its writes.
+   Check the unknown writes that the proxy counted while Switchyard slept, and add rules for them, because the proxy refuses them once Switchyard records, see [Find unknown writes while Switchyard sleeps](#find-unknown-writes-while-switchyard-sleeps).
 2. Set the capture state `RECORDING` while only `BLUE` runs.
 3. Wait until the status shows `BLUE`'s capture `state` as `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
    By then, every healthy node of `BLUE` records, also one that missed the change.
@@ -494,6 +497,120 @@ The status JSON and the status page show the result of the last run with its tim
 Two findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, and, for a cutover, a node that does not record.
 Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
 The [reference](reference.md#preflight-checks) lists the checks.
+
+## The freeze
+
+Switchyard replicates users and their sessions, not the realm configuration, so an edit to a client, a role or a realm setting on one cluster would not reach the other.
+While Switchyard records, the proxy enforces this freeze for the traffic through it: it refuses the writes that Switchyard does not replicate before they reach Keycloak, so they change neither cluster. <!-- R-PRX-56 -->
+While Switchyard sleeps, it forwards every write.
+Traffic that bypasses the proxy, such as a script on the internal network that calls a cluster directly, is not refused, so keep the freeze for it yourself, see [Preconditions](#preconditions).
+
+### What the proxy refuses and forwards
+
+The proxy looks only at writes, `POST`, `PUT`, `PATCH` and `DELETE`, under `/admin/` and `/realms/{realm}/`, and forwards every other request, also a `GET` of an unknown endpoint.
+It sorts each write into one of three kinds, by the rules of your [rules file](#the-rules-file) first and its built-in rules second, as the [reference](reference.md#built-in-rules) describes them:
+
+- **Open** writes change what Switchyard replicates, or nothing, and always pass: users with their credentials, role mappings, group and organization memberships, consents and identity provider links, sessions and sign-outs, logins, tokens and the account console, except its sharing of resources.
+- **Frozen** writes change what Switchyard does not replicate, and are refused while Switchyard records: realm settings, clients, client scopes, roles, groups, identity providers, authentication flows, components such as user federations and keys, organizations, workflows, the user profile's configuration, dynamic client registration, SSF streams and SCIM group writes other than membership changes.
+  The user-managed access (UMA) writes of users and resource servers are frozen too: the resources that users own, the permission tickets with which they share them, and the user-managed policies, through the protection API and the account console. <!-- L-26 -->
+  Organization invitations are frozen, because Switchyard does not replicate them. <!-- L-35 -->
+- **Unknown** writes match no rule, for example the writes to the endpoints of your own extensions, and are refused while Switchyard records, so an endpoint that the built-in rules miss cannot change one cluster only. <!-- R-PRX-57 -->
+
+The proxy decides on the path as Keycloak resolves it, so an encoded or dotted path cannot turn a frozen write into an open one.
+
+### What callers see
+
+A refused write gets `409`, or the status of its rule, and a body that says only that the change is paused, with a reference, in the format the endpoint uses for its own errors:
+
+```json
+{"errorMessage":"This change is paused while Keycloak is being upgraded; try again later or contact your administrator (reference 3f9a2c1d)"}
+```
+
+- An administrator in the admin console sees the message as an error, and the change is not made; the same edit succeeds once Switchyard sleeps.
+- A user who shares a resource in the account console sees the message too.
+- A resource server that creates, changes or deletes resources or permission tickets through the protection API gets `409` with `{"error":"temporarily_unavailable","error_description":"…"}`, as does a client that registers itself through dynamic client registration.
+  UMA authorization keeps working, because the protection API's permission endpoint, which issues a ticket without storing it, stays open, so a resource server that creates resources as part of normal use, such as one per upload, fails during the window; keep the window short for it.
+
+Set the message with `switchyard.freeze.message`, for example to name a contact or the end of the window.
+The body names no rule, path or code, so a caller cannot learn more about your infrastructure than that a change is paused; the reference leads you to the rule in the proxy's log:
+
+```text
+INFO  [org.keycloak.switchyard.proxy.WriteGate] (vert.x-eventloop-thread-1) Refused a write with STRUCTURAL_FREEZE by the rule "POST,PUT,PATCH,DELETE /admin/realms/{realm}/clients/**": 3 refused since the last line, reference 3f9a2c1d, caller={"azp":"security-admin-console","sid":"5a7b…","verified":false}
+```
+
+The proxy logs one line per rule and minute with the count, and the caller of one refusal from the token's unverified claims.
+To see each refused request with its method and path, raise the category `org.keycloak.switchyard.proxy.WriteGate` to `DEBUG`.
+The status JSON counts the refused writes per code since Switchyard last woke under `writes.refused`, and the status page shows the counts.
+
+### Find unknown writes while Switchyard sleeps
+
+The built-in rules know Keycloak's own endpoints, not those of your extensions, such as a realm resource provider or an admin realm resource provider.
+While Switchyard sleeps, the proxy forwards an unknown write, counts it under its key, its method and path up to the provider's segment, and warns when the cluster did not answer `404` or `405`:
+
+```text
+WARN  [org.keycloak.switchyard.proxy.WriteGate] (vert.x-eventloop-thread-1) Forwarded an unknown write "POST /admin/realms/{realm}/my-extension/…" while Switchyard sleeps: 12 since the last line, caller={"azp":"my-app","sid":"…","verified":false}; add a rule for it to the rules file before waking Switchyard
+```
+
+So keep the proxy in the traffic path asleep for a while before an upgrade, long enough for your applications' usual writes, and before you wake Switchyard:
+
+1. Read `writes.unknown` of the [status JSON](reference.md#the-status-json), the keys with their counts since the proxy started, and the warnings of the [preflight check](#the-preflight-check), which names these keys and every realm or admin realm resource provider of a node that no rule covers.
+2. Decide for each endpoint whether its writes change only users and sessions, which Switchyard replicates, or data that only the cluster that receives the write keeps.
+3. Add an open rule for the first and a frozen rule for the second to the rules file, and reload it.
+
+While Switchyard records, an unknown write is refused with `409` and logged at `WARN` as `Refused an unknown write "…"`, counted under the code `UNKNOWN_WRITE`.
+
+### The rules file
+
+Set `switchyard.rules-file` to a YAML file that the proxy can read, for example from a mounted volume or a Kubernetes ConfigMap, to classify writes that the built-in rules do not know, or classify differently:
+
+```yaml
+rules:
+  - path: /realms/{realm}/my-extension/**
+    methods: [POST, PUT]
+    category: open
+  - path: /admin/realms/{realm}/my-extension/settings
+    category: frozen
+    status: 403
+    message: The settings of my-extension are frozen during the upgrade
+```
+
+The proxy tries your rules before its built-in rules, in the order of the file, and the first that matches decides.
+Your rules don't replace the built-in rules: a rule of yours overrides them only for the writes it matches, for example to open a frozen write, and every other write falls through to them.
+The release ZIP holds the built-in rules as `builtin-rules.yaml`, in the same format as your file: read it to see how the proxy classifies a write, and as an example for your own rules; the proxy does not read that copy, so changing it has no effect.
+A frozen rule can set its own status, message, or body and media type, for clients that expect an error in their own format; the [reference](reference.md#the-rules-file) describes the format and its checks.
+The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file, naming the rule and the error.
+
+After you edit the file, reload it on the management port:
+
+```shell
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/rules/reload"
+```
+
+The proxy reads the file, uses it only if it is valid, and answers with its SHA-256 hash and the rules it added, removed and changed, which it also logs; for an invalid file it answers `400` with the rule and the error, and keeps the rules it has.
+The proxy does not watch the file, so a half-saved file never takes effect.
+After a reload, the next unknown write of each key is logged at once, so you see whether the new rules cover it.
+The status JSON shows the rules in use under `writes.rules`, and the [timeline](reference.md#the-status-json) records the file's hash each time it changes, so the report of an upgrade shows which rules applied.
+
+A rule that opens a frozen or unknown write lets the clusters drift apart: the change reaches only the cluster that serves it, and you repeat it on the other yourself.
+
+### An urgent edit while Switchyard records
+
+When an edit cannot wait until Switchyard sleeps, such as disabling a compromised client, make the same edit on both clusters, directly from the internal network, bypassing the proxy:
+
+1. Call each cluster's URL, the load balancer in front of its nodes, with the admin REST API, the same request on both.
+2. Give explicit values where Keycloak would generate one, so both clusters store the same: for example, set a client's secret in the request instead of letting each cluster generate one, and give a new client its `id`.
+3. Check that the result is the same on both clusters.
+
+Each cluster stores the edit on its own; Switchyard does not replicate it.
+
+### Registered nodes and SSF
+
+Some of Keycloak's runtime data is not replicated, and a switch shows it:
+
+- An application adapter that registers its nodes with Keycloak, for the push of revocations, registers them on the cluster that serves it; after a switch, the other cluster knows the nodes only if the adapter registers them periodically.
+- With the Shared Signals Framework (SSF), Keycloak keeps each security event token in the outbox of the cluster where the change happened, which pushes it to the receiver or answers the receiver's poll with it. <!-- L-36 -->
+  After a switch, a receiver that polls misses the tokens still pending on the other cluster, and a cluster that stops before its outbox is empty loses its tokens.
+  The preflight check warns about each stream that delivers by poll; tell the receiver's owner, who decides whether the receiver needs to sync again after the switch, and let the outbox of a cluster empty before you stop it.
 
 ## Cutover
 
@@ -913,6 +1030,8 @@ Most symptoms are a delay that heals itself; a change is lost only when the prox
 | Page `Attention`; a cluster's capture `state` differs from `capture` | A node has not followed the capture state yet. | Wait one capture refresh interval; if it stays, check that the cluster is reachable. |
 | Page `Problem`; `switchyardVersion` differs from `proxyVersion` | The cluster runs an extension of another release. | Install the same release on the cluster and the proxy, see [Upgrade Switchyard](#upgrade-switchyard). |
 | Cutover or capture answers `409` | The proxy refused the change; nothing changed. | Follow the fix in [Refusals](reference.md#refusals). |
+| A user or an administrator reports an error with a reference, such as `(reference 3f9a2c1d)`; `writes.refused` above `0` | The proxy refused a write while Switchyard records, see [The freeze](#the-freeze). | Search the proxy's log for the reference to find the rule; make the edit after Switchyard sleeps, or [on both clusters](#an-urgent-edit-while-switchyard-records) if it is urgent. |
+| Proxy log `Refused an unknown write …` or `Forwarded an unknown write …`; `writes.unknown` not empty | A write to an endpoint that no rule classifies, such as one of your extensions. | Add a rule for it to the [rules file](#the-rules-file) and reload it. |
 | Cutover or capture answers `503`; proxy log `Cutover to … failed` | The proxy cannot write its state file. | See [A full state volume](#a-full-state-volume). |
 | `delivered` and the other counters back at `0`, or the proxy's log starts anew | The proxy restarted and lost its queue. | See [After a proxy restart](#after-a-proxy-restart). |
 | A Keycloak node of the recording cluster crashed | The batches of its last transactions may be lost without a log line. | See [A Keycloak node that dies](#a-keycloak-node-that-dies). |
@@ -935,6 +1054,7 @@ The proxy keeps these counters and its list of failed batches in memory, with it
 The proxy keeps the mode in its [state file](#the-state-file) and the queue in memory.
 After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered. <!-- L-4 -->
 On a graceful stop, the proxy logs a `WARN` line for each of them, in the form of the extension's failed-dispatch line, so resync them as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
 A crash or a forced kill logs nothing:
 
 - while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
@@ -1108,7 +1228,7 @@ So a user change that the other cluster missed, for example in a batch that a fu
 
 Changes that bypass Keycloak's user API, for example directly in the database, reach the other cluster only with a resync. <!-- L-21 -->
 User-managed access (UMA) permissions, the resources that users own and the permissions they share and request, are not sent, because Keycloak keeps them in the authorization store, not with the user. <!-- L-26 -->
-Applications change them as they run, so a share that its owner revokes during the migration window still grants access on the other cluster after a switch; realms that rely on UMA keep the window short.
+So the proxy refuses their writes while Switchyard records, see [The freeze](#the-freeze); only a permission request that a requesting party makes at the token endpoint passes, and is missing on the other cluster after a switch, so the party asks again.
 An administrator's **Clear user cache** changes no user, so the extension sends nothing for it.
 **Remove imported users** and **Unlink users** of a user federation change users in bulk, so they are frozen, see [Preconditions](#preconditions).
 
@@ -1196,6 +1316,9 @@ Test your providers with Switchyard before the upgrade, in the [Compose example]
 | A replaced user session provider | Needs a test: works if it keeps Keycloak's persistent sessions in the database, see below. |
 | Custom JPA entities and their tables | Not replicated, see below. |
 | Code that casts a user or the user provider to a concrete class | Fails, see below. |
+
+**REST endpoints of your own** are unknown to the proxy's built-in rules, so it refuses their writes while Switchyard records until a rule of your rules file opens or freezes them; find them while Switchyard sleeps, see [Find unknown writes while Switchyard sleeps](#find-unknown-writes-while-switchyard-sleeps).
+Open an endpoint only if its writes change users and sessions through Keycloak's API, which Switchyard replicates.
 
 **Custom JPA entities and tables** are not replicated: Switchyard knows only Keycloak's own user and session data.
 Treat them as part of the freeze, so nothing writes them during the migration window, or migrate their changes to the other cluster yourself.
@@ -1317,11 +1440,16 @@ Users:
 - After a forced cutover, a batch that the proxy delivers to the new cluster after the switch can overwrite a change that this cluster made to the same user since, see [Force a cutover](#force-a-cutover). <!-- L-32 -->
   The status and the log keep the users and sessions of those batches for you to check.
   Accepted.
-- User-managed access (UMA) permissions, such as a resource a user owns and the permissions the user shares, stay on the cluster where they were made, see [User changes](#user-changes). <!-- L-26 -->
-  A share that the owner revokes on one cluster still grants access on the other after a switch.
-  Replicating them is planned.
-- Switchyard does not enforce the freeze on structural changes, see [Preconditions](#preconditions); an edit on one cluster, such as a disabled client or a rotated client secret, does not reach the other. <!-- L-27 -->
-  A proxy that refuses such edits through the admin API and dynamic client registration while Switchyard records is planned.
+- User-managed access (UMA) permissions are not replicated, so the proxy refuses their writes while Switchyard records, and a resource server that creates resources or shares as part of normal use gets errors during the window, see [The freeze](#the-freeze). <!-- L-26 -->
+  A permission request that a requesting party makes at the token endpoint during the window is missing on the other cluster after a switch, and the party asks again.
+  Accepted; replicating them may follow if users ask for it.
+- The proxy enforces the freeze on structural changes only for the traffic through it, see [The freeze](#the-freeze); an edit that bypasses the proxy, that a rule of your rules file opens, or that an extension's endpoint makes on a `GET`, reaches only one cluster, such as a disabled client or a rotated client secret. <!-- L-27 -->
+  Keep the freeze yourself for these, and make an urgent edit on both clusters.
+  Accepted.
+- Organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one deleted on one cluster still holds on the other; the proxy refuses invitations while Switchyard records. <!-- L-35 -->
+  Handling them is an idea, not scheduled.
+- SSF's security event tokens are not replicated: after a switch, a receiver that polls misses the tokens still pending on the other cluster, and a cluster stopped before its outbox is empty loses them, see [Registered nodes and SSF](#registered-nodes-and-ssf). <!-- L-36 -->
+  A proxy that merges a poll from both clusters is an idea, not scheduled.
 - Switchyard does not replicate the state of Keycloak's workflows, and their scheduled steps run on both clusters: a step that is due, such as an email or disabling an inactive user, may run twice or, after a switch, not at all. <!-- L-28 -->
   Workflows that an event starts run once, on the serving cluster; avoid scheduled workflow steps during the migration window.
 

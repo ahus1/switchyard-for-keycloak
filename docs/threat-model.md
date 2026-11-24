@@ -45,8 +45,8 @@ Out of scope:
 
 | Boundary | Callers | Authentication |
 |---|---|---|
-| Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none |
-| Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge) | Shared secret as a bearer token |
+| Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none, and refuses frozen and unknown writes while Switchyard records |
+| Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge, reload of the rules file) | Shared secret as a bearer token |
 | Status page (`:9000/`) | Operators with a browser | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
@@ -138,7 +138,7 @@ During the window, a change that should restrict access happens on one cluster b
 
 - Mitigation: the extension replicates users, credentials, sessions and logouts, and captures every user change that Keycloak writes through its user provider, the user models it returns and its federated storage, with or without events and with or without the user cache, also for users of a user federation without import; <!-- R-SPI-56, R-SPI-58, R-SPI-61 --> the proxy delivers each user's and session's batches in `seqId` order. <!-- C-8 -->
 - Mitigation: the extension reads each batch's snapshots under a lock on the rows of its users, including the federated user rows of users without import, and of its sessions, so concurrent changes on several nodes arrive in commit order; <!-- C-3, R-SPI-28 --> it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists; <!-- R-SPI-33, R-APL-16 --> and it replicates single-use records and revoked tokens. <!-- R-SPI-34, R-SPI-41 -->
-- Residual: single-use records of a lost batch are not resynced <!-- L-17 --> and user changes that bypass Keycloak's user API, for example in the database, are not captured <!-- L-21 -->, both accepted; a revoked UMA share still holds on the other cluster <!-- L-26 --> and the freeze on structural edits is not enforced <!-- L-27 -->, both planned to close; a batch whose lock wait timed out logs a `WARN` line with the resync request that heals it.
+- Residual: single-use records of a lost batch are not resynced <!-- L-17 --> and user changes that bypass Keycloak's user API, for example in the database, are not captured <!-- L-21 -->, both accepted; structural and UMA edits, which Switchyard does not replicate, are covered by the freeze of `TM-23`; a batch whose lock wait timed out logs a `WARN` line with the resync request that heals it.
 
 ### TM-10 Stale or missing changes at a switch
 
@@ -235,3 +235,13 @@ While Switchyard records, the proxy refuses writes that it does not replicate be
 
 - Mitigation: the refusal names no rule, code, path pattern, cluster, mode or version, only the [configured message](reference.md#refused-writes) and a reference that stands for the rule or the unknown key under a key drawn at each start, so it is not comparable across restarts or deployments; <!-- R-PRX-59, R-CFG-14 --> it is sent with `Cache-Control: no-store`; the rule and the request are only in the proxy's log, throttled at `INFO` and per request at `DEBUG`. <!-- R-LOG-8 -->
 - Residual: a caller still learns that a change is paused, which the default message names as an upgrade; operators can choose a message that says less.
+
+### TM-23 Structural edits on one cluster
+
+During the window, an administrator, a resource server or a client changes what Switchyard does not replicate on one cluster only, and a revocation holds there only: a disabled client, a rotated client secret, a removed role or a changed flow, a UMA share that its owner revokes, or an invitation that an administrator deletes; after a switch, the revoked client, permission or share works again.
+
+- Mitigation: while Switchyard records, the proxy refuses the writes on its public listener that Switchyard does not replicate, frozen by its built-in rules, before they reach either cluster: the admin REST API outside user data, dynamic client registration, the UMA writes of users and resource servers, organization invitations, SSF's stream management and SCIM's group writes; <!-- R-PRX-54, R-PRX-55, R-PRX-56 --> it refuses unknown writes too, so an endpoint that a new Keycloak version or an extension adds fails closed; <!-- R-PRX-57 --> it classifies every form of the path that Keycloak resolves, so an encoding cannot turn a frozen write into an open one. <!-- R-PRX-58 -->
+- Mitigation: an operator's rule can open a frozen or unknown write, so the change reaches one cluster only; the rules file is read at start and through the authenticated reload only, an invalid file changes nothing, each reload logs the rules it added, removed and changed with the caller, and the timeline records the file's hash, so the report of an upgrade shows which rules applied. <!-- R-CFG-12, R-CFG-13, R-STA-21 -->
+- Mitigation: while Switchyard sleeps, the proxy counts and warns about unknown writes, and the preflight check names them and the custom endpoints that no rule covers, so the operator classifies them before waking Switchyard. <!-- R-PRX-57, R-PRE-12, R-PRE-13 -->
+- Residual: admin traffic that bypasses the proxy, the writes that the operator's rules open, an extension's endpoint that changes data on a `GET`, and realm imports at startup are not refused; the operator keeps the freeze for them, and makes an urgent edit on both clusters, as the [operations guide](operations.md#an-urgent-edit-while-switchyard-records) describes. <!-- L-27 -->
+  A UMA permission request at the token endpoint passes and is missing on the other cluster, <!-- L-26 --> an organization invitation that is used or removed on one cluster still holds on the other, <!-- L-35 --> and SSF's security event tokens pending on one cluster miss a polling receiver after a switch. <!-- L-36 -->

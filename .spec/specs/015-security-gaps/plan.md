@@ -126,7 +126,7 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 
 ### Rules
 
-- `WriteRules` parses the rules file and the built-in rules, which are a resource of the proxy, `builtin-rules.yaml`, in the same format, so one parser, one validation and one rendering on the reference page serve both (`D-193`).
+- `WriteRules` parses the rules file and the built-in rules, which are a resource of the proxy, `builtin-rules.yaml`, in the same format, so one parser and one validation serve both, and the release ZIP ships the same file as the reference for the built-in rules (`D-193`).
 - The format:
 
   ```yaml
@@ -212,13 +212,13 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 ## Documentation
 
 - The operations guide: the freeze as the proxy enforces it, the unknown writes and the rules file, the reload, the urgent edit on both clusters, the SCIM membership exception, the adapters' registration and SSF's outbox (`R-DOC-39`).
-- The reference: the codes, `switchyard.rules-file`, the YAML format, the reload, the built-in rules rendered from `builtin-rules.yaml`, and the timeline's new entries (`R-DOC-40`).
+- The reference: the codes, `switchyard.rules-file`, the YAML format, the reload, a link to `builtin-rules.yaml`, which the release ZIP ships at its root (`zip.xml`), and the timeline's new entries (`R-DOC-40`).
 - The architecture guide and the threat model (`R-DOC-41`), whose new `TM-22` covers what a refusal tells a caller, that changes are paused, and whose `TM-13` names the unverified `azp` and `sid` in the proxy's log (`R-LOG-6`); the known limitations get `L-35` and `L-36`, and `L-26` and `L-27` narrow as the spec says.
 - The sandbox guide: the rules file and the script (`R-SBX-23`).
 
 ## Decisions
 
-- `D-193` The proxy classifies writes in its public interceptor before the admission, with the built-in rules as a YAML resource in the format of the operator's file, so the reference page, the validation and the tests read one format; rules in Java code were rejected, since the reference would then need a second rendering.
+- `D-193` The proxy classifies writes in its public interceptor before the admission, with the built-in rules as a YAML resource in the format of the operator's file, so the validation, the tests and the operator read one format, and the release ZIP ships the file as the reference; rules in Java code were rejected, since the operator would then need a second rendering of them.
 - `D-194` The rules file is parsed with `jackson-dataformat-yaml`, with anchors and aliases rejected and a size limit of 1 MiB, because named responses replace them (`R-CFG-12`) and aliases allow a file that expands without bound; SmallRye Config's YAML was rejected, since the rules are a list of objects, not configuration properties.
 - `D-195` Rules match by segments in order, first match wins, with no regular expressions; a regular expression per rule was rejected, since an operator's pattern could then match more than it looks like, or take long to match.
   Revisit if the rules grow past a few hundred and the linear scan shows in the proxy's latency.

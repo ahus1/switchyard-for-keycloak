@@ -31,7 +31,7 @@ Both clusters use the same public hostname, the same signing keys and the same r
   After a switch between Keycloak versions, an open Admin Console or Account Console can show an error; reloading the page fixes it, and the user stays logged in. <!-- L-30 -->
   Your application is not affected.
 - **User-managed access.**
-  If your application uses user-managed access (UMA), resources that users own and the permissions they share stay on the cluster where they were made, so a share made or revoked during the window may not hold after a switch. <!-- L-26 -->
+  If your application uses user-managed access (UMA), the proxy refuses changes to the resources that users own and the permissions they share during the window, with `409` and `temporarily_unavailable` from the protection API, because Switchyard does not copy them; a permission request at the token endpoint during the window may be missing after a switch, so the requesting party asks again. <!-- L-26 -->
 
 ## Flows that keep working
 
@@ -83,7 +83,7 @@ Until the operator says the window is over, don't:
 - register clients with dynamic client registration;
 - write to the admin REST API other than to users, their group and role memberships and their sessions.
 
-A change made on one cluster during the window does not reach the other, so it is missing after the next switch.
+While Switchyard records, the proxy refuses such a change with `409` and a message that the change is paused, with `{"errorMessage":"…"}` from the admin REST API and `{"error":"temporarily_unavailable",…}` from dynamic client registration; the same request succeeds after the window.
 Plan such changes before or after the window.
 
 ## Reach Keycloak only through the proxy
