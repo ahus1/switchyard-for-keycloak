@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.test.common.http.TestHTTPResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpClient;
+import io.vertx.core.http.HttpConnection;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpServer;
+import io.vertx.core.http.PoolOptions;
+import io.vertx.core.http.RequestOptions;
+import jakarta.inject.Inject;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URL;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
+
+/** Runs the write gate on the public listener against Vert.x stubs that count every request that reaches an upstream (R-PRX-53, R-PRX-56 to R-PRX-60). */
+@QuarkusTest
+@TestProfile(WriteGateTest.Own.class)
+class WriteGateTest {
+
+    private static final Path RULES = Path.of("target", "write-gate-test-rules.yaml");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String DEFAULT_NEXT = "make the edit after Switchyard sleeps, or on both clusters directly if it is urgent";
+
+    /** Gives this class its own application, because it sets the desired capture state and an operator's rules file. */
+    public static class Own implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            try {
+                Files.createDirectories(RULES.getParent());
+                Files.writeString(RULES, """
+                        rules:
+                          - path: /admin/realms/{realm}/users/{user}/lock
+                            category: frozen
+                            status: 423
+                            message: users are locked here
+                            mediaType: text/plain
+                            body: locked by the operator
+                          - path: /admin/realms/{realm}/groups/{group}/open-here
+                            category: open
+                          - path: /realms/{realm}/custom/{thing}
+                            category: frozen
+                            status: 451
+                            message: custom things are frozen
+                          - path: /admin/realms/{realm}/clients/{client}/first
+                            category: frozen
+                            message: first rule
+                          - path: /admin/realms/{realm}/clients/{client}/{what}
+                            category: frozen
+                            message: second rule
+                        """);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+            return Map.of("switchyard.rules-file", RULES.toAbsolutePath().toString());
+        }
+    }
+
+    private static final int BLUE_PORT = 18081;
+    private static final int GREEN_PORT = 18082;
+    private static final String MEMBERS = "{\"Operations\":[{\"op\":\"add\",\"path\":\"members\",\"value\":[{\"value\":\"u1\"}]}]}";
+    private static final String RENAME = "{\"Operations\":[{\"op\":\"replace\",\"path\":\"displayName\",\"value\":\"x\"}]}";
+
+    record Seen(String method, String uri, String body) {
+    }
+
+    private static final List<Seen> seen = new CopyOnWriteArrayList<>();
+    private static Vertx vertx;
+    private static HttpServer blueStub;
+    private static HttpServer greenStub;
+
+    @Inject
+    StateStore modes;
+
+    @TestHTTPResource
+    URL publicUrl;
+
+    private final java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build();
+
+    @BeforeAll
+    static void startStubs() throws Exception {
+        vertx = Vertx.vertx();
+        blueStub = listen(BLUE_PORT);
+        greenStub = listen(GREEN_PORT);
+    }
+
+    @AfterAll
+    static void stopStubs() throws Exception {
+        await(CompletableFuture.allOf(blueStub.close().toCompletionStage().toCompletableFuture(),
+                greenStub.close().toCompletionStage().toCompletableFuture()));
+        await(vertx.close().toCompletionStage().toCompletableFuture());
+    }
+
+    @BeforeEach
+    void recording() {
+        seen.clear();
+        modes.setCapture(CaptureState.RECORDING, "test");
+    }
+
+    @AfterEach
+    void sleeping() {
+        modes.setCapture(CaptureState.SLEEPING, "test");
+    }
+
+    private static HttpServer listen(int port) throws Exception {
+        return await(vertx.createHttpServer().requestHandler(req -> {
+            if (req.path().equals("/realms/master/switchyard/capture")) {
+                req.response().setStatusCode(404).end();
+                return;
+            }
+            req.body().onSuccess(body -> {
+                seen.add(new Seen(req.method().name(), req.uri(), body.toString()));
+                req.response().end("upstream");
+            });
+        }).listen(port).toCompletionStage().toCompletableFuture());
+    }
+
+    private static <T> T await(CompletableFuture<T> future) throws Exception {
+        return future.get(20, TimeUnit.SECONDS);
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, String... headers) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + path))
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        for (int i = 0; i < headers.length; i += 2) {
+            builder.header(headers[i], headers[i + 1]);
+        }
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode assertRefused(HttpResponse<String> response, int status, StatusCode code) throws Exception {
+        assertEquals(status, response.statusCode(), response.body());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
+        JsonNode body = MAPPER.readTree(response.body());
+        assertEquals(code.name(), body.path("code").asText());
+        assertEquals(List.of(), seen, "a refusal reaches no upstream");
+        return body;
+    }
+
+    private void assertForwarded(HttpResponse<String> response, String method, String path) {
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals("upstream", response.body());
+        assertEquals(1, seen.size());
+        assertEquals(method, seen.get(0).method());
+        assertEquals(path, seen.get(0).uri());
+    }
+
+    @Test
+    void frozenWriteIsRefusedWithTheDefaultBody() throws Exception {
+        var response = send("POST", "/admin/realms/r/clients", "{}");
+        JsonNode body = assertRefused(response, 409, StatusCode.STRUCTURAL_FREEZE);
+        assertTrue(body.path("reason").asText().contains("POST"), response.body());
+        assertTrue(body.path("reason").asText().contains("/admin/realms/{realm}/clients/**"), response.body());
+        assertEquals(DEFAULT_NEXT, body.path("next").asText());
+        assertEquals(body.path("reason").asText(), body.path("error").asText());
+        assertEquals(DEFAULT_NEXT, body.path("error_description").asText());
+        assertTrue(response.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
+        assertTrue(response.headers().firstValue("Vary").isEmpty());
+    }
+
+    @Test
+    void oauthStyleCarriesTheCodeInError() throws Exception {
+        var response = send("POST", "/realms/r/clients-registrations/default", "{}");
+        JsonNode body = assertRefused(response, 409, StatusCode.STRUCTURAL_FREEZE);
+        assertEquals("structural_freeze", body.path("error").asText());
+        assertEquals(body.path("reason").asText() + "; " + DEFAULT_NEXT, body.path("error_description").asText());
+    }
+
+    @Test
+    void umaWritesCarryTheirOwnCode() throws Exception {
+        var response = send("PUT", "/realms/r/authz/protection/resource_set/abc", "{}");
+        JsonNode body = assertRefused(response, 409, StatusCode.UMA_FREEZE);
+        assertEquals("uma_freeze", body.path("error").asText());
+        assertRefused(send("DELETE", "/realms/r/account/resources/abc", null), 409, StatusCode.UMA_FREEZE);
+    }
+
+    @Test
+    void ssfStreamManagementAnswers403() throws Exception {
+        var response = send("POST", "/realms/r/ssf/transmitter/streams", "{}");
+        JsonNode body = assertRefused(response, 403, StatusCode.STRUCTURAL_FREEZE);
+        assertEquals("structural_freeze", body.path("error").asText());
+    }
+
+    @Test
+    void unknownWriteIsRefusedWithItsKey() throws Exception {
+        JsonNode body = assertRefused(send("POST", "/admin/realms/r/my-extension/a/b", "{}"), 409, StatusCode.UNKNOWN_WRITE);
+        assertTrue(body.path("reason").asText().contains("POST /admin/realms/{realm}/my-extension/…"), body.toString());
+        assertTrue(body.path("next").asText().contains("add a rule"), body.toString());
+        body = assertRefused(send("PUT", "/admin/my-extension/a", "{}"), 409, StatusCode.UNKNOWN_WRITE);
+        assertTrue(body.path("reason").asText().contains("PUT /admin/my-extension/…"), body.toString());
+        body = assertRefused(send("DELETE", "/realms/r/provider", null), 409, StatusCode.UNKNOWN_WRITE);
+        assertTrue(body.path("reason").asText().contains("DELETE /realms/{realm}/provider"), body.toString());
+    }
+
+    @Test
+    void operatorRuleWithItsOwnResponseIsSentAsIs() throws Exception {
+        var response = send("POST", "/admin/realms/r/users/u1/lock", "{}");
+        assertEquals(423, response.statusCode());
+        assertEquals("text/plain", response.headers().firstValue("Content-Type").orElse(null));
+        assertEquals("locked by the operator", response.body());
+        assertEquals(List.of(), seen);
+    }
+
+    @Test
+    void operatorMessageReplacesTheReasonAndStatusIsKept() throws Exception {
+        var response = send("POST", "/realms/r/custom/x", "{}");
+        JsonNode body = assertRefused(response, 451, StatusCode.STRUCTURAL_FREEZE);
+        assertEquals("custom things are frozen", body.path("reason").asText());
+        assertEquals("custom things are frozen", body.path("error").asText());
+    }
+
+    @Test
+    void operatorRulesDecideBeforeTheBuiltInOnesAndTheFirstMatchWins() throws Exception {
+        assertForwarded(send("POST", "/admin/realms/r/groups/g1/open-here", "{}"), "POST", "/admin/realms/r/groups/g1/open-here");
+        seen.clear();
+        JsonNode body = assertRefused(send("POST", "/admin/realms/r/clients/c1/first", "{}"), 409, StatusCode.STRUCTURAL_FREEZE);
+        assertEquals("first rule", body.path("reason").asText());
+    }
+
+    @Test
+    void anyFrozenFormMakesTheWriteFrozen() throws Exception {
+        // split then decode matches the open users rules, decode then split the frozen profile rule
+        assertRefused(send("PUT", "/admin/realms/r/users%2Fprofile", "{}"), 409, StatusCode.STRUCTURAL_FREEZE);
+    }
+
+    @Test
+    void readsAreNeverClassified() throws Exception {
+        for (String method : List.of("GET", "HEAD", "OPTIONS")) {
+            seen.clear();
+            var response = send(method, "/admin/realms/r/clients", null, "Origin", "https://console.example");
+            assertEquals(200, response.statusCode(), method);
+            assertEquals(1, seen.size(), method);
+            assertEquals(method, seen.get(0).method());
+        }
+        seen.clear();
+        assertForwarded(send("GET", "/admin/realms/r/my-extension/a", null), "GET", "/admin/realms/r/my-extension/a");
+    }
+
+    @Test
+    void refusalEchoesTheOriginWithoutCredentials() throws Exception {
+        var response = send("POST", "/admin/realms/r/clients", "{}", "Origin", "https://console.example");
+        assertRefused(response, 409, StatusCode.STRUCTURAL_FREEZE);
+        assertEquals("https://console.example", response.headers().firstValue("Access-Control-Allow-Origin").orElse(null));
+        assertEquals("Origin", response.headers().firstValue("Vary").orElse(null));
+        assertTrue(response.headers().firstValue("Access-Control-Allow-Credentials").isEmpty());
+    }
+
+    @Test
+    void openWritesAreForwardedWhileRecording() throws Exception {
+        String token = "/realms/r/protocol/openid-connect/token";
+        assertForwarded(send("POST", token, "grant_type=client_credentials", "Content-Type", "application/x-www-form-urlencoded"), "POST", token);
+        seen.clear();
+        assertForwarded(send("PUT", "/admin/realms/r/users/u1", "{}"), "PUT", "/admin/realms/r/users/u1");
+    }
+
+    @Test
+    void writesAreForwardedWhileAsleep() throws Exception {
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        assertForwarded(send("POST", "/admin/realms/r/clients", "{}"), "POST", "/admin/realms/r/clients");
+        seen.clear();
+        assertForwarded(send("POST", "/admin/realms/r/my-extension/a", "{}"), "POST", "/admin/realms/r/my-extension/a");
+        seen.clear();
+        assertForwarded(send("POST", "/admin/realms/r/users/u1/lock", "{}"), "POST", "/admin/realms/r/users/u1/lock");
+    }
+
+    @Test
+    void scimMembersPatchIsForwardedWithItsBodyAndOtherPatchesAreRefused() throws Exception {
+        String group = "/realms/r/scim/v2/Groups/g1";
+        var response = send("PATCH", group, MEMBERS, "Content-Type", "application/json");
+        assertForwarded(response, "PATCH", group);
+        assertEquals(MEMBERS, seen.get(0).body());
+        seen.clear();
+        assertRefused(send("PATCH", group, RENAME, "Content-Type", "application/json"), 409, StatusCode.STRUCTURAL_FREEZE);
+        assertRefused(send("PUT", group, MEMBERS, "Content-Type", "application/json"), 409, StatusCode.STRUCTURAL_FREEZE);
+    }
+
+    @Test
+    void scimPatchWhileAsleepIsForwardedUnread() throws Exception {
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        assertForwarded(send("PATCH", "/realms/r/scim/v2/Groups/g1", RENAME, "Content-Type", "application/json"), "PATCH", "/realms/r/scim/v2/Groups/g1");
+        assertEquals(RENAME, seen.get(0).body());
+    }
+
+    @Test
+    void connectionSurvivesARefusedBody() throws Exception {
+        HttpClient client = vertx.createHttpClient(new io.vertx.core.http.HttpClientOptions().setKeepAlive(true), new PoolOptions().setHttp1MaxSize(1));
+        try {
+            Buffer large = Buffer.buffer(new byte[4 * 1024 * 1024]);
+            HttpConnection[] first = new HttpConnection[1];
+            int status = await(client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setMethod(HttpMethod.POST)
+                    .setURI("/admin/realms/r/clients")).toCompletionStage().toCompletableFuture().thenCompose(request -> {
+                        first[0] = request.connection();
+                        return request.send(large).toCompletionStage().toCompletableFuture();
+                    }).thenApply(response -> response.statusCode()));
+            assertEquals(409, status);
+            HttpConnection[] second = new HttpConnection[1];
+            int next = await(client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setMethod(HttpMethod.POST)
+                    .setURI("/realms/r/protocol/openid-connect/token")).toCompletionStage().toCompletableFuture().thenCompose(request -> {
+                        second[0] = request.connection();
+                        return request.send("a=b").toCompletionStage().toCompletableFuture();
+                    }).thenApply(response -> response.statusCode()));
+            assertEquals(200, next);
+            assertTrue(first[0] == second[0], "the next request used the same connection");
+            assertEquals(1, seen.size());
+            assertFalse(seen.get(0).uri().contains("clients"));
+        } finally {
+            client.close();
+        }
+    }
+}

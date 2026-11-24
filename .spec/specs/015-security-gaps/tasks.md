@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-178, WriteGate.
+Next: T-179, Counts, logs and the caller.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -54,7 +54,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Phase D: gate
 
-- [ ] **T-178 WriteGate.**
+- [x] **T-178 WriteGate.**
   Classification in the public interceptor before admission, the refusal while recording with the rule's response or the JSON body in both styles, CORS, forwarding while asleep (`R-PRX-53`, `R-PRX-56` … `R-PRX-60`, `A-68`, `A-69`).
   Done when: `WriteGateTest` covers the cases of the mapping, including no upstream contacted on a refusal and reads never classified.
 

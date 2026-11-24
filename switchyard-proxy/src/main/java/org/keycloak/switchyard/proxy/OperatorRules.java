@@ -5,24 +5,30 @@ import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jboss.logging.Logger;
 
-/** The operator's rules file, read when the proxy starts; an invalid file stops the start (R-CFG-12, R-CFG-13). */
+/** The operator's rules file, read when the proxy starts and replaceable by a reload; an invalid file stops the start (R-CFG-12, R-CFG-13). */
 @Startup
 @ApplicationScoped
 public class OperatorRules {
 
     private static final Logger LOG = Logger.getLogger(OperatorRules.class);
 
-    private final Optional<WriteRules> rules;
+    private final AtomicReference<Optional<WriteRules>> rules;
 
     public OperatorRules(SwitchyardConfig config) {
-        this.rules = load(config.rulesFile());
+        this.rules = new AtomicReference<>(load(config.rulesFile()));
     }
 
     /** The operator's rules, or none when the option is not set. */
     public Optional<WriteRules> rules() {
-        return rules;
+        return rules.get();
+    }
+
+    /** Makes the rules the ones that {@link WriteGate} classifies with from the next request on. */
+    void replace(WriteRules next) {
+        rules.set(Optional.of(next));
     }
 
     static Optional<WriteRules> load(Optional<String> file) {

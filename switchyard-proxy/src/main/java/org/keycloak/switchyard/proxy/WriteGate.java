@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import io.vertx.core.Future;
+import io.vertx.core.Promise;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.json.JsonObject;
+import io.vertx.httpproxy.Body;
+import io.vertx.httpproxy.ProxyContext;
+import io.vertx.httpproxy.ProxyRequest;
+import io.vertx.httpproxy.ProxyResponse;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import java.util.List;
+import java.util.Optional;
+import org.keycloak.switchyard.common.CaptureState;
+
+/**
+ * Classifies the writes of the public listener as open, frozen or unknown and refuses the frozen and unknown ones while Switchyard records
+ * (R-PRX-53, R-PRX-56 to R-PRX-60, D-193, D-195, D-197, D-198, D-204); it runs before the cutover's admission and the hold.
+ */
+@ApplicationScoped
+public class WriteGate {
+
+    private static final int DEFAULT_STATUS = 409;
+    private static final int KEY_LIMIT = 200;
+    private static final String NEXT_FROZEN = "make the edit after Switchyard sleeps, or on both clusters directly if it is urgent";
+    private static final String NEXT_UNKNOWN = "add a rule for the endpoint to the proxy's rules file as open or frozen, or make the edit after Switchyard sleeps,"
+            + " or on both clusters directly if it is urgent";
+
+    @Inject
+    StateStore modes;
+
+    @Inject
+    OperatorRules operatorRules;
+
+    /** How a write is classified; {@code rule} is the frozen rule, {@code key} the unknown write's key. */
+    record Classification(Kind kind, WriteRules.Rule rule, String key) {
+        enum Kind { OPEN, FROZEN, UNKNOWN }
+
+        static final Classification OPEN = new Classification(Kind.OPEN, null, null);
+    }
+
+    /** What the proxy answers instead of forwarding. */
+    record Refusal(int status, StatusCode code, String reason, String next, String errorStyle, String mediaType, String body) {
+    }
+
+    /**
+     * Completes with the refusal of a write that is frozen or unknown while Switchyard records, otherwise with {@code null}, and then the request is forwarded.
+     * The capture state is read once (D-193).
+     */
+    Future<Refusal> check(ProxyRequest request) {
+        String method = request.getMethod().name();
+        if (!WriteRules.WRITE_METHODS.contains(method)) {
+            return Future.succeededFuture();
+        }
+        String uri = request.getURI();
+        int query = uri.indexOf('?');
+        List<List<String>> forms;
+        try {
+            forms = KeycloakPath.forms(query < 0 ? uri : uri.substring(0, query));
+        } catch (KeycloakPath.MalformedPathException e) {
+            return Future.succeededFuture();
+        }
+        forms = forms.stream().filter(WriteGate::underWritePrefix).toList();
+        if (forms.isEmpty()) {
+            return Future.succeededFuture();
+        }
+        boolean recording = modes.current().capture() == CaptureState.RECORDING;
+        WriteRules.Rule frozen = null;
+        WriteRules.Rule membersCandidate = null;
+        String unknown = null;
+        for (List<String> form : forms) {
+            Optional<WriteRules.Rule> match = match(method, form);
+            if (match.isEmpty()) {
+                unknown = unknown == null ? key(method, form) : unknown;
+            } else if (match.get().category() == WriteRules.Category.FROZEN) {
+                if (isScimGroupPatch(method, form, match.get())) {
+                    membersCandidate = membersCandidate == null ? match.get() : membersCandidate;
+                } else {
+                    frozen = frozen == null ? match.get() : frozen;
+                }
+            }
+        }
+        if (frozen != null || membersCandidate == null) {
+            return Future.succeededFuture(decide(request, recording, classification(frozen, unknown)));
+        }
+        if (!recording) {
+            return Future.succeededFuture(decide(request, false, classification(membersCandidate, unknown)));
+        }
+        WriteRules.Rule candidate = membersCandidate;
+        String unknownKey = unknown;
+        return readMembersPatch(request).map(membersOnly -> decide(request, true,
+                classification(membersOnly ? null : candidate, unknownKey)));
+    }
+
+    /** Answers the refusal from the interceptor without sending upstream and keeps the connection open (D-204). */
+    ProxyResponse respond(ProxyContext context, Refusal refusal) {
+        ProxyRequest request = context.request();
+        String origin = request.headers().get("Origin");
+        ProxyResponse response = request.release().response().setStatusCode(refusal.status());
+        if (refusal.mediaType() != null) {
+            response.putHeader("Content-Type", refusal.mediaType()).setBody(Body.body(Buffer.buffer(refusal.body(), "UTF-8")));
+        } else {
+            response.putHeader("Content-Type", "application/json").setBody(Body.body(Buffer.buffer(json(refusal).encode(), "UTF-8")));
+        }
+        if (origin != null) {
+            try {
+                response.putHeader("Access-Control-Allow-Origin", origin).putHeader("Vary", "Origin");
+            } catch (IllegalArgumentException e) {
+                // an origin that is no header value cannot be echoed
+            }
+        }
+        return response;
+    }
+
+    private static JsonObject json(Refusal refusal) {
+        String error;
+        String description;
+        if ("oauth".equals(refusal.errorStyle())) {
+            error = refusal.code().name().toLowerCase(java.util.Locale.ROOT);
+            description = refusal.reason() + "; " + refusal.next();
+        } else {
+            error = refusal.reason();
+            description = refusal.next();
+        }
+        return new JsonObject().put("code", refusal.code().name()).put("reason", refusal.reason()).put("next", refusal.next())
+                .put("error", error).put("error_description", description);
+    }
+
+    /**
+     * Where a forwarded write that is frozen or unknown is seen while Switchyard sleeps; counting and warning (R-PRX-57, R-LOG-4) hook in here.
+     */
+    void forwardedWhileSleeping(String method, Classification classification) {
+    }
+
+    private Refusal decide(ProxyRequest request, boolean recording, Classification classification) {
+        if (classification.kind() == Classification.Kind.OPEN) {
+            return null;
+        }
+        String method = request.getMethod().name();
+        if (!recording) {
+            forwardedWhileSleeping(method, classification);
+            return null;
+        }
+        if (classification.kind() == Classification.Kind.UNKNOWN) {
+            return new Refusal(DEFAULT_STATUS, StatusCode.UNKNOWN_WRITE,
+                    "Switchyard is recording and refuses a write that no rule classifies: " + classification.key(), NEXT_UNKNOWN, null, null, null);
+        }
+        WriteRules.Rule rule = classification.rule();
+        WriteRules.Response own = rule.response();
+        StatusCode code = rule.code() == null ? StatusCode.STRUCTURAL_FREEZE : StatusCode.valueOf(rule.code());
+        int status = own.status() != null ? own.status() : DEFAULT_STATUS;
+        String reason = own.message() != null ? own.message()
+                : "Switchyard is recording and freezes this edit: " + method + " is refused by the rule " + rule.name();
+        return new Refusal(status, code, reason, NEXT_FROZEN, rule.errorStyle(), own.mediaType(), own.body());
+    }
+
+    private static Classification classification(WriteRules.Rule frozen, String unknown) {
+        if (frozen != null) {
+            return new Classification(Classification.Kind.FROZEN, frozen, null);
+        }
+        return unknown != null ? new Classification(Classification.Kind.UNKNOWN, null, unknown) : Classification.OPEN;
+    }
+
+    private Optional<WriteRules.Rule> match(String method, List<String> form) {
+        Optional<WriteRules.Rule> operator = operatorRules.rules().flatMap(rules -> rules.match(method, form));
+        return operator.isPresent() ? operator : WriteRules.builtin().match(method, form);
+    }
+
+    private static boolean underWritePrefix(List<String> form) {
+        return form.size() >= 2 && form.get(0).equals("admin") || form.size() >= 3 && form.get(0).equals("realms");
+    }
+
+    /** The built-in frozen rule of SCIM's groups, which a members-only {@code PATCH} of one group leaves open (R-PRX-55, D-198). */
+    private static boolean isScimGroupPatch(String method, List<String> form, WriteRules.Rule rule) {
+        return method.equals("PATCH") && rule.code() != null && form.size() == 6 && form.get(0).equals("realms")
+                && form.get(2).equals("scim") && form.get(3).equals("v2") && form.get(4).equals("Groups");
+    }
+
+    /** The unknown write's key: the method and the path up to and including the provider segment (R-PRX-57). */
+    static String key(String method, List<String> form) {
+        boolean admin = form.get(0).equals("admin");
+        boolean inRealm = admin ? form.size() >= 3 && form.get(1).equals("realms") : true;
+        int provider = admin ? (inRealm ? 3 : 1) : 2;
+        int realm = admin ? 2 : 1;
+        var path = new StringBuilder();
+        for (int i = 0; i <= Math.min(provider, form.size() - 1); i++) {
+            path.append('/').append(inRealm && i == realm ? "{realm}" : form.get(i));
+        }
+        if (form.size() > provider + 1) {
+            path.append("/…");
+        }
+        String text = method + " " + path;
+        return text.length() <= KEY_LIMIT ? text : text.substring(0, KEY_LIMIT) + "…";
+    }
+
+    /** Reads the body up to {@link ScimMembersPatch#MAX_BODY_BYTES} and sets it back, so it still reaches the upstream whole (D-198, D-204). */
+    private static Future<Boolean> readMembersPatch(ProxyRequest request) {
+        Body body = request.getBody();
+        if (body == null) {
+            return Future.succeededFuture(false);
+        }
+        Buffer buffer = Buffer.buffer();
+        Promise<Boolean> done = Promise.promise();
+        var stream = body.stream();
+        stream.handler(chunk -> {
+            buffer.appendBuffer(chunk);
+            if (buffer.length() > ScimMembersPatch.MAX_BODY_BYTES) {
+                stream.handler(null);
+                done.tryComplete(false);
+            }
+        }).endHandler(v -> done.tryComplete(true)).exceptionHandler(done::tryFail).resume();
+        return done.future().map(fits -> {
+            if (!fits) {
+                return false;
+            }
+            request.setBody(Body.body(buffer));
+            return ScimMembersPatch.isMembersOnly(buffer.getBytes(), request.headers().get("Content-Encoding"));
+        });
+    }
+}

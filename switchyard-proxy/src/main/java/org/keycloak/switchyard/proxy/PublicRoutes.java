@@ -70,6 +70,9 @@ public class PublicRoutes {
     @Inject
     CutoverRun cutover;
 
+    @Inject
+    WriteGate gate;
+
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
     private volatile boolean registered;
@@ -84,7 +87,9 @@ public class PublicRoutes {
         proxy.addInterceptor(new ProxyInterceptor() {
             @Override
             public Future<ProxyResponse> handleProxyRequest(ProxyContext context) {
-                return prepare(context).compose(v -> context.sendRequest());
+                return gate.check(context.request()).compose(refusal -> refusal != null
+                        ? Future.succeededFuture(gate.respond(context, refusal))
+                        : prepare(context).compose(v -> context.sendRequest()));
             }
 
             @Override
@@ -171,7 +176,8 @@ public class PublicRoutes {
     private static void streamBodyWithoutLength(ProxyRequest request) {
         HttpServerRequest incoming = request.proxiedRequest();
         HttpVersion version = incoming.version();
-        if (version == HttpVersion.HTTP_1_0 || version == HttpVersion.HTTP_1_1 || incoming.headers().contains("Content-Length")) {
+        if (version == HttpVersion.HTTP_1_0 || version == HttpVersion.HTTP_1_1 || incoming.headers().contains("Content-Length")
+                || request.getBody() != null && request.getBody().length() >= 0) {
             return;
         }
         if (incoming.isEnded()) {

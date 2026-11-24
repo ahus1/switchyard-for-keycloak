@@ -59,6 +59,12 @@ public enum StatusCode {
     STATE_FILE_NOT_WRITABLE(Kind.REFUSAL),
     /** The queue of the target cluster is full (503). */
     QUEUE_FULL(Kind.REFUSAL),
+    /** A write that changes structure, which Switchyard does not replicate, while Switchyard records. */
+    STRUCTURAL_FREEZE(Kind.REFUSAL),
+    /** A write to the UMA resources, permissions and policies of users, which Switchyard does not replicate, while Switchyard records. */
+    UMA_FREEZE(Kind.REFUSAL),
+    /** A write that no rule classifies, refused while Switchyard records. */
+    UNKNOWN_WRITE(Kind.REFUSAL),
 
     /** Batches for a cluster failed or were rejected: fix the cause and resync. */
     RESYNC(Kind.ADVICE),

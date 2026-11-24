@@ -158,6 +158,9 @@ The first column names the code, see [Codes](#codes).
 | `PURGE_READY_TARGET` | `cluster BLUE is ready` | Stop the cluster and wait until the status shows it as not ready. |
 | `STATE_FILE_NOT_WRITABLE` | The proxy cannot write its state file; answered with `503`, and the previous mode or capture state stays. | Make the state directory writable and request again. |
 | `QUEUE_FULL` | The queue of the cluster is full; answered with `503` to the extension, which keeps the batch in its log. | Make the cluster ready or purge its queue, then resync from the Keycloak log. |
+| `STRUCTURAL_FREEZE` | `Switchyard is recording and freezes this edit: POST is refused by the rule …`; answered with `409`, or the status of the rule, to a write to the public listener that Switchyard does not replicate. | Make the edit after Switchyard sleeps, or on both clusters directly if it is urgent. |
+| `UMA_FREEZE` | As `STRUCTURAL_FREEZE`, for the UMA resources, permissions and policies of users. | As for `STRUCTURAL_FREEZE`. |
+| `UNKNOWN_WRITE` | `Switchyard is recording and refuses a write that no rule classifies: POST /admin/realms/{realm}/my-extension/…`; answered with `409`. | Add a rule for the endpoint, or make the edit after Switchyard sleeps, or on both clusters directly if it is urgent. |
 
 ## The status JSON
 
