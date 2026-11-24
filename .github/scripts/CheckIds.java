@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -23,6 +24,10 @@ import java.util.stream.Stream;
  * decision log, the registers, the specs and plans, and the user docs.
  * A requirement may be defined once in each file, as a later spec restates the requirements it changes.
  * A list item that starts with the ID and a colon summarises a definition made elsewhere.
+ * <p>
+ * When the checks pass, it prints each feature with the status of its spec, plan and tasks (R-DEV-16), and the next
+ * free number of each ID prefix, counted over every occurrence, so a retired or withdrawn ID is not handed out again
+ * (R-DEV-9, D-191).
  * Run from the repository root: {@code java .github/scripts/CheckIds.java}.
  */
 public class CheckIds {
@@ -64,7 +69,50 @@ public class CheckIds {
         if (!errors.isEmpty()) {
             System.exit(1);
         }
+        printFeatures();
+        printNextIds();
         System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path and the IDs in the user docs.");
+    }
+
+    private static void printFeatures() throws IOException {
+        System.out.println("Features (spec | plan | tasks):");
+        try (Stream<Path> dirs = Files.list(SPECS)) {
+            for (Path dir : dirs.filter(Files::isDirectory).sorted().toList()) {
+                List<String> states = new ArrayList<>();
+                for (String name : List.of("spec.md", "plan.md", "tasks.md")) {
+                    states.add(status(dir.resolve(name)));
+                }
+                System.out.println("  " + dir.getFileName() + ": " + String.join(" | ", states));
+            }
+        }
+    }
+
+    private static String status(Path file) throws IOException {
+        if (!Files.exists(file)) {
+            return "-";
+        }
+        for (String line : Files.readAllLines(file)) {
+            if (line.startsWith("Status:")) {
+                return line.substring("Status:".length()).trim().replaceAll("\\.$", "");
+            }
+        }
+        return "no status";
+    }
+
+    private static void printNextIds() throws IOException {
+        Pattern id = Pattern.compile("(?<![\\w-])((?:C|R|D|DV|CA|A|L|KF|TM|T)-(?:[A-Z]+-)?)(\\d+)(?![\\w-])");
+        Map<String, Integer> highest = new TreeMap<>();
+        List<Path> files = markdown(Path.of(".spec"), Path.of("docs"));
+        files.add(Path.of("AGENTS.md"));
+        for (Path file : files) {
+            Matcher matcher = id.matcher(Files.readString(file));
+            while (matcher.find()) {
+                highest.merge(matcher.group(1), Integer.parseInt(matcher.group(2)), Math::max);
+            }
+        }
+        StringBuilder next = new StringBuilder("Next free IDs:");
+        highest.forEach((prefix, number) -> next.append(' ').append(prefix).append(number + 1));
+        System.out.println(next);
     }
 
     private static void checkUserDocs(List<String> errors) throws IOException {

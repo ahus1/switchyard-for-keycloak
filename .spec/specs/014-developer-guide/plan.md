@@ -73,7 +73,7 @@ It writes each job's output to `dev/.generated/ci/<job>.log`, prints one line pe
 
 ## CheckIds.java
 
-- **Next free IDs (`R-DEV-9`).** The highest number of each prefix, over every occurrence in `.spec/`, `docs/` and `AGENTS.md`, comments included, so a retired `TM-*` counts; `T-*` is added to the pattern for this only; the output is one line, such as `Next: A-68 D-193 KF-18 L-35 R-DEV-23 T-157 TM-22`.
+- **Next free IDs (`R-DEV-9`).** The highest number of each prefix, over every occurrence in `.spec/`, `docs/` and `AGENTS.md`, comments included, so a retired `TM-*` counts; `T-*` is added to the pattern for this only; the output is one line that starts with `Next free IDs:`, since an example with real numbers would raise them.
 - **Features (`R-DEV-16`).** One line per folder under `.spec/specs/` with the `Status:` line of its spec, plan and tasks, or `-` for a missing file.
 - **Status and boxes (`R-DEV-20`).** A `tasks.md` with every box ticked has the status `accepted` or `done, awaiting acceptance`; a `tasks.md` with the status `accepted` has no open box.
 - **Handover (`R-DEV-10`).** A `tasks.md` whose status is neither `accepted` nor a draft has a section `## Handover` with a line that starts with `Next:`.

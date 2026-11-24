@@ -1,10 +1,10 @@
 # 014 Developer guide: tasks
 
-Status: draft; not reviewed.
+Status: approved; in implementation.
 
 ## Handover
 
-Next: review of these tasks.
+Next: T-158, the status, boxes and handover checks in CheckIds.java.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -17,7 +17,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
 
 ## Phase A: checks
 
-- [ ] **T-157 Next free IDs and features in CheckIds.java.**
+- [x] **T-157 Next free IDs and features in CheckIds.java.**
   The next free number per prefix over every occurrence in `.spec/`, `docs/` and `AGENTS.md`, comments included, with `T-` added for this only (`R-DEV-9`, `D-191`), and one line per feature with the `Status:` lines of its spec, plan and tasks (`R-DEV-16`).
   Done when: the output shows both, and the next free IDs match a manual search for `D-`, `TM-` and `T-`.
 
