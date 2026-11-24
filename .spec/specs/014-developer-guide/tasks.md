@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-160, the scripts per CI job, with a sub-agent; T-164 and on in the main loop meanwhile.
+Next: T-165, the recipes; T-160 with its sub-agent meanwhile.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -49,7 +49,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   `.spec/roadmap.md` with the parts of Milestone 2 still to come, Milestone 3 and the later ideas, with their decisions, and the done milestones as one line with links to their accepted specs (`R-DEV-7`).
   Done when: each milestone and idea of `AGENTS.md` is in the roadmap, with the same decisions.
 
-- [ ] **T-164 Code map, testing and Keycloak research.**
+- [x] **T-164 Code map, testing and Keycloak research.**
   `docs/development/code-map.md`, `testing.md` and `keycloak-research.md`, each with the sentence of `R-DEV-13`, naming packages and not classes, and linking instead of repeating (`R-DEV-1`, `R-DEV-3`, `R-DEV-4`, `R-DEV-6`).
   Done when: each package that `code-map.md` names exists; the test rules of `AGENTS.md` are all in `testing.md`.
 

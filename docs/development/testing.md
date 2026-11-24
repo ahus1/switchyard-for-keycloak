@@ -1,0 +1,44 @@
+# Testing
+
+Read this page before you add, change or remove a test.
+[CONTRIBUTING.md](../../CONTRIBUTING.md#tests) has the commands, and the constitution's testing rules apply to every test.
+
+## Kinds of tests
+
+- Unit tests sit next to the code in each module, and cover logic that needs no Keycloak, such as the proxy's routing, queue and cutover against fake clusters, and the extension's capture context and proxies.
+- The extension's behaviour is verified against real Keycloak containers, not against mocks of Keycloak's internals.
+- The end-to-end tests in `switchyard-e2e` run `BLUE`, `GREEN`, their databases and the proxy in containers, one test class per area.
+
+## The shared environment
+
+All end-to-end test classes share one container environment, which starts once per run and takes most of the runtime, about 40 seconds.
+So each test:
+
+- creates its own users and sessions, and does not rely on what another test created;
+- leaves the proxy in mode `BLUE`, with both clusters running and Switchyard recording;
+- waits for observable conditions, such as delivery or readiness, with bounded timeouts, never with fixed sleeps;
+- releases what it holds, such as a database lock, in a `finally` block, so a failure does not slow the tests after it.
+
+## Helpers
+
+The test package of `switchyard-e2e` has helpers for what most tests need: the shared environment and its diagnostics, creating a user with credentials, a browser that logs in through the proxy, waiting until the proxy delivered every batch, reading a user's sessions on a cluster, posting a batch to an apply endpoint, and holding a row lock in the database to provoke a race.
+Use them before writing your own, and add a helper there when two tests need the same steps.
+The proxy's tests share a fake cluster and helpers for refusals in their package.
+
+## Extended profile
+
+Tests that need an environment of their own or many repeated runs, such as several nodes per cluster or the `stateless` feature, run only with `./mvnw -B verify -Pextended`.
+A new one goes into the profile's includes and the default build's excludes in `switchyard-e2e/pom.xml`.
+They run where a feature's plan says, at the end of each feature's implementation, and weekly in CI.
+
+## Runtime budget
+
+Report the runtime after each full verify.
+Raise it with the maintainer when the full verify exceeds 5 minutes, or when one test class runs longer than a minute beyond the environment's start.
+A timeout that a test waits out on purpose, such as a drain or a lock, gets the shortest value that still shows the behaviour.
+
+## Removing a test
+
+A test either verifies behaviour or explores, such as a spike or a first proof of an environment.
+Remove a test, or fold it into another, when it no longer serves a purpose, for example when a later test covers the same behaviour, so the runs stay fast.
+Keep the feature plan's mapping from requirement to test correct when you do.
