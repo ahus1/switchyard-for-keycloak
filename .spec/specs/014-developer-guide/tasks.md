@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-159 and T-160, the pinned tools and the scripts per CI job, with sub-agents; T-163 and on in the main loop meanwhile.
+Next: T-160, the scripts per CI job, with a sub-agent; T-164 and on in the main loop meanwhile.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -27,7 +27,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
 
 ## Phase B: tooling
 
-- [ ] **T-159 Pinned tools and their weekly check.**
+- [x] **T-159 Pinned tools and their weekly check.**
   `.github/tools.env` with lychee, actionlint, minikube and zizmor; the setup steps of `ci.yml` source it; `.github/scripts/tool-updates.sh` and `.github/workflows/tool-updates.yml`, weekly and on demand (`R-DEV-22`, `D-187`, `D-192`).
   Done when: the script run locally with one version lowered on a temporary edit lists that tool and, as committed, lists only tools really behind; actionlint, zizmor and ShellCheck pass.
 

@@ -87,6 +87,9 @@ lychee --no-progress '**/*.md'
 java .github/scripts/CheckIds.java
 ```
 
+CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor at its version there.
+A weekly workflow opens an issue when one of them has a release that is a week old; update the version and its checksum together.
+
 ## Pull requests
 
 - Link the issue the pull request closes, and the spec it implements or changes.

@@ -1,0 +1,28 @@
+name: Tool updates
+
+on:
+  schedule:
+    - cron: '17 5 * * 2'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tool-updates
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Dependabot updates only the pinned actions, so this opens an issue for each tool in .github/tools.env that is behind (R-DEV-22, D-192)
+      - run: .github/scripts/tool-updates.sh --issues
+        env:
+          GH_TOKEN: ${{ github.token }}

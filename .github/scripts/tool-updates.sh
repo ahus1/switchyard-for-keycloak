@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Lists the tools pinned in .github/tools.env that are behind their latest release, and with --issues opens one issue per tool and version (R-DEV-22, D-192).
+# A release younger than 7 days is skipped, as Dependabot's cooldown does.
+# Usage: tool-updates.sh [--issues]
+set -euo pipefail
+
+issues=false
+case "${1:-}" in
+  '') ;;
+  --issues) issues=true ;;
+  *) echo "Usage: $0 [--issues]" >&2; exit 2 ;;
+esac
+
+cd "$(dirname "$0")/../.."
+# shellcheck disable=SC1091 # the file is in the repository, which shellcheck does not follow without -x
+. .github/tools.env
+
+cooldown_days=7
+now=$(date +%s)
+behind=0
+
+check() {
+  local tool=$1 repo=$2 pinned=$3 tag_prefix=$4
+  local release tag published version age_days title body
+  release=$(gh api "repos/$repo/releases/latest")
+  tag=$(jq -r .tag_name <<< "$release")
+  published=$(jq -r .published_at <<< "$release")
+  version=${tag#"$tag_prefix"}
+  version=${version#v}
+  [ "$version" != "$pinned" ] || return 0
+  age_days=$(( (now - $(date -d "$published" +%s)) / 86400 ))
+  [ "$age_days" -ge "$cooldown_days" ] || return 0
+  echo "$tool $pinned -> $version"
+  behind=$((behind + 1))
+  $issues || return 0
+  title="Update $tool to $version"
+  if gh issue list --state open --search "in:title \"$title\"" --json title -q '.[].title' | grep -qxF "$title"; then
+    return 0
+  fi
+  body="$tool is pinned at $pinned in \`.github/tools.env\`, and [$version](https://github.com/$repo/releases/tag/$tag) has been out for $age_days days.
+Update the version in \`.github/tools.env\`, and update the checksum with it, where the file has one for the tool."
+  gh issue create --title "$title" --body "$body" > /dev/null
+}
+
+check lychee lycheeverse/lychee "$LYCHEE_VERSION" lychee-
+check actionlint rhysd/actionlint "$ACTIONLINT_VERSION" ''
+check minikube kubernetes/minikube "$MINIKUBE_VERSION" ''
+check zizmor zizmorcore/zizmor "$ZIZMOR_VERSION" ''
+
+echo "$behind tool(s) behind their latest release"

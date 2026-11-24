@@ -37,10 +37,12 @@ while IFS= read -r file; do
     package.json | package-lock.json | .markdownlint-cli2.jsonc | lychee.toml | .github/markdownlint/* | .github/scripts/CheckIds.java) markdown=true ;;
     # CheckIds compares the default upgrade path with the POM
     pom.xml | .github/supported-versions.json) markdown=true; code=true ;;
+    # the pinned tools that the Compose, Kubernetes, docs and lint jobs download; code stays false
+    .github/tools.env) markdown=true ;;
     *) code=true ;;
   esac
   case "$file" in
-    .github/workflows/* | .github/dependabot.yml | *.sh) workflows=true ;;
+    .github/workflows/* | .github/dependabot.yml | .github/tools.env | *.sh) workflows=true ;;
   esac
   case "$file" in
     # the jobs themselves and this filter
@@ -50,6 +52,7 @@ while IFS= read -r file; do
     # the ZIP that the Compose job unpacks, and the helper scripts that its bin/ links to
     switchyard-dist/* | dev/*) compose=true ;;
     examples/kubernetes/*) kubernetes=true ;;
+    .github/tools.env) compose=true; kubernetes=true ;;
     .github/supported-versions.json) matrix=true ;;
   esac
 done <<< "$files"
