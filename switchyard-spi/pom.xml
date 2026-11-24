@@ -59,6 +59,13 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <!-- the Scopes enum of GlobalComponentRegistry's @Scope, so javac does not warn about an unknown enum constant -->
+            <groupId>org.infinispan</groupId>
+            <artifactId>infinispan-component-annotations</artifactId>
+            <version>${infinispan.baseline.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-core</artifactId>
             <version>${micrometer.version}</version>

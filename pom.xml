@@ -36,6 +36,8 @@
 
         <!-- the SPI compile baseline and the latest supported version (plan, Versions) -->
         <keycloak.baseline.version>26.6.4</keycloak.baseline.version>
+        <!-- the Infinispan release of the baseline, for the annotations that infinispan-core does not pass on -->
+        <infinispan.baseline.version>16.0.8</infinispan.baseline.version>
         <keycloak.latest.version>26.8.2</keycloak.latest.version>
         <!-- the clusters in the end-to-end tests; a matrix job overrides them, not the compile baseline (D-140) -->
         <keycloak.blue.version>${keycloak.baseline.version}</keycloak.blue.version>
