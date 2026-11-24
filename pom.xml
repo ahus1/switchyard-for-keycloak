@@ -71,6 +71,21 @@
         <versions-plugin.version>2.25.2</versions-plugin.version>
     </properties>
 
+    <repositories>
+        <!-- Keycloak's keycloak-quarkus-parent declares the JBoss repository, which Maven then asks before Central;
+             everything is on Central, so this same ID turns it off and a slow or failing JBoss repository cannot stall the build -->
+        <repository>
+            <id>jboss-public-repository</id>
+            <url>https://repository.jboss.org/nexus/content/groups/public/</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
+
     <dependencyManagement>
         <dependencies>
             <dependency>
