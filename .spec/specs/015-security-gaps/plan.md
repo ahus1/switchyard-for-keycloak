@@ -58,6 +58,20 @@ Investigation 1, the write endpoints (T-170):
   - Locators make some odd but real routes, such as `policy/{type}/{type}` and `protocol/openid-connect/registrations/device`; the lists keep them.
 - The spec change: the admin API of SSF in 26.7 was not in `R-PRX-54`; it opens as above, and `subjects/add`, `subjects/remove` and `subjects/ignore` stay frozen, since they also mark organizations (user decision).
 
+Investigation 2, the forms of a path (T-171):
+
+- Probed with `curl` against `start-dev` containers of 26.6.4, 26.7.5 and 26.8.2, once with the defaults and once with `http-accept-non-normalized-paths=true`, on `POST /admin/realms/master/clear-realm-cache` and `POST /realms/master/clients-registrations/default`; the three versions answered alike in every case.
+- Paths are case-sensitive: `CLEAR-REALM-CACHE`, `/Admin`, `/Realms` and `DEFAULT` answer `404`; `/admin/Realms/…` answers `405` from the admin root's catch-all, which is no write.
+- `X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`, `?_method=` and `?x-http-method-override=` on a `GET` are ignored, and `HEAD` is no `POST`: all answer `405`; `A-70` holds.
+- A trailing slash matches the same endpoint.
+- With the defaults, Keycloak's `RejectNonNormalizedPathFilter` answers `400` to repeated slashes, matrix parameters in any segment, percent-encoded unreserved characters such as `%2D`, dot segments, encoded or not, and a backslash.
+  This is a security feature, on by default, so that path filters in front of Keycloak do not miss odd forms of a path that no client needs.
+- With `http-accept-non-normalized-paths=true`, an option that every supported version has, deprecated, all of these but the backslash match the normalized endpoint: repeated slashes, matrix parameters in any segment, percent-encoded characters, and `.` and `..`, also as `%2e`; a literal backslash still answers `400`.
+- An encoded slash, `%2F` or `%2f`, and an encoded backslash, `%5C`, do not split a segment: the path matches nothing and answers `404`.
+- So `KeycloakPath` yields the two forms of `ExtensionPaths`, split then decode and decode then split, each with matrix parameters stripped per segment, empty and `.` segments dropped, which covers the trailing slash and repeated slashes, and `..` resolved; it compares case-sensitively.
+  The decode-then-split form also splits on `%2F`, which Keycloak does not, so by `R-PRX-58` it can only make a write frozen or unknown, never open; a malformed percent-encoding stays an error, as in `ExtensionPaths`.
+  The proxy classifies every form, whether or not the operator sets the option (`R-PRX-58`); no spec change.
+
 ## switchyard-common
 
 - `NodeReport.Facts` keeps its shape; the extension adds the SPIs `realm-restapi-extension` and `admin-realm-restapi-extension` to `providers`, which are reported but not wrapped (`R-PRE-13`).
