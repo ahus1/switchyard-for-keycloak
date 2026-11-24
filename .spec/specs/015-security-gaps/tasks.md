@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-172, the refusal from the interceptor.
+Next: T-173, SSF and SCIM in the environment.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -24,7 +24,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   `A-70` on each supported version, against a running Keycloak: case, method-override headers, a trailing slash, repeated slashes, matrix parameters and encoded slashes (investigation 2).
   Done when: the plan's investigation notes name the forms that Keycloak matches per version and the forms `KeycloakPath` yields.
 
-- [ ] **T-172 Refusal from the interceptor.**
+- [x] **T-172 Refusal from the interceptor.**
   A spike in the proxy's tests: an interceptor of vertx-http-proxy answers without sending upstream while the client still sends a body, over HTTP/1.1 with keep-alive and over HTTP/2, and reads a bounded body and still forwards it (investigation 3).
   Done when: the plan's investigation notes record the behaviour, and a new decision records how `WriteGate` answers; the spike is removed or becomes a case of `WriteGateTest`.
 

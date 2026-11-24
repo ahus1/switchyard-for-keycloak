@@ -72,6 +72,16 @@ Investigation 2, the forms of a path (T-171):
   The decode-then-split form also splits on `%2F`, which Keycloak does not, so by `R-PRX-58` it can only make a write frozen or unknown, never open; a malformed percent-encoding stays an error, as in `ExtensionPaths`.
   The proxy classifies every form, whether or not the operator sets the option (`R-PRX-58`); no spec change.
 
+Investigation 3, the refusal from the interceptor (T-172):
+
+- A spike in the proxy's tests ran vertx-http-proxy 4.5.35, the version of Quarkus 3.40, in front of a stub upstream, with HTTP/1.1 keep-alive and HTTP/2 over cleartext with prior knowledge, and a pool of one connection, so the next request shows whether the connection survived.
+- An interceptor answers without sending upstream when `handleProxyRequest` returns `context.request().release().response()` with the status, headers and body set, without calling `sendRequest`; `release()` resumes the paused request body, which Vert.x then reads and discards.
+  The interceptors' `handleProxyResponse` still runs for that response, so the response step sees refusals too.
+- A refused `POST` of 8 MiB, with `Content-Length` or chunked, and one whose client sent only its first 64 KiB before the answer and the rest after it, all got the refusal, the stub saw no request, the client saw no error, and the next request used the same connection, on both protocols.
+- A body read in the interceptor up to a limit of 1 MiB and set back with `setBody` reaches the upstream whole, with `Content-Length` or chunked, on both protocols; a body over the limit is refused once the limit is passed, without waiting for the rest, with the same result as above.
+- So `WriteGate` answers as `D-204` says, and `ScimMembersPatch` reads its body this way; the risk that a refusal closes a connection does not hold; no spec change.
+  The spike is removed; `WriteGateTest` covers the reused connection after a refused body on both protocols.
+
 ## switchyard-common
 
 - `NodeReport.Facts` keeps its shape; the extension adds the SPIs `realm-restapi-extension` and `admin-realm-restapi-extension` to `providers`, which are reported but not wrapped (`R-PRE-13`).
@@ -127,7 +137,7 @@ Investigation 2, the forms of a path (T-171):
 
 - `WriteGate` classifies in the public proxy's interceptor, before the cutover's admission and the hold, so a refused write takes no admission and waits for no batch (`D-193`); it runs only for writes under `/admin/` and `/realms/{realm}/`.
 - A write is frozen when any form is frozen, unknown when any form is unknown and none is frozen, and open otherwise (`R-PRX-58`); the unknown key is the method and the path up to and including the provider segment, `POST /admin/realms/{realm}/my-extension/…`, or the first segment after `/admin/` outside a realm.
-- While the desired capture state is `RECORDING`, `WriteGate` answers a frozen or unknown write from the interceptor without sending it upstream (investigation 3), with the rule's response or the JSON body of `R-PRX-59`:
+- While the desired capture state is `RECORDING`, `WriteGate` answers a frozen or unknown write from the interceptor without sending it upstream (investigation 3, `D-204`), with the rule's response or the JSON body of `R-PRX-59`:
 
   ```json
   {"code":"STRUCTURAL_FREEZE","reason":"…","next":"…","error":"…","error_description":"…"}
@@ -198,6 +208,10 @@ Investigation 2, the forms of a path (T-171):
 - `D-201` The lists of write endpoints per version come from a generator over Keycloak's sources, reviewed by hand, and are checked in as test resources; listing the routes of a running Keycloak was rejected, since Quarkus REST does not list sub-resource locators' paths.
 - `D-202` The reload answers `RULES_INVALID` and `RULES_FILE_NOT_SET` as codes of their own, so a script can tell a bad file from a missing option (`D-175`).
 - `D-203` The caller's unverified claims are logged as a JSON object with every character outside printable ASCII escaped, not filtered by an allow-list of characters: escaping keeps the value an administrator searches for, such as a client ID that is a URL, while no byte of it can break the line, and tools can parse it; replacing or dropping characters was rejected, since the logged value would then match no client.
+- `D-204` `WriteGate` refuses from `handleProxyRequest` by returning `request.release().response()` with the refusal set, without `sendRequest` and without `Connection: close`, so Vert.x discards the rest of the body and the connection stays open on HTTP/1.1 and HTTP/2 (investigation 3); a body that a rule reads is read up to its limit and set back with `setBody`, and refused once over it.
+  Why: the refusal stays in the interceptor where the classification is (`D-193`), and a client such as the admin console keeps its connection.
+  Rejected: a Vert.x Web handler before the proxy, which would need its own body handling and duplicate the interceptor's state; closing the connection after a refusal, which costs the client a new connection and TLS handshake for no gain; a reset of the HTTP/2 stream, which a client reports as a network error instead of the refusal.
+  Revisit: when Quarkus moves to Vert.x 5 and vertx-http-proxy 5, whose interceptor API changes.
 
 ## Requirement → verification mapping
 
@@ -205,7 +219,7 @@ Investigation 2, the forms of a path (T-171):
 |---|---|
 | `R-PRX-53`, `R-PRX-58`, `A-68`, `A-70` | `KeycloakPathTest` (forms; the former `ExtensionPathsTest`), `WriteGateTest` (proxy, unit: classification order, any form frozen, reads never classified), `PublicBlockIT` |
 | `R-PRX-54`, `R-PRX-55`, `R-TST-3` | `BuiltInRulesTest` (each line of the lists per version classified as expected, none unknown), `ScimMembersPatchTest` |
-| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (status, codes, both body styles, CORS, no upstream contacted, forwarded while asleep) |
+| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (status, codes, both body styles, CORS, no upstream contacted, the connection reused after a refused body on HTTP/1.1 and HTTP/2, forwarded while asleep) |
 | `R-CFG-12`, `R-CFG-13` | `WriteRulesTest` (format, validation errors, named responses, anchors refused), `RulesReloadTest` (proxy, Quarkus test: `200`, `400`, `409`, `401`, the `INFO` diff, the throttling reset, a failed start), `ReferencePageTest` |
 | `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest` (JWT, JWE, opaque, malformed, an oversized header), `LogValuesTest` (common: long values, newlines, escape sequences, U+202E, quotes and backslashes), `ApplyIT` (the failed authentication names the endpoint, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-STA-18`, `R-STA-19`, `R-STA-20` | `StatusTest`, `StatusPageTest` |
@@ -221,6 +235,5 @@ The extended tests run at the end.
 
 - A built-in rule that freezes an endpoint that clients use during normal operation breaks them for the whole window; the lists of investigation 1 and the review of each open and frozen entry are the guard, and an operator's rule opens one in an emergency.
 - The generator reads annotations, so it can miss an endpoint whose path is built at runtime; such an endpoint shows up as unknown, which fails closed while recording and warns while asleep.
-- Answering before the request's body arrives may close an HTTP/1.1 connection that a client reuses; investigation 3 decides, and a refused write is rare.
 - Accepted, with no special handling: a proxy of an earlier release that reads a state file with the new timeline kinds fails to start, since Milestone 2 guarantees no compatibility between releases.
 - `FreezeIT` changes the proxy's rules on the shared environment; it restores the empty file in a `finally` block, and the other tests rely on the built-in rules only.
