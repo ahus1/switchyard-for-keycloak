@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-168, AGENTS.md slimmed and its size checked.
+Next: T-169, the review of the living documents and the closing run of dev/ci.sh.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -67,7 +67,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
 
 ## Phase D: AGENTS.md and closing
 
-- [ ] **T-168 AGENTS.md.**
+- [x] **T-168 AGENTS.md.**
   The slimming of the plan: the feature list replaced by the statuses, the handover and the command of T-157 (`R-DEV-17`); the milestones, the module layout, the build commands and the test conventions replaced by links; the table from the kind of change to the page (`R-DEV-14`); the lookup of IDs by search (`R-DEV-18`); and the budget check of `R-DEV-21` in `CheckIds.java`.
   Done when: `AGENTS.md` has at most 10,240 bytes and `CheckIds.java` checks it, failing once on a temporary edit over the budget; each line removed from `AGENTS.md` is in a page, `CONTRIBUTING.md` or the roadmap, or named in the commit as dropped.
 

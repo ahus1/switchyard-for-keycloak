@@ -28,6 +28,7 @@ import java.util.stream.Stream;
  * It fails when a {@code tasks.md} has every task box ticked but is neither accepted nor done and awaiting acceptance,
  * or is accepted with a box open (R-DEV-20, D-190), and when one that is neither a draft nor accepted has no handover
  * with a {@code Next:} line (R-DEV-10).
+ * It fails when {@code AGENTS.md} exceeds 10 KB (R-DEV-21).
  * <p>
  * When the checks pass, it prints each feature with the status of its spec, plan and tasks (R-DEV-16), and the next
  * free number of each ID prefix, counted over every occurrence, so a retired or withdrawn ID is not handed out again
@@ -47,6 +48,8 @@ public class CheckIds {
     private static final Path DECISION_LOG = Path.of(".spec", "decisions.md");
 
     private static final Path SPECS = Path.of(".spec", "specs");
+
+    private static final long AGENTS_MAX_BYTES = 10 * 1024;
 
     public static void main(String[] args) throws IOException {
         List<String> errors = new ArrayList<>();
@@ -69,6 +72,7 @@ public class CheckIds {
         checkDefaultPath(errors);
         checkUserDocs(errors);
         checkTasks(errors);
+        checkAgentsSize(errors);
 
         errors.forEach(System.err::println);
         if (!errors.isEmpty()) {
@@ -76,7 +80,16 @@ public class CheckIds {
         }
         printFeatures();
         printNextIds();
-        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path and the IDs in the user docs.");
+        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path, the IDs in the user docs and the size of AGENTS.md.");
+    }
+
+    /** AGENTS.md is read in every session, so a rule that does not apply to every session goes to the developer guide (R-DEV-21). */
+    private static void checkAgentsSize(List<String> errors) throws IOException {
+        long size = Files.size(Path.of("AGENTS.md"));
+        if (size > AGENTS_MAX_BYTES) {
+            errors.add("AGENTS.md has " + size + " bytes, more than " + AGENTS_MAX_BYTES
+                    + "; move what not every session needs to docs/development/ (R-DEV-21)");
+        }
     }
 
     private static void checkTasks(List<String> errors) throws IOException {
