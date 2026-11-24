@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -51,7 +52,8 @@ class WriteGateTest {
 
     private static final Path RULES = Path.of("target", "write-gate-test-rules.yaml");
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String DEFAULT_NEXT = "make the edit after Switchyard sleeps, or on both clusters directly if it is urgent";
+    private static final String DEFAULT_MESSAGE = "This change is paused while Keycloak is being upgraded; try again later or contact your administrator";
+    private static final java.util.regex.Pattern REFERENCE = java.util.regex.Pattern.compile(" \\(reference ([0-9a-f]{8})\\)$");
 
     /** Gives this class its own application, because it sets the desired capture state and an operator's rules file. */
     public static class Own implements QuarkusTestProfile {
@@ -66,7 +68,7 @@ class WriteGateTest {
                             status: 423
                             message: users are locked here
                             mediaType: text/plain
-                            body: locked by the operator
+                            body: "locked by the operator, reference {reference}"
                           - path: /admin/realms/{realm}/groups/{group}/open-here
                             category: open
                           - path: /realms/{realm}/custom/{thing}
@@ -83,7 +85,8 @@ class WriteGateTest {
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
-            return Map.of("switchyard.rules-file", RULES.toAbsolutePath().toString());
+            return Map.of("switchyard.rules-file", RULES.toAbsolutePath().toString(),
+                    "quarkus.log.category.\"org.keycloak.switchyard.proxy.WriteGate\".level", "DEBUG");
         }
     }
 
@@ -190,9 +193,26 @@ class WriteGateTest {
         assertEquals(status, response.statusCode(), response.body());
         assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
         JsonNode body = MAPPER.readTree(response.body());
-        assertEquals(code.name(), body.path("code").asText());
+        assertTrue(stats.refused().containsKey(code), code.toString());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertEquals(List.of(), seen, "a refusal reaches no upstream");
         return body;
+    }
+
+    /** The body holds one field, the message and a reference; it names nothing of Switchyard, the rule, the request or the code. */
+    private static String assertNeutral(JsonNode body, String field, String message, String... secrets) {
+        assertEquals(List.of(field), java.util.stream.StreamSupport.stream(java.util.Spliterators.spliteratorUnknownSize(body.fieldNames(), 0), false).toList());
+        String text = body.path(field).asText();
+        var match = REFERENCE.matcher(text);
+        assertTrue(match.find(), text);
+        assertEquals(message, text.substring(0, match.start()));
+        for (String secret : List.of("Switchyard", "STRUCTURAL", "UMA_FREEZE", "UNKNOWN_WRITE", "recording")) {
+            assertFalse(body.toString().contains(secret), body.toString());
+        }
+        for (String secret : secrets) {
+            assertFalse(body.toString().contains(secret), body.toString());
+        }
+        return match.group(1);
     }
 
     private void assertForwarded(HttpResponse<String> response, String method, String path) {
@@ -204,31 +224,31 @@ class WriteGateTest {
     }
 
     @Test
-    void frozenWriteIsRefusedWithTheDefaultBody() throws Exception {
+    void frozenWriteIsRefusedWithTheNeutralKeycloakBody() throws Exception {
         var response = send("POST", "/admin/realms/r/clients", "{}");
         JsonNode body = assertRefused(response, 409, StatusCode.STRUCTURAL_FREEZE);
-        assertTrue(body.path("reason").asText().contains("POST"), response.body());
-        assertTrue(body.path("reason").asText().contains("/admin/realms/{realm}/clients/**"), response.body());
-        assertEquals(DEFAULT_NEXT, body.path("next").asText());
-        assertEquals(body.path("reason").asText(), body.path("error").asText());
-        assertEquals(DEFAULT_NEXT, body.path("error_description").asText());
+        assertNeutral(body, "errorMessage", DEFAULT_MESSAGE, "POST", "/admin/realms", "clients");
         assertTrue(response.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
         assertTrue(response.headers().firstValue("Vary").isEmpty());
     }
 
     @Test
-    void oauthStyleCarriesTheCodeInError() throws Exception {
+    void oauthStyleAnswersTemporarilyUnavailable() throws Exception {
         var response = send("POST", "/realms/r/clients-registrations/default", "{}");
         JsonNode body = assertRefused(response, 409, StatusCode.STRUCTURAL_FREEZE);
-        assertEquals("structural_freeze", body.path("error").asText());
-        assertEquals(body.path("reason").asText() + "; " + DEFAULT_NEXT, body.path("error_description").asText());
+        assertEquals("temporarily_unavailable", body.path("error").asText());
+        assertEquals(2, body.size());
+        String text = body.path("error_description").asText();
+        assertTrue(text.startsWith(DEFAULT_MESSAGE + " (reference "), text);
+        assertTrue(REFERENCE.matcher(text).find(), text);
+        assertFalse(body.toString().contains("Switchyard") || body.toString().contains("clients-registrations"), body.toString());
     }
 
     @Test
-    void umaWritesCarryTheirOwnCode() throws Exception {
+    void umaWritesAreCountedUnderTheirOwnCode() throws Exception {
         var response = send("PUT", "/realms/r/authz/protection/resource_set/abc", "{}");
         JsonNode body = assertRefused(response, 409, StatusCode.UMA_FREEZE);
-        assertEquals("uma_freeze", body.path("error").asText());
+        assertEquals("temporarily_unavailable", body.path("error").asText());
         assertRefused(send("DELETE", "/realms/r/account/resources/abc", null), 409, StatusCode.UMA_FREEZE);
     }
 
@@ -236,35 +256,47 @@ class WriteGateTest {
     void ssfStreamManagementAnswers403() throws Exception {
         var response = send("POST", "/realms/r/ssf/transmitter/streams", "{}");
         JsonNode body = assertRefused(response, 403, StatusCode.STRUCTURAL_FREEZE);
-        assertEquals("structural_freeze", body.path("error").asText());
+        assertEquals("temporarily_unavailable", body.path("error").asText());
     }
 
     @Test
-    void unknownWriteIsRefusedWithItsKey() throws Exception {
+    void unknownWriteIsRefusedWithoutItsKey() throws Exception {
         JsonNode body = assertRefused(send("POST", "/admin/realms/r/my-extension/a/b", "{}"), 409, StatusCode.UNKNOWN_WRITE);
-        assertTrue(body.path("reason").asText().contains("POST /admin/realms/{realm}/my-extension/…"), body.toString());
-        assertTrue(body.path("next").asText().contains("add a rule"), body.toString());
-        body = assertRefused(send("PUT", "/admin/my-extension/a", "{}"), 409, StatusCode.UNKNOWN_WRITE);
-        assertTrue(body.path("reason").asText().contains("PUT /admin/my-extension/…"), body.toString());
+        assertNeutral(body, "errorMessage", DEFAULT_MESSAGE, "my-extension", "POST");
         body = assertRefused(send("DELETE", "/realms/r/provider", null), 409, StatusCode.UNKNOWN_WRITE);
-        assertTrue(body.path("reason").asText().contains("DELETE /realms/{realm}/provider"), body.toString());
+        assertNeutral(body, "errorMessage", DEFAULT_MESSAGE, "provider", "DELETE");
     }
 
     @Test
-    void operatorRuleWithItsOwnResponseIsSentAsIs() throws Exception {
+    void theReferenceIsStablePerRuleAndDiffersBetweenRules() throws Exception {
+        String first = assertNeutral(assertRefused(send("POST", "/admin/realms/r/clients", "{}"), 409, StatusCode.STRUCTURAL_FREEZE), "errorMessage", DEFAULT_MESSAGE);
+        String again = assertNeutral(assertRefused(send("PUT", "/admin/realms/other/clients/c", "{}"), 409, StatusCode.STRUCTURAL_FREEZE), "errorMessage", DEFAULT_MESSAGE);
+        String other = assertNeutral(assertRefused(send("POST", "/admin/realms/r/roles", "{}"), 409, StatusCode.STRUCTURAL_FREEZE), "errorMessage", DEFAULT_MESSAGE);
+        assertEquals(first, again);
+        assertFalse(first.equals(other));
+    }
+
+    @Test
+    void validateRejectsABlankMessage() {
+        WriteGate.validateMessage(DEFAULT_MESSAGE);
+        assertThrows(IllegalStateException.class, () -> WriteGate.validateMessage(" "));
+    }
+
+    @Test
+    void operatorRuleWithItsOwnResponseIsSentWithTheReference() throws Exception {
         var response = send("POST", "/admin/realms/r/users/u1/lock", "{}");
         assertEquals(423, response.statusCode());
         assertEquals("text/plain", response.headers().firstValue("Content-Type").orElse(null));
-        assertEquals("locked by the operator", response.body());
+        assertTrue(response.body().matches("locked by the operator, reference [0-9a-f]{8}"), response.body());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertEquals(List.of(), seen);
     }
 
     @Test
-    void operatorMessageReplacesTheReasonAndStatusIsKept() throws Exception {
+    void operatorMessageReplacesTheConfiguredMessageAndStatusIsKept() throws Exception {
         var response = send("POST", "/realms/r/custom/x", "{}");
         JsonNode body = assertRefused(response, 451, StatusCode.STRUCTURAL_FREEZE);
-        assertEquals("custom things are frozen", body.path("reason").asText());
-        assertEquals("custom things are frozen", body.path("error").asText());
+        assertNeutral(body, "errorMessage", "custom things are frozen");
     }
 
     @Test
@@ -272,7 +304,7 @@ class WriteGateTest {
         assertForwarded(send("POST", "/admin/realms/r/groups/g1/open-here", "{}"), "POST", "/admin/realms/r/groups/g1/open-here");
         seen.clear();
         JsonNode body = assertRefused(send("POST", "/admin/realms/r/clients/c1/first", "{}"), 409, StatusCode.STRUCTURAL_FREEZE);
-        assertEquals("first rule", body.path("reason").asText());
+        assertNeutral(body, "errorMessage", "first rule");
     }
 
     @Test
@@ -384,11 +416,33 @@ class WriteGateTest {
         send("POST", "/admin/realms/r/roles", "{}");
         List<String> lines = lines(Level.INFO);
         assertEquals(2, lines.size(), lines.toString());
-        assertTrue(lines.get(0).startsWith("Refused a write with STRUCTURAL_FREEZE by the rule \"POST,PUT,PATCH,DELETE /admin/realms/{realm}/groups/**\": 1 refused since the last line"), lines.get(0));
+        assertTrue(lines.get(0).startsWith("Refused a write with STRUCTURAL_FREEZE by the rule \"POST,PUT,PATCH,DELETE /admin/realms/{realm}/groups/**\": 1 refused since the last line, reference "), lines.get(0));
+        assertTrue(lines.get(0).contains(", reference ") && lines.get(0).matches(".*, reference [0-9a-f]{8}, caller=.*"), lines.get(0));
         assertTrue(lines.get(0).endsWith("caller={\"azp\":\"console\",\"sid\":\"s\\u202e1\",\"verified\":false}"), lines.get(0));
         assertFalse(lines.get(0).contains("secret-user"));
         assertFalse(lines.get(1).contains("caller"), lines.get(1));
         assertEquals(List.of(), lines(Level.WARNING));
+    }
+
+    @Test
+    void everyRefusalLogsItsReferenceAtDebugAndTheThrottledLineNamesIt() throws Exception {
+        String bearer = "Bearer " + jwt("{\"azp\":\"console\"}");
+        String reference = null;
+        for (int i = 0; i < 2; i++) {
+            var response = send("POST", "/admin/realms/r/groups/g" + i + "?x=1", "{}", "Authorization", bearer);
+            var match = REFERENCE.matcher(MAPPER.readTree(response.body()).path("errorMessage").asText());
+            assertTrue(match.find());
+            reference = match.group(1);
+        }
+        send("POST", "/admin/realms/r/my-extension/a", "{}");
+        List<String> debug = logged.stream().filter(r -> r.getLevel().getName().equals("DEBUG")).map(r -> r.getMessage() + " " + java.util.Arrays.toString(r.getParameters())).toList();
+        assertEquals(3, debug.size(), debug.toString());
+        assertTrue(debug.get(0).contains("POST") && debug.get(0).contains("\"/admin/realms/r/groups/g0\"") && debug.get(0).contains(reference)
+                && debug.get(0).contains("caller={\"azp\":\"console\""), debug.get(0));
+        assertTrue(debug.get(1).contains("g1") && debug.get(1).contains(reference), debug.get(1));
+        assertEquals(1, lines(Level.INFO).size());
+        assertTrue(lines(Level.INFO).get(0).contains(", reference " + reference + ", caller="), lines(Level.INFO).get(0));
+        assertTrue(lines(Level.WARNING).get(0).matches(".*, reference [0-9a-f]{8}"), lines(Level.WARNING).get(0));
     }
 
     @Test

@@ -3,6 +3,7 @@ package org.keycloak.switchyard.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
@@ -24,6 +25,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +47,7 @@ class FreezeIT {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private static final String DEFAULT_MESSAGE = "This change is paused while Keycloak is being upgraded; try again later or contact your administrator";
     private static final String PATCH_OP = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
     private static final String UNKNOWN_KEY = "PUT /admin/realms/{realm}/switchyard-test/…";
     private static final String OPERATOR_MESSAGE = "The test's rule freezes this credential write";
@@ -132,24 +136,26 @@ class FreezeIT {
         JsonNode refusedBefore = refused();
 
         HttpResponse<String> role = adminViaProxy.send("POST", REALM_PATH + "/roles", json(Map.of("name", "freeze-role-" + suffix)));
-        assertRefused(role, 409, "STRUCTURAL_FREEZE");
+        String roleReference = assertRefused(role, 409, DEFAULT_MESSAGE);
 
         HttpResponse<String> registration = viaProxy("POST", "/clients-registrations/default", initialAccess, "application/json",
                 json(Map.of("clientId", "freeze-dcr-" + suffix)));
-        assertRefused(registration, 409, "STRUCTURAL_FREEZE");
-        assertEquals("structural_freeze", read(registration.body()).get("error").asText(), "the OAuth style of the registration's errors");
+        assertRefusedOAuth(registration, 409);
 
         HttpResponse<String> resource = viaProxy("POST", "/authz/protection/resource_set", token, "application/json",
                 json(Map.of("name", "freeze-uma-" + suffix, "resource_scopes", List.of("view"))));
-        assertRefused(resource, 409, "UMA_FREEZE");
-        assertEquals("uma_freeze", read(resource.body()).get("error").asText());
+        assertRefusedOAuth(resource, 409);
 
         HttpResponse<String> rename = viaProxy("PATCH", "/scim/v2/Groups/" + staffId, token, "application/scim+json",
                 json(Map.of("schemas", List.of(PATCH_OP), "Operations", List.of(Map.of("op", "replace", "path", "displayName", "value", "staff-" + suffix)))));
-        assertRefused(rename, 409, "STRUCTURAL_FREEZE");
+        assertRefused(rename, 409, DEFAULT_MESSAGE);
 
         HttpResponse<String> unknown = adminViaProxy.send("PUT", REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName", "Refused");
-        assertRefused(unknown, 409, "UNKNOWN_WRITE");
+        assertNotEquals(roleReference, assertRefused(unknown, 409, DEFAULT_MESSAGE), "a reference per rule or key");
+        HttpResponse<String> secondRole = adminViaProxy.send("POST", REALM_PATH + "/roles", json(Map.of("name", "freeze-role-2-" + suffix)));
+        assertEquals(roleReference, assertRefused(secondRole, 409, DEFAULT_MESSAGE), "the same reference for the same rule");
+        // the administrator finds the rule through the reference that the caller quotes (R-LOG-8)
+        assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("/admin/realms/{realm}/roles/**") && line.contains(roleReference)), roleReference);
 
         awaitDelivered();
         for (KeycloakNode node : List.of(blue, green)) {
@@ -161,7 +167,7 @@ class FreezeIT {
         assertEquals("[]", resources(blue, token, "freeze-uma-" + suffix).toString(), "no UMA resource on BLUE");
 
         JsonNode refusedAfter = refused();
-        assertEquals(3, count(refusedAfter, "STRUCTURAL_FREEZE") - count(refusedBefore, "STRUCTURAL_FREEZE"), refusedAfter.toString());
+        assertEquals(4, count(refusedAfter, "STRUCTURAL_FREEZE") - count(refusedBefore, "STRUCTURAL_FREEZE"), refusedAfter.toString());
         assertEquals(1, count(refusedAfter, "UMA_FREEZE") - count(refusedBefore, "UMA_FREEZE"), refusedAfter.toString());
         assertEquals(1, count(refusedAfter, "UNKNOWN_WRITE") - count(refusedBefore, "UNKNOWN_WRITE"), refusedAfter.toString());
     }
@@ -201,8 +207,7 @@ class FreezeIT {
 
             HttpResponse<String> frozen = adminViaProxy.send("POST", REALM_PATH + "/switchyard-test/users/" + user.id() + "/credentials",
                     json(otp("JBSWY3DPEHPK3PXP", "totp", "frozen")));
-            assertRefused(frozen, 403, "STRUCTURAL_FREEZE");
-            assertEquals(OPERATOR_MESSAGE, read(frozen.body()).get("reason").asText());
+            assertRefused(frozen, 403, OPERATOR_MESSAGE);
 
             HttpResponse<String> open = adminViaProxy.send("PUT", REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName", "Passed");
             assertEquals(204, open.statusCode(), open.body());
@@ -288,9 +293,35 @@ class FreezeIT {
         });
     }
 
-    private static void assertRefused(HttpResponse<String> response, int status, String code) {
+    /** Asserts a refusal in the admin API's format that holds only the message and a reference, and returns the reference (R-PRX-59, R-LOG-8). */
+    private static String assertRefused(HttpResponse<String> response, int status, String message) {
         assertEquals(status, response.statusCode(), response.body());
-        assertEquals(code, read(response.body()).get("code").asText(), response.body());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null), response.body());
+        JsonNode body = read(response.body());
+        assertEquals(List.of("errorMessage"), fieldNames(body), response.body());
+        return reference(body.get("errorMessage").asText(), message);
+    }
+
+    /** Asserts a refusal in the OAuth style of dynamic client registration and the protection API (R-PRX-59). */
+    private static void assertRefusedOAuth(HttpResponse<String> response, int status) {
+        assertEquals(status, response.statusCode(), response.body());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null), response.body());
+        JsonNode body = read(response.body());
+        assertEquals(List.of("error", "error_description"), fieldNames(body), response.body());
+        assertEquals("temporarily_unavailable", body.get("error").asText());
+        reference(body.get("error_description").asText(), DEFAULT_MESSAGE);
+    }
+
+    private static String reference(String text, String message) {
+        Matcher matcher = Pattern.compile(Pattern.quote(message) + " \\(reference ([0-9a-f]{8})\\)").matcher(text);
+        assertTrue(matcher.matches(), text);
+        return matcher.group(1);
+    }
+
+    private static List<String> fieldNames(JsonNode body) {
+        List<String> names = new ArrayList<>();
+        body.fieldNames().forEachRemaining(names::add);
+        return names;
     }
 
     private static JsonNode refused() {

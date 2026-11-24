@@ -11,8 +11,16 @@ import io.vertx.httpproxy.ProxyRequest;
 import io.vertx.httpproxy.ProxyResponse;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.enterprise.event.Observes;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.LogValues;
@@ -26,13 +34,12 @@ public class WriteGate {
 
     private static final int DEFAULT_STATUS = 409;
     private static final int KEY_LIMIT = 200;
-    private static final String NEXT_FROZEN = "make the edit after Switchyard sleeps, or on both clusters directly if it is urgent";
-    private static final String NEXT_UNKNOWN = "add a rule for the endpoint to the proxy's rules file as open or frozen, or make the edit after Switchyard sleeps,"
-            + " or on both clusters directly if it is urgent";
-
     private static final Logger LOG = Logger.getLogger(WriteGate.class);
     private static final String PENDING_KEY = "switchyard.unknown-write";
     private static final int LOGGED_KEY_CHARS = 200;
+
+    @Inject
+    SwitchyardConfig config;
 
     @Inject
     StateStore modes;
@@ -45,6 +52,38 @@ public class WriteGate {
 
     private final RateLimitedLog refusals = new RateLimitedLog(LOG);
     private final RateLimitedLog sleepingWrites = new RateLimitedLog(LOG);
+    /** Replaced in a rule's own body with the reference (R-CFG-12). */
+    static final String REFERENCE_PLACEHOLDER = "{reference}";
+
+    private final SecretKeySpec referenceKey = newReferenceKey();
+
+    /** Fails the start when the refusal message is blank (R-CFG-14). */
+    void validate(@Observes StartupEvent event) {
+        validateMessage(config.freeze().message());
+    }
+
+    static void validateMessage(String message) {
+        if (message == null || message.isBlank()) {
+            throw new IllegalStateException("switchyard.freeze.message must not be blank; the proxy refuses to start without a message for refused writes");
+        }
+    }
+
+    private static SecretKeySpec newReferenceKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return new SecretKeySpec(key, "HmacSHA256");
+    }
+
+    /** The first 32 bits of an HMAC-SHA256 of the input under a key drawn once per start, as 8 lowercase hex digits (R-LOG-8). */
+    String reference(String input) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(referenceKey);
+            return HexFormat.of().formatHex(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)), 0, 4);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /** An unknown write forwarded while Switchyard sleeps, counted and warned about once the response's status is known. */
     private record Pending(String key, String caller) {
@@ -64,7 +103,7 @@ public class WriteGate {
     }
 
     /** What the proxy answers instead of forwarding. */
-    record Refusal(int status, StatusCode code, String reason, String next, String errorStyle, String mediaType, String body) {
+    record Refusal(int status, StatusCode code, String message, String errorStyle, String mediaType, String body) {
     }
 
     /**
@@ -127,6 +166,7 @@ public class WriteGate {
         } else {
             response.putHeader("Content-Type", "application/json").setBody(Body.body(Buffer.buffer(json(refusal).encode(), "UTF-8")));
         }
+        response.putHeader("Cache-Control", "no-store");
         if (origin != null) {
             try {
                 response.putHeader("Access-Control-Allow-Origin", origin).putHeader("Vary", "Origin");
@@ -138,17 +178,10 @@ public class WriteGate {
     }
 
     private static JsonObject json(Refusal refusal) {
-        String error;
-        String description;
         if ("oauth".equals(refusal.errorStyle())) {
-            error = refusal.code().name().toLowerCase(java.util.Locale.ROOT);
-            description = refusal.reason() + "; " + refusal.next();
-        } else {
-            error = refusal.reason();
-            description = refusal.next();
+            return new JsonObject().put("error", "temporarily_unavailable").put("error_description", refusal.message());
         }
-        return new JsonObject().put("code", refusal.code().name()).put("reason", refusal.reason()).put("next", refusal.next())
-                .put("error", error).put("error_description", description);
+        return new JsonObject().put("errorMessage", refusal.message());
     }
 
     /**
@@ -179,24 +212,39 @@ public class WriteGate {
             }
             return null;
         }
+        String path = request.getURI().split("\\?", 2)[0];
         if (classification.kind() == Classification.Kind.UNKNOWN) {
+            String reference = reference("unknown:" + classification.key());
             stats.unknown(classification.key());
             stats.refused(StatusCode.UNKNOWN_WRITE);
             refusals.warnCounted("unknown:" + classification.key(), count -> "Refused an unknown write " + LogValues.quote(classification.key(), LOGGED_KEY_CHARS)
-                    + ": " + count + " refused since the last line" + caller);
-            return new Refusal(DEFAULT_STATUS, StatusCode.UNKNOWN_WRITE,
-                    "Switchyard is recording and refuses a write that no rule classifies: " + classification.key(), NEXT_UNKNOWN, null, null, null);
+                    + ": " + count + " refused since the last line, reference " + reference + caller);
+            debug(reference, method, path, caller);
+            return new Refusal(DEFAULT_STATUS, StatusCode.UNKNOWN_WRITE, withReference(config.freeze().message(), reference), null, null, null);
         }
         WriteRules.Rule rule = classification.rule();
         WriteRules.Response own = rule.response();
         StatusCode code = rule.code() == null ? StatusCode.STRUCTURAL_FREEZE : StatusCode.valueOf(rule.code());
+        String reference = reference("rule:" + rule.name());
         stats.refused(code);
         refusals.infoCounted("rule:" + rule.name(), count -> "Refused a write with " + code + " by the rule " + LogValues.quote(rule.name(), LOGGED_KEY_CHARS)
-                + ": " + count + " refused since the last line" + caller);
+                + ": " + count + " refused since the last line, reference " + reference + caller);
+        debug(reference, method, path, caller);
         int status = own.status() != null ? own.status() : DEFAULT_STATUS;
-        String reason = own.message() != null ? own.message()
-                : "Switchyard is recording and freezes this edit: " + method + " is refused by the rule " + rule.name();
-        return new Refusal(status, code, reason, NEXT_FROZEN, rule.errorStyle(), own.mediaType(), own.body());
+        String message = own.message() != null ? own.message() : config.freeze().message();
+        return new Refusal(status, code, withReference(message, reference), rule.errorStyle(), own.mediaType(),
+                own.body() == null ? null : own.body().replace(REFERENCE_PLACEHOLDER, reference));
+    }
+
+    private static String withReference(String message, String reference) {
+        return message + " (reference " + reference + ")";
+    }
+
+    /** One line per refusal, not throttled, so an operator can find the refusal a user quotes by its reference (R-LOG-8). */
+    private static void debug(String reference, String method, String path, String caller) {
+        if (LOG.isDebugEnabled()) {
+            LOG.debugf("Refused %s %s, reference %s%s", method, LogValues.quote(path, LOGGED_KEY_CHARS), reference, caller);
+        }
     }
 
     private static Classification classification(WriteRules.Rule frozen, String unknown) {

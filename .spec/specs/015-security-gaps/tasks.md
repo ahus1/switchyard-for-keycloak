@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-189, Neutral refusal; then T-187.
+Next: T-187, Guides and decisions.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -94,7 +94,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   `SandboxMain` writes `dev/.generated/rules/switchyard-rules.yaml` from a commented example when missing and mounts its directory; `dev/reload-rules.sh` (`R-SBX-22`, `R-SBX-23`).
   Done when: `SandboxIT` covers the file kept across a restart and the script's answer; ShellCheck passes.
 
-- [ ] **T-189 Neutral refusal.**
+- [x] **T-189 Neutral refusal.**
   The refusal's body with only the message and the reference, in both styles; `switchyard.freeze.message`; `Cache-Control: no-store`; the reference of the rule in the body and the log line, and the line at `DEBUG` per refusal; `FreezeIT` asserts the new body and finds its reference in the proxy's log (`R-PRX-59`, `R-CFG-14`, `R-LOG-8`, `D-205`).
   Done when: `WriteGateTest` shows that no code, rule, method, path or Switchyard's name reaches the body, and `FreezeIT` is green.
 

@@ -228,3 +228,10 @@ An attacker who changes a workflow, a third-party action or a dependency, or who
 
 - Mitigation: every third-party action is pinned to a commit, each workflow and job has the least permissions it needs, <!-- R-CI-16 --> and the analysis of the workflows runs on every change to them; the push of an image needs the GitHub environment `quay`, limited to `main`, whose robot account can push only to the repository `quay.io/ahus1/switchyard`; <!-- R-REL-7 --> a release builds only a commit on `main` that passed CI, without the Maven cache, and tags it in the repository; <!-- R-REL-1 --> each file of a release has a SHA-256 checksum and an SBOM, and each image names its commit and base image digest in its labels, so operators can [verify the files](operations.md#download) and trace them to their source. <!-- R-REL-5, R-REL-6 -->
 - Residual: the checksums sit next to the files in the same release, so they detect a broken download but not a release that the attacker replaced; there are no signed provenance attestations until the repository is public, as drafted in [010](../.spec/specs/010-public/spec.md).
+
+### TM-22 What a refused write tells its caller
+
+While Switchyard records, the proxy refuses writes that it does not replicate before they reach Keycloak, also without a valid token, so anyone who reaches the public listener can learn that changes are paused and an upgrade is likely underway.
+
+- Mitigation: the refusal names no rule, code, path pattern, cluster, mode or version, only the [configured message](reference.md#refused-writes) and a reference that stands for the rule or the unknown key under a key drawn at each start, so it is not comparable across restarts or deployments; <!-- R-PRX-59, R-CFG-14 --> it is sent with `Cache-Control: no-store`; the rule and the request are only in the proxy's log, throttled at `INFO` and per request at `DEBUG`. <!-- R-LOG-8 -->
+- Residual: a caller still learns that a change is paused, which the default message names as an upgrade; operators can choose a message that says less.

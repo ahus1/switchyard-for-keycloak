@@ -134,7 +134,7 @@ Investigation 4, SSF and SCIM in the environment (T-173):
     scim-refusal:
       status: 409
       mediaType: application/scim+json
-      body: '{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"409","detail":"Switchyard freezes this edit"}'
+      body: '{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"409","detail":"This change is paused; try again later (reference {reference})"}'
   rules:
     - path: /realms/{realm}/my-extension/**
       methods: [POST, PUT]
@@ -163,7 +163,7 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 
   With `errorStyle: oauth`, the body is `{"error":"temporarily_unavailable","error_description":"…"}` with the same message.
   The code, the rule and the reason stay in the proxy: in the log line (`R-LOG-5`, `R-LOG-8`), in the line at `DEBUG` of each refusal (`R-LOG-8`), and in the counts of `WriteStats` (`R-STA-18`).
-  The reference is the first 32 bits of an HMAC-SHA256 over the rule's name or the unknown key, keyed with 32 bytes from a `SecureRandom` at each start, so a caller cannot test which rule a reference stands for, and a reference changes when the proxy restarts; a rule with its own body gets no reference in it, and its log lines still carry one.
+  The reference is the first 32 bits of an HMAC-SHA256 over the rule's name or the unknown key, keyed with 32 bytes from a `SecureRandom` at each start, so a caller cannot test which rule a reference stands for, and a reference changes when the proxy restarts; a rule with its own body gets the reference where the body names `{reference}`, as plain text, and its log lines carry it as well.
 - Every refusal carries `Cache-Control: no-store` (`R-PRX-59`); HTTP's caching rules already keep a `409` to a write from being stored, and the header also covers a cache that ignores them and a rule's own status.
 - A refusal with an `Origin` header carries `Access-Control-Allow-Origin` with that origin and `Vary: Origin`, and no credentials header (`R-PRX-60`).
 - The capture state is read once per request, from `StateStore.current()`; a write admitted just before Switchyard wakes is forwarded, as a change made a moment before the capture change.

@@ -44,7 +44,8 @@ public final class SandboxMain {
             # responses:
             #   my-refusal:
             #     status: 403
-            #     message: Switchyard freezes the settings of my-extension during the upgrade
+            #     mediaType: application/json
+            #     body: '{"error":"paused","detail":"Settings are paused during the upgrade (reference {reference})"}'
             # rules:
             #   - path: /realms/{realm}/my-extension/**
             #     methods: [POST, PUT]

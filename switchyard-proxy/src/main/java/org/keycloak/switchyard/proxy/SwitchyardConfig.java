@@ -48,6 +48,8 @@ public interface SwitchyardConfig {
 
     Status status();
 
+    Freeze freeze();
+
     /** Addresses and CIDR ranges of upstream proxies whose forwarding headers name the client (R-PRX-17); none by default. */
     Optional<List<String>> trustedProxies();
 
@@ -62,6 +64,12 @@ public interface SwitchyardConfig {
 
     /** Path of the operator's YAML file of write rules, which the proxy classifies before its built-in rules (R-CFG-12); none by default. */
     Optional<String> rulesFile();
+
+    interface Freeze {
+        /** What a refused write tells its caller, before the reference; it must not be blank (R-CFG-14). */
+        @WithDefault("This change is paused while Keycloak is being upgraded; try again later or contact your administrator")
+        String message();
+    }
 
     interface Status {
         /** Whether the status page shows in full only with the shared secret as a bearer token; without it, only the name, the logo and that the proxy runs (R-STA-12). */

@@ -46,6 +46,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.trusted-proxy-headers` | `SWITCHYARD_TRUSTED_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
 | `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
 | `switchyard.rules-file` | `SWITCHYARD_RULES_FILE` | The path of a YAML file with rules that classify writes to custom endpoints as open or frozen, ahead of the built-in rules; none by default. The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file. |
+| `switchyard.freeze.message` | `SWITCHYARD_FREEZE_MESSAGE` | What a [refused write](#refused-writes) tells its caller, before its reference; default `This change is paused while Keycloak is being upgraded; try again later or contact your administrator`. The proxy does not start with a blank message. |
 | `switchyard.state.directory` | `SWITCHYARD_STATE_DIRECTORY` | The directory of the [state file](operations.md#the-state-file), relative to the working directory; default `data`. |
 | `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
 | `switchyard.status.require-secret` | `SWITCHYARD_STATUS_REQUIRE_SECRET` | Whether the status page shows in full only with the shared secret as a bearer token; without it, the page shows only the name Switchyard, the logo and that the proxy runs; default `false`. |
@@ -140,6 +141,7 @@ Every `409` and `503` of the proxy has a JSON body with a stable code, the reaso
 
 A script matches the code; the reason and the next step are free text that can change between releases.
 The first column names the code, see [Codes](#codes).
+A refused write on the public listener is the exception: its caller learns only that the change is blocked, as [Refused writes](#refused-writes) shows, and the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE` appear only in the proxy's log and in `writes.refused` of the status JSON.
 
 | Code | Reason | Fix |
 |---|---|---|
@@ -161,9 +163,21 @@ The first column names the code, see [Codes](#codes).
 | `QUEUE_FULL` | The queue of the cluster is full; answered with `503` to the extension, which keeps the batch in its log. | Make the cluster ready or purge its queue, then resync from the Keycloak log. |
 | `RULES_INVALID` | The reason names the rule and the error of the rules file, such as `rule 2 ("POST,… /realms/{realm}/custom/{thing}"): names an unknown response "…"`; answered with `400`, and the rules in use stay. | Fix the file and reload again. |
 | `RULES_FILE_NOT_SET` | `the option switchyard.rules-file is not set, so the proxy has no rules file to read` | Set the option and restart the proxy, then reload after each edit. |
-| `STRUCTURAL_FREEZE` | `Switchyard is recording and freezes this edit: POST is refused by the rule …`; answered with `409`, or the status of the rule, to a write to the public listener that Switchyard does not replicate. | Make the edit after Switchyard sleeps, or on both clusters directly if it is urgent. |
+| `STRUCTURAL_FREEZE` | A write to the public listener that Switchyard does not replicate, refused by a rule while Switchyard records; answered with `409`, or the status of the rule. | Make the edit after Switchyard sleeps, or on both clusters directly if it is urgent. |
 | `UMA_FREEZE` | As `STRUCTURAL_FREEZE`, for the UMA resources, permissions and policies of users. | As for `STRUCTURAL_FREEZE`. |
-| `UNKNOWN_WRITE` | `Switchyard is recording and refuses a write that no rule classifies: POST /admin/realms/{realm}/my-extension/…`; answered with `409`. | Add a rule for the endpoint, or make the edit after Switchyard sleeps, or on both clusters directly if it is urgent. |
+| `UNKNOWN_WRITE` | A write to the public listener that no rule classifies, refused while Switchyard records; answered with `409`. | Add a rule for the endpoint, or make the edit after Switchyard sleeps, or on both clusters directly if it is urgent. |
+
+### Refused writes
+
+A refused write answers in the format that Keycloak uses for its own errors at that endpoint, with the [configured message](#options-of-the-proxy) or the message of the rule, and a reference, and with `Cache-Control: no-store`:
+
+```json
+{"errorMessage":"This change is paused while Keycloak is being upgraded; try again later or contact your administrator (reference 3f9a2c1d)"}
+```
+
+Dynamic client registration, the UMA protection API and the stream management of SSF answer `{"error":"temporarily_unavailable","error_description":"…"}` with the same text.
+A rule with its own media type and body answers that body, with each `{reference}` in it replaced by the reference.
+The reference stands for the rule, or for the key of an unknown write, and changes when the proxy restarts: search the proxy's log for it to find the rule, and turn on `DEBUG` for the category `org.keycloak.switchyard.proxy.WriteGate` to see each refused request with its method, path and caller.
 
 ## The status JSON
 
@@ -342,8 +356,9 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Cutover by … refused: … -> …: …; the previous mode stays`, `Capture change by … refused: … -> …: …; the previous state stays` or `Timeline clearing by … refused: …; the timeline stays` | Make the state directory writable and request the change again. |
 | `Cutover by … refused: …`, `Capture change by … refused: …` or `Purge by … refused: …` | Do what the reason names, and request the change again. |
 | `Batch from … refused: the extension of … runs Switchyard "…", the proxy …` | Run the same Switchyard release on every node as in the proxy, then resync the batch from the extension's log; the proxy logs this at most once per cluster and minute. |
-| `Refused a write with … by the rule "…": … refused since the last line, caller={"azp":…,"sid":…,"verified":false}` | None for a refused edit that you expect; the proxy logs it at `INFO` at most once per rule and minute, and the `caller` is the unverified `azp` and `sid` of the request's bearer token, omitted when there is none. |
-| `Refused an unknown write "…": … refused since the last line, caller={…}` | Add an open or frozen rule for the endpoint to the rules file; the proxy logs it at most once per key and minute. |
+| `Refused a write with … by the rule "…": … refused since the last line, reference …, caller={"azp":…,"sid":…,"verified":false}` | None for a refused edit that you expect; the proxy logs it at `INFO` at most once per rule and minute, with the [reference](#refused-writes) that the caller sees, and the `caller` is the unverified `azp` and `sid` of the request's bearer token, omitted when there is none. |
+| `Refused an unknown write "…": … refused since the last line, reference …, caller={…}` | Add an open or frozen rule for the endpoint to the rules file; the proxy logs it at most once per key and minute. |
+| `Refused … "…", reference …, caller={…}` | None; at `DEBUG`, one line per refused write with its method and path, to find the request that a caller quotes a reference for. |
 | `Forwarded an unknown write "…" while Switchyard sleeps: … since the last line, caller={…}; add a rule for it to the rules file before waking Switchyard` | Add an open or frozen rule for the endpoint; the proxy logs it at most once per key and minute, and only when the cluster did not answer `404` or `405`. |
 | `The proxy counts unknown writes of at most 1000 keys; the writes of further keys are counted under "other"` | Add rules for the unknown writes that the proxy warned about, and restart the proxy to count them anew. |
 | `Rules file … reloaded by …, SHA-256 …: added [...], removed [...], changed [...]` | None; this records the rules, by name, that your reload added, removed and changed. |
