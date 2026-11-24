@@ -1,6 +1,6 @@
 # 009 Hardening
 
-Status: approved.
+Status: accepted.
 
 ## Goal
 
