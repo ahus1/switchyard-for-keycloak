@@ -944,8 +944,7 @@ spec:
 **Each cluster's URL** for the proxy is the Service that the Operator creates for the resource, such as `https://keycloak-blue-service:8443`; it routes only to ready pods, as the [load balancer prerequisite](#a-load-balancer-in-front-of-each-cluster) asks.
 The host name in that URL must be in the cluster's certificate; to use a shorter name, add a Service of your own with the selector `app: keycloak` and `app.kubernetes.io/instance: keycloak-blue`.
 A Service balances per connection, not per request, and the proxy keeps its connections open, so a Keycloak pod that restarts gets few requests until the proxy opens new connections.
-A maximum lifetime of the proxy's connections, which spreads the load again within minutes, is planned.
-For balancing per request today, point each cluster's URL at the Ingress or Gateway in front of that cluster instead, at the cost of another hop.
+For balancing per request, point each cluster's URL at the Ingress or Gateway in front of that cluster instead, at the cost of another hop.
 
 **The public Service points at the proxy**, and your Ingress, Route or Gateway points at that Service with TLS passthrough or re-encryption, because the proxy terminates TLS itself:
 
@@ -1389,55 +1388,76 @@ The [developer sandbox](sandbox.md) runs Jaeger and enables tracing by default.
 
 ## What users and operators may notice
 
-These are the limitations of this release that users and operators may notice, and what to do about them.
+These are the limitations of this release that users and operators may notice, what causes each, and what to do about it.
 
 Delivery and switching:
 
-- One user's changes are applied on the other cluster one at a time, so a user that changes very often, or a slow target, makes batches wait in the queue and arrive later. <!-- L-1 -->
-- The proxy runs as a single instance and keeps the queue in memory; a restart keeps the mode in the [state file](#the-state-file) but loses the queue, and only a graceful stop logs what it lost, see [After a proxy restart](#after-a-proxy-restart). <!-- L-4 -->
+- One user's changes are applied on the other cluster one at a time, in order, so a user that changes very often, or a slow target, makes that user's batches wait in the queue and arrive later. <!-- L-1 -->
+  The total throughput is bounded by the [concurrent deliveries](reference.md#options-of-the-proxy) per target.
+  Outside a switch, the proxy answers the extension once a batch is queued; while a switch drains, a batch that exceeds the forward timeout queues up and is delivered later, so the other cluster shows the change later.
+- The proxy runs as a single instance and keeps its queue in memory, so it is a single point of failure for public traffic during the migration window. <!-- L-4 -->
+  A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes.
+  A graceful stop logs each lost batch with the users and sessions to resync; a crash or a forced kill does not, so a sign-out or a revocation in a lost batch does not hold on the other cluster, and no log line names it.
+  While `BLUE` is active, restore the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the crash, see [After a proxy restart](#after-a-proxy-restart).
   Several proxy instances run only while Switchyard sleeps, and you [replace the proxy](#replace-the-proxy) only then.
-- A Keycloak node that dies between a transaction's commit and the dispatch of its batch loses that batch without a log line, see [A Keycloak node that dies](#a-keycloak-node-that-dies). <!-- L-31 -->
-- A node that misses a capture change, for example because its database is unreachable, keeps its previous capture state until it can check again. <!-- L-23 -->
-  Waiting one capture refresh interval before cloning covers a missed change, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
-- One shared secret guards all Switchyard endpoints in both directions; whoever holds it can switch the traffic, put Switchyard to sleep and purge a queue. <!-- L-15 -->
-  The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes.
+- While two proxy instances run, for example during a rolling update of the proxy, each writes the whole state file, so one can drop the other's change of the mode or the capture state and its timeline entry. <!-- L-33 -->
+  Update the proxy only while Switchyard sleeps, and change neither the mode nor the capture state during the update.
+- A Keycloak node that dies between a transaction's commit and the dispatch of its batch loses that batch without a log line, so the other cluster misses the change until you resync the users it touched, see [A Keycloak node that dies](#a-keycloak-node-that-dies). <!-- L-31 -->
+  A dispatch that fails or times out is logged with the users and sessions to resync; a crash leaves nothing behind to log.
+  Where you cannot tell which users the node touched, restart the migration: while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone.
+- A node that misses a change of the capture state, and every refresh after it, for example because its database is unreachable, keeps capturing in its previous state until it can read the state again. <!-- L-23 -->
+  Waiting one capture refresh interval before cloning covers a missed notification, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
+- One shared secret guards all Switchyard endpoints in both directions: the extension's deliveries, the applies on the other cluster, the capture state, the status, the cutover and the purge. <!-- L-15 -->
+  The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes, but whoever holds the secret can post a recorded change again, switch the traffic, put Switchyard to sleep and purge a queue.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
-- While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach a cluster before the change it depends on. <!-- L-19 -->
-  A poll that comes before the approval gets `authorization_pending`, and the next poll succeeds.
-  A poll that comes before the record of the device authorization or the CIBA request gets `invalid_grant`, and the user starts the flow again.
+- While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach the new cluster before the change it depends on. <!-- L-19 -->
+  A poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
+  A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
 
 Logins and email links:
 
 - With online sessions kept only in memory, a SAML single logout through the browser, the front channel, that is still open when draining ends fails at the next application, because only the cluster that started it knows how far it got. <!-- L-34 -->
-  With [sessions in the database](#keep-online-sessions-in-the-database), the other cluster continues the logout.
-  This affects only a logout that takes longer than the whole drain, as the proxy sends each step of the logout to that cluster while draining.
+  With [sessions in the database](#keep-online-sessions-in-the-database), Switchyard replicates the logout's progress, so the other cluster continues the logout and asks the applications not yet reached once more.
+  While draining, the proxy sends each step of the logout to the cluster where it started, so only a logout that takes longer than the whole drain is affected.
   The user stays signed in to Keycloak on the new cluster, and the applications that the logout did not reach yet keep their sessions until the user signs out again.
   A back-channel logout, where Keycloak calls each application directly, completes within one request and is not affected; a chain with at least one front-channel application is.
-- While draining, an email link of a login in progress, such as a password reset or an email verification, reaches the cluster where the login started only if the browser still carries that cluster's marker. <!-- L-16 -->
-  Otherwise, the link starts a fresh flow on the other cluster, and the user logs in again; an identity provider account link confirmed by email fails, and the user starts the login with the identity provider again.
+- While draining, an email link of a login in progress, such as a password reset, an email verification or a required action, reaches the cluster where the login started only if the browser still carries that cluster's marker. <!-- L-16 -->
+  It does not, for example, in another browser, after a newer login in the same browser, or after the draining ended.
+  Then a password reset, an email verification or a required action starts a fresh flow on the other cluster and completes, and the user logs in again.
+  An identity provider account link confirmed by email fails with "link already confirmed" and is not made; the user starts the login with the identity provider again.
 
 Single-use records:
 
-- Single-use records of a batch that could not be delivered are not resynced, because the logs show only the hash of their keys. <!-- L-17 -->
-  Until such a record expires, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed request that it held.
+- Single-use records of a batch that could not be delivered, such as a used authorization code, a used DPoP proof or a device authorization, are not resynced, because their keys can be secrets, so the logs show only a hash of each key, and a resync cannot find a record by its hash. <!-- L-17 -->
+  Until such a record's short lifespan ends, the other cluster accepts its token, code or proof once more, or lacks a device authorization or pushed authorization request that it held.
 
 Users:
 
-- A cluster on a Keycloak version that does not store verifiable credentials, for example 26.6 after a rollback, does not store those it receives, so users cannot use them there until the next switch to the newer version, see [Verifiable credentials](#verifiable-credentials). <!-- L-25 -->
-- After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can show an error, because the other version's console may not accept what the open page loaded; for example, a security fix in Keycloak may make the admin API refuse the open page's tokens. <!-- L-30 -->
-  The administrator or user reloads the page and stays logged in; applications are not affected.
+- A cluster on a Keycloak version that does not store verifiable credentials, for example 26.6 after a rollback, does not store those it receives, so users cannot use them there; the cluster on the newer version keeps them, and they are back after the next switch to it, see [Verifiable credentials](#verifiable-credentials). <!-- L-25 -->
+- After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can show an error, because the other version's console loads different files, and it may not accept the tokens that the open page holds; for example, a security fix in Keycloak may make the admin API refuse the open page's tokens. <!-- L-30 -->
+  This is one example of such differences between Keycloak versions, not a complete list.
+  The administrator or user reloads the page, stays logged in and gets new tokens; applications are not affected.
 - After a forced cutover, a batch that the proxy delivers to the new cluster after the switch can overwrite a change that this cluster made to the same user since, see [Force a cutover](#force-a-cutover). <!-- L-32 -->
-  The status and the log keep the users and sessions of those batches for you to check.
-- User-managed access (UMA) permissions are not replicated, so the proxy refuses their writes while Switchyard records, and a resource server that creates resources or shares as part of normal use gets errors during the window, see [The freeze](#the-freeze). <!-- L-26 -->
-  A permission request that a requesting party makes at the token endpoint during the window is missing on the other cluster after a switch, and the party asks again.
-- The proxy enforces the freeze on structural changes only for the traffic through it, see [The freeze](#the-freeze); an edit that bypasses the proxy, that a rule of your rules file opens, or that an extension's endpoint makes on a `GET`, reaches only one cluster, such as a disabled client or a rotated client secret. <!-- L-27 -->
-  Keep the freeze yourself for these, and make an urgent edit on both clusters.
-- Organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one deleted on one cluster still holds on the other; the proxy refuses invitations while Switchyard records. <!-- L-35 -->
-- SSF's security event tokens are not replicated: after a switch, a receiver that polls misses the tokens still pending on the other cluster, and a cluster stopped before its outbox is empty loses them, see [Registered nodes and SSF](#registered-nodes-and-ssf). <!-- L-36 -->
-- Switchyard does not replicate the state of Keycloak's workflows, and their scheduled steps run on both clusters: a step that is due, such as an email or disabling an inactive user, may run twice or, after a switch, not at all. <!-- L-28 -->
-  Workflows that an event starts run once, on the serving cluster; avoid scheduled workflow steps during the migration window.
+  The forced cutover logs the users and sessions of the pending batches, and the status keeps them, so you can purge the queue and resync them instead.
+- User-managed access (UMA) is not replicated: the resources that users own, the permissions with which they share them, the permission requests they receive and the user-managed policies stay on the cluster where they were made. <!-- L-26 -->
+  A share revoked on one cluster would still hold on the other, and a resource, share or request made on one cluster would be missing on the other, so the proxy refuses these writes while Switchyard records, see [The freeze](#the-freeze).
+  A resource server that creates resources or shares as part of normal use gets errors during the window.
+  A permission request that a requesting party makes at the token endpoint during the window is not refused and is missing on the other cluster after a switch; this grants no access, and the party asks again.
+- The proxy enforces the freeze on structural changes only for the traffic through it, see [The freeze](#the-freeze). <!-- L-27 -->
+  An edit that bypasses the proxy, that a rule of your rules file opens, or that an extension's endpoint makes on a `GET`, reaches only one cluster, such as a disabled client, a rotated client secret, a removed role or a changed authentication flow, so after a switch a revoked client or permission works again.
+  A realm import at startup changes only the cluster that starts with it; a switch runs none.
+  Keep the freeze yourself for these, and make an [urgent edit](#an-urgent-edit-while-switchyard-records) on both clusters.
+- Organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one that is used or deleted on one cluster still holds on the other. <!-- L-35 -->
+  The proxy refuses invitation writes while Switchyard records, so what remains are invitations sent before the window that a user accepts, or an administrator deletes, during it.
+- SSF's security event tokens are not replicated: each cluster keeps the tokens of its own changes in its outbox, from which it pushes them or answers a poll, see [Registered nodes and SSF](#registered-nodes-and-ssf). <!-- L-36 -->
+  After a switch, a receiver that polls misses the tokens still pending on the other cluster, and a cluster stopped before its outbox is empty loses them; the preflight check warns about each stream that delivers by poll.
+- Switchyard does not replicate the state of Keycloak's workflows, which are enabled by default: each running workflow's state, with the step that is due next and when, stays on the cluster where an event started it, and the scheduled task that runs due steps runs on both clusters. <!-- L-28 -->
+  A step that is due may run twice, once on each cluster, such as an email sent twice or a user disabled on both clusters, or not at all after a switch, because the serving cluster lacks the workflow's state.
+  Workflows that an event starts run once, on the serving cluster.
+  The preflight check warns about each enabled workflow; disabling a workflow does not help, because a disabled workflow still lacks its state on the other cluster after a switch, so avoid scheduled workflow steps during the migration window.
 
 Changes that need a resync:
 
-- A resync overwrites a newer change on the other cluster; the proxy's checks prevent that case, see above. <!-- L-6 -->
-- Changes to users that bypass Keycloak's user API, for example directly in the database, reach the other cluster only with a resync, see [User changes](#user-changes). <!-- L-21 -->
+- A resync sends the current state of a user and their sessions, so it would overwrite a newer change on the other cluster and remove sessions that the source does not have; the proxy's checks allow a resync only where the other cluster cannot have a newer change, see [Failed dispatches and resync](#failed-dispatches-and-resync). <!-- L-6 -->
+- A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user tables on its own, is not captured, see [User changes](#user-changes). <!-- L-21 -->
+  It reaches the other cluster only with the user's next change through the API, which sends the whole user, or with a resync; logins and refreshes send no user, so until then the other cluster keeps the user's previous state.

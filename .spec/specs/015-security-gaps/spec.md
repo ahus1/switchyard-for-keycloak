@@ -118,6 +118,7 @@ Out of scope:
   It SHALL also say that an adapter registers its node again after a switch only if it registers periodically, and that an operator using SSF lets the outbox of a cluster empty before stopping it (`L-36`).
 - **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the options of the rules file and the refusal's message, the file's YAML format, the reload's endpoint, the built-in rules by a link to the file `builtin-rules.yaml`, and the timeline's entries for the rules file and for the proxy's starts and stops; the release ZIP SHALL ship `builtin-rules.yaml` at its root, unchanged from the proxy's resource, as the reference for the built-in rules and an example for the operator's own rules, instead of a listing in the reference (user decision).
 - **R-DOC-41** THE architecture guide SHALL describe where the proxy classifies writes and why it does not wrap Keycloak's providers instead (`D-126`), and THE threat model SHALL describe the freeze's mitigation and the operator's rules as a way to open a frozen or unknown write, and what a refusal tells a caller (`R-PRX-59`).
+- **R-DOC-1** (restated) as in the 009 spec, except that the operations guide SHALL state each open known limitation in full, what happens, when, whom it affects and what to do, without its status, the plans to remove it or the Keycloak improvements that would, which stay in `.spec/` (user decision).
 
 ## Assumptions
 

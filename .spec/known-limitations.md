@@ -4,7 +4,7 @@ The current list of limitations across all milestones, grouped by whom they affe
 IDs are never reused; removed limitations are listed at the end, with what removed them.
 Requirement and assumption IDs refer to the spec named in the entry's source.
 Improvements to Keycloak that would remove a limitation are in [Keycloak follow-ups](keycloak-follow-ups.md).
-`docs/operations.md` describes the open ones in the operator's words (`R-DOC-1`).
+`docs/operations.md` describes the open ones in the operator's words and in full, without their status or plans, because operators find them only there (`R-DOC-1`); `docs/applications.md` describes those that applications notice.
 
 Each entry's status says:
 

@@ -82,6 +82,9 @@ The same components then open a debug port without waiting for a debugger, and t
 ## Documentation checks
 
 Markdown files have one sentence per line.
+The user docs describe the current release: what it does, what users and operators notice, and what to do.
+The operations guide states each known limitation in full: what happens, when, whom it affects and what to do, because operators find them nowhere else; the guide for application owners states those that applications and their users notice.
+They leave out the status of a limitation, such as accepted or not planned, and future plans; those belong to the [known limitations](.spec/known-limitations.md), the [Keycloak follow-ups](.spec/keycloak-follow-ups.md) and the [roadmap](.spec/roadmap.md).
 CI checks the Markdown, the links and anchors, and that each ID is defined only once:
 
 ```shell

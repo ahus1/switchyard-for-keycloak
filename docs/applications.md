@@ -26,12 +26,23 @@ Both clusters use the same public hostname, the same signing keys and the same r
   A request that depends on a change still on its way to the new cluster waits for it, up to the [hold timeout](reference.md#options-of-the-proxy), `2s` by default, on top of the latency above.
   A login page left open in a browser past the switch starts again, and the user logs in once more.
 - **Email links.**
-  A link from an email that belongs to a login in progress, such as a password reset or an email verification, may start a new flow when it is opened during a switch; the user then logs in again. <!-- L-16 -->
+  A link from an email that belongs to a login in progress, such as a password reset, an email verification or a required action, may start a new flow when it is opened during a switch, for example in another browser; the user then logs in again. <!-- L-16 -->
+  An identity provider account link confirmed by email then fails, and the user starts the login with the identity provider again.
+- **Device and CIBA polls.**
+  During a switch, a poll of the device authorization flow or of CIBA can reach the new cluster before the approval: it gets `authorization_pending`, and the next poll succeeds. <!-- L-19 -->
+  If it comes before the device authorization or the CIBA request itself has arrived there, it gets `invalid_grant`, which ends the flow, and the user starts it again.
 - **Consoles.**
   After a switch between Keycloak versions, an open Admin Console or Account Console can show an error; reloading the page fixes it, and the user stays logged in. <!-- L-30 -->
   Your application is not affected.
 - **User-managed access.**
-  If your application uses user-managed access (UMA), the proxy refuses changes to the resources that users own and the permissions they share during the window, with `409` and `temporarily_unavailable` from the protection API, because Switchyard does not copy them; a permission request at the token endpoint during the window may be missing after a switch, so the requesting party asks again. <!-- L-26 -->
+  If your application uses user-managed access (UMA), the proxy refuses changes to the resources that users own, the permissions they share, the permission requests they receive and their user-managed policies during the window, with `409` and `temporarily_unavailable` from the protection API, because Switchyard does not copy them. <!-- L-26 -->
+  A permission request at the token endpoint during the window is not refused, but it may be missing after a switch; this grants no access, and the requesting party asks again.
+- **Organization invitations.**
+  Switchyard does not copy organization invitations, so the proxy refuses sending or removing them during the window. <!-- L-35 -->
+  An invitation sent before the window that a user accepts during it can still be accepted once more on the other cluster after a switch.
+- **Security event tokens.**
+  If your application receives Shared Signals Framework (SSF) events from Keycloak by polling, it misses the events still pending on the other cluster after a switch, and the events of a cluster that the operator stops before they were delivered. <!-- L-36 -->
+  Events that Keycloak pushes to your application are lost only if the operator stops a cluster before it delivered them.
 
 ## Flows that keep working
 
@@ -60,7 +71,9 @@ Test SAML logout and any flow that your application builds on its own Keycloak e
   It may receive none if the logout happens on a cluster that does not yet know your application's part of the session, for example in the moment of a switch, while the change is still on its way; during a switch, the proxy holds the logout until the change has arrived, for up to the hold timeout.
 - **Front-channel logout and SAML logout.**
   These run in the user's browser on the cluster that serves it, as without Switchyard.
-  A SAML logout that starts before a switch and ends after it has not been tested; if your application uses SAML logout, include it in your test.
+  During a switch, the proxy sends each step of a SAML logout through the browser to the cluster where it started. <!-- L-34 -->
+  A logout that is still open when the switch ends continues on the new cluster if the operator keeps sessions in Keycloak's database; otherwise it fails at the next application, the user stays signed in to Keycloak, and the applications that the logout did not reach yet keep their sessions until the user signs out again.
+  If your application uses SAML logout, include it in your test.
 
 ## Offline tokens and SAML sessions
 
@@ -90,4 +103,3 @@ Plan such changes before or after the window.
 
 During the window, your application and its users reach Keycloak only through the public hostname, which points at the proxy, also for back-channel calls such as token, introspection, user info and logout requests.
 A call that goes to a Keycloak node directly misses the proxy's routing: it may reach the cluster that does not serve, see an outdated state there, or reach a cluster before a change that it depends on.
-Sending chosen traffic, such as one application's, to the cluster that does not serve the rest, to try the new version first, is a possible future feature; until then, everything goes through the proxy to the serving cluster.
