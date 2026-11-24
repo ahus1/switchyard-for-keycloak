@@ -12,6 +12,7 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 - Proposed: `R-SBX-22` puts the sandbox's rules file at `dev/.generated/rules/switchyard-rules.yaml` and mounts the directory `dev/.generated/rules/`, not the file.
   Why: editors that save atomically, such as IntelliJ IDEA and vim, replace the file, and a bind mount of a single file keeps showing the replaced one to the container, so a reload would read the old rules.
   Mounting all of `dev/.generated/` was rejected, since it holds the sandbox's secrets.
+- Added after acceptance, approved: `R-LOG-6`, the `azp` and `sid` of a bearer token in the lines about refused and unknown writes, and `R-LOG-7`, the other log lines that hold a value a caller sends, escaped.
 
 ## Versions
 
@@ -39,11 +40,13 @@ None yet.
 - `NodeReport.Facts` keeps its shape; the extension adds the SPIs `realm-restapi-extension` and `admin-realm-restapi-extension` to `providers`, which are reported but not wrapped (`R-PRE-13`).
 - `DatabaseFacts.Reason` gains `position` and `stepType` for a delayed step (`R-PRE-10`); `DatabaseFacts.Realm` gains `ssfPollClients`, the client IDs of the receivers whose stream delivers by poll (`R-PRE-14`).
   The proxy and the extension always run the same release (`R-PRE-2`), so the fields are required.
+- `LogValues.quote(value, maxLength)` cuts a value and writes it as a JSON string, escaping `"`, `\` and every character outside printable ASCII as `\uXXXX`, without a library, so the proxy and the extension escape alike (`R-LOG-6`, `R-LOG-7`, `D-203`).
 
 ## switchyard-spi
 
 - `NodeReporter` reports the provider IDs of the two resource SPIs and leaves them out of the bypassed wrappers.
 - `DatabaseFactsReader` reports a delayed step's position in `getSteps()`, which Keycloak orders by priority, and its `getProviderId()` as the type, unchanged in 26.6.4 and 26.8.2.
+- `ApplyResource` names the endpoint instead of the path in its line about a failed authentication, and quotes the address with `LogValues` (`R-LOG-7`).
 - `DatabaseFactsReader` reads the SSF poll receivers per realm with `searchClientsByAttributes` on `ssf.stream.delivery.method`, for both poll URIs, by the attribute names as strings, since the extension compiles against 26.6, which has no SSF (investigation 4).
 
 ## switchyard-proxy
@@ -103,7 +106,9 @@ None yet.
   It keeps at most 1,000 keys; a new key beyond them is counted under `other` and logged once (`R-LOG-4`, `D-196`).
 - An unknown write while Switchyard sleeps is counted and warned about when the response's status is known and is not `404` or `405`, in the interceptor's response step (`R-LOG-4`).
 - `RateLimitedLog` gains a count of the suppressed lines per key, so a line says how many writes it stands for (`R-LOG-4`, `R-LOG-5`), and `reset()`, which a valid reload calls (`R-CFG-13`).
+  The line about a refused batch quotes the `Switchyard-Version` header with `LogValues` (`R-LOG-7`).
   A refused write logs at `INFO` and an unknown write at `WARN`, since only the unknown write asks the operator to act (`D-197`).
+- `BearerCaller` reads `azp` and `sid` from the payload of a bearer JWT with the token decoding of `RequestHold`, reads at most 16 KiB of the header, cuts each value to 64 characters, and yields nothing for a token that is not a JWT of three parts or does not decode; `WriteGate` adds them to its log line as `caller={"azp":"…","sid":"…","verified":false}`, each value written with `LogValues.quote`, so newlines, terminal escape sequences and bidirectional controls such as U+202E appear as `\uXXXX` (`R-LOG-6`, `D-203`).
 
 ### Reload
 
@@ -139,7 +144,7 @@ None yet.
 
 - The operations guide: the freeze as the proxy enforces it, the unknown writes and the rules file, the reload, the urgent edit on both clusters, the SCIM membership exception, the adapters' registration and SSF's outbox (`R-DOC-39`).
 - The reference: the codes, `switchyard.rules-file`, the YAML format, the reload, the built-in rules rendered from `builtin-rules.yaml`, and the timeline's new entries (`R-DOC-40`).
-- The architecture guide and the threat model (`R-DOC-41`); the known limitations get `L-35` and `L-36`, and `L-26` and `L-27` narrow as the spec says.
+- The architecture guide and the threat model (`R-DOC-41`), whose `TM-13` names the unverified `azp` and `sid` in the proxy's log (`R-LOG-6`); the known limitations get `L-35` and `L-36`, and `L-26` and `L-27` narrow as the spec says.
 - The sandbox guide: the rules file and the script (`R-SBX-23`).
 
 ## Decisions
@@ -155,6 +160,7 @@ None yet.
 - `D-200` The refusal and unknown counts live in memory and start again with the proxy; persisting them was rejected, since a restart while Switchyard records already records a `START` entry, and the counts only guide the operator.
 - `D-201` The lists of write endpoints per version come from a generator over Keycloak's sources, reviewed by hand, and are checked in as test resources; listing the routes of a running Keycloak was rejected, since Quarkus REST does not list sub-resource locators' paths.
 - `D-202` The reload answers `RULES_INVALID` and `RULES_FILE_NOT_SET` as codes of their own, so a script can tell a bad file from a missing option (`D-175`).
+- `D-203` The caller's unverified claims are logged as a JSON object with every character outside printable ASCII escaped, not filtered by an allow-list of characters: escaping keeps the value an administrator searches for, such as a client ID that is a URL, while no byte of it can break the line, and tools can parse it; replacing or dropping characters was rejected, since the logged value would then match no client.
 
 ## Requirement → verification mapping
 
@@ -164,7 +170,7 @@ None yet.
 | `R-PRX-54`, `R-PRX-55`, `R-TST-3` | `BuiltInRulesTest` (each line of the lists per version classified as expected, none unknown), `ScimMembersPatchTest` |
 | `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (status, codes, both body styles, CORS, no upstream contacted, forwarded while asleep) |
 | `R-CFG-12`, `R-CFG-13` | `WriteRulesTest` (format, validation errors, named responses, anchors refused), `RulesReloadTest` (proxy, Quarkus test: `200`, `400`, `409`, `401`, the `INFO` diff, the throttling reset, a failed start), `ReferencePageTest` |
-| `R-LOG-4`, `R-LOG-5` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap) |
+| `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest` (JWT, JWE, opaque, malformed, an oversized header), `LogValuesTest` (common: long values, newlines, escape sequences, U+202E, quotes and backslashes), `ApplyIT` (the failed authentication names the endpoint, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-STA-18`, `R-STA-19`, `R-STA-20` | `StatusTest`, `StatusPageTest` |
 | `R-STA-21`, `R-STA-22` | `StateFileTest`, `FileStateStoreTest` (new kinds, `running`), `RulesReloadTest` (hash entry), `LifecycleTest` (start and stop entries only while recording or draining) |
 | `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields and the providers from real nodes) |

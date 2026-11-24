@@ -82,6 +82,8 @@ Out of scope:
 
 - **R-LOG-4** THE proxy SHALL count and log unknown writes under the key of their method and provider segment, such as `POST /admin/realms/{realm}/my-extension/…`, not under the full path, so path parameters do not multiply the warnings; it SHALL log a key at most once per interval (`D-178`), with the number of writes since the last line, SHALL warn about a forwarded write only when the cluster did not answer `404` or `405`, so a path that matches no endpoint does not warn, and SHALL keep at most a bounded number of keys, logging one line when it drops one.
 - **R-LOG-5** THE proxy SHALL log each refused write at most once per rule or key and interval, with the number of refusals since the last line.
+- **R-LOG-6** WHEN a refused write (`R-LOG-5`) or a forwarded unknown write (`R-LOG-4`) that the proxy logs carries an `Authorization: Bearer` header with a JWT of three parts, THE proxy SHALL add the `azp` and `sid` claims of its payload to the line, marked as unverified, without verifying the signature, as the hold reads tokens (`R-PRX-20`), each value cut to a bounded length, as one JSON object whose strings escape quotes, backslashes, control characters and every character outside ASCII, so a crafted value can neither forge a log line nor reorder the text a terminal shows, and SHALL log neither the token nor any other claim; the line names the caller of the write that it logs, and the writes it counts since the last line may come from other callers.
+- **R-LOG-7** THE extension's line about a request that failed authentication (`R-LOG-2`) SHALL name the endpoint, `apply`, `capture` or `preflight`, not the request's path, which a caller can fill with any decoded character, and SHALL log the caller's address escaped as in `R-LOG-6`, since Keycloak can take it from a `Forwarded` header; THE proxy SHALL log the extension's version in the line about a refused batch, its `Switchyard-Version` header (`R-STA-9`), escaped the same way.
 - **R-STA-18** THE status JSON SHALL show the number of refused writes per code since Switchyard last woke, the keys of the unknown writes with their counts since the proxy started, and the operator's rules in effect, with the file's path, its SHA-256 hash and the time it was loaded.
 - **R-STA-21** WHEN the proxy starts with a rules file or uses a reloaded one, and the file's SHA-256 hash differs from the last one in the timeline (`R-STA-16`), THE proxy SHALL record an entry in the timeline with the hash, so the timeline shows which rules applied during an upgrade; WHEN Switchyard starts to record, THE timeline's entry for the change of capture state SHALL hold the file's hash, so the report of an upgrade starts with the rules in effect; WHEN the proxy starts, THE proxy SHALL log an `INFO` line with the file's path and its hash.
 - **R-STA-22** WHEN the proxy starts or stops gracefully while Switchyard records or a drain is open, THE proxy SHALL record an entry in the timeline: at a start with the proxy's version, the rules file's hash and whether its last stop was graceful, and at a stop with the counters of each cluster's queue, so the report of an upgrade shows each restart and the batches it may have lost (`L-4`).
@@ -153,6 +155,10 @@ None.
 
 - The sandbox's rules file lives in `dev/.generated/` (`R-SBX-22`), git-ignored like the sandbox's other files, so editing it leaves the worktree clean, and the sandbox writes it only when it is missing, so the edits survive a restart; it is mounted rather than copied, so a reload reads the edited file (user input).
 
+- A logged refused or unknown write names the bearer token's `azp` and `sid` (`R-LOG-6`), so an administrator can hunt down who called the API, the client and the administrator's session, reason about the edit and tell the caller why it was refused or which rule it needs; the proxy holds no realm keys, so the values are marked as unverified, and an encrypted or opaque token adds nothing; anyone can send such a token, so the values are bounded and logged as a JSON object, which escapes them and lets tools parse the line (user decision).
+
+- The other log lines that hold a value a caller sends are escaped too (`R-LOG-7`): the extension's line about a failed authentication logs its request's decoded path today, which a caller on the internal network can fill with a line break, and the proxy's line about a refused batch logs a header; the rest of the log lines hold socket addresses, values parsed into enums, or values from authenticated components (user decision).
+
 - The preflight check warns about custom resource providers that no rule covers (`R-PRE-13`), so the operator learns of a custom endpoint before Switchyard wakes, not only from requests while it sleeps (`R-PRE-12`), and about SSF streams that deliver by poll (`R-PRE-14`), whose receiver misses the pending events; it does not warn about pending organization invitations, because a leftover invitation fails on the other cluster without harm and an administrator cannot act on it, nor about registered adapter nodes, whose loss is rare and acceptable (user decision).
 
 - The SCIM API, enabled by default in Keycloak 26.8, writes groups as well as users, so its group writes are frozen (`R-PRX-55`); AuthZen's evaluations and the device endpoint change nothing structural and stay open with Keycloak's other endpoints under `/realms/{realm}/`.
@@ -173,8 +179,8 @@ This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open
 
 | Constitution | Requirements |
 |---|---|
-| `C-11` | `R-PRX-58`, `R-CFG-13`, `R-STA-19`, `R-STA-20` |
-| `C-14` | `R-PRX-53` … `R-PRX-60`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-15` |
+| `C-11` | `R-PRX-58`, `R-CFG-13`, `R-LOG-6`, `R-LOG-7`, `R-STA-19`, `R-STA-20` |
+| `C-14` | `R-PRX-53` … `R-PRX-60`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4` … `R-LOG-6`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-15` |
 | `C-15` | `R-TST-2`, `R-TST-3`, `R-SBX-22`, `R-SBX-23` |
 
 ## Sources
