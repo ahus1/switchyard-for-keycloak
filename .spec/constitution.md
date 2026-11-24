@@ -162,6 +162,8 @@ Neither module duplicates its contracts.
   The SPI without a configured secret captures nothing and rejects every inbound batch.
 - No secrets, keys or certificates are committed to the repository.
 - Logs, status output and error messages never contain the shared secret or credential material (`secretData`, `credentialData`).
+- A log line writes each value that a caller or a client can influence, such as a header, a path, an address or a token's claim, as a JSON string of bounded length that escapes every character outside printable ASCII, so no value can forge a log line or change what a terminal shows (`CA-24`).
+  Values parsed into a fixed set, such as an enum, and values from authenticated Switchyard components are written as they are.
 
 ## C-12 State seams
 

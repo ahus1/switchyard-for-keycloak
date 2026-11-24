@@ -167,6 +167,7 @@ None.
 ## Constitution amendments
 
 - **CA-23** `C-14`: the proxy enforces the freeze on structural edits and on UMA for the traffic through it while Switchyard records; the documentation still requires it for traffic that bypasses the proxy and for the operator's rules that open a frozen or unknown write.
+- **CA-24** `C-11`: each value in a log line that a caller or a client can influence is a bounded JSON string that escapes every character outside printable ASCII; this spec applies it in `R-LOG-6` and `R-LOG-7`, and it holds for every later log line (user decision).
 
 ## Known limitations
 
