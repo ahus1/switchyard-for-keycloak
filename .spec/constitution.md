@@ -173,7 +173,7 @@ Neither module duplicates its contracts.
   - a mode store that holds the cutover mode and changes it only by compare-and-set from an expected mode (`C-10`).
 - Ingestion, delivery, routing and management code use only these abstractions, never their in-memory state.
 - Milestone 1 provides in-memory implementations.
-  Milestone 3 lets the event store spill a target's queue to local files, without changes to the ingestion, delivery or management code (`CA-19`).
+  Milestone 2g lets the event store spill a target's queue to local files, without changes to the ingestion, delivery or management code (`CA-19`).
 - Every implementation keeps the ordering of `C-4` and `C-8`: the proxy acknowledges a batch only after its `seqId` is assigned and the batch is stored.
 
 ## C-13 Extension seams, not features

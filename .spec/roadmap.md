@@ -14,13 +14,9 @@ The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 ## Milestone 2, hardening: remaining parts
 
-- 2g, metrics: a counter of the items each node sends, per type and capture state, also while asleep, and the size of each batch sent, on Keycloak's metrics endpoint, so operators can size the queue before they wake Switchyard, and the proxy's queue, delivery and replication lag on its management interface (`D-122`, `D-125`, [011](specs/011-metrics/spec.md)).
+- 2g, metrics and queue spill: a counter of the items each node sends, per type and capture state, also while asleep, and the size of each batch sent, on Keycloak's metrics endpoint, so operators can size the queue before they wake Switchyard, and the proxy's queue, delivery and replication lag on its management interface; and a spill of each target's queue to local files once it passes a size in memory, as scratch space, not persistence (`D-122`, `D-125`, `D-131`, `D-206`, [011](specs/011-metrics/spec.md)).
 - 2h, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
 - 2i, completeness: Switchyard fits into existing setups, starting with the proxy sending `Forwarded` or `X-Forwarded-*` headers to the clusters, symmetric to what it accepts, so an administrator can take the proxy out again without reconfiguring Keycloak ([013](specs/013-completeness/spec.md)).
-
-## Milestone 3, queue on disk
-
-A spill of each target's queue to local files as cheap storage, not persistence, and a graceful stop that delivers or saves the queue (`D-131`).
 
 ## Not scheduled
 
