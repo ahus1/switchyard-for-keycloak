@@ -19,6 +19,7 @@ In scope:
 - Dynamic client registration and the UMA writes of `D-185` as frozen writes.
 - A rules file in which an operator adds or overrides rules, reloadable without a restart.
 - A throttled warning for unknown writes while Switchyard sleeps, and a preflight warning about them before it wakes.
+- Timeline entries for a changed rules file, and for each start and graceful stop of the proxy while Switchyard records or a drain is open.
 - The preflight warning about workflows: which step or setting, and advice that does not suggest disabling as a remedy.
 - Organization invitations, which Keycloak stores in a table of their own since 26.5 and Switchyard does not replicate, as frozen writes.
 - The operations guide, the reference, the architecture guide, the threat model, the known limitations and the roadmap.
@@ -66,14 +67,17 @@ Out of scope:
   The file SHALL also hold named responses, each with these fields, which a frozen rule names instead of setting them itself, so several rules share one response; a rule SHALL set either a response's name or its own fields, not both.
   A path pattern matches the normalized path, with `{name}` for one segment and `**` at its end for any rest.
 - **R-CFG-13** WHEN the proxy starts with a rules file that does not parse or holds an invalid rule, such as a rule that names an unknown response or sets both a name and its own fields, THE proxy SHALL not start and SHALL name the rule and the error; WHEN the operator calls the authenticated reload of the management interface, THE proxy SHALL read the file again and use it only if it is valid, otherwise keep the rules it has and answer `400` with the rule and the error.
-  WHEN the operator reloads the rules while Switchyard records, THE proxy SHALL log a warning that names the rules added, removed or changed, because a rule that opens a write during a window lets the clusters drift.
+  WHEN the proxy uses a reloaded rules file, THE proxy SHALL log an `INFO` line that names the rules added, removed or changed.
   WHEN the proxy uses a reloaded rules file, THE proxy SHALL reset the throttling of the warnings about unknown writes (`R-LOG-4`), so the next unknown write of each key is logged at once and the operator sees whether the new rules cover it; the counts of `R-STA-18` are not reset.
 
 ### Logging and status (proxy)
 
 - **R-LOG-4** THE proxy SHALL count and log unknown writes under the key of their method and provider segment, such as `POST /admin/realms/{realm}/my-extension/…`, not under the full path, so path parameters do not multiply the warnings; it SHALL log a key at most once per interval (`D-178`), with the number of writes since the last line, SHALL warn about a forwarded write only when the cluster did not answer `404` or `405`, so a path that matches no endpoint does not warn, and SHALL keep at most a bounded number of keys, logging one line when it drops one.
 - **R-LOG-5** THE proxy SHALL log each refused write at most once per rule or key and interval, with the number of refusals since the last line.
-- **R-STA-18** THE status JSON SHALL show the number of refused writes per code since Switchyard last woke, the keys of the unknown writes with their counts since the proxy started, and the operator's rules in effect, with the file's path and the time it was loaded.
+- **R-STA-18** THE status JSON SHALL show the number of refused writes per code since Switchyard last woke, the keys of the unknown writes with their counts since the proxy started, and the operator's rules in effect, with the file's path, its SHA-256 hash and the time it was loaded.
+- **R-STA-21** WHEN the proxy starts with a rules file or uses a reloaded one, and the file's SHA-256 hash differs from the last one in the timeline (`R-STA-16`), THE proxy SHALL record an entry in the timeline with the hash, so the timeline shows which rules applied during an upgrade; WHEN Switchyard starts to record, THE timeline's entry for the change of capture state SHALL hold the file's hash, so the report of an upgrade starts with the rules in effect; WHEN the proxy starts, THE proxy SHALL log an `INFO` line with the file's path and its hash.
+- **R-STA-22** WHEN the proxy starts or stops gracefully while Switchyard records or a drain is open, THE proxy SHALL record an entry in the timeline: at a start with the proxy's version, the rules file's hash and whether its last stop was graceful, and at a stop with the counters of each cluster's queue, so the report of an upgrade shows each restart and the batches it may have lost (`L-4`).
+  Why only then: a proxy that sleeps between upgrades may restart often, and its entries would push the last upgrade's out of the 100 that the timeline keeps.
 - **R-STA-19** THE status page SHALL show the number of refused and unknown writes, and no paths, realms or keys (`R-STA-13`), and SHALL point to the status JSON for the detail.
 - **R-PRE-12** WHEN the preflight check runs and the proxy counted unknown writes since it started, THE preflight check SHALL warn, naming their keys, that Switchyard will refuse them while it records, and that a rule opens or freezes them.
 
@@ -91,7 +95,7 @@ Out of scope:
 ### Documentation
 
 - **R-DOC-39** THE operations guide SHALL describe the freeze as the proxy enforces it: what it refuses and forwards, what an administrator and a resource server see, the unknown writes and how to find them while Switchyard sleeps, the rules file and its reload, and how to make an urgent edit while Switchyard records: the same edit on both clusters directly from the internal network, with explicit values where Keycloak would generate one, such as a client secret.
-- **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the option of the rules file, the file's YAML format, the reload's endpoint and the built-in rules.
+- **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the option of the rules file, the file's YAML format, the reload's endpoint, the built-in rules and the timeline's entries for the rules file and for the proxy's starts and stops.
 - **R-DOC-41** THE architecture guide SHALL describe where the proxy classifies writes and why it does not wrap Keycloak's providers instead (`D-126`), and THE threat model SHALL describe the freeze's mitigation and the operator's rules as a way to open a frozen or unknown write.
 
 ## Assumptions
@@ -120,7 +124,10 @@ None.
 
 - The rules file is reloaded through an explicit, authenticated call (`R-CFG-13`), not by watching the file, so a half-saved file never takes effect.
   An operator usually changes the rules while Switchyard sleeps, after the warnings about unknown writes, and changes them during a window only in an emergency (user input); the reload serves that case, because restarting the proxy while Switchyard records loses its queue (`L-4`).
-  Such a reload logs a warning that names the changed rules, because a rule that opens a write during a window lets the clusters drift, and the log then shows when and why.
+  A reload logs the changed rules at `INFO`, not as a warning, because it asks nothing of an administrator; a rule that opens a write during a window lets the clusters drift, and the log then shows when and why (`R-CFG-13`, user input).
+  The timeline records the file's SHA-256 hash when it changes, and the status JSON shows the hash in effect, and the entry for the start of recording holds it, so the report of an upgrade tells which rules applied (`R-STA-21`, user input).
+
+- The timeline records each start and graceful stop of the proxy while Switchyard records or a drain is open (`R-STA-22`), the start with the rules file's hash, so the report shows each restart and its loss of the queue (`L-4`); it records none while Switchyard sleeps, so frequent restarts between upgrades do not push the last report out (user input).
 
 ## Constitution amendments
 
@@ -137,7 +144,7 @@ This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open
 | Constitution | Requirements |
 |---|---|
 | `C-11` | `R-PRX-58`, `R-CFG-13`, `R-STA-19`, `R-STA-20` |
-| `C-14` | `R-PRX-53` … `R-PRX-59`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-PRE-10` … `R-PRE-12` |
+| `C-14` | `R-PRX-53` … `R-PRX-59`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-12` |
 | `C-15` | `R-TST-2`, `R-TST-3` |
 
 ## Sources
