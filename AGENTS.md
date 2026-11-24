@@ -83,10 +83,11 @@ Don't implement anything from a later milestone while working on an earlier one.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
   Well-specified tasks with fast tests, such as the Quarkus and Vert.x proxy tasks, go to Sonnet sub-agents, in parallel when they do not depend on each other; the coordinator reviews and commits.
 - Keep the release notes current: a change that users or operators notice, such as an option, an endpoint, a code, a behaviour, a fix or an upgrade step, adds its line to `docs/release-notes/<next version>.md` in the same commit, under Highlights, Fixes, Upgrading or Known issues.
-  A feature's last task reviews the release notes against the feature's commits before the feature is accepted.
+- Keep the living documents current: a feature's last task reviews them against the feature's commits before the feature is accepted, and updates what the feature changed: the release notes, `docs/prfaq.md`, the architecture and operations guides, `docs/reference.md`, the threat model, `.spec/known-limitations.md`, `.spec/personas.md` and this file.
 - Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
   Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
 - Commits are signed off (`git commit -s`).
+- This file is the source of truth for the rules; a stored repository memory that restates a rule goes stale when the rule changes, so the change that changes a rule votes down the memory that states the old one.
 - Commits from the last 60 minutes that are not pushed to `main` may be amended, squashed or reworded without asking.
   Squash a commit into an earlier one when it only fixes, rewords or completes that change, so each commit stays one logical change with one reason; keep it separate when it records its own decision or reason.
 - Never commit `attic/` additions or IDE files (`.idea/`).
