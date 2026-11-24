@@ -1,0 +1,183 @@
+# 015 Security gaps: technical plan
+
+Status: draft; awaiting review.
+
+This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [009 plan](../009-hardening/plan.md), whose decisions stay in force unless this plan names a change.
+Decisions continue at `D-193` and go into [decisions.md](../../decisions.md) once accepted, with `CA-23`.
+Facts marked "to verify" are checked in the investigations of the first tasks, in the Keycloak source of 26.6.4, 26.7.5 and 26.8.2 and in Quarkus 3.40.
+
+## Spec changes
+
+- Added after acceptance, approved: `R-PRE-13` … `R-PRE-15`, SSF streams that deliver by poll and custom resource providers in the preflight check, and the SCIM API's groups in `R-PRX-55`, with a `PATCH` that changes only members open.
+- Proposed: `R-SBX-22` puts the sandbox's rules file at `dev/.generated/rules/switchyard-rules.yaml` and mounts the directory `dev/.generated/rules/`, not the file.
+  Why: editors that save atomically, such as IntelliJ IDEA and vim, replace the file, and a bind mount of a single file keeps showing the replaced one to the container, so a reload would read the old rules.
+  Mounting all of `dev/.generated/` was rejected, since it holds the sandbox's secrets.
+
+## Versions
+
+Unchanged: `BLUE` 26.6.4, `GREEN` 26.8.2, the extension compiled against 26.6.4, Quarkus 3.40.
+The built-in rules cover every supported minor release, 26.6, 26.7 and 26.8, in one set (`D-197`).
+The proxy gains `jackson-dataformat-yaml` from the Quarkus BOM, to verify.
+
+## Investigations first
+
+Each is a task of its own that ends with a short note in this plan and, where a result differs from the spec, a proposed spec change:
+
+1. The write endpoints of 26.6.4, 26.7.5 and 26.8.2: every JAX-RS resource method with a method other than `GET`, `HEAD` or `OPTIONS`, under the admin root, admin API v2, the realm root and each realm and admin realm resource provider that Keycloak ships, following the sub-resource locators to full path templates.
+   The result is one list per minor release in the proxy's test resources (`R-TST-3`), each line a method, a path template and the expected category, and the exact open list of `R-PRX-54`.
+   The generator is a single-file Java program, `.github/scripts/ListWriteEndpoints.java`, run against a checkout of Keycloak's tag; its output is reviewed by hand, since it reads annotations, not compiled classes (`D-201`).
+2. `A-70` and the forms of a path: whether Keycloak's Quarkus REST matches paths case-sensitively, honours `X-HTTP-Method-Override` or a similar header, and matches a path with a trailing slash, repeated slashes, matrix parameters and encoded slashes, on each version; the classification then uses the same forms as `ExtensionPaths` (`R-PRX-40`), or more.
+3. vertx-http-proxy in Quarkus 3.40: whether an interceptor can answer without sending the request upstream while the client still sends the body, and what happens to the connection over HTTP/1.1 and HTTP/2; and how the interceptor reads a bounded body and still forwards it, as the token forms do (`R-PRX-6`).
+4. SSF and SCIM in the end-to-end environment: the client attributes of an SSF stream in 26.7.5 and 26.8.2, to verify `ssf.enabled`, `ssf.stream.delivery.method` and the legacy blob `ssf.stream.config`; and the feature names and flags that enable SCIM on 26.6 and 26.7, where it is experimental and preview, and SSF on 26.7 and 26.8.
+
+## Investigation notes
+
+None yet.
+
+## switchyard-common
+
+- `NodeReport.Facts` keeps its shape; the extension adds the SPIs `realm-restapi-extension` and `admin-realm-restapi-extension` to `providers`, which are reported but not wrapped (`R-PRE-13`).
+- `DatabaseFacts.Reason` gains `position` and `stepType` for a delayed step (`R-PRE-10`); `DatabaseFacts.Realm` gains `ssfPollClients`, the client IDs of the receivers whose stream delivers by poll (`R-PRE-14`).
+  The proxy and the extension always run the same release (`R-PRE-2`), so the fields are required.
+
+## switchyard-spi
+
+- `NodeReporter` reports the provider IDs of the two resource SPIs and leaves them out of the bypassed wrappers.
+- `DatabaseFactsReader` reports a delayed step's position in `getSteps()`, which Keycloak orders by priority, and its `getProviderId()` as the type, unchanged in 26.6.4 and 26.8.2.
+- `DatabaseFactsReader` reads the SSF poll receivers per realm with `searchClientsByAttributes` on `ssf.stream.delivery.method`, for both poll URIs, by the attribute names as strings, since the extension compiles against 26.6, which has no SSF (investigation 4).
+
+## switchyard-proxy
+
+### Options
+
+- `switchyard.rules-file`, optional, the path of the operator's rules file (`R-CFG-12`).
+
+### Paths
+
+- `ExtensionPaths` becomes `KeycloakPath`: it yields the normalized segments of each form of a raw path, and `ExtensionPaths.matches` uses it; the forms follow investigation 2 (`R-PRX-58`).
+
+### Rules
+
+- `WriteRules` parses the rules file and the built-in rules, which are a resource of the proxy, `builtin-rules.yaml`, in the same format, so one parser, one validation and one rendering on the reference page serve both (`D-193`).
+- The format:
+
+  ```yaml
+  responses:
+    scim-refusal:
+      status: 409
+      mediaType: application/scim+json
+      body: '{"schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"409","detail":"Switchyard freezes this edit"}'
+  rules:
+    - path: /realms/{realm}/my-extension/**
+      methods: [POST, PUT]
+      category: open
+    - path: /admin/realms/{realm}/my-admin-extension/**
+      category: frozen
+      response: scim-refusal
+  ```
+
+  A rule's name in logs, refusals and the reload's diff is its path and methods, such as `POST,PUT /realms/{realm}/my-extension/**`; two rules with the same name are an error.
+  A frozen rule sets `response`, or any of `status`, `message`, `mediaType` and `body`, not both; `mediaType` and `body` come together.
+- The parser rejects anchors and aliases, a file over 1 MiB, unknown fields, an unknown category or method, a status outside `400` … `599`, and a pattern with `**` anywhere but at its end (`D-194`).
+- A compiled rule matches the segments of a form one by one, `{name}` any one segment, a trailing `**` any rest, including none; the first matching rule in order decides, the operator's before the built-in ones (`D-195`).
+- The built-in rules carry two more fields that the operator's file does not accept: `code`, `UMA_FREEZE` for the writes of `D-185`, otherwise `STRUCTURAL_FREEZE`, and `errorStyle: oauth` for dynamic client registration, the protection API and SSF (`R-PRX-59`); SSF's stream management sets `status: 403` (`R-PRX-56`).
+- `ScimMembersPatch` decides the SCIM exception of `R-PRX-55`: a `PATCH` of `/realms/{realm}/scim/v2/Groups/{id}` is open when its JSON body parses and every operation's `path` is `members`, optionally after `urn:ietf:params:scim:schemas:core:2.0:Group:` and followed by `[` or `.`, ignoring case, or an operation has no `path` and a value object whose only key is `members` in any case; the body is read up to 1 MiB, and a larger, compressed or unparsable body is frozen (`D-198`).
+
+### Classification and refusal
+
+- `WriteGate` classifies in the public proxy's interceptor, before the cutover's admission and the hold, so a refused write takes no admission and waits for no batch (`D-193`); it runs only for writes under `/admin/` and `/realms/{realm}/`.
+- A write is frozen when any form is frozen, unknown when any form is unknown and none is frozen, and open otherwise (`R-PRX-58`); the unknown key is the method and the path up to and including the provider segment, `POST /admin/realms/{realm}/my-extension/…`, or the first segment after `/admin/` outside a realm.
+- While the desired capture state is `RECORDING`, `WriteGate` answers a frozen or unknown write from the interceptor without sending it upstream (investigation 3), with the rule's response or the JSON body of `R-PRX-59`:
+
+  ```json
+  {"code":"STRUCTURAL_FREEZE","reason":"…","next":"…","error":"…","error_description":"…"}
+  ```
+
+  With `errorStyle: oauth`, `error` holds the code in lower case and `error_description` the reason and the next step.
+- A refusal with an `Origin` header carries `Access-Control-Allow-Origin` with that origin and `Vary: Origin`, and no credentials header (`R-PRX-60`).
+- The capture state is read once per request, from `StateStore.current()`; a write admitted just before Switchyard wakes is forwarded, as a change made a moment before the capture change.
+
+### Counts and logs
+
+- `WriteStats` counts the refused writes per code since Switchyard last woke, reset by the capture change to `RECORDING`, and the unknown writes per key since the proxy started, in memory (`D-200`).
+  It keeps at most 1,000 keys; a new key beyond them is counted under `other` and logged once (`R-LOG-4`, `D-196`).
+- An unknown write while Switchyard sleeps is counted and warned about when the response's status is known and is not `404` or `405`, in the interceptor's response step (`R-LOG-4`).
+- `RateLimitedLog` gains a count of the suppressed lines per key, so a line says how many writes it stands for (`R-LOG-4`, `R-LOG-5`), and `reset()`, which a valid reload calls (`R-CFG-13`).
+  A refused write logs at `INFO` and an unknown write at `WARN`, since only the unknown write asks the operator to act (`D-197`).
+
+### Reload
+
+- `POST /q/switchyard/rules/reload` on the management interface, authenticated as every Switchyard path is, runs blocking: it reads and validates the file, swaps the rules atomically, logs at `INFO` the rules added, removed and changed by name, resets the throttling, records a timeline entry when the hash changed, and answers `200` with the hash and the diff.
+- An invalid file answers `400` with the code `RULES_INVALID`, the rule and the error, and the old rules stay; without the option the call answers `409` with `RULES_FILE_NOT_SET` (`D-202`).
+
+### Timeline and state file
+
+- `Timeline.Kind` gains `RULES`, `START` and `STOP`; `Entry` gains `rulesHash`, `version` and `lastStopGraceful`, and a `CAPTURE` entry to `RECORDING` holds `rulesHash` (`R-STA-21`, `R-STA-22`).
+- The state file gains `running`, written `true` at start and `false` at a graceful stop, so the next start knows whether the last stop was graceful; it stays format version 2, since the reader ignores unknown fields (`D-199`).
+- `START` and `STOP` are recorded only while the desired capture state is `RECORDING` or a drain is open; `STOP` holds each cluster's counters and is written in the shutdown observer before `ShutdownReport` discards the queue.
+- At start, the proxy logs the rules file's path and hash at `INFO`.
+
+### Status and preflight
+
+- The status JSON gains `writes`: the refused counts per code with the time since which they count, the unknown keys with their counts, and `rules` with the path, the SHA-256 hash, the load time and the operator's rules (`R-STA-18`).
+- The status page shows the numbers of refused and unknown writes, and for the workflow warning the numbers of workflows and realms per cluster, and points to the status JSON (`R-STA-19`, `R-STA-20`).
+- New preflight codes, all `WARN`: `UNKNOWN_WRITES` from `WriteStats` (`R-PRE-12`); `CUSTOM_ENDPOINT` for a reported resource provider ID that is not in the list that Keycloak ships and that no operator's rule names as its provider segment (`R-PRE-13`); `SSF_POLL_STREAM` per realm and receiver (`R-PRE-14`).
+  The list that Keycloak ships comes from investigation 1 and includes Switchyard's own `switchyard`; the existing check of `KNOWN_PROVIDERS` leaves the two resource SPIs out.
+- `WORKFLOW_ACROSS_SWITCH` names the step's position, type and `after`, or `schedule.after`, and its next step follows `R-PRE-11`; `USER_MANAGED_ACCESS` gets the next step of `R-PRE-15`.
+
+## switchyard-e2e
+
+- The shared environment starts the proxy with an empty rules file, `rules: []`, copied into its container; `FreezeIT` copies another file in and calls the reload, and copies the empty one back and reloads at its end.
+- The shared environment enables SCIM on the versions where it is not enabled by default, by the flags from investigation 4; SSF is enabled only in `PreflightIT`'s own check against `GREEN`, if investigation 4 shows that enabling it on the shared environment is harmless, otherwise the SSF warning is covered by `PreflightTest` alone.
+- `SandboxMain` writes `dev/.generated/rules/switchyard-rules.yaml` from a commented example when it is missing, mounts the directory read-only and sets the option (`R-SBX-22`).
+
+## Scripts
+
+- `dev/reload-rules.sh` calls `POST $MANAGEMENT_URL/q/switchyard/rules/reload` through `dev/lib.sh`'s `request`, which prints the request and the answer (`R-SBX-19`, `R-SBX-23`).
+
+## Documentation
+
+- The operations guide: the freeze as the proxy enforces it, the unknown writes and the rules file, the reload, the urgent edit on both clusters, the SCIM membership exception, the adapters' registration and SSF's outbox (`R-DOC-39`).
+- The reference: the codes, `switchyard.rules-file`, the YAML format, the reload, the built-in rules rendered from `builtin-rules.yaml`, and the timeline's new entries (`R-DOC-40`).
+- The architecture guide and the threat model (`R-DOC-41`); the known limitations get `L-35` and `L-36`, and `L-26` and `L-27` narrow as the spec says.
+- The sandbox guide: the rules file and the script (`R-SBX-23`).
+
+## Decisions
+
+- `D-193` The proxy classifies writes in its public interceptor before the admission, with the built-in rules as a YAML resource in the format of the operator's file, so the reference page, the validation and the tests read one format; rules in Java code were rejected, since the reference would then need a second rendering.
+- `D-194` The rules file is parsed with `jackson-dataformat-yaml`, with anchors and aliases rejected and a size limit of 1 MiB, because named responses replace them (`R-CFG-12`) and aliases allow a file that expands without bound; SmallRye Config's YAML was rejected, since the rules are a list of objects, not configuration properties.
+- `D-195` Rules match by segments in order, first match wins, with no regular expressions; a regular expression per rule was rejected, since an operator's pattern could then match more than it looks like, or take long to match.
+  Revisit if the rules grow past a few hundred and the linear scan shows in the proxy's latency.
+- `D-196` The unknown keys are capped at 1,000, and a new key beyond them is counted under `other`; evicting old keys was rejected, since the preflight check would forget a key the operator has not covered yet.
+- `D-197` One built-in rule set serves every supported minor release, and a refused write logs at `INFO`, an unknown one at `WARN`; rules per Keycloak version were rejected, since the proxy serves two versions at once and an endpoint frozen on one is frozen on both.
+- `D-198` The SCIM membership exception reads at most 1 MiB, a fixed limit with no option (`D-79`), since membership patches of identity providers stay far below it; a larger body is frozen, which fails safe.
+- `D-199` Whether the last stop was graceful is a field of the state file, set at start and cleared at a graceful stop, within format version 2.
+- `D-200` The refusal and unknown counts live in memory and start again with the proxy; persisting them was rejected, since a restart while Switchyard records already records a `START` entry, and the counts only guide the operator.
+- `D-201` The lists of write endpoints per version come from a generator over Keycloak's sources, reviewed by hand, and are checked in as test resources; listing the routes of a running Keycloak was rejected, since Quarkus REST does not list sub-resource locators' paths.
+- `D-202` The reload answers `RULES_INVALID` and `RULES_FILE_NOT_SET` as codes of their own, so a script can tell a bad file from a missing option (`D-175`).
+
+## Requirement → verification mapping
+
+| Requirements | Verification |
+|---|---|
+| `R-PRX-53`, `R-PRX-58`, `A-68`, `A-70` | `KeycloakPathTest` (forms; the former `ExtensionPathsTest`), `WriteGateTest` (proxy, unit: classification order, any form frozen, reads never classified), `PublicBlockIT` |
+| `R-PRX-54`, `R-PRX-55`, `R-TST-3` | `BuiltInRulesTest` (each line of the lists per version classified as expected, none unknown), `ScimMembersPatchTest` |
+| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (status, codes, both body styles, CORS, no upstream contacted, forwarded while asleep) |
+| `R-CFG-12`, `R-CFG-13` | `WriteRulesTest` (format, validation errors, named responses, anchors refused), `RulesReloadTest` (proxy, Quarkus test: `200`, `400`, `409`, `401`, the `INFO` diff, the throttling reset, a failed start), `ReferencePageTest` |
+| `R-LOG-4`, `R-LOG-5` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap) |
+| `R-STA-18`, `R-STA-19`, `R-STA-20` | `StatusTest`, `StatusPageTest` |
+| `R-STA-21`, `R-STA-22` | `StateFileTest`, `FileStateStoreTest` (new kinds, `running`), `RulesReloadTest` (hash entry), `LifecycleTest` (start and stop entries only while recording or draining) |
+| `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields and the providers from real nodes) |
+| `R-SBX-22`, `R-SBX-23` | `SandboxIT` (the file written once and kept, the reload script answers) |
+| `R-TST-2` | `FreezeIT` (shared environment: refused writes reach neither cluster, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
+| `R-DOC-39` … `R-DOC-41`, `CA-23` | review, markdownlint, lychee, CheckIds |
+
+The extended tests run at the end.
+
+## Risks
+
+- A built-in rule that freezes an endpoint that clients use during normal operation breaks them for the whole window; the lists of investigation 1 and the review of each open and frozen entry are the guard, and an operator's rule opens one in an emergency.
+- The generator reads annotations, so it can miss an endpoint whose path is built at runtime; such an endpoint shows up as unknown, which fails closed while recording and warns while asleep.
+- Answering before the request's body arrives may close an HTTP/1.1 connection that a client reuses; investigation 3 decides, and a refused write is rare.
+- Accepted, with no special handling: a proxy of an earlier release that reads a state file with the new timeline kinds fails to start, since Milestone 2 guarantees no compatibility between releases.
+- `FreezeIT` changes the proxy's rules on the shared environment; it restores the empty file in a `finally` block, and the other tests rely on the built-in rules only.
