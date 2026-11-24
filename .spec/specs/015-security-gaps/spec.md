@@ -42,7 +42,7 @@ Out of scope:
 
 ### Classifying writes (proxy)
 
-- **R-PRX-53** THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding.
+- **R-PRX-53** THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding; THE proxy SHALL forward every request that is not a write, also to an unknown endpoint, without a warning, as HTTP defines these methods as safe.
 - **R-PRX-54** THE built-in rules SHALL make these writes open, under `/admin/realms/{realm}/`:
   - user data, which Switchyard replicates: `users` to create a user, and every write under `users/{user}`, except `users/profile`, which is the realm's user profile configuration; `organizations/{org}/members` and every write under it, except `invite-user` and `invite-existing-user`; `organizations/{org}/groups/{group}/members/{user}`; `sessions/{session}`; and `ui-ext/role-mapping-delete/users/{user}`;
   - state that each cluster keeps for itself: `attack-detection/brute-force/users` and every write under it, and the cache clears `clear-realm-cache`, `clear-user-cache`, `clear-keys-cache` and `clear-crl-cache`;
@@ -58,13 +58,14 @@ Out of scope:
 - **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
 - **R-PRX-57** WHILE Switchyard is recording, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE Switchyard sleeps, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
 - **R-PRX-58** THE proxy SHALL classify the path in every form that Keycloak resolves, as `R-PRX-40` does for the extension's paths, and SHALL treat a write as frozen when any of its forms is frozen, and as unknown when any is unknown and none is frozen, so an encoding cannot turn a write into an open one.
-- **R-PRX-59** THE body of a refusal SHALL carry the code, the reason and the next step of `R-STA-14` and `R-STA-15`, and also `error` with the reason and `error_description` with the next step, which the admin and account consoles show; the reason SHALL name the freeze, the method and the rule or, for an unknown write, its key (`R-LOG-4`), and the next step SHALL say to make the edit after Switchyard sleeps, to make it on both clusters directly if it is urgent (`R-DOC-39`), or, for an unknown write, to add a rule.
+- **R-PRX-59** THE body of a refusal, unless a rule sets its own (`R-CFG-12`), SHALL carry the code, the reason and the next step of `R-STA-14` and `R-STA-15`, and also `error` with the reason and `error_description` with the next step, which the admin and account consoles show; the reason SHALL name the freeze, the method and the rule or, for an unknown write, its key (`R-LOG-4`), and the next step SHALL say to make the edit after Switchyard sleeps, to make it on both clusters directly if it is urgent (`R-DOC-39`), or, for an unknown write, to add a rule.
 
 ### Operator's rules (proxy)
 
-- **R-CFG-12** WHERE the operator sets the option of the rules file, THE proxy SHALL read from that file a list of rules, each with a path pattern, optional methods, defaulting to all writes, a category, open or frozen, and for a frozen rule an optional status between `400` and `599` and an optional message, which the refusal's reason then carries.
+- **R-CFG-12** WHERE the operator sets the option of the rules file, THE proxy SHALL read from that YAML file a list of rules, each with a path pattern, optional methods, defaulting to all writes, a category, open or frozen, and for a frozen rule an optional status between `400` and `599`, an optional message, which the refusal's reason then carries, and an optional media type and body, which the proxy then sends as they are instead of the body of `R-PRX-59`, so a client gets a refusal in its own format.
+  The file SHALL also hold named responses, each with these fields, which a frozen rule names instead of setting them itself, so several rules share one response; a rule SHALL set either a response's name or its own fields, not both.
   A path pattern matches the normalized path, with `{name}` for one segment and `**` at its end for any rest.
-- **R-CFG-13** WHEN the proxy starts with a rules file that does not parse or holds an invalid rule, THE proxy SHALL not start and SHALL name the rule and the error; WHEN the operator calls the authenticated reload of the management interface, THE proxy SHALL read the file again and use it only if it is valid, otherwise keep the rules it has and answer `400` with the rule and the error.
+- **R-CFG-13** WHEN the proxy starts with a rules file that does not parse or holds an invalid rule, such as a rule that names an unknown response or sets both a name and its own fields, THE proxy SHALL not start and SHALL name the rule and the error; WHEN the operator calls the authenticated reload of the management interface, THE proxy SHALL read the file again and use it only if it is valid, otherwise keep the rules it has and answer `400` with the rule and the error.
 
 ### Logging and status (proxy)
 
@@ -88,7 +89,7 @@ Out of scope:
 ### Documentation
 
 - **R-DOC-39** THE operations guide SHALL describe the freeze as the proxy enforces it: what it refuses and forwards, what an administrator and a resource server see, the unknown writes and how to find them while Switchyard sleeps, the rules file and its reload, and how to make an urgent edit while Switchyard records: the same edit on both clusters directly from the internal network, with explicit values where Keycloak would generate one, such as a client secret.
-- **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the option of the rules file, the file's format, the reload's endpoint and the built-in rules.
+- **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the option of the rules file, the file's YAML format, the reload's endpoint and the built-in rules.
 - **R-DOC-41** THE architecture guide SHALL describe where the proxy classifies writes and why it does not wrap Keycloak's providers instead (`D-126`), and THE threat model SHALL describe the freeze's mitigation and the operator's rules as a way to open a frozen or unknown write.
 
 ## Assumptions
@@ -99,15 +100,23 @@ Out of scope:
 
 ## Open questions
 
-1. **A custom response from a rule:** a status and a message (`R-CFG-12`, proposed), or also a media type and body.
-   A fixed JSON body keeps the consoles and scripts able to parse each refusal; a custom body would let an operator answer in a client's own format.
-2. **Permission requests at the token endpoint:** a UMA grant with `submit_request` stores a permission request; `D-185` left it to this spec.
-   Proposed: forward it and narrow `L-26`, because a request missing on the other cluster grants no access, it only drops the request until the requesting party asks again, and refusing it would mean reading each token request's body.
-3. **The format of the rules file:** YAML (proposed), or the proxy's properties with indexed keys, which suit a list of rules poorly.
+None.
 
 ## Decisions from the review
 
 - Unknown writes fail closed while Switchyard records and are forwarded with a warning while it sleeps (`R-PRX-57`): failing closed keeps an endpoint that the built-in rules miss from changing one cluster only, and the warnings while asleep let the operator find custom endpoints and add rules before waking; this keeps `D-126`'s failing closed and adds the warning (user decision).
+
+- A frozen rule may set its own status, message, media type and body (`R-CFG-12`), so an operator can answer a client in its own format; without them the refusal keeps the JSON body that the consoles and scripts parse (user decision).
+
+- A refusal answers `409` by default (`R-PRX-56`): the freeze is the current state, and the same request succeeds once Switchyard sleeps, which is what `409 Conflict` means, and the proxy's other refusals that depend on state answer it too (`R-STA-14`); `423 Locked` is WebDAV's, `503` invites clients and load balancers to retry and monitoring to page, `403` points administrators to their roles, and `405` says the method never works there; a rule can set another status (user decision).
+
+- The rules file is YAML (`R-CFG-12`), not the proxy's properties, whose indexed keys suit a list of rules poorly (user decision).
+
+- Rules share a response by naming one of the file's named responses (`R-CFG-12`), not through YAML anchors and aliases: the proxy validates a name when it loads the file, while YAML parsers support anchors on objects and merge keys unevenly, and aliases allow a file that expands without bound (user decision).
+
+- A UMA grant at the token endpoint with `submit_request` stays open, and `L-26` narrows to it: a permission request missing on the other cluster grants no access, it only drops the request until the requesting party asks again, and refusing it would mean reading each token request's body; this settles what `D-185` left to this spec (user decision).
+
+- The rules file is reloaded through an explicit, authenticated call (`R-CFG-13`), not by watching the file, so a half-saved file never takes effect, and because restarting the proxy while Switchyard records loses its queue (`L-4`), the reload is how an operator adds a rule during a window.
 
 ## Constitution amendments
 
@@ -117,7 +126,7 @@ Out of scope:
 
 - `L-35`: organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one deleted on one cluster still holds on the other; the proxy refuses invitation writes while Switchyard records (`R-PRX-55`).
 
-This spec narrows `L-27` to traffic that bypasses the proxy and the operator's open rules, and `L-26` to permission requests at the token endpoint (open question 2).
+This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open rules and custom endpoints that change data on a `GET`, and `L-26` to permission requests at the token endpoint.
 
 ## Traceability
 
