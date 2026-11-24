@@ -65,6 +65,10 @@ public enum StatusCode {
     UMA_FREEZE(Kind.REFUSAL),
     /** A write that no rule classifies, refused while Switchyard records. */
     UNKNOWN_WRITE(Kind.REFUSAL),
+    /** The rules file is invalid or cannot be read, so the reload keeps the rules in use (400). */
+    RULES_INVALID(Kind.REFUSAL),
+    /** The option of the rules file is not set, so there is nothing to reload. */
+    RULES_FILE_NOT_SET(Kind.REFUSAL),
 
     /** Batches for a cluster failed or were rejected: fix the cause and resync. */
     RESYNC(Kind.ADVICE),

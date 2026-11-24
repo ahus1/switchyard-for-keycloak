@@ -8,6 +8,7 @@ import io.quarkus.vertx.http.ManagementInterface;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
@@ -100,6 +101,12 @@ public class ManagementRoutes {
     @Inject
     Vertx vertx;
 
+    @Inject
+    OperatorRules operatorRules;
+
+    @Inject
+    WriteGate writeGate;
+
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
 
@@ -128,6 +135,7 @@ public class ManagementRoutes {
                 .blockingHandler(this::capture, false);
         router.post("/q/switchyard/preflight").blockingHandler(this::runPreflight, false);
         router.post("/q/switchyard/timeline/clear").blockingHandler(this::clearTimeline, false);
+        router.post("/q/switchyard/rules/reload").blockingHandler(this::reloadRules, false);
         router.post("/q/switchyard/queue/purge")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::purge, false);
@@ -720,7 +728,7 @@ public class ManagementRoutes {
         if (errors.isEmpty()) {
             return false;
         }
-        refusal.conflict(StatusCode.VERSION_MISMATCH, errors.stream().map(Preflight.Check::detail).collect(java.util.stream.Collectors.joining("; ")), errors.get(0).next());
+        refusal.conflict(StatusCode.VERSION_MISMATCH, errors.stream().map(Preflight.Check::detail).collect(Collectors.joining("; ")), errors.get(0).next());
         return true;
     }
 
@@ -817,6 +825,33 @@ public class ManagementRoutes {
                 ctx.fail(e);
             }
         }
+    }
+
+    private void reloadRules(RoutingContext ctx) {
+        String caller = caller(ctx);
+        OperatorRules.Reload reload;
+        try {
+            reload = operatorRules.reload();
+        } catch (OperatorRules.NotSetException e) {
+            LOG.warnf("Rules reload by %s refused: %s", caller, e.getMessage());
+            refuse(ctx, 409, StatusCode.RULES_FILE_NOT_SET, "the option switchyard.rules-file is not set, so the proxy has no rules file to read",
+                    "set the option to the rules file and restart the proxy once, then reload after each edit of the file");
+            return;
+        } catch (RuntimeException e) {
+            LOG.warnf("Rules reload by %s refused: %s; the previous rules stay", caller, e.getMessage());
+            refuse(ctx, 400, StatusCode.RULES_INVALID, e.getMessage(), "fix the rules file and reload again; the rules in use stay until then");
+            return;
+        }
+        writeGate.resetLogs();
+        LOG.infof("Rules file %s reloaded by %s, SHA-256 %s: added %s, removed %s, changed %s", reload.file(), caller, reload.sha256(),
+                quoted(reload.added()), quoted(reload.removed()), quoted(reload.changed()));
+        ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json").end(new JsonObject().put("sha256", reload.sha256())
+                .put("added", new JsonArray(reload.added())).put("removed", new JsonArray(reload.removed()))
+                .put("changed", new JsonArray(reload.changed())).encode());
+    }
+
+    private static String quoted(List<String> names) {
+        return names.stream().map(name -> LogValues.quote(name, 200)).collect(Collectors.joining(",", "[", "]"));
     }
 
     private void purge(RoutingContext ctx) {
