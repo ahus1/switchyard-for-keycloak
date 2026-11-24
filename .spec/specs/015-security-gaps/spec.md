@@ -1,6 +1,6 @@
 # 015 Security gaps
 
-Status: draft; awaiting review.
+Status: accepted.
 
 ## Goal
 
