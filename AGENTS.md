@@ -28,7 +28,7 @@ The specifications are the source of truth, and the code follows them.
 - `.spec/personas.md`: the people who meet Switchyard, what each needs and which spec covers it.
   A spec names the personas it serves; a review or walkthrough checks a change against them.
 
-Current feature: `.spec/specs/010-public/` (ideas for when the repository is public, spec draft), `.spec/specs/011-metrics/` (Milestone 2g, spec draft), `.spec/specs/012-canary/` (canary routing, future milestone, spec draft), `.spec/specs/013-completeness/` (Milestone 2i, spec draft) and `.spec/specs/014-developer-guide/` (developer guide for contributors and agents, plan draft); previous, all accepted: `001` to `006` (Milestones 1 and 2a to 2e), `007-release` (release), `008-adoption` (adoption docs) and `009-hardening` (hardening for operators and security review).
+Current feature: `.spec/specs/010-public/` (ideas for when the repository is public, spec draft), `.spec/specs/011-metrics/` (Milestone 2g, spec draft), `.spec/specs/012-canary/` (canary routing, future milestone, spec draft), `.spec/specs/013-completeness/` (Milestone 2i, spec draft) and `.spec/specs/014-developer-guide/` (developer guide for contributors and agents, tasks draft); previous, all accepted: `001` to `006` (Milestones 1 and 2a to 2e), `007-release` (release), `008-adoption` (adoption docs) and `009-hardening` (hardening for operators and security review).
 
 ## Milestones
 

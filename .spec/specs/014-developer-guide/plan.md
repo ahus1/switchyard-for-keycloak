@@ -1,9 +1,9 @@
 # 014 Developer guide: technical plan
 
-Status: draft; not reviewed.
+Status: approved.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
-Decisions continue at `D-186` and go into [decisions.md](../../decisions.md) once accepted.
+Decisions continue at `D-186` and are in [decisions.md](../../decisions.md).
 Nothing here changes the extension or the proxy, so no release notes line follows from it.
 
 ## Spec changes
