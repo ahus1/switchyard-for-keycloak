@@ -46,6 +46,8 @@ Ideas:
 - An endpoint that marks a proxy instance not ready, so an operator narrows several instances to one at the load balancer before waking Switchyard (`D-180`).
 - Separate secrets for the extension and the proxy and for operators on the proxy's management interface, as they grant different capabilities (`D-181`).
 - Replication of the state of Keycloak's workflows (`WORKFLOW_STATE`), with due steps run only on the cluster that serves, so a step neither runs twice nor goes missing after a switch (`L-28`).
+- Replication of UMA permission tickets in steps, so sharing and approving need no freeze while Switchyard records: first the pending requests, created only and applied idempotently by resource, scope and requester, then approvals, then revocations; resources and user-managed policies stay frozen (`L-26`).
+  Capture needs a wrapped permission ticket store, as the authorization store fires no events, and Keycloak creates a request in its own transaction after the grant's has rolled back; both are unverified.
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned
