@@ -109,6 +109,12 @@ class StateFileTest {
         return Mode.valueOf(new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).get("mode").asText());
     }
 
+    // D-199
+    @Test
+    void keepsRunningTrueInTheStateFileWhileTheProxyRuns() throws Exception {
+        assertTrue(new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).path("running").asBoolean());
+    }
+
     @Test
     void keepsTheModeOfTheEarlierStartAndPersistsEachCutover() throws Exception {
         assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());

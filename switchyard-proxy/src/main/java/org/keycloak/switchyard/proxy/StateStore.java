@@ -96,11 +96,49 @@ public interface StateStore {
             return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
         }
 
-        State withCapture(CaptureState next, Instant now, String source, String by) {
+        /** The hash of the rules file that the latest entry holding one records, or {@code null} (R-STA-21). */
+        String lastRulesHash() {
+            List<Timeline.Entry> entries = timeline.entries();
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                if (entries.get(i).rulesHash() != null) {
+                    return entries.get(i).rulesHash();
+                }
+            }
+            return null;
+        }
+
+        /** Whether the proxy records its starts and stops: while Switchyard records or a drain is open (R-STA-22). */
+        boolean busy() {
+            return capture == CaptureState.RECORDING || mode.draining();
+        }
+
+        State withRules(Instant now, String hash, String by) {
+            var entry = new Timeline.Entry(now, Timeline.Kind.RULES, null, null, by, null, null, null, null, null, hash, null, null);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+        }
+
+        State withStart(Instant now, String version, String hash, boolean lastStopGraceful) {
+            if (!busy()) {
+                return this;
+            }
+            var entry = new Timeline.Entry(now, Timeline.Kind.START, null, null, null, null, null, null, null, null, hash, version, lastStopGraceful);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+        }
+
+        State withStop(Instant now, Map<ClusterName, Timeline.Counters> counters) {
+            if (!busy()) {
+                return this;
+            }
+            var entry = new Timeline.Entry(now, Timeline.Kind.STOP, null, null, null, null, counters);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+        }
+
+        State withCapture(CaptureState next, Instant now, String source, String by, String rulesHash) {
             if (next == capture) {
                 return new State(mode, next, now, source, captureChangedAt, drainDeadline, timeline);
             }
-            var entry = new Timeline.Entry(now, Timeline.Kind.CAPTURE, capture == null ? null : capture.name(), next.name(), by, null, null);
+            var entry = new Timeline.Entry(now, Timeline.Kind.CAPTURE, capture == null ? null : capture.name(), next.name(), by, null, null, null, null, null,
+                    next == CaptureState.RECORDING ? rulesHash : null, null, null);
             return new State(mode, next, now, source, now, drainDeadline, timeline.with(entry));
         }
 
@@ -178,18 +216,56 @@ public interface StateStore {
      * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
      */
     default void setCapture(CaptureState next, String source) {
-        setCapture(next, source, source);
+        setCapture(next, source, source, null);
     }
 
     /** As above; {@code by} is who changed it for the timeline. */
-    void setCapture(CaptureState next, String source, String by);
+    default void setCapture(CaptureState next, String source, String by) {
+        setCapture(next, source, by, null);
+    }
+
+    /** As above; {@code rulesHash} is the hash of the rules file in effect, which the timeline entry of a change to {@code RECORDING} holds (R-STA-21). */
+    void setCapture(CaptureState next, String source, String by, String rulesHash);
+
+    /**
+     * Records in the timeline that the rules file with {@code hash} applies from now on, only if it differs from the last hash the timeline holds;
+     * returns whether it wrote an entry (R-STA-21).
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    boolean recordRules(String hash, String by);
+
+    /**
+     * Marks the proxy as running, and records its start in the timeline while Switchyard records or a drain is open (R-STA-22).
+     * {@code rulesHash} is {@code null} without a rules file.
+     *
+     * @throws StateWriteException if the state could not be persisted
+     */
+    void recordStart(String version, String rulesHash);
+
+    /**
+     * Marks the proxy as stopped gracefully, and records the stop with the counters of each cluster's queue in the timeline while Switchyard records or a drain is open (R-STA-22).
+     *
+     * @throws StateWriteException if the state could not be persisted
+     */
+    void recordStop(Map<ClusterName, Timeline.Counters> counters);
+
+    /** Whether the proxy before this one stopped gracefully; true when nothing is known, as on a first start or after an upgrade from a state file without the information (D-199). */
+    default boolean lastStopGraceful() {
+        return true;
+    }
 
     /**
      * Sets the desired capture state only while it is unknown; returns whether it did (R-PRX-29).
      *
      * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
      */
-    boolean adoptCapture(CaptureState next, String source);
+    default boolean adoptCapture(CaptureState next, String source) {
+        return adoptCapture(next, source, null);
+    }
+
+    /** As above; {@code rulesHash} is as for {@code setCapture}. */
+    boolean adoptCapture(CaptureState next, String source, String rulesHash);
 
     /**
      * Replaces the timeline by one entry that records the clearing by {@code by} (R-STA-17).

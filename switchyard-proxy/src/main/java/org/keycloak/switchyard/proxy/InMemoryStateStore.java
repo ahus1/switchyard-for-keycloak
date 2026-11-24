@@ -63,8 +63,28 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
-    public synchronized void setCapture(CaptureState next, String source, String by) {
-        state.set(state.get().withCapture(Objects.requireNonNull(next), clock.instant(), source, by));
+    public synchronized void setCapture(CaptureState next, String source, String by, String rulesHash) {
+        state.set(state.get().withCapture(Objects.requireNonNull(next), clock.instant(), source, by, rulesHash));
+    }
+
+    @Override
+    public synchronized boolean recordRules(String hash, String by) {
+        State before = state.get();
+        if (Objects.equals(before.lastRulesHash(), hash)) {
+            return false;
+        }
+        state.set(before.withRules(clock.instant(), hash, by));
+        return true;
+    }
+
+    @Override
+    public synchronized void recordStart(String version, String rulesHash) {
+        state.set(state.get().withStart(clock.instant(), version, rulesHash, true));
+    }
+
+    @Override
+    public synchronized void recordStop(Map<ClusterName, Timeline.Counters> counters) {
+        state.set(state.get().withStop(clock.instant(), counters));
     }
 
     @Override
@@ -73,11 +93,11 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
-    public synchronized boolean adoptCapture(CaptureState next, String source) {
+    public synchronized boolean adoptCapture(CaptureState next, String source, String rulesHash) {
         if (state.get().capture() != null) {
             return false;
         }
-        setCapture(next, source);
+        setCapture(next, source, source, rulesHash);
         return true;
     }
 }

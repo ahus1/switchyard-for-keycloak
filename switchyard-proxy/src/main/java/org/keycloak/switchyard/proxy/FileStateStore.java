@@ -27,6 +27,7 @@ import org.jboss.logging.Logger;
  * A {@link StateStore} that persists every change to a state file before it publishes the change (R-PRX-31).
  * The file holds the mode, the desired capture state, the last change, the time of the last capture change, the drain's deadline and the timeline,
  * and no queue data, no {@code seqId} and no secret (R-PRX-33).
+ * It also holds {@code running}, true from a start to a graceful stop, so the next start knows whether the last stop was graceful (D-199).
  * Format version 1, which has none of the last three, is read with an empty timeline and written as version 2 at the next change (R-PRX-42).
  */
 public final class FileStateStore implements StateStore {
@@ -40,13 +41,16 @@ public final class FileStateStore implements StateStore {
     private final Path file;
     private final Path temp;
     private final Clock clock;
+    private final boolean lastStopGraceful;
     private volatile State state;
+    private volatile boolean running;
 
-    private FileStateStore(Path directory, State state, Clock clock, UUID instance) {
+    private FileStateStore(Path directory, State state, Clock clock, UUID instance, boolean lastStopGraceful) {
         this.file = directory.resolve(FILE_NAME);
         this.temp = directory.resolve(tempName(instance));
         this.state = state;
         this.clock = clock;
+        this.lastStopGraceful = lastStopGraceful;
     }
 
     private static String tempName(UUID instance) {
@@ -71,9 +75,12 @@ public final class FileStateStore implements StateStore {
         }
         Path file = dir.resolve(FILE_NAME);
         State state;
+        boolean gracefulStop = true;
         if (Files.exists(file)) {
             try {
                 state = read(file);
+                // A file without the field comes from a release before it; that start must not claim a crash
+                gracefulStop = !MAPPER.readTree(Files.readAllBytes(file)).path("running").asBoolean(false);
             } catch (IOException | RuntimeException e) {
                 throw new IllegalStateException("Cannot read the state file " + file + ": " + e, e);
             }
@@ -84,7 +91,7 @@ public final class FileStateStore implements StateStore {
             LOG.warnf("The state file %s says that a cluster records; this is expected only after a restart of the single proxy instance, "
                     + "so check that no other proxy instance runs on the same clusters", file);
         }
-        return new FileStateStore(dir, state, clock, instance);
+        return new FileStateStore(dir, state, clock, instance, gracefulStop);
     }
 
     private static State read(Path file) throws IOException {
@@ -141,7 +148,9 @@ public final class FileStateStore implements StateStore {
                     e.hasNonNull("drainMillis") ? e.get("drainMillis").asLong() : null, counters,
                     optional(e, "deadline") == null ? null : Instant.parse(optional(e, "deadline")),
                     e.hasNonNull("forcedPending") ? e.get("forcedPending").asLong() : null,
-                    e.hasNonNull("pendingBatches") ? e.get("pendingBatches").asLong() : null));
+                    e.hasNonNull("pendingBatches") ? e.get("pendingBatches").asLong() : null,
+                    optional(e, "rulesHash"), optional(e, "version"),
+                    e.hasNonNull("lastStopGraceful") ? e.get("lastStopGraceful").asBoolean() : null));
         }
         return new Timeline(entries, node.path("dropped").asLong());
     }
@@ -204,18 +213,50 @@ public final class FileStateStore implements StateStore {
     }
 
     @Override
-    public synchronized void setCapture(CaptureState next, String source, String by) {
-        State after = state.withCapture(Objects.requireNonNull(next), clock.instant(), source, by);
+    public synchronized void setCapture(CaptureState next, String source, String by, String rulesHash) {
+        State after = state.withCapture(Objects.requireNonNull(next), clock.instant(), source, by, rulesHash);
         write(after);
         state = after;
     }
 
     @Override
-    public synchronized boolean adoptCapture(CaptureState next, String source) {
+    public synchronized boolean recordRules(String hash, String by) {
+        if (Objects.equals(state.lastRulesHash(), hash)) {
+            return false;
+        }
+        State after = state.withRules(clock.instant(), hash, by);
+        write(after);
+        state = after;
+        return true;
+    }
+
+    @Override
+    public synchronized void recordStart(String version, String rulesHash) {
+        running = true;
+        State after = state.withStart(clock.instant(), version, rulesHash, lastStopGraceful);
+        write(after);
+        state = after;
+    }
+
+    @Override
+    public synchronized void recordStop(Map<ClusterName, Timeline.Counters> counters) {
+        running = false;
+        State after = state.withStop(clock.instant(), counters);
+        write(after);
+        state = after;
+    }
+
+    @Override
+    public boolean lastStopGraceful() {
+        return lastStopGraceful;
+    }
+
+    @Override
+    public synchronized boolean adoptCapture(CaptureState next, String source, String rulesHash) {
         if (state.capture() != null) {
             return false;
         }
-        setCapture(next, source);
+        setCapture(next, source, source, rulesHash);
         return true;
     }
 
@@ -231,10 +272,11 @@ public final class FileStateStore implements StateStore {
         node.put("formatVersion", FORMAT_VERSION);
         node.put("mode", value.mode().name());
         node.put("capture", value.capture() == null ? null : value.capture().name());
-        node.put("changedAt", value.changedAt().toString());
+        node.put("changedAt", value.changedAt() == null ? null : value.changedAt().toString());
         node.put("changedBy", value.changedBy());
         node.put("captureChangedAt", value.captureChangedAt() == null ? null : value.captureChangedAt().toString());
         node.put("drainDeadline", value.drainDeadline() == null ? null : value.drainDeadline().toString());
+        node.put("running", running);
         var timeline = node.putObject("timeline");
         var entries = timeline.putArray("entries");
         for (Timeline.Entry entry : value.timeline().entries()) {
@@ -261,6 +303,15 @@ public final class FileStateStore implements StateStore {
             }
             if (entry.pendingBatches() != null) {
                 e.put("pendingBatches", entry.pendingBatches());
+            }
+            if (entry.rulesHash() != null) {
+                e.put("rulesHash", entry.rulesHash());
+            }
+            if (entry.version() != null) {
+                e.put("version", entry.version());
+            }
+            if (entry.lastStopGraceful() != null) {
+                e.put("lastStopGraceful", entry.lastStopGraceful());
             }
             if (entry.counters() != null) {
                 var counters = e.putObject("counters");

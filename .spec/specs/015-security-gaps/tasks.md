@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-181, Timeline and state file.
+Next: T-182, Status.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -66,7 +66,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   `POST /q/switchyard/rules/reload` with the diff at `INFO`, the throttling reset, `RULES_INVALID` and `RULES_FILE_NOT_SET` (`R-CFG-13`, `D-202`).
   Done when: `RulesReloadTest` covers `200`, `400`, `409`, `401` and the diff; `ReferencePageTest` covers the new codes.
 
-- [ ] **T-181 Timeline and state file.**
+- [x] **T-181 Timeline and state file.**
   The kinds `RULES`, `START` and `STOP`, the hash on the capture entry to `RECORDING`, the field `running` and the stop's counters before the queue is discarded (`R-STA-21`, `R-STA-22`, `D-199`).
   Done when: `StateFileTest`, `FileStateStoreTest`, `RulesReloadTest` and `LifecycleTest` cover the cases of the mapping.
 

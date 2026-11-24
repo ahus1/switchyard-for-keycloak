@@ -99,6 +99,81 @@ class FileStateStoreTest {
         assertTrue(lines.get(0).startsWith("WARN ") && lines.get(0).contains("expected only after a restart of the single proxy instance"), lines.get(0));
     }
 
+    private JsonNode fileJson() throws IOException {
+        return new ObjectMapper().readTree(file().toFile());
+    }
+
+    // R-STA-21
+    @Test
+    void recordsTheRulesHashOnlyWhenItDiffersFromTheLastOneAndRecordingHoldsIt() throws IOException {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(store.recordRules("aaa", "start"));
+        assertFalse(store.recordRules("aaa", "10.0.0.1"));
+        store.setCapture(CaptureState.RECORDING, "capture", "10.0.0.1", "bbb");
+        assertFalse(store.recordRules("bbb", "10.0.0.1"), "the entry that starts recording holds the hash");
+        assertTrue(store.recordRules("aaa", "10.0.0.1"));
+        store.setCapture(CaptureState.SLEEPING, "capture", "10.0.0.1", "ccc");
+
+        var entries = FileStateStore.open(dir, Mode.BLUE, CLOCK).current().timeline().entries();
+        assertEquals(List.of(Timeline.Kind.RULES, Timeline.Kind.CAPTURE, Timeline.Kind.RULES, Timeline.Kind.CAPTURE),
+                entries.stream().map(Timeline.Entry::kind).toList());
+        assertEquals(java.util.Arrays.asList("aaa", "bbb", "aaa", null), entries.stream().map(Timeline.Entry::rulesHash).toList());
+        assertEquals("start", entries.get(0).by());
+    }
+
+    // R-STA-22, D-199
+    @Test
+    void recordsStartAndStopWhileRecordingAndKeepsRunningInTheFile() throws IOException {
+        var first = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(first.lastStopGraceful(), "a first start does not claim a crash");
+        first.recordStart("1.2.3", null);
+        assertTrue(fileJson().path("running").asBoolean());
+        first.recordStop(Map.of(ClusterName.BLUE, new Timeline.Counters(1, 2, 3, 4)));
+        assertFalse(fileJson().path("running").asBoolean());
+        assertTrue(first.current().timeline().entries().isEmpty(), "nothing is recorded while Switchyard sleeps");
+
+        first.setCapture(CaptureState.RECORDING, "capture", "10.0.0.1", "h1");
+        first.recordStart("1.2.3", "h1");
+        first.recordStop(Map.of(ClusterName.BLUE, new Timeline.Counters(1, 2, 3, 4), ClusterName.GREEN, new Timeline.Counters(5, 6, 7, 8)));
+
+        var second = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(second.lastStopGraceful());
+        second.recordStart("1.2.4", "h2");
+        var third = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertFalse(third.lastStopGraceful(), "the second proxy did not stop gracefully");
+        third.recordStart("1.2.4", "h2");
+
+        var entries = FileStateStore.open(dir, Mode.BLUE, CLOCK).current().timeline().entries();
+        assertEquals(List.of(Timeline.Kind.CAPTURE, Timeline.Kind.START, Timeline.Kind.STOP, Timeline.Kind.START, Timeline.Kind.START),
+                entries.stream().map(Timeline.Entry::kind).toList());
+        var start = entries.get(1);
+        assertEquals("1.2.3", start.version());
+        assertEquals("h1", start.rulesHash());
+        assertEquals(Boolean.TRUE, start.lastStopGraceful());
+        assertEquals(new Timeline.Counters(5, 6, 7, 8), entries.get(2).counters().get(ClusterName.GREEN));
+        assertEquals(Boolean.TRUE, entries.get(3).lastStopGraceful());
+        assertEquals(Boolean.FALSE, entries.get(4).lastStopGraceful());
+        assertEquals("h2", entries.get(4).rulesHash());
+    }
+
+    // R-STA-22
+    @Test
+    void recordsStartAndStopWhileADrainIsOpen() {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
+        store.recordStart("1.2.3", null);
+        store.recordStop(Map.of());
+        assertEquals(List.of(Timeline.Kind.MODE, Timeline.Kind.START, Timeline.Kind.STOP),
+                store.current().timeline().entries().stream().map(Timeline.Entry::kind).toList());
+    }
+
+    // D-199
+    @Test
+    void aStateFileWithoutRunningIsNotACrash() throws IOException {
+        Files.writeString(file(), "{\"formatVersion\":2,\"mode\":\"BLUE\",\"capture\":\"SLEEPING\",\"changedAt\":\"2026-01-02T03:04:05Z\"}");
+        assertTrue(FileStateStore.open(dir, Mode.BLUE, CLOCK).lastStopGraceful());
+    }
+
     @Test
     void missingFileStartsInTheInitialModeWithUnknownCapture() {
         Path nested = dir.resolve("a/b");
@@ -236,7 +311,8 @@ class FileStateStoreTest {
         assertEquals("2026-01-02T03:04:05Z", json.get("changedAt").asText());
         assertEquals("cutover", json.get("changedBy").asText());
         assertEquals(1, json.get("timeline").get("entries").size());
-        assertEquals(8, json.size());
+        assertEquals(9, json.size());
+        assertFalse(json.get("running").asBoolean());
         assertTrue(tempFiles(dir).isEmpty());
 
         var again = FileStateStore.open(dir, Mode.BLUE, CLOCK);

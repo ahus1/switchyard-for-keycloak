@@ -43,6 +43,11 @@ public class OperatorRules {
         return rules.get();
     }
 
+    /** The SHA-256 hash of the rules file in use, or none when the option is not set. */
+    public Optional<String> hash() {
+        return rules.get().map(WriteRules::sha256);
+    }
+
     /** Makes the rules the ones that {@link WriteGate} classifies with from the next request on. */
     void replace(WriteRules next) {
         rules.set(Optional.of(next));

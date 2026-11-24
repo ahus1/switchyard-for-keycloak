@@ -777,7 +777,7 @@ public class ManagementRoutes {
             return;
         }
         try {
-            modes.setCapture(next, "capture", caller);
+            modes.setCapture(next, "capture", caller, operatorRules.hash().orElse(null));
         } catch (StateStore.StateWriteException e) {
             LOG.warnf("Capture change by %s refused: %s -> %s: %s; the previous state stays", caller, previous, next, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
@@ -843,6 +843,13 @@ public class ManagementRoutes {
             return;
         }
         writeGate.resetLogs();
+        try {
+            synchronized (cutoverRun.stateChange()) {
+                modes.recordRules(reload.sha256(), caller);
+            }
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("Cannot record the rules file %s in the timeline: %s", reload.file(), e.getMessage());
+        }
         LOG.infof("Rules file %s reloaded by %s, SHA-256 %s: added %s, removed %s, changed %s", reload.file(), caller, reload.sha256(),
                 quoted(reload.added()), quoted(reload.removed()), quoted(reload.changed()));
         ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json").end(new JsonObject().put("sha256", reload.sha256())

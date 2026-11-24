@@ -172,6 +172,25 @@ class RulesReloadTest {
         assertTrue(publicWrite("/realms/r/custom/x").body().contains("custom frozen again"));
     }
 
+    // R-STA-21
+    @Test
+    void aReloadRecordsTheHashInTheTimelineOnlyWhenItChanges() throws Exception {
+        long before = rulesEntries().size();
+        assertEquals(200, reload(SECRET).statusCode());
+        assertEquals(before, rulesEntries().size(), "an unchanged file records nothing");
+
+        write(BASE.replace("custom frozen", "custom frozen again"));
+        assertEquals(200, reload(SECRET).statusCode());
+        var entries = rulesEntries();
+        assertEquals(before + 1, entries.size());
+        assertEquals(WriteRules.read(RULES).sha256(), entries.get(entries.size() - 1).rulesHash());
+        assertTrue(entries.get(entries.size() - 1).by() != null);
+    }
+
+    private List<Timeline.Entry> rulesEntries() {
+        return modes.current().timeline().entries().stream().filter(e -> e.kind() == Timeline.Kind.RULES).toList();
+    }
+
     @Test
     void anUnchangedFileAnswersEmptyLists() throws Exception {
         JsonNode body = mapper.readTree(reload(SECRET).body());

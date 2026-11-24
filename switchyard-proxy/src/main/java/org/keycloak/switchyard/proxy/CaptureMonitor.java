@@ -69,6 +69,9 @@ public class CaptureMonitor {
     private volatile boolean closed;
 
     @Inject
+    OperatorRules operatorRules;
+
+    @Inject
     public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ReadinessMonitor readiness, ObjectMapper mapper,
             ClusterVersions versions) {
         this.vertx = vertx;
@@ -261,7 +264,7 @@ public class CaptureMonitor {
         CaptureState adopted = recording ? CaptureState.RECORDING : CaptureState.SLEEPING;
         vertx.executeBlocking(() -> {
             try {
-                if (states.adoptCapture(adopted, "adoption")) {
+                if (states.adoptCapture(adopted, "adoption", operatorRules == null ? null : operatorRules.hash().orElse(null))) {
                     LOG.infof("Adopted the capture state %s from the reports of the clusters", adopted);
                 }
             } catch (StateStore.StateWriteException e) {

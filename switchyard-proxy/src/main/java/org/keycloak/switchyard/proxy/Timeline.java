@@ -18,7 +18,7 @@ public record Timeline(List<Entry> entries, long dropped) {
 
     public static final int LIMIT = 100;
 
-    public enum Kind { MODE, CAPTURE, CLEARED, DEADLINE, CLOSING, REFUSED }
+    public enum Kind { MODE, CAPTURE, CLEARED, DEADLINE, CLOSING, REFUSED, RULES, START, STOP }
 
     /** The counters of one cluster's queue at a switch. */
     public record Counters(long pending, long delivered, long failed, long rejected) {
@@ -33,10 +33,18 @@ public record Timeline(List<Entry> entries, long dropped) {
      * {@code forcedPending} is on a request that forced the cutover (R-PRX-46): the batches pending toward the target at that moment.
      * A {@code REFUSED} entry records a cutover that the entry step refused (R-DLV-13): {@code from} is the mode that stays, {@code to} the requested one,
      * and {@code pendingBatches} the batches queued toward the target that were not applied, or that included one too old.
+     * {@code rulesHash} is the SHA-256 hash of the operator's rules file on a {@code RULES} entry, a {@code START} entry and a {@code CAPTURE} entry to {@code RECORDING}
+     * (R-STA-21); a {@code START} entry also has the proxy's {@code version} and whether its {@code lastStopGraceful}, and a {@code STOP} entry the {@code counters}
+     * of each cluster's queue (R-STA-22).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
-            Instant deadline, Long forcedPending, Long pendingBatches) {
+            Instant deadline, Long forcedPending, Long pendingBatches, String rulesHash, String version, Boolean lastStopGraceful) {
+
+        public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
+                Instant deadline, Long forcedPending, Long pendingBatches) {
+            this(at, kind, from, to, by, drainMillis, counters, deadline, forcedPending, pendingBatches, null, null, null);
+        }
 
         public Entry(Instant at, Kind kind, String from, String to, String by, Long drainMillis, Map<ClusterName, Counters> counters,
                 Instant deadline, Long forcedPending) {
