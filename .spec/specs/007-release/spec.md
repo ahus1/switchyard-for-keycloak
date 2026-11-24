@@ -1,6 +1,6 @@
 # 007 Continuous integration and releases
 
-Status: approved.
+Status: accepted.
 
 ## Goal
 

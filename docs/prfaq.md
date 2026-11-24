@@ -152,3 +152,4 @@ Each milestone's spec lists its acceptance criteria, and every requirement has a
 - Milestone 2d: credential writes without events, service-account sessions, and stored events ([005](../.spec/specs/005-completeness/spec.md)).
 - Milestone 2e: users of a user federation without import, capture through the wrapped user provider, verifiable credentials, and end-to-end encryption of queued items ([006](../.spec/specs/006-federated-users/spec.md)).
 - Hardening for first-time operators, on-call SREs and security reviewers: a preflight check, reports from each node, a timeline of every switch, a switch in one request with a forced form for emergencies, and SAML logouts that continue on the other cluster ([009](../.spec/specs/009-hardening/spec.md)).
+- Releases: CI on every supported upgrade path, a nightly build, and releases with checksums and SBOMs ([007](../.spec/specs/007-release/spec.md)).

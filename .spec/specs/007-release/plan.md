@@ -1,6 +1,6 @@
 # 007 Continuous integration and releases: technical plan
 
-Status: approved.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [006 plan](../006-federated-users/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-140` and are collected in [decisions.md](../../decisions.md) once accepted.
