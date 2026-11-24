@@ -16,6 +16,7 @@ Out of scope:
 - Changes to the extension's or the proxy's behaviour ([009](../009-hardening/spec.md)).
 - Documentation for adopters of the first releases ([008](../008-adoption/spec.md)).
 - Publishing to Maven Central, which [007](../007-release/spec.md) leaves out for reasons unrelated to visibility.
+- A developer guide for contributors and agents, which does not wait for the repository to go public ([014](../014-developer-guide/spec.md)).
 
 ## Ideas
 

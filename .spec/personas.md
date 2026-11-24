@@ -50,7 +50,15 @@ An experienced Java developer, often from the Keycloak community, who wants to f
 
 - Needs: a contributing guide for humans, how to build, run one test and debug the extension, when a change needs a spec, and CI on their pull request.
 - Reads: `README.md`, a contributing guide, `docs/architecture.md`, `.spec/`.
-- Specified in: [007](specs/007-release/spec.md).
+- Specified in: [007](specs/007-release/spec.md), [014](specs/014-developer-guide/spec.md) (developer guide).
+
+## Contributor without the history
+
+A human who joins the project, or an AI agent in a new session, who continues work that others started and has none of the conversations or decisions behind it in mind.
+
+- Needs: where the code for a concept lives, the steps of a recurring change, how to research Keycloak's internals, the test conventions, the pitfalls already found, the next free IDs, and where the current feature stands.
+- Reads: `AGENTS.md`, `CONTRIBUTING.md`, the developer guide, `docs/architecture.md`, `.spec/`.
+- Specified in: [014](specs/014-developer-guide/spec.md).
 
 ## Keycloak maintainer
 
