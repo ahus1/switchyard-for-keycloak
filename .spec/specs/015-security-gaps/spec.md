@@ -18,6 +18,7 @@ In scope:
 - The proxy classifies each write to the admin REST API and to the realms' endpoints as open, frozen or unknown, and refuses frozen and unknown writes while Switchyard records.
 - Dynamic client registration and the UMA writes of `D-185` as frozen writes.
 - A rules file in which an operator adds or overrides rules, reloadable without a restart.
+- In the sandbox, an editable rules file mounted into the proxy and a script that reloads it.
 - A throttled warning for unknown writes while Switchyard sleeps, and a preflight warning about them before it wakes.
 - Timeline entries for a changed rules file, and for each start and graceful stop of the proxy while Switchyard records or a drain is open.
 - The preflight warning about workflows: which step or setting, and advice that does not suggest disabling as a remedy.
@@ -91,6 +92,11 @@ Out of scope:
 - **R-PRE-11** THE next step of the warning SHALL ask the operator to decide whether a step of that type may run twice, or not at all after a switch, and SHALL not suggest disabling the workflow as a remedy, because a disabled workflow still lacks its state on the other cluster after a switch (`L-28`).
 - **R-STA-20** THE status page SHALL show, for the workflow warning, the number of workflows and realms per cluster, and no names (`R-STA-13`), and SHALL point to the status JSON for the detail.
 
+### Sandbox
+
+- **R-SBX-22** THE sandbox SHALL give the proxy a rules file at `dev/.generated/switchyard-rules.yaml`, mounted into the proxy's container, and SHALL write it from a commented example with no active rules when it is missing, so a contributor edits it in place and the edits survive a restart of the sandbox.
+- **R-SBX-23** THE SYSTEM SHALL provide `dev/reload-rules.sh`, which calls the proxy's reload of the rules file (`R-CFG-13`) like the scripts of `R-SBX-10` and prints the rule and the error when the proxy refuses the file; THE sandbox guide SHALL name the file and the script.
+
 ### Tests
 
 - **R-TST-2** THE end-to-end tests SHALL show that, while Switchyard records, a frozen admin write, a dynamic client registration, a UMA resource write and an unknown write are refused and reach neither cluster, that an open user write and `POST …/authz/protection/permission` pass and the user write replicates, and that an operator's rule refuses a custom path with its status and opens another; and that, while Switchyard sleeps, all of them pass and the unknown write is counted and warned about.
@@ -139,6 +145,8 @@ None.
 
 - The timeline records each start and graceful stop of the proxy while Switchyard records or a drain is open (`R-STA-22`), the start with the rules file's hash, so the report shows each restart and its loss of the queue (`L-4`); it records none while Switchyard sleeps, so frequent restarts between upgrades do not push the last report out (user input).
 
+- The sandbox's rules file lives in `dev/.generated/` (`R-SBX-22`), git-ignored like the sandbox's other files, so editing it leaves the worktree clean, and the sandbox writes it only when it is missing, so the edits survive a restart; it is mounted rather than copied, so a reload reads the edited file (user input).
+
 ## Constitution amendments
 
 - **CA-23** `C-14`: the proxy enforces the freeze on structural edits and on UMA for the traffic through it while Switchyard records; the documentation still requires it for traffic that bypasses the proxy and for the operator's rules that open a frozen or unknown write.
@@ -156,7 +164,7 @@ This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open
 |---|---|
 | `C-11` | `R-PRX-58`, `R-CFG-13`, `R-STA-19`, `R-STA-20` |
 | `C-14` | `R-PRX-53` … `R-PRX-60`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-12` |
-| `C-15` | `R-TST-2`, `R-TST-3` |
+| `C-15` | `R-TST-2`, `R-TST-3`, `R-SBX-22`, `R-SBX-23` |
 
 ## Sources
 
