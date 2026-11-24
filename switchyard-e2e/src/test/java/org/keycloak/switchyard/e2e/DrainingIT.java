@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.releaseInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -228,7 +229,7 @@ class DrainingIT {
             HttpResponse<String> resync = environment.blueNode().admin().send("POST", SharedEnvironment.REALM_PATH + "/switchyard/resync", dropped.get("resync").toString());
             assertEquals(202, resync.statusCode(), resync.body());
         } finally {
-            lock.join();
+            releaseInDatabase(environment::queryGreenDatabase, "12", lock);
             awaitDelivered();
             if (!"BLUE".equals(proxy.status().get("mode").asText())) {
                 proxy.cutover("BLUE");
@@ -268,7 +269,7 @@ class DrainingIT {
             assertNotNull(entry, "the timeline entry of the forced cutover");
             assertTrue(entry.get("forcedPending").asLong() >= 1, entry.toString());
         } finally {
-            lock.join();
+            releaseInDatabase(environment::queryBlueDatabase, "12", lock);
             awaitDelivered();
             if (!"BLUE".equals(proxy.status().get("mode").asText())) {
                 proxy.cutover("BLUE");
