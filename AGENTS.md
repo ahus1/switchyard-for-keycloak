@@ -87,6 +87,8 @@ Don't implement anything from a later milestone while working on an earlier one.
   Coding and testing sub-agents always use Sonnet, currently `claude-sonnet-5.5`.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
   Well-specified tasks with fast tests, such as the Quarkus and Vert.x proxy tasks, go to Sonnet sub-agents, in parallel when they do not depend on each other; the coordinator reviews and commits.
+- Keep the release notes current: a change that users or operators notice, such as an option, an endpoint, a code, a behaviour, a fix or an upgrade step, adds its line to `docs/release-notes/<next version>.md` in the same commit, under Highlights, Fixes, Upgrading or Known issues.
+  A feature's last task reviews the release notes against the feature's commits before the feature is accepted.
 - Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
   Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
 - Commits are signed off (`git commit -s`).
