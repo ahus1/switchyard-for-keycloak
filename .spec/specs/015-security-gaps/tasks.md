@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-175, KeycloakPath.
+Next: T-176, Rules file.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -40,7 +40,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Phase C: rules
 
-- [ ] **T-175 KeycloakPath.**
+- [x] **T-175 KeycloakPath.**
   `ExtensionPaths` becomes `KeycloakPath` with the forms of T-171 (`R-PRX-58`).
   Done when: `KeycloakPathTest` holds the cases of `ExtensionPathsTest` and the new forms; `PublicBlockIT` stays green.
 

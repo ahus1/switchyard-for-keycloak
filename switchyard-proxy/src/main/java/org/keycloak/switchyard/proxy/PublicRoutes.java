@@ -99,7 +99,7 @@ public class PublicRoutes {
                     ctx.response().setStatusCode(404).end();
                     return;
                 }
-            } catch (ExtensionPaths.MalformedPathException e) {
+            } catch (KeycloakPath.MalformedPathException e) {
                 ctx.response().setStatusCode(400).end();
                 return;
             }
