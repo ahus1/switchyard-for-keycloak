@@ -66,6 +66,8 @@ Out of scope:
   The file SHALL also hold named responses, each with these fields, which a frozen rule names instead of setting them itself, so several rules share one response; a rule SHALL set either a response's name or its own fields, not both.
   A path pattern matches the normalized path, with `{name}` for one segment and `**` at its end for any rest.
 - **R-CFG-13** WHEN the proxy starts with a rules file that does not parse or holds an invalid rule, such as a rule that names an unknown response or sets both a name and its own fields, THE proxy SHALL not start and SHALL name the rule and the error; WHEN the operator calls the authenticated reload of the management interface, THE proxy SHALL read the file again and use it only if it is valid, otherwise keep the rules it has and answer `400` with the rule and the error.
+  WHEN the operator reloads the rules while Switchyard records, THE proxy SHALL log a warning that names the rules added, removed or changed, because a rule that opens a write during a window lets the clusters drift.
+  WHEN the proxy uses a reloaded rules file, THE proxy SHALL reset the throttling of the warnings about unknown writes (`R-LOG-4`), so the next unknown write of each key is logged at once and the operator sees whether the new rules cover it; the counts of `R-STA-18` are not reset.
 
 ### Logging and status (proxy)
 
@@ -116,7 +118,9 @@ None.
 
 - A UMA grant at the token endpoint with `submit_request` stays open, and `L-26` narrows to it: a permission request missing on the other cluster grants no access, it only drops the request until the requesting party asks again, and refusing it would mean reading each token request's body; this settles what `D-185` left to this spec (user decision).
 
-- The rules file is reloaded through an explicit, authenticated call (`R-CFG-13`), not by watching the file, so a half-saved file never takes effect, and because restarting the proxy while Switchyard records loses its queue (`L-4`), the reload is how an operator adds a rule during a window.
+- The rules file is reloaded through an explicit, authenticated call (`R-CFG-13`), not by watching the file, so a half-saved file never takes effect.
+  An operator usually changes the rules while Switchyard sleeps, after the warnings about unknown writes, and changes them during a window only in an emergency (user input); the reload serves that case, because restarting the proxy while Switchyard records loses its queue (`L-4`).
+  Such a reload logs a warning that names the changed rules, because a rule that opens a write during a window lets the clusters drift, and the log then shows when and why.
 
 ## Constitution amendments
 
