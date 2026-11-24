@@ -49,6 +49,17 @@ Out of scope:
 - The extended tests run daily instead of weekly, and the test against Keycloak's nightly build runs on a daily schedule instead of only on demand, with an issue on failure as for the other scheduled runs (`D-153`).
 - The `arm64` runners for public repositories allow an end-to-end run on `arm64`, which `A-58` skips.
 
+### Community files and repository settings
+
+From a review of what a public project needs besides the code of conduct (`R-DOC-42`):
+
+- `SUPPORT.md`, which GitHub shows when someone opens an issue: questions go to Discussions, the guides to read first, what the maintainers do not support, such as a Keycloak version outside the supported ones, and vulnerabilities to [`SECURITY.md`](../../../SECURITY.md).
+- `GOVERNANCE.md`: how decisions are made, through the specifications and their reviews, how a contributor becomes a maintainer, and the path to a sub-project of Keycloak (`D-157`), modelled on Keycloak's governance.
+- Rulesets on `main`: the CI checks required before a merge, a check that every commit of a pull request is signed off (DCO), and no force pushes or deletion; the release branches get the same.
+- Labels for newcomers, `good first issue` and `help wanted`, and a few area labels, such as `proxy`, `extension` and `docs`, which the issue forms set where they can.
+- The repository's description, its topics, such as `keycloak`, `blue-green-deployment` and `zero-downtime`, and a social preview image made from the [logo](../../../docs/logo/README.md).
+- The OpenSSF Best Practices badge, next to the Scorecard's, once the project meets its passing criteria.
+
 ### Visibility
 
 - Preview users no longer need read access to the repository to download a release (`D-153`).
