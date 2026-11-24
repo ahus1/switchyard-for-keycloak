@@ -3,6 +3,7 @@
 Thank you for helping with Switchyard.
 This guide says how to report a problem, how a change finds its way into the specifications and the code, and what a code contribution needs.
 Coding agents follow [`AGENTS.md`](AGENTS.md), which holds the same rules in the form they need.
+The [developer guide](docs/development/README.md) maps the code, explains the tests and the pitfalls, and has a recipe for each common kind of change.
 
 ## Issues
 
@@ -27,6 +28,7 @@ Switchyard is developed spec-driven, and the specifications in [`.spec/`](.spec)
 A change of behaviour therefore starts as a change of a spec, a plan or a decision, discussed in an issue.
 Decisions across features, and deviations from a plan, are recorded in [`.spec/decisions.md`](.spec/decisions.md) with the reason, the alternatives rejected, and when to revisit them.
 A fix that restores the specified behaviour, or a change to documentation or tests, needs only an issue.
+The [recipe for a new requirement or decision](docs/development/recipes/new-requirement.md) says where each kind of ID goes.
 
 ## Build from source
 
@@ -65,6 +67,7 @@ The extended tests, such as several nodes per cluster, run weekly in CI, and on 
 The profile `keycloak-nightly` upgrades to Keycloak's nightly build.
 
 A failed end-to-end test leaves the logs of its containers in `switchyard-e2e/target/failsafe-reports/*-output.txt`.
+[Testing](docs/development/testing.md) says which kind of test a change needs and how to keep the run fast.
 
 ## Debug the extension and the proxy
 

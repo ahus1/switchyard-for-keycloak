@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-167, the index and links; T-160 with its sub-agent meanwhile.
+Next: T-160 once its sub-agent reports, then T-161, dev/ci.sh, with a sub-agent.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -61,7 +61,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   `docs/development/pitfalls.md` with the pitfalls that cost much effort or changed the design, each with its symptom, its cause and its decision; pitfalls that scripts or helpers now prevent stay out (`R-DEV-5`).
   Done when: each pitfall links a decision or limitation, and the casts that led to the model proxies (`D-98`), the multi-node race and its row lock, and `stateless` sending no invalidations (`L-21`) are covered.
 
-- [ ] **T-167 Index and links.**
+- [x] **T-167 Index and links.**
   `docs/development/README.md` with one line per page, and links to it from `CONTRIBUTING.md` and the docs index where there is one (`R-DEV-7`, `R-DEV-12`).
   Done when: every page is reachable from the index, and lychee passes.
 
