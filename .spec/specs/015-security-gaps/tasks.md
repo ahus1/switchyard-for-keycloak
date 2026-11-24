@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-185, FreezeIT.
+Next: T-186, Sandbox.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -86,7 +86,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Phase F: end-to-end and sandbox
 
-- [ ] **T-185 FreezeIT.**
+- [x] **T-185 FreezeIT.**
   The shared environment with an empty rules file and SCIM enabled by T-173's flags; `FreezeIT` per `R-TST-2`, restoring the empty file at its end.
   Done when: `FreezeIT` is green on the default path and on 26.7.5 → 26.8.2, with its runtime reported.
 

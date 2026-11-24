@@ -501,6 +501,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if (sandbox == null) {
             // the tests give up a failing batch within seconds (R-DLV-5); the sandbox keeps the defaults
             container.withEnv("SWITCHYARD_DELIVERY_REQUEST_TIMEOUT", "3s").withEnv("SWITCHYARD_DELIVERY_MAX_RETRY_TIME", "5s");
+            // an empty rules file, which a test replaces and reloads (ProxyNode.replaceRules)
+            container.withEnv("SWITCHYARD_RULES_FILE", ProxyNode.RULES_FILE)
+                    .withCopyToContainer(Transferable.of(ProxyNode.EMPTY_RULES.getBytes(StandardCharsets.UTF_8), 0666), ProxyNode.RULES_FILE);
         }
         List<String> ports = bindings == null ? new ArrayList<>() : new ArrayList<>(bindings);
         if (DEBUG) {
@@ -648,7 +651,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final int SPAN_QUEUE_SIZE = 16384;
 
     /** A rebuild gets a tag of its own, so the new container does not start from the image of an earlier build. */
-    private Future<String> keycloakImage(String cluster, String version, String features, int rebuild) {
+    private Future<String> keycloakImage(String cluster, String version, String extraFeatures, int rebuild) {
+        String features = sandbox == null ? testFeatures(version, extraFeatures) : extraFeatures;
         String tag = E2eSettings.imageTag(version);
         String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
@@ -684,6 +688,21 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             }
             builder.run("/opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true --tracing-enabled=true" + (features == null ? "" : " " + features));
         });
+    }
+
+    /**
+     * Merges a test's feature flag of the form {@code --features=…} with SCIM's, which is experimental in 26.6, preview in 26.7 and on by default
+     * from 26.8; SCIM answers only in a realm that enables it (T-173).
+     */
+    private static String testFeatures(String version, String extraFeatures) {
+        List<String> features = new ArrayList<>();
+        if (!E2eSettings.atLeast(version, "26.8.0")) {
+            features.add("scim-api");
+        }
+        if (extraFeatures != null) {
+            features.add(extraFeatures.substring(extraFeatures.indexOf('=') + 1));
+        }
+        return features.isEmpty() ? null : "--features=" + String.join(",", features);
     }
 
     /** The cluster's colour with its name and Keycloak version, so a presenter sees which version serves the page (R-SBX-18). */

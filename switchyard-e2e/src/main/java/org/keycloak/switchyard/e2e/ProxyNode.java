@@ -7,17 +7,23 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.images.builder.Transferable;
 
 /**
  * The proxy container of the environment, reachable from the test JVM through mapped ports (D-10).
  */
 public final class ProxyNode {
+
+    /** The proxy's rules file in the tests' environments, empty at the proxy's start. */
+    static final String RULES_FILE = "/home/build/data/switchyard-rules.yaml";
+    public static final String EMPTY_RULES = "rules: []\n";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -115,6 +121,12 @@ public final class ProxyNode {
         return send(authorized("/q/switchyard/queue/purge")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"target\":\"" + target + "\"}")));
+    }
+
+    /** Replaces the rules file in the container with {@code yaml} and reloads it through {@code POST /q/switchyard/rules/reload}; returns the answer. */
+    public HttpResponse<String> replaceRules(String yaml) {
+        container.copyFileToContainer(Transferable.of(yaml.getBytes(StandardCharsets.UTF_8), 0666), RULES_FILE);
+        return send(authorized("/q/switchyard/rules/reload").POST(HttpRequest.BodyPublishers.noBody()));
     }
 
     /** Freezes the proxy with {@code docker pause}, so its ports accept connections but nothing answers. */
