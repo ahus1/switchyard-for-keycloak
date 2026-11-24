@@ -1,11 +1,6 @@
 # 015 Security gaps: tasks
 
-Status: done, awaiting acceptance.
-
-## Handover
-
-Next: acceptance by the user.
-Open questions: none.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead, and a task that changes a script also passes ShellCheck.

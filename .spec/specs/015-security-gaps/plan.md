@@ -1,6 +1,6 @@
 # 015 Security gaps: technical plan
 
-Status: done, awaiting acceptance.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [009 plan](../009-hardening/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-193` and go into [decisions.md](../../decisions.md) once accepted, with `CA-23`.

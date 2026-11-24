@@ -1,6 +1,6 @@
 # 015 Security gaps
 
-Status: done, awaiting acceptance.
+Status: accepted.
 
 ## Goal
 
