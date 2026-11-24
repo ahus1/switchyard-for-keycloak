@@ -149,6 +149,24 @@ public final class WriteRules {
         }
     }
 
+    /** The built-in rules, parsed once from the {@code builtin-rules.yaml} resource. */
+    public static WriteRules builtin() {
+        return Builtin.RULES;
+    }
+
+    private static final class Builtin {
+
+        static final WriteRules RULES;
+
+        static {
+            InputStream in = WriteRules.class.getResourceAsStream("/builtin-rules.yaml");
+            if (in == null) {
+                throw new IllegalStateException("The resource builtin-rules.yaml is missing");
+            }
+            RULES = parseBuiltin(in);
+        }
+    }
+
     /** Parses a resource, such as the built-in rules, which may also set {@code code} and {@code errorStyle} on a rule. */
     public static WriteRules parseBuiltin(InputStream in) {
         try (in) {

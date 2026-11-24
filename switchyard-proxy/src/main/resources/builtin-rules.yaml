@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: Apache-2.0
+# The built-in rules, in the format of the operator's rules file plus code and errorStyle (D-197): the first matching rule decides, so exceptions come first.
+# Verified against every write endpoint of 26.6, 26.7 and 26.8 by BuiltInRulesTest.
+rules:
+  # R-PRX-54: user data, which Switchyard replicates
+  # the realm's user profile configuration
+  - path: /admin/realms/{realm}/users/profile
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/users/**
+    category: open
+  - path: /admin/realms/{realm}/organizations/{org}/members/invite-user
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/organizations/{org}/members/invite-existing-user
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/organizations/{org}/members/**
+    category: open
+  - path: /admin/realms/{realm}/organizations/{org}/groups/{group}/members/{user}
+    category: open
+  - path: /admin/realms/{realm}/sessions/{session}
+    category: open
+  - path: /admin/realms/{realm}/ui-ext/role-mapping-delete/users/{user}
+    category: open
+  # R-PRX-54: state that each cluster keeps for itself, the user sync, and writes that change nothing
+  - path: /admin/realms/{realm}/attack-detection/brute-force/users/**
+    category: open
+  - path: /admin/realms/{realm}/clear-realm-cache
+    category: open
+  - path: /admin/realms/{realm}/clear-user-cache
+    category: open
+  - path: /admin/realms/{realm}/clear-keys-cache
+    category: open
+  - path: /admin/realms/{realm}/clear-crl-cache
+    category: open
+  - path: /admin/realms/{realm}/ssf/events/**
+    category: open
+  - path: /admin/realms/{realm}/ssf/clients/{client}/events/**
+    category: open
+  - path: /admin/realms/{realm}/user-storage/{id}/sync
+    category: open
+  - path: /admin/realms/{realm}/partial-export
+    category: open
+  - path: /admin/realms/{realm}/client-description-converter
+    category: open
+  - path: /admin/realms/{realm}/testSMTPConnection
+    category: open
+  - path: /admin/realms/{realm}/testLDAPConnection
+    category: open
+  - path: /admin/realms/{realm}/ldap-server-capabilities
+    category: open
+  - path: /admin/realms/{realm}/identity-provider/import-config
+    category: open
+  - path: /admin/realms/{realm}/ssf/clients/{client}/subjects/check
+    category: open
+  - path: /admin/realms/{realm}/ssf/clients/{client}/stream/verify
+    category: open
+  - path: /admin/realms/{realm}/clients/{client}/authz/resource-server/policy/evaluate
+    category: open
+  - path: /admin/realms/{realm}/clients/{client}/authz/resource-server/policy/{type}/evaluate
+    category: open
+  - path: /admin/realms/{realm}/clients/{client}/authz/resource-server/permission/evaluate
+    category: open
+  - path: /admin/realms/{realm}/clients/{client}/authz/resource-server/permission/{type}/evaluate
+    category: open
+  # R-PRX-55: the realm's own endpoints under /admin/ are open above or frozen here; a provider segment not listed is unknown
+  - path: /admin/api/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/admin-events/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/authentication/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/client-policies/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/clients/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/client-scopes/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/clients-initial-access/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/client-templates/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/client-types/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/components/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/default-default-client-scopes/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/default-groups/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/default-optional-client-scopes/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/events/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/groups/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/identity-provider/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/localization/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/logout-all/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/organizations/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/partialImport/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/push-revocation/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/roles/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/roles-by-id/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/ssf/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/ui-ext/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/user-storage/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/workflows/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  - path: /admin/realms/{realm}/users-management-permissions/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  # R-PRX-55: the UMA writes of D-185
+  - path: /realms/{realm}/authz/protection/resource_set/**
+    category: frozen
+    code: UMA_FREEZE
+    errorStyle: oauth
+  - path: /realms/{realm}/authz/protection/permission/ticket/**
+    category: frozen
+    code: UMA_FREEZE
+    errorStyle: oauth
+  - path: /realms/{realm}/authz/protection/uma-policy/**
+    category: frozen
+    code: UMA_FREEZE
+    errorStyle: oauth
+  - path: /realms/{realm}/account/resources/**
+    category: frozen
+    code: UMA_FREEZE
+  - path: /realms/{realm}/account/{version}/resources/**
+    category: frozen
+    code: UMA_FREEZE
+  # R-PRX-55: dynamic client registration and SSF's stream management
+  - path: /realms/{realm}/clients-registrations/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+    errorStyle: oauth
+  - path: /realms/{realm}/ssf/transmitter/streams/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+    errorStyle: oauth
+    status: 403
+  # R-PRX-55: SCIM's groups, which stay open for a members-only PATCH (ScimMembersPatch) and for searches
+  - path: /realms/{realm}/scim/v2/Groups/.search
+    methods: [POST]
+    category: open
+  - path: /realms/{realm}/scim/v2/Groups/**
+    category: frozen
+    code: STRUCTURAL_FREEZE
+  # R-PRX-54: the other writes to Keycloak's own endpoints under /realms/{realm}/
+  - path: /realms/{realm}/account/**
+    category: open
+  - path: /realms/{realm}/authz/**
+    category: open
+  - path: /realms/{realm}/authzen/**
+    category: open
+  - path: /realms/{realm}/broker/**
+    category: open
+  - path: /realms/{realm}/clients-managements/**
+    category: open
+  - path: /realms/{realm}/device/**
+    category: open
+  - path: /realms/{realm}/login-actions/**
+    category: open
+  - path: /realms/{realm}/protocol/**
+    category: open
+  - path: /realms/{realm}/scim/**
+    category: open
+  - path: /realms/{realm}/ssf/**
+    category: open

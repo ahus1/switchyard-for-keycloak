@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-177, Built-in rules and SCIM members.
+Next: T-178, WriteGate.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -48,7 +48,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   `WriteRules` with the format, the validation, named responses and first-match segment matching; the option `switchyard.rules-file`, with a failed start on an invalid file and the path and hash logged at start (`R-CFG-12`, `D-193` … `D-195`).
   Done when: `WriteRulesTest` covers each validation error, an anchor, a file over 1 MiB, named responses and the matching order.
 
-- [ ] **T-177 Built-in rules and SCIM members.**
+- [x] **T-177 Built-in rules and SCIM members.**
   `builtin-rules.yaml` from T-170's lists, with the codes, the OAuth style and SSF's `403`; `ScimMembersPatch` (`R-PRX-54`, `R-PRX-55`, `R-TST-3`, `D-197`, `D-198`).
   Done when: `BuiltInRulesTest` classifies each line of the three lists as expected, with none unknown; `ScimMembersPatchTest` covers the plan's forms, a rename, a large, compressed and unparsable body.
 
