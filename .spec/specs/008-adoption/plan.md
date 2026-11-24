@@ -1,6 +1,6 @@
 # 008 Adoption: technical plan
 
-Status: approved.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [007 plan](../007-release/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-158` and are collected in [decisions.md](../../decisions.md).
