@@ -59,10 +59,11 @@ Out of scope:
   - dynamic client registration, every write under `/realms/{realm}/clients-registrations/`, while reads stay open, since a read only signs the registration access token again;
   - the UMA writes of `D-185`: under `/realms/{realm}/authz/protection/` the paths `resource_set`, `permission/ticket` and `uma-policy` with every path under them, and every write under `/realms/{realm}/account/resources/`; `POST /realms/{realm}/authz/protection/permission` stays open, because it stores nothing;
   - the stream management of the Shared Signals Framework (SSF), every write under `/realms/{realm}/ssf/transmitter/streams`, including its status, because Keycloak keeps a stream in the receiver's client attributes.
-- **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
+- **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, `403` for SSF's stream management, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
 - **R-PRX-57** WHILE Switchyard is recording, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE Switchyard sleeps, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
 - **R-PRX-58** THE proxy SHALL classify the path in every form that Keycloak resolves, as `R-PRX-40` does for the extension's paths, and SHALL treat a write as frozen when any of its forms is frozen, and as unknown when any is unknown and none is frozen, so an encoding cannot turn a write into an open one.
-- **R-PRX-59** THE body of a refusal, unless a rule sets its own (`R-CFG-12`), SHALL carry the code, the reason and the next step of `R-STA-14` and `R-STA-15`, and also `error` with the reason and `error_description` with the next step, which the admin and account consoles show; the reason SHALL name the freeze, the method and the rule or, for an unknown write, its key (`R-LOG-4`), and the next step SHALL say to make the edit after Switchyard sleeps, to make it on both clusters directly if it is urgent (`R-DOC-39`), or, for an unknown write, to add a rule.
+- **R-PRX-59** THE body of a refusal, unless a rule sets its own (`R-CFG-12`), SHALL carry the code, the reason and the next step of `R-STA-14` and `R-STA-15`, and also `error` with the reason and `error_description` with the next step, which the admin and account consoles show; for the OAuth-style endpoints, dynamic client registration, the protection API and SSF, `error` SHALL instead carry the code in lower case, such as `structural_freeze`, and `error_description` the reason and the next step, as OAuth 2.0 defines `error` as a single code; the reason SHALL name the freeze, the method and the rule or, for an unknown write, its key (`R-LOG-4`), and the next step SHALL say to make the edit after Switchyard sleeps, to make it on both clusters directly if it is urgent (`R-DOC-39`), or, for an unknown write, to add a rule.
+- **R-PRX-60** WHEN a refused request carries an `Origin` header, THE proxy SHALL answer with `Access-Control-Allow-Origin` set to that origin and `Vary: Origin`, so a browser client on another origin can read the refusal instead of seeing a network error; the refusal holds nothing secret, and preflight requests reach Keycloak, since `OPTIONS` is not a write.
 
 ### Operator's rules (proxy)
 
@@ -119,6 +120,11 @@ None.
 - A frozen rule may set its own status, message, media type and body (`R-CFG-12`), so an operator can answer a client in its own format; without them the refusal keeps the JSON body that the consoles and scripts parse (user decision).
 
 - A refusal answers `409` by default (`R-PRX-56`): the freeze is the current state, and the same request succeeds once Switchyard sleeps, which is what `409 Conflict` means, and the proxy's other refusals that depend on state answer it too (`R-STA-14`); `423 Locked` is WebDAV's, `503` invites clients and load balancers to retry and monitoring to page, `403` points administrators to their roles, and `405` says the method never works there; a rule can set another status (user decision).
+  SSF's stream management answers `403` instead, because SSF 1.0 defines `409` on creating a stream as "the receiver's stream exists", after which a receiver updates that stream and fails again, and its other tables list only `400`, `401`, `403` and `404`, besides `202`, which would claim the request was accepted (user decision).
+
+- The OAuth-style endpoints get a code in `error` and the sentences in `error_description` (`R-PRX-59`), as OAuth 2.0 and dynamic client registration define them and as Keycloak answers there, while the consoles keep the reason in `error`, which they show as the message (user decision).
+
+- A refusal echoes the request's `Origin` (`R-PRX-60`), so a browser client on another origin, such as a custom admin UI or an application using the account API, shows the reason instead of a network error (user decision).
 
 - The rules file is YAML (`R-CFG-12`), not the proxy's properties, whose indexed keys suit a list of rules poorly (user decision).
 
@@ -149,11 +155,12 @@ This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open
 | Constitution | Requirements |
 |---|---|
 | `C-11` | `R-PRX-58`, `R-CFG-13`, `R-STA-19`, `R-STA-20` |
-| `C-14` | `R-PRX-53` … `R-PRX-59`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-12` |
+| `C-14` | `R-PRX-53` … `R-PRX-60`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-12` |
 | `C-15` | `R-TST-2`, `R-TST-3` |
 
 ## Sources
 
 - The roadmap's Milestone 2f, `D-126` and `D-185`.
 - The review of production readiness after 014, which asked for a more specific workflow warning (`L-28`).
-- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API, SSF's transmitter and poll delivery, the adapters' node registration, the admin console's error handling, and an inventory of the tables of Keycloak 26.8.2 against what Switchyard replicates, freezes or leaves per cluster.
+- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API, SSF's transmitter and poll delivery, the adapters' node registration, the error handling of the admin console and of the OAuth-style endpoints, and an inventory of the tables of Keycloak 26.8.2 against what Switchyard replicates, freezes or leaves per cluster.
+- OpenID Shared Signals Framework 1.0, section 8.1.1, for the status codes of stream management; RFC 6749, section 5.2, and RFC 7591, section 3.2.2, for the `error` code of OAuth-style errors.
