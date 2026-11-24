@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-184, Preflight warnings.
+Next: T-185, FreezeIT.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -80,7 +80,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   The providers of the two resource SPIs in the node report, the delayed step's position and type, and the SSF poll receivers per realm, by the attributes of T-173 (`R-PRE-10`, `R-PRE-13`, `R-PRE-14`).
   Done when: `PreflightIT` sees the workflow's fields, the shipped resource providers and an SSF poll receiver from real nodes on both versions.
 
-- [ ] **T-184 Preflight warnings.**
+- [x] **T-184 Preflight warnings.**
   `UNKNOWN_WRITES`, `CUSTOM_ENDPOINT` and `SSF_POLL_STREAM`, the workflow's fields and next step, the UMA next step, and the resource SPIs left out of the bypassed wrappers (`R-PRE-10` … `R-PRE-15`).
   Done when: `PreflightTest` covers each warning and next step, and a provider that an operator's rule names raises none.
 

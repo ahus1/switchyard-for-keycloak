@@ -60,6 +60,13 @@ public class Preflight {
     private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "switchyard");
     /** Reported for the custom endpoints (R-PRE-13), not wrapped, so the check of custom providers leaves them out. */
     static final Set<String> RESOURCE_SPIS = Set.of("realm-restapi-extension", "admin-realm-restapi-extension");
+    private static final String REALM_RESOURCE_SPI = "realm-restapi-extension";
+    private static final String ADMIN_RESOURCE_SPI = "admin-realm-restapi-extension";
+    /** The resource providers that Keycloak ships (investigation 1, D-201) and Switchyard's own. */
+    private static final Set<String> SHIPPED_REALM_RESOURCES = Set.of("device", "scim", "authzen", "ssf", "switchyard");
+    private static final Set<String> SHIPPED_ADMIN_RESOURCES = Set.of("clear-crl-cache", "clear-keys-cache", "clear-realm-cache", "clear-user-cache",
+            "ldap-server-capabilities", "testLDAPConnection", "ui-ext", "user-storage", "ssf", "switchyard");
+    private static final int MAX_KEYS_SHOWN = 20;
     private static final Pattern MINOR = Pattern.compile("^(\\d+)\\.(\\d+)(?:[.\\-+].*)?$");
 
     public enum Status { OK, WARN, ERROR }
@@ -89,8 +96,14 @@ public class Preflight {
             List<CacheClusterSummary> cacheClusters, DatabaseFacts database) {
     }
 
+    /** {@code unknownWrites} are the keys of the writes that no rule matched, with their counts, and {@code operatorRules} the operator's rules (R-PRE-12, R-PRE-13). */
     record Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
-            Map<ClusterName, ClusterFacts> clusters) {
+            Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules) {
+
+        Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
+                Map<ClusterName, ClusterFacts> clusters) {
+            this(proxyVersion, desired, forwardTimeout, testedMinors, now, clusters, Map.of(), List.of());
+        }
     }
 
     @Inject
@@ -110,6 +123,12 @@ public class Preflight {
 
     @Inject
     StateStore states;
+
+    @Inject
+    WriteStats writeStats;
+
+    @Inject
+    OperatorRules operatorRules;
 
     @Inject
     Vertx vertx;
@@ -167,7 +186,8 @@ public class Preflight {
             clusters.put(cluster, clusterFacts(cluster, facts.get(cluster)));
         }
         Instant now = Instant.now();
-        var result = new Result(now, evaluate(new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, now, clusters)));
+        var result = new Result(now, evaluate(new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, now, clusters,
+                writeStats.unknown(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()))));
         remember(result);
         LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
         return result;
@@ -245,10 +265,13 @@ public class Preflight {
         checks.addAll(testedVersions(in));
         checks.addAll(dispatchTimeouts(in));
         checks.addAll(providers(in));
+        checks.addAll(customEndpoints(in));
+        checks.addAll(unknownWrites(in));
         checks.addAll(bypassedWrappers(in));
         checks.addAll(databases(in));
         checks.addAll(userManagedAccess(in));
         checks.addAll(workflows(in));
+        checks.addAll(ssfPollStreams(in));
         checks.addAll(unreadable(in));
         return List.copyOf(checks);
     }
@@ -484,7 +507,7 @@ public class Preflight {
                 var realms = database.realms().stream().filter(DatabaseFacts.Realm::userManagedAccess).map(DatabaseFacts.Realm::name).toList();
                 if (!realms.isEmpty()) {
                     problems.add(problem(StatusCode.USER_MANAGED_ACCESS, Status.WARN, cluster, "realms of " + cluster + " that allow user-managed access: " + names(realms),
-                            "user-managed access permissions are not replicated: keep the window short for these realms, see what Switchyard replicates in the operations guide"));
+                            "while Switchyard records, the proxy refuses the writes that change the resources users own, the permissions they share, the requests they receive and the user-managed policies, and permission requests made at the token endpoint during the window are lost; tell the users of these realms, see what Switchyard replicates in the operations guide"));
                 }
             }
         }
@@ -501,21 +524,98 @@ public class Preflight {
             for (DatabaseFacts.Realm realm : database.realms()) {
                 for (DatabaseFacts.Workflow workflow : realm.workflows()) {
                     var reasons = new ArrayList<String>();
+                    var types = new TreeSet<String>();
                     for (DatabaseFacts.Reason reason : workflow.reasons()) {
                         reasons.add(switch (reason.code()) {
-                            case DELAYED_STEP -> "a step runs after " + reason.detail();
-                            case SCHEDULE -> "its schedule activates it after " + reason.detail() + " on each cluster";
+                            case DELAYED_STEP -> {
+                                if (reason.stepType() != null) {
+                                    types.add(reason.stepType());
+                                }
+                                yield "step " + (reason.position() == null ? "" : reason.position() + " ") + (reason.stepType() == null ? "" : "of type " + reason.stepType() + " ")
+                                        + "runs after " + reason.detail();
+                            }
+                            case SCHEDULE -> "its schedule.after is " + reason.detail() + ", so it activates on each cluster";
                             case SCHEDULED_STEPS -> "steps wait in the workflow state, including failed ones, which either cluster runs again";
                         });
                     }
+                    String steps = types.isEmpty() ? "a step of this workflow" : "a step of type " + String.join(", ", types);
                     problems.add(new Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Status.WARN, cluster,
                             "realm " + realm.name() + ", workflow " + workflow.name() + ": " + String.join("; ", reasons) + ", so a step may run twice or not at all across a switch",
-                            "disable the workflow on " + cluster + " for the window, or accept that a step runs twice or not at all, see what users and operators may notice in the operations guide",
+                            "decide whether " + steps + " may run twice, or not at all, after a switch, and accept it or change the workflow before the window; "
+                                    + "disabling the workflow does not help, since a disabled workflow still lacks its state on the other cluster after a switch, "
+                                    + "see what users and operators may notice in the operations guide",
                             realm.name()));
                 }
             }
         }
         return outcome(StatusCode.WORKFLOW_ACROSS_SWITCH, problems);
+    }
+
+    private static List<Check> ssfPollStreams(Inputs in) {
+        var problems = new ArrayList<Check>();
+        for (ClusterName cluster : clusters()) {
+            DatabaseFacts database = in.clusters().get(cluster).database();
+            if (database == null) {
+                continue;
+            }
+            for (DatabaseFacts.Realm realm : database.realms()) {
+                for (String client : realm.ssfPollClients()) {
+                    problems.add(problem(StatusCode.SSF_POLL_STREAM, Status.WARN, cluster,
+                            "realm " + realm.name() + " of " + cluster + " has an SSF stream that delivers by poll to the receiver " + client
+                                    + ", so the security event tokens pending on the cluster that a switch drains from never reach it",
+                            "tell the owner of the receiver about the switch; the owner decides whether the receiver needs to sync again after it"));
+                }
+            }
+        }
+        return outcome(StatusCode.SSF_POLL_STREAM, problems);
+    }
+
+    private static List<Check> unknownWrites(Inputs in) {
+        if (in.unknownWrites().isEmpty()) {
+            return List.of(new Check(StatusCode.UNKNOWN_WRITES, Status.OK, null, null, null));
+        }
+        var keys = new TreeSet<>(in.unknownWrites().keySet());
+        var shown = keys.stream().limit(MAX_KEYS_SHOWN).map(k -> k + " (" + in.unknownWrites().get(k) + ")").toList();
+        String detail = "the proxy counted writes that no rule matches since it started: " + String.join("; ", shown)
+                + (keys.size() > MAX_KEYS_SHOWN ? "; and " + (keys.size() - MAX_KEYS_SHOWN) + " more keys, see the status JSON" : "");
+        return List.of(problem(StatusCode.UNKNOWN_WRITES, Status.WARN, null, detail,
+                "Switchyard refuses these writes while it records: add a rule to the rules file that opens or freezes each key, and reload it, see the rules file in the operations guide"));
+    }
+
+    /** The providers of the two resource SPIs that Keycloak does not ship and no operator's rule names, per cluster (R-PRE-13). */
+    private static List<Check> customEndpoints(Inputs in) {
+        var problems = new ArrayList<Check>();
+        for (ClusterName cluster : clusters()) {
+            var custom = new TreeSet<String>();
+            for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
+                if (entry.report().facts() == null) {
+                    continue;
+                }
+                var providers = entry.report().facts().providers();
+                providers.getOrDefault(REALM_RESOURCE_SPI, List.of()).stream()
+                        .filter(id -> !SHIPPED_REALM_RESOURCES.contains(id) && !named(in.operatorRules(), false, id)).forEach(id -> custom.add("/realms/{realm}/" + id));
+                providers.getOrDefault(ADMIN_RESOURCE_SPI, List.of()).stream()
+                        .filter(id -> !SHIPPED_ADMIN_RESOURCES.contains(id) && !named(in.operatorRules(), true, id)).forEach(id -> custom.add("/admin/realms/{realm}/" + id));
+            }
+            if (!custom.isEmpty()) {
+                problems.add(problem(StatusCode.CUSTOM_ENDPOINT, Status.WARN, cluster, "custom resource providers of " + cluster + ": " + String.join(", ", custom),
+                        "Switchyard refuses writes to these endpoints while it records: add a rule to the rules file that opens or freezes each provider's path, and reload it, "
+                                + "see the rules file in the operations guide"));
+            }
+        }
+        return outcome(StatusCode.CUSTOM_ENDPOINT, problems);
+    }
+
+    /** Whether a rule's pattern has the provider ID as its provider segment: after {@code realms/{realm}}, or after {@code admin/realms/{realm}}. */
+    private static boolean named(List<WriteRules.Rule> rules, boolean admin, String id) {
+        int at = admin ? 3 : 2;
+        for (WriteRules.Rule rule : rules) {
+            var pattern = rule.pattern();
+            if (pattern.size() > at && pattern.get(at).equals(id) && pattern.get(admin ? 1 : 0).equals("realms") && (!admin || pattern.get(0).equals("admin"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<Check> unreadable(Inputs in) {

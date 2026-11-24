@@ -273,6 +273,9 @@ The status page shows the code, the cluster and the next step, not the detail; f
 | `CLOCK_DIFFERS` | A node's clock differs from the proxy's by more than 5 seconds plus half the time the proxy took to receive its report. | `WARN` |
 | `UNTESTED_VERSION` | A cluster runs a Keycloak minor release that no Switchyard test covers; a patch release of a tested minor passes. The tested minors are those of `.github/supported-versions.json` at the release. | `WARN` |
 | `DISPATCH_TIMEOUT_TOO_SHORT` | A node's dispatch timeout does not exceed the proxy's forward timeout, so the extension could give up on a batch that the proxy still forwards. | `WARN` |
+| `UNKNOWN_WRITES` | The proxy counted writes that no rule matches since it started; the `detail` names their keys and counts, and Switchyard refuses them while it records. | `WARN` |
+| `CUSTOM_ENDPOINT` | A node runs a realm or admin realm resource provider that Keycloak does not ship and no rule of the rules file names as its provider segment; the `detail` names its path, and Switchyard refuses its writes while it records. | `WARN` |
+| `SSF_POLL_STREAM` | A realm has an SSF stream that delivers by poll, so the security event tokens pending on the cluster that a switch drains from never reach the receiver; the `detail` names the realm and the receiver's client. | `WARN` |
 | `CUSTOM_PROVIDER` | A node runs a provider of another vendor for an SPI that Switchyard wraps, which may write without Switchyard seeing it. | `WARN` |
 | `WRAPPER_BYPASSED` | An option makes Keycloak use another provider than Switchyard's wrapper, so Switchyard does not see the writes. | `WARN` |
 | `DATABASE_NOT_TESTED` | A cluster's database is not PostgreSQL, the only database that Switchyard's tests use. | `WARN` |

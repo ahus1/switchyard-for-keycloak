@@ -155,9 +155,10 @@ class PreflightTest {
         assertEquals(Set.of(StatusCode.VERSION_MISMATCH, StatusCode.NODE_NOT_RECORDING, StatusCode.CLUSTER_NOT_READY, StatusCode.KEY_ID_DIFFERS,
                 StatusCode.CLUSTERS_SHARE_MEMBER, StatusCode.CLOCK_DIFFERS, StatusCode.UNTESTED_VERSION, StatusCode.DISPATCH_TIMEOUT_TOO_SHORT,
                 StatusCode.CUSTOM_PROVIDER, StatusCode.WRAPPER_BYPASSED, StatusCode.DATABASE_NOT_TESTED, StatusCode.USER_MANAGED_ACCESS,
-                StatusCode.WORKFLOW_ACROSS_SWITCH, StatusCode.PREFLIGHT_UNREADABLE), checks.stream().map(Check::code).collect(Collectors.toSet()));
+                StatusCode.WORKFLOW_ACROSS_SWITCH, StatusCode.PREFLIGHT_UNREADABLE, StatusCode.UNKNOWN_WRITES, StatusCode.CUSTOM_ENDPOINT,
+                StatusCode.SSF_POLL_STREAM), checks.stream().map(Check::code).collect(Collectors.toSet()));
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.OK), checks.toString());
-        assertEquals(14, checks.size());
+        assertEquals(17, checks.size());
     }
 
     @Test
@@ -320,6 +321,84 @@ class PreflightTest {
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.WARN && c.cluster() == ClusterName.GREEN && !c.next().isBlank()));
         assertTrue(checks.get(0).detail().contains("people") && checks.get(0).detail().contains("disable-inactive") && checks.get(0).detail().contains("90d"), checks.get(0).detail());
         assertTrue(checks.get(1).detail().contains("nightly") && checks.get(1).detail().contains("1d") && checks.get(1).detail().contains("failed"), checks.get(1).detail());
+    }
+
+    // R-PRE-10, R-PRE-11
+    @Test
+    void aDelayedStepNamesItsPositionTypeAndAfterAndTheNextStepDoesNotSuggestDisabling() {
+        var step = new DatabaseFacts.Workflow("w1", "inactive", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.DELAYED_STEP, "90d", 2, "delete-user")));
+        var schedule = new DatabaseFacts.Workflow("w2", "nightly", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULE, "1d")));
+        var green = with(healthy(ClusterName.GREEN, "green-1"), new DatabaseFacts("PostgreSQL", "17", List.of(new DatabaseFacts.Realm("people", false, List.of(step, schedule)))));
+        var checks = of(evaluate(healthy(ClusterName.BLUE, "blue-1"), green), StatusCode.WORKFLOW_ACROSS_SWITCH);
+        assertTrue(checks.get(0).detail().contains("step 2 of type delete-user runs after 90d"), checks.get(0).detail());
+        assertTrue(checks.get(0).next().contains("decide whether a step of type delete-user may run twice, or not at all"), checks.get(0).next());
+        assertTrue(checks.get(0).next().contains("disabling the workflow does not help") && !checks.get(0).next().startsWith("disable"), checks.get(0).next());
+        assertEquals("people", checks.get(0).realm());
+        assertTrue(checks.get(1).detail().contains("schedule.after is 1d"), checks.get(1).detail());
+    }
+
+    // R-PRE-15
+    @Test
+    void theUserManagedAccessNextStepNamesTheRefusedWritesAndTheLostPermissionRequests() {
+        var realms = List.of(new DatabaseFacts.Realm("shop", true, List.of()));
+        var check = only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms)), healthy(ClusterName.GREEN, "green-1")),
+                StatusCode.USER_MANAGED_ACCESS, Status.WARN);
+        assertTrue(check.next().contains("refuses the writes") && check.next().contains("permission requests made at the token endpoint during the window are lost"), check.next());
+        assertFalse(check.next().contains("short"), check.next());
+    }
+
+    // R-PRE-14
+    @Test
+    void anSsfPollStreamWarnsPerRealmAndReceiverAndAsksToTellTheOwner() {
+        var realms = List.of(new DatabaseFacts.Realm("shop", false, List.of(), List.of("receiver-a", "receiver-b")), new DatabaseFacts.Realm("plain", false, List.of()));
+        var checks = of(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), new DatabaseFacts("PostgreSQL", "17", realms)), healthy(ClusterName.GREEN, "green-1")),
+                StatusCode.SSF_POLL_STREAM);
+        assertEquals(2, checks.size(), checks.toString());
+        assertTrue(checks.stream().allMatch(c -> c.status() == Status.WARN && c.cluster() == ClusterName.BLUE && c.detail().contains("shop") && !c.detail().contains("plain")));
+        assertTrue(checks.get(0).detail().contains("receiver-a") && checks.get(1).detail().contains("receiver-b"));
+        assertTrue(checks.get(0).next().contains("owner of the receiver") && checks.get(0).next().contains("sync again"), checks.get(0).next());
+    }
+
+    // R-PRE-12
+    @Test
+    void unknownWritesWarnNamingTheirKeys() {
+        var in = inputs(CaptureState.RECORDING, healthy(ClusterName.BLUE, "blue-1"), healthy(ClusterName.GREEN, "green-1"));
+        var withUnknown = new Inputs(in.proxyVersion(), in.desired(), in.forwardTimeout(), in.testedMinors(), in.now(), in.clusters(),
+                Map.of("POST /admin/realms/{realm}/my-ext/…", 3L), List.of());
+        var check = only(Preflight.evaluate(withUnknown), StatusCode.UNKNOWN_WRITES, Status.WARN);
+        assertTrue(check.detail().contains("POST /admin/realms/{realm}/my-ext/… (3)"), check.detail());
+        assertTrue(check.next().contains("refuses these writes while it records") && check.next().contains("add a rule"), check.next());
+    }
+
+    // R-PRE-13
+    @Test
+    void customResourceProvidersWarnUnlessShippedOrNamedByAnOperatorRule() {
+        var reported = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of(
+                "realm-restapi-extension", List.of("device", "scim", "switchyard", "my-ext", "named"),
+                "admin-realm-restapi-extension", List.of("ui-ext", "testLDAPConnection", "switchyard", "my-admin", "named-admin")), List.of());
+        var green = with(healthy(ClusterName.GREEN, "green-1"), List.of(node(ClusterName.GREEN, "green-1", CaptureState.RECORDING, List.of("green-1"), reported, NOW.toEpochMilli(), 0)));
+        var in = inputs(CaptureState.RECORDING, healthy(ClusterName.BLUE, "blue-1"), green);
+        var rules = WriteRules.parse("""
+                rules:
+                  - {path: "/realms/{realm}/named/**", category: open}
+                  - {path: "/admin/realms/{realm}/named-admin/{id}", category: frozen}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8), false).rules();
+
+        var check = only(Preflight.evaluate(new Inputs(in.proxyVersion(), in.desired(), in.forwardTimeout(), in.testedMinors(), in.now(), in.clusters(), Map.of(), rules)),
+                StatusCode.CUSTOM_ENDPOINT, Status.WARN);
+        assertWarnWithStep(check, ClusterName.GREEN);
+        assertEquals("custom resource providers of GREEN: /admin/realms/{realm}/my-admin, /realms/{realm}/my-ext", check.detail());
+        assertTrue(check.next().contains("add a rule"), check.next());
+
+        var both = WriteRules.parse("""
+                rules:
+                  - {path: "/realms/{realm}/named/**", category: open}
+                  - {path: "/realms/{realm}/my-ext/**", category: open}
+                  - {path: "/admin/realms/{realm}/my-admin/**", category: frozen}
+                  - {path: "/admin/realms/{realm}/named-admin/**", category: frozen}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8), false).rules();
+        assertOk(Preflight.evaluate(new Inputs(in.proxyVersion(), in.desired(), in.forwardTimeout(), in.testedMinors(), in.now(), in.clusters(), Map.of(), both)),
+                StatusCode.CUSTOM_ENDPOINT);
     }
 
     @Test

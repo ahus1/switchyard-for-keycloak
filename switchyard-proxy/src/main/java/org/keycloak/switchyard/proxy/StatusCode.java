@@ -101,6 +101,12 @@ public enum StatusCode {
     WORKFLOW_ACROSS_SWITCH(Kind.CHECK),
     /** A realm allows user-managed access, which Switchyard does not replicate. */
     USER_MANAGED_ACCESS(Kind.CHECK),
+    /** The proxy counted writes that no rule matches, which it refuses while Switchyard records. */
+    UNKNOWN_WRITES(Kind.CHECK),
+    /** A node loads a resource provider that Keycloak does not ship and no rule names. */
+    CUSTOM_ENDPOINT(Kind.CHECK),
+    /** A realm has an SSF stream that delivers by poll. */
+    SSF_POLL_STREAM(Kind.CHECK),
     /** A node loads a provider of a wrapped SPI that Keycloak and Switchyard do not ship. */
     CUSTOM_PROVIDER(Kind.CHECK),
     /** An option bypasses a wrapper of the extension. */
