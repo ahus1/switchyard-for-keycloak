@@ -5,7 +5,8 @@
 # keep coming (R-K8S-3); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
 # Needs a built checkout (./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests), Docker or Podman,
-# kubectl, and minikube with the profile named by MINIKUBE_PROFILE (default minikube). "collect" writes the cluster's logs and events.
+# kubectl, python3, and minikube with the profile named by MINIKUBE_PROFILE (default minikube). "collect" writes the cluster's logs and events.
+# It deletes the namespace of an earlier run first, so each run starts from new images and an empty database.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,16 +34,29 @@ image_of() { sed -n 's/^  image: //p' "$here/keycloak-$1.yaml"; }
 proxy_tag="$(sed -n 's/^ *newTag: //p' "$here/kustomization.yaml")"
 proxy_image="quay.io/ahus1/switchyard:$proxy_tag"
 
+echo "Deleting the namespace $ns of an earlier run …"
+kubectl delete namespace "$ns" --ignore-not-found --wait=true
+
 echo "Building the images …"
 docker build -q -t "$proxy_image" "$repo/switchyard-proxy/target/image"
 for cluster in blue green; do
   image="$(image_of "$cluster")"
   docker build -q -f "$repo/examples/compose/keycloak/Dockerfile" -t "$image" \
-    --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" "$repo"
+    --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" --build-arg "SWITCHYARD_VERSION=$proxy_tag" "$repo"
 done
 docker build -q -t switchyard-example/setup:latest "$repo/examples/compose/setup"
+# minikube keeps an image of the same tag that a pod of an earlier run still uses, so remove it first and check the ID after the load
+loaded_id() { minikube -p "$profile" image ls --format json | IMAGE="$1" python3 -c 'import json, os, sys
+name = os.environ["IMAGE"]
+print(next((i["id"] for i in json.load(sys.stdin) if name in i["repoTags"] or "docker.io/" + name in i["repoTags"]), ""))'; }
 for image in "$proxy_image" "$(image_of blue)" "$(image_of green)"; do
+  minikube -p "$profile" image rm "$image" >/dev/null 2>&1 || true
   minikube -p "$profile" image load "$image"
+  built="$(docker image inspect -f '{{.Id}}' "$image")"
+  if [ "sha256:$(loaded_id "$image")" != "$built" ]; then
+    echo "minikube still holds another $image; delete the namespace $ns, which uses it, and run again" >&2
+    exit 1
+  fi
 done
 
 echo "Creating the certificates and the secrets for $host …"
@@ -107,7 +121,7 @@ ready BLUE
 
 # one node per cluster, which records once the capture state is stored
 echo "Waking Switchyard …"
-manage -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9000/q/switchyard/capture
+manage --fail-with-body -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9000/q/switchyard/capture
 echo
 
 echo "Cloning the database and starting GREEN …"

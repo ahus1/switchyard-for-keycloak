@@ -5,13 +5,19 @@
 ARG KEYCLOAK_VERSION
 
 FROM registry.access.redhat.com/ubi9/ubi-minimal AS extension
+# chooses the extension's JAR by version when the build directory holds several, such as one left from a release build
+ARG SWITCHYARD_VERSION
 COPY . /in/
-RUN jar="$(ls /in/switchyard-spi/target/switchyard-spi-*.jar /in/switchyard-spi-*.jar 2>/dev/null | grep -v -e -sources -e -javadoc | head -n 1 || true)"; \
-    if [ -z "$jar" ]; then \
-      echo "ERROR: no switchyard-spi-*.jar found. In a checkout, build the extension first: ./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests" >&2; \
+RUN jars="$(ls /in/switchyard-spi/target/switchyard-spi-${SWITCHYARD_VERSION:-*}.jar /in/switchyard-spi-${SWITCHYARD_VERSION:-*}.jar 2>/dev/null | grep -v -e -sources -e -javadoc || true)"; \
+    if [ -z "$jars" ]; then \
+      echo "ERROR: no switchyard-spi-${SWITCHYARD_VERSION:-*}.jar found. In a checkout, build the extension first: ./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests" >&2; \
       exit 1; \
     fi; \
-    cp "$jar" /switchyard-spi.jar
+    if [ "$(echo "$jars" | wc -l)" -ne 1 ]; then \
+      echo "ERROR: several extension JARs found, remove all but one or set the build argument SWITCHYARD_VERSION:" $jars >&2; \
+      exit 1; \
+    fi; \
+    cp "$jars" /switchyard-spi.jar
 
 FROM quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
 ARG CLUSTER=blue
