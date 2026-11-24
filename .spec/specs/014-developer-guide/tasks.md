@@ -45,7 +45,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
 
 ## Phase C: pages
 
-- [ ] **T-163 Roadmap.**
+- [x] **T-163 Roadmap.**
   `.spec/roadmap.md` with the parts of Milestone 2 still to come, Milestone 3 and the later ideas, with their decisions, and the done milestones as one line with links to their accepted specs (`R-DEV-7`).
   Done when: each milestone and idea of `AGENTS.md` is in the roadmap, with the same decisions.
 
