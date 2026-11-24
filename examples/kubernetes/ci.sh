@@ -4,8 +4,9 @@
 # current build, runs the smoke test as a Job (R-K8S-2), and replaces the sleeping proxy with a rolling update while requests
 # keep coming (R-K8S-3); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
-# Needs a built checkout (./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests), Docker or Podman,
-# kubectl, python3, and minikube with the profile named by MINIKUBE_PROFILE (default minikube). "collect" writes the cluster's logs and events.
+# Builds the modules it needs. Needs the Java of the build, Docker or Podman, kubectl, python3 and minikube on the PATH.
+# It starts the minikube profile named by MINIKUBE_PROFILE (default minikube) unless it runs, so a developer's cluster is reused.
+# "collect" writes the cluster's logs and events.
 # It deletes the namespace of an earlier run first, so each run starts from new images and an empty database.
 set -euo pipefail
 
@@ -33,6 +34,14 @@ fi
 image_of() { sed -n 's/^  image: //p' "$here/keycloak-$1.yaml"; }
 proxy_tag="$(sed -n 's/^ *newTag: //p' "$here/kustomization.yaml")"
 proxy_image="quay.io/ahus1/switchyard:$proxy_tag"
+
+if ! minikube -p "$profile" status >/dev/null 2>&1; then
+  echo "Starting minikube …"
+  minikube -p "$profile" start --driver=docker --memory=no-limit --cpus=no-limit --wait=all
+fi
+
+echo "Building the modules …"
+(cd "$repo" && ./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am)
 
 echo "Deleting the namespace $ns of an earlier run …"
 kubectl delete namespace "$ns" --ignore-not-found --wait=true

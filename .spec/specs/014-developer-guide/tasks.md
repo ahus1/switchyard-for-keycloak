@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-160 once its sub-agent reports, then T-161, dev/ci.sh, with a sub-agent.
+Next: T-161, dev/ci.sh, with a sub-agent; it tears the Compose example down after its run.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -31,7 +31,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   `.github/tools.env` with lychee, actionlint, minikube and zizmor; the setup steps of `ci.yml` source it; `.github/scripts/tool-updates.sh` and `.github/workflows/tool-updates.yml`, weekly and on demand (`R-DEV-22`, `D-187`, `D-192`).
   Done when: the script run locally with one version lowered on a temporary edit lists that tool and, as committed, lists only tools really behind; actionlint, zizmor and ShellCheck pass.
 
-- [ ] **T-160 One script per CI job.**
+- [x] **T-160 One script per CI job.**
   `ci-verify.sh`, `ci-upgrade-path.sh`, `ci-compose.sh`, `ci-docs.sh` and `ci-lint.sh` under `.github/scripts/`, the start of minikube moved into `examples/kubernetes/ci.sh`, and each job of `ci.yml` reduced to its setup and its script (`R-DEV-15`, `D-187`).
   Done when: each script runs locally on its own and passes; actionlint, zizmor and ShellCheck pass on the new `ci.yml` and scripts.
 

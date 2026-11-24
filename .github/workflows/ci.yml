@@ -92,7 +92,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: ./mvnw -B verify
+      - run: .github/scripts/ci-verify.sh
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -124,10 +124,7 @@ jobs:
       - env:
           BLUE: ${{ matrix.path.blue }}
           GREEN: ${{ matrix.path.green }}
-        run: >-
-          ./mvnw -B verify -pl switchyard-e2e -am
-          -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
-          -Dkeycloak.blue.version="$BLUE" -Dkeycloak.green.version="$GREEN"
+        run: .github/scripts/ci-upgrade-path.sh "$BLUE" "$GREEN"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -152,14 +149,6 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: ./mvnw -B package -DskipTests -pl switchyard-dist -am
-      - name: Proxy image and unpacked ZIP
-        run: |
-          version=$(./mvnw -B -q help:evaluate -Dexpression=project.version -DforceStdout)
-          docker build -q -t "quay.io/ahus1/switchyard:$version" switchyard-proxy/target/image
-          mkdir dist
-          unzip -q "switchyard-dist/target/release/switchyard-$version.zip" -d dist
-          echo "EXAMPLE=$PWD/dist/switchyard-$version/examples/compose" >> "$GITHUB_ENV"
       - name: lychee
         # pinned with its checksum in .github/tools.env, so CI and dev/ci.sh run the same binary (D-187)
         run: |
@@ -170,39 +159,9 @@ jobs:
           tar xzf lychee.tar.gz -C "$RUNNER_TEMP/bin" --strip-components=1 --wildcards '*/lychee'
           rm lychee.tar.gz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: lychee --no-progress 'dist/**/*.md'
-      - name: Setup and start
-        working-directory: ${{ env.EXAMPLE }}
-        run: |
-          docker compose run --rm setup
-          docker compose up -d
-      - name: Wake, clone and start GREEN
-        working-directory: ${{ env.EXAMPLE }}
-        run: |
-          . .generated/sandbox.env
-          ready() {
-            for _ in $(seq 120); do
-              if curl -sSf --cacert "$SANDBOX_CACERT" -H @<(printf 'Authorization: Bearer %s\n' "$SWITCHYARD_SECRET") \
-                "$MANAGEMENT_URL/q/switchyard/status" | tr -d '\n ' | grep -q "\"$1\":{[^}]*\"ready\":true"; then
-                return 0
-              fi
-              sleep 5
-            done
-            echo "$1 did not become ready" >&2
-            return 1
-          }
-          ready BLUE
-          # one node per cluster, which records once the capture state is stored
-          bin/wake.sh
-          docker compose run --rm clone
-          docker compose up -d kc-green
-          ready GREEN
-      - name: Smoke test
-        working-directory: ${{ env.EXAMPLE }}
-        run: ../smoke-test.sh
+      - run: .github/scripts/ci-compose.sh
       - if: failure()
-        working-directory: ${{ env.EXAMPLE }}
-        run: docker compose --profile '*' logs --no-color > "$RUNNER_TEMP/compose.log" 2>&1 || true
+        run: .github/scripts/ci-compose.sh collect "$RUNNER_TEMP/compose.log"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -225,8 +184,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: ./mvnw -B package -DskipTests -pl switchyard-spi,switchyard-proxy -am
       - name: minikube
+        # pinned with its checksum in .github/tools.env (D-187); examples/kubernetes/ci.sh starts the cluster
         run: |
           . .github/tools.env
           mkdir -p "$RUNNER_TEMP/bin"
@@ -234,7 +193,6 @@ jobs:
           echo "$MINIKUBE_SHA256  $RUNNER_TEMP/bin/minikube" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/minikube"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bin/minikube" start --driver=docker --memory=no-limit --cpus=no-limit --wait=all
       - name: Deploy and smoke test
         run: examples/kubernetes/ci.sh
       # the memory that the example needs on a runner (A-61)
@@ -262,8 +220,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - run: npx markdownlint-cli2
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: lychee
         # pinned with its checksum in .github/tools.env, so CI and dev/ci.sh run the same binary (D-187)
         run: |
@@ -274,12 +234,7 @@ jobs:
           tar xzf lychee.tar.gz -C "$RUNNER_TEMP/bin" --strip-components=1 --wildcards '*/lychee'
           rm lychee.tar.gz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: lychee --no-progress '**/*.md'
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-      - run: java .github/scripts/CheckIds.java
+      - run: .github/scripts/ci-docs.sh
 
   lint:
     needs: changes
@@ -290,23 +245,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: actionlint, with ShellCheck on the run steps
-        # actionlint skips ShellCheck silently when it is missing; the runner image ships it
+      - name: actionlint and zizmor
+        # pinned in .github/tools.env (D-187)
         run: |
           . .github/tools.env
-          shellcheck --version
+          mkdir -p "$RUNNER_TEMP/bin"
           curl -sSfL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           echo "$ACTIONLINT_SHA256  actionlint.tar.gz" | sha256sum -c -
-          tar xzf actionlint.tar.gz actionlint
-          ./actionlint
-      - name: zizmor
-        env:
+          tar xzf actionlint.tar.gz -C "$RUNNER_TEMP/bin" actionlint
+          rm actionlint.tar.gz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          pipx install "zizmor==$ZIZMOR_VERSION"
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          . .github/tools.env
-          pipx run "zizmor==$ZIZMOR_VERSION" .github/
-      - name: ShellCheck
-        run: shellcheck .github/scripts/*.sh dev/*.sh examples/smoke-test.sh examples/compose/setup/setup.sh examples/compose/clone/clone.sh examples/kubernetes/ci.sh switchyard-e2e/src/main/resources/ldap/start.sh
+        run: .github/scripts/ci-lint.sh
 
   dco:
     if: github.event_name == 'pull_request'
