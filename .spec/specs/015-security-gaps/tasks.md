@@ -1,10 +1,10 @@
 # 015 Security gaps: tasks
 
-Status: approved; in implementation.
+Status: done, awaiting acceptance.
 
 ## Handover
 
-Next: T-188, Living documents and closing.
+Next: acceptance by the user.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -104,6 +104,6 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   The operations guide, the reference, the architecture guide, the threat model, the sandbox guide, `L-35` and `L-36`, `L-26` and `L-27` narrowed, and `D-193` … `D-205` and `CA-23` in `decisions.md` (`R-DOC-39` … `R-DOC-41`).
   Done when: markdownlint, lychee and `CheckIds.java` pass; each requirement of `R-DOC-39` … `R-DOC-41` has its section.
 
-- [ ] **T-188 Living documents and closing.**
+- [x] **T-188 Living documents and closing.**
   The review of `R-DEV-11` against this feature's commits, and the status `done, awaiting acceptance` on the spec, plan and tasks.
   Done when: markdownlint, lychee and `CheckIds.java` pass; the full verify and `./mvnw -B verify -Pextended` are green, with the runtime reported.

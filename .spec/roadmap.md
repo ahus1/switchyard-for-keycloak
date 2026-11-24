@@ -8,14 +8,12 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 
 - Milestone 1, the walking skeleton ([001](specs/001-walking-skeleton/spec.md)).
 - Milestone 2a to 2e: correct for one real upgrade ([002](specs/002-single-upgrade/spec.md)), high risk ([003](specs/003-multi-node/spec.md)), operating ([004](specs/004-operating/spec.md)), completeness ([005](specs/005-completeness/spec.md)), and federated users and closing gaps ([006](specs/006-federated-users/spec.md)).
+- Milestone 2f, security gaps: the proxy enforces the freeze on structural edits and on UMA permissions while Switchyard records ([015](specs/015-security-gaps/spec.md)).
 
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 ## Milestone 2, hardening: remaining parts
 
-- 2f, security gaps:
-  - the proxy refuses changes to UMA permissions while a cluster records: the resources that users own, the permissions they share, the requests they receive and the user-managed policies, which Keycloak keeps in the authorization store and Switchyard does not replicate (`L-26`, `D-185`);
-  - the proxy enforces the freeze on structural edits, refusing writes to the admin REST API outside user data and dynamic client registration while a cluster records (`L-27`, `D-126`).
 - 2g, metrics: a counter of the items each node sends, per type and capture state, also while asleep, and the size of each batch sent, on Keycloak's metrics endpoint, so operators can size the queue before they wake Switchyard, and the proxy's queue, delivery and replication lag on its management interface (`D-122`, `D-125`, [011](specs/011-metrics/spec.md)).
 - 2h, can wait: transient sessions; the diff-based apply is dropped (`D-101`).
 - 2i, completeness: Switchyard fits into existing setups, starting with the proxy sending `Forwarded` or `X-Forwarded-*` headers to the clusters, symmetric to what it accepts, so an administrator can take the proxy out again without reconfiguring Keycloak ([013](specs/013-completeness/spec.md)).

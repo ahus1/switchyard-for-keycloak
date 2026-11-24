@@ -16,7 +16,7 @@ The [architecture guide](../architecture.md) explains the concepts; this page sa
 | | `….spi.apply` | The endpoint that applies a peer's batch, and one writer per kind of data, with the echo-loop guard. |
 | | `….spi.resync` | The admin endpoint that resends batches Keycloak could not send. |
 | | `src/stub/java` | Interfaces of newer Keycloak versions that the extension compiles against and leaves out of its JAR. |
-| `switchyard-proxy` | `org.keycloak.switchyard.proxy` | One package: the public routing and the markers, the ingestion and the sequencer, the queue and its delivery to each cluster, readiness, the cutover and its preflight, the management routes, the persisted state, the options and tracing. Search it by the concept's name. |
+| `switchyard-proxy` | `org.keycloak.switchyard.proxy` | One package: the public routing and the markers, the ingestion and the sequencer, the queue and its delivery to each cluster, readiness, the cutover and its preflight, the write gate that enforces the freeze with the built-in and the operator's rules, the management routes, the persisted state, the options and tracing. Search it by the concept's name. |
 | `switchyard-e2e` | `src/main/…/e2e` | The container environment of the tests and of the [developer sandbox](../sandbox.md): Keycloak nodes, the proxy, the secrets. |
 | | `src/test/…/e2e` | The end-to-end tests, one class per area, and their helpers ([testing](testing.md)). |
 | `switchyard-e2e-providers` | `org.keycloak.switchyard.e2e.providers` | Providers that the tests deploy into Keycloak, such as a user federation without import and a test endpoint. |

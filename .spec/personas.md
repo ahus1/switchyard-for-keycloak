@@ -10,7 +10,7 @@ Runs the organization's Keycloak and plans an upgrade with Switchyard, maybe the
 
 - Needs: to judge whether Switchyard fits the deployment, install it without downtime, and run one upgrade and, if needed, a rollback, without reading code, tests or specs.
 - Reads: `README.md`, `docs/operations.md`, `docs/sandbox.md`.
-- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing).
+- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing), [015](specs/015-security-gaps/spec.md) (a refused edit in the admin console).
 
 ## On-call SRE
 
@@ -18,7 +18,7 @@ Is on call during the migration window, did not set Switchyard up, and has to de
 
 - Needs: a runbook from symptom to action, status fields with their healthy ranges, log lines that say what to do, and the difference between lost and delayed changes.
 - Reads: the status page and the status JSON, the logs, `docs/operations.md`.
-- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands, rebuilding `GREEN` to train again), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts).
+- Specified in: [008](specs/008-adoption/spec.md) (runbook, the Compose example to train the commands, rebuilding `GREEN` to train again), [009](specs/009-hardening/spec.md) (logging, actionable status page, forced rollback), [011](specs/011-metrics/spec.md) (metrics and alerts), [015](specs/015-security-gaps/spec.md) (refusals, unknown writes, the rules file, urgent edits).
 
 ## Security reviewer
 
@@ -26,7 +26,7 @@ Approves Switchyard before it may touch production, since it carries password ha
 
 - Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key, audit attribution, and a supply chain they can verify.
 - Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
-- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging).
+- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened).
 
 ## Application owner
 
@@ -34,7 +34,7 @@ Owns an application that signs in with this Keycloak and hears that the upgrade 
 
 - Needs: what the application and its users may notice, what to test, which flows (refresh, offline tokens, logout, SAML) keep working, and what the freeze forbids.
 - Reads: [`docs/applications.md`](../docs/applications.md), the page written for them.
-- Specified in: [008](specs/008-adoption/spec.md), [012](specs/012-canary/spec.md) (trying the new version before the switch).
+- Specified in: [008](specs/008-adoption/spec.md), [012](specs/012-canary/spec.md) (trying the new version before the switch), [015](specs/015-security-gaps/spec.md) (refused UMA writes).
 
 ## Team with custom extensions
 
@@ -42,7 +42,7 @@ Runs Keycloak with its own providers: user storage, authenticators, required act
 
 - Needs: a compatibility statement, which writes Switchyard misses, provider ordering rules, and a way to test their extensions with Switchyard, through the Compose example.
 - Reads: `docs/operations.md`, `docs/architecture.md`.
-- Specified in: [008](specs/008-adoption/spec.md).
+- Specified in: [008](specs/008-adoption/spec.md), [015](specs/015-security-gaps/spec.md) (rules for custom endpoints).
 
 ## New contributor
 
