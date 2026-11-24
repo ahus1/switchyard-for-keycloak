@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-165, the recipes; T-160 with its sub-agent meanwhile.
+Next: T-166, the pitfalls; T-160 with its sub-agent meanwhile.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -53,7 +53,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   `docs/development/code-map.md`, `testing.md` and `keycloak-research.md`, each with the sentence of `R-DEV-13`, naming packages and not classes, and linking instead of repeating (`R-DEV-1`, `R-DEV-3`, `R-DEV-4`, `R-DEV-6`).
   Done when: each package that `code-map.md` names exists; the test rules of `AGENTS.md` are all in `testing.md`.
 
-- [ ] **T-165 Recipes.**
+- [x] **T-165 Recipes.**
   The five pages under `docs/development/recipes/`, each drawn from the commits the plan names, ending with its line in the release notes where users or operators notice the change; the recipe for a new Keycloak minor release includes the reviews of `R-DEV-2`; the recipe for a new requirement includes the next free IDs of T-157 and the closing task of `R-DEV-19`.
   Done when: each recipe's steps match the files that its source commits changed, without a step those commits did not need.
 

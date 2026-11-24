@@ -1,0 +1,16 @@
+# Recipe: a new requirement or decision
+
+Read this page before you add, restate or withdraw a requirement, a decision, an assumption, a limitation or a follow-up.
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#how-a-change-flows) explains the flow from spec to plan to tasks.
+
+1. **Next ID**: run `java .github/scripts/CheckIds.java`; it prints the next free number of each prefix, counting retired and withdrawn IDs, which are never reused.
+2. **Where it goes**:
+   - a requirement (`R-*`) and an assumption (`A-*`) into the feature's `spec.md`, as an EARS sentence for a requirement;
+   - a decision (`D-*`) into the feature's `plan.md` and, once the plan is approved, into [`.spec/decisions.md`](../../../.spec/decisions.md) with why, the alternatives rejected and when to revisit it;
+   - a deviation from an approved plan (`DV-*`) and a constitution amendment (`CA-*`) into the decision log;
+   - a limitation (`L-*`) into [`.spec/known-limitations.md`](../../../.spec/known-limitations.md), a needed change in Keycloak (`KF-*`) into [`.spec/keycloak-follow-ups.md`](../../../.spec/keycloak-follow-ups.md), and a threat (`TM-*`) into the [threat model](../../threat-model.md).
+3. **Restating or withdrawing** a requirement of an accepted spec: leave the accepted spec as it is, and list the requirement in the new spec's section "Restated and withdrawn from earlier specs", with `(restated)` and its new text, or `(withdrawn)` and the reason.
+4. **Superseding** a decision: add the new decision, and append "Superseded by" with its ID to the old one, which stays.
+5. **Tests**: the plan maps each requirement to the test that verifies it.
+6. **Tasks**: a feature's `tasks.md` ends with the task that reviews the living documents against the feature's commits; the coordinator keeps its handover current.
+7. **Checks**: `CheckIds.java` fails on an ID defined twice in one group, on an ID in the rendered text of a user doc, and on a task list whose status does not match its boxes.
