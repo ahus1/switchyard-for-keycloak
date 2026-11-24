@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-173, SSF and SCIM in the environment.
+Next: T-174, LogValues.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -28,7 +28,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   A spike in the proxy's tests: an interceptor of vertx-http-proxy answers without sending upstream while the client still sends a body, over HTTP/1.1 with keep-alive and over HTTP/2, and reads a bounded body and still forwards it (investigation 3).
   Done when: the plan's investigation notes record the behaviour, and a new decision records how `WriteGate` answers; the spike is removed or becomes a case of `WriteGateTest`.
 
-- [ ] **T-173 SSF and SCIM in the environment.**
+- [x] **T-173 SSF and SCIM in the environment.**
   The client attributes of an SSF stream that delivers by poll in 26.7.5 and 26.8.2, and the feature flags that enable SCIM on 26.6 and 26.7 and SSF on 26.7 and 26.8 (investigation 4).
   Done when: the plan's investigation notes name the attributes and flags, and whether `PreflightIT` can enable SSF on `GREEN`.
 
@@ -78,7 +78,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 - [ ] **T-183 Facts from the extension.**
   The providers of the two resource SPIs in the node report, the delayed step's position and type, and the SSF poll receivers per realm, by the attributes of T-173 (`R-PRE-10`, `R-PRE-13`, `R-PRE-14`).
-  Done when: `PreflightIT` sees the workflow's fields and the shipped resource providers from real nodes on both versions.
+  Done when: `PreflightIT` sees the workflow's fields, the shipped resource providers and an SSF poll receiver from real nodes on both versions.
 
 - [ ] **T-184 Preflight warnings.**
   `UNKNOWN_WRITES`, `CUSTOM_ENDPOINT` and `SSF_POLL_STREAM`, the workflow's fields and next step, the UMA next step, and the resource SPIs left out of the bypassed wrappers (`R-PRE-10` … `R-PRE-15`).

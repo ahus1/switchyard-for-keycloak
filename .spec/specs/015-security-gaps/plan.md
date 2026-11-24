@@ -82,6 +82,21 @@ Investigation 3, the refusal from the interceptor (T-172):
 - So `WriteGate` answers as `D-204` says, and `ScimMembersPatch` reads its body this way; the risk that a refusal closes a connection does not hold; no spec change.
   The spike is removed; `WriteGateTest` covers the reused connection after a refused body on both protocols.
 
+Investigation 4, SSF and SCIM in the environment (T-173):
+
+- From the sources of 26.6.4, 26.7.5 and 26.8.2, and against `start-dev` containers of each with the flags below.
+- The flags: SCIM is the feature `scim-api`, experimental in 26.6, preview in 26.7 and on by default in 26.8, so the images of 26.6 and 26.7 build with `--features=scim-api`; SSF is the feature `ssf`, experimental in 26.7 and 26.8, absent in 26.6.
+- SCIM answers only in a realm with `scimApiEnabled: true`, a field of the realm's representation on all three versions, and `404` elsewhere; it adds no client scope, listener or task to other realms, so enabling the feature on the shared environment is harmless.
+  From 26.7, SCIM also requires the token's audience to be the realm's SCIM base, `<frontend URL>/realms/{realm}/scim/v2`, so the client that `FreezeIT` uses carries an audience mapper for the proxy's public URL; a `PATCH` of `members` on a group then works on all three versions.
+- SSF in 26.7.5 and 26.8.2 is on for a realm whose attribute `ssf.transmitterEnabled` is `true`; a receiver is a client with the attribute `ssf.enabled` set to `true`.
+  A stream that a receiver created by poll through SSF's API stored `ssf.stream.id` and `ssf.stream.delivery.method` with `urn:ietf:rfc:8936` on the receiver client, among other `ssf.stream.*` attributes; Keycloak also accepts `https://schemas.openid.net/secevent/risc/delivery-method/poll` as a poll method.
+- The legacy blob is `ssf.streamConfig`, not `ssf.stream.config`; every 26.7 and 26.8 release writes the split attributes, so no supported version writes the blob, and the reader ignores it.
+- `searchClientsByAttributes` throws for an attribute that is not searchable: Keycloak makes `ssf.enabled` and `ssf.stream.id` searchable only while SSF is on, and `ssf.stream.delivery.method` never.
+  So `DatabaseFactsReader` reads the poll receivers with a JPA query on the realm and client attribute tables by the names as strings, without the feature, which also compiles against 26.6.
+- With SSF on, Keycloak adds the client scopes `ssf.read` and `ssf.manage` as optional default scopes to every realm it creates, before its transmitter is enabled; on `GREEN` alone this would make the realms that the tests create differ between the clusters, so the shared environment does not enable SSF.
+  `PreflightIT` needs no SSF: it sets the realm attribute and a receiver client's attributes through the admin API in a realm of its own, and removes it at its end.
+- Plan changes: `DatabaseFactsReader`'s query, the shared environment's flags and `PreflightIT`'s SSF case, below; no spec change.
+
 ## switchyard-common
 
 - `NodeReport.Facts` keeps its shape; the extension adds the SPIs `realm-restapi-extension` and `admin-realm-restapi-extension` to `providers`, which are reported but not wrapped (`R-PRE-13`).
@@ -94,7 +109,7 @@ Investigation 3, the refusal from the interceptor (T-172):
 - `NodeReporter` reports the provider IDs of the two resource SPIs and leaves them out of the bypassed wrappers.
 - `DatabaseFactsReader` reports a delayed step's position in `getSteps()`, which Keycloak orders by priority, and its `getProviderId()` as the type, unchanged in 26.6.4 and 26.8.2.
 - `ApplyResource` names the endpoint instead of the path in its line about a failed authentication, and quotes the address with `LogValues` (`R-LOG-7`).
-- `DatabaseFactsReader` reads the SSF poll receivers per realm with `searchClientsByAttributes` on `ssf.stream.delivery.method`, for both poll URIs, by the attribute names as strings, since the extension compiles against 26.6, which has no SSF (investigation 4).
+- `DatabaseFactsReader` reads the SSF poll receivers per realm with a JPA query: the enabled clients with `ssf.enabled` set to `true` and `ssf.stream.delivery.method` set to either poll URI, in realms whose `ssf.transmitterEnabled` is `true`, by the attribute names as strings, since the extension compiles against 26.6, which has no SSF, and `searchClientsByAttributes` refuses attributes that are not searchable (investigation 4).
 
 ## switchyard-proxy
 
@@ -180,7 +195,7 @@ Investigation 3, the refusal from the interceptor (T-172):
 ## switchyard-e2e
 
 - The shared environment starts the proxy with an empty rules file, `rules: []`, copied into its container; `FreezeIT` copies another file in and calls the reload, and copies the empty one back and reloads at its end.
-- The shared environment enables SCIM on the versions where it is not enabled by default, by the flags from investigation 4; SSF is enabled only in `PreflightIT`'s own check against `GREEN`, if investigation 4 shows that enabling it on the shared environment is harmless, otherwise the SSF warning is covered by `PreflightTest` alone.
+- The shared environment builds the images of 26.6 and 26.7 with `--features=scim-api`, and enables SSF on none, since SSF adds client scopes to every new realm (investigation 4); `PreflightIT` covers the SSF warning with the attributes of a poll stream set through the admin API in a realm of its own.
 - `SandboxMain` writes `dev/.generated/rules/switchyard-rules.yaml` from a commented example when it is missing, mounts the directory read-only and sets the option (`R-SBX-22`).
 
 ## Scripts
@@ -224,7 +239,7 @@ Investigation 3, the refusal from the interceptor (T-172):
 | `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest` (JWT, JWE, opaque, malformed, an oversized header), `LogValuesTest` (common: long values, newlines, escape sequences, U+202E, quotes and backslashes), `ApplyIT` (the failed authentication names the endpoint, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-STA-18`, `R-STA-19`, `R-STA-20` | `StatusTest`, `StatusPageTest` |
 | `R-STA-21`, `R-STA-22` | `StateFileTest`, `FileStateStoreTest` (new kinds, `running`), `RulesReloadTest` (hash entry), `LifecycleTest` (start and stop entries only while recording or draining) |
-| `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields and the providers from real nodes) |
+| `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields, the providers and an SSF poll receiver from real nodes) |
 | `R-SBX-22`, `R-SBX-23` | `SandboxIT` (the file written once and kept, the reload script answers) |
 | `R-TST-2` | `FreezeIT` (shared environment: refused writes reach neither cluster, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
 | `R-DOC-39` … `R-DOC-41`, `CA-23` | review, markdownlint, lychee, CheckIds |
