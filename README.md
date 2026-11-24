@@ -100,7 +100,7 @@ Start with the page for your role:
 - **Security reviewers**: the [threat model](docs/threat-model.md) and the [security policy](SECURITY.md).
 - **Application owners** whose applications log in through Keycloak: [what applications notice during an upgrade](docs/applications.md).
 - **Teams with their own Keycloak extensions**: [custom extensions](docs/operations.md#custom-extensions).
-- **Contributors**: [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [architecture guide](docs/architecture.md).
+- **Contributors**: [`CONTRIBUTING.md`](CONTRIBUTING.md), the [architecture guide](docs/architecture.md) and the [developer guide](docs/development/README.md).
 - **Keycloak maintainers**: the [Keycloak internals](docs/architecture.md#keycloak-internals) that Switchyard uses, and the [Keycloak follow-ups](.spec/keycloak-follow-ups.md) that would remove them.
 - **Anyone who presents Switchyard**: the [PRFAQ](docs/prfaq.md), why Switchyard exists and what it promises, and the [sandbox guide](docs/sandbox.md) for a demo.
 

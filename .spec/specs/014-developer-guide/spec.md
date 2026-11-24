@@ -1,6 +1,6 @@
 # 014 Developer guide
 
-Status: approved.
+Status: accepted.
 
 ## Goal
 

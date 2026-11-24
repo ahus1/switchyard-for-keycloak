@@ -1,11 +1,6 @@
 # 014 Developer guide: tasks
 
-Status: approved; in implementation.
-
-## Handover
-
-Next: T-169, the review of the living documents and the closing run of dev/ci.sh.
-Open questions: none.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
 A task is done when its "Done when" items hold and markdownlint, lychee and `CheckIds.java` pass; a task that changes a script also passes actionlint, zizmor and ShellCheck.
@@ -71,6 +66,6 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   The slimming of the plan: the feature list replaced by the statuses, the handover and the command of T-157 (`R-DEV-17`); the milestones, the module layout, the build commands and the test conventions replaced by links; the table from the kind of change to the page (`R-DEV-14`); the lookup of IDs by search (`R-DEV-18`); and the budget check of `R-DEV-21` in `CheckIds.java`.
   Done when: `AGENTS.md` has at most 10,240 bytes and `CheckIds.java` checks it, failing once on a temporary edit over the budget; each line removed from `AGENTS.md` is in a page, `CONTRIBUTING.md` or the roadmap, or named in the commit as dropped.
 
-- [ ] **T-169 Living documents and closing.**
+- [x] **T-169 Living documents and closing.**
   The review of `R-DEV-11` against this feature's commits: `CONTRIBUTING.md`, the developer guide, the roadmap, `AGENTS.md`, the known limitations, the PRFAQ and `.spec/decisions.md` where they name the moved content; the status `done, awaiting acceptance` on the spec, plan and tasks.
   Done when: markdownlint, lychee and `CheckIds.java` pass, and `dev/ci.sh` runs every job green, with the runtime reported.
