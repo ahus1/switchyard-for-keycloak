@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -103,6 +104,9 @@ public class ManagementRoutes {
 
     @Inject
     OperatorRules operatorRules;
+
+    @Inject
+    WriteStats writeStats;
 
     @Inject
     WriteGate writeGate;
@@ -246,10 +250,19 @@ public class ManagementRoutes {
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
-                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last())));
+                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last(), writes())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private StatusResponse.Writes writes() {
+        StatusResponse.Rules rules = operatorRules.rules().map(r -> new StatusResponse.Rules(operatorRules.path().orElse(null), r.sha256(), operatorRules.loadedAt(),
+                r.rules().stream().map(rule -> new StatusResponse.RuleView(rule.name(), rule.methods(), rule.pattern(), rule.category(),
+                        rule.response() == null || rule.response().isEmpty() ? null
+                                : new StatusResponse.ResponseView(rule.response().status(), rule.response().message(), rule.response().mediaType(), rule.response().body())))
+                        .toList())).orElse(null);
+        return new StatusResponse.Writes(writeStats.refused(), writeStats.since(), writeStats.unknown(), rules);
     }
 
     private List<Advice.Step> advice(StateStore.State state, Instant now) {
@@ -353,7 +366,12 @@ public class ManagementRoutes {
         page.append("<table><tr><th>Cluster</th><th>Delivered</th><th>In flight</th><th>Failed</th><th>Rejected</th><th>Dropped items</th>"
                 + "<th>Held requests</th><th>Hold timeouts</th><th>Oldest pending batch, accepted</th></tr>\n");
         page.append(counters);
-        page.append("</table>\n<p>Details are in the authenticated status JSON at <code>/q/switchyard/status</code>.</p>\n");
+        page.append("</table>\n");
+        long refusedWrites = writeStats.refused().values().stream().mapToLong(Long::longValue).sum();
+        long unknownWrites = writeStats.unknown().values().stream().mapToLong(Long::longValue).sum();
+        page.append("<p>Writes to the admin API and the realm endpoints: ").append(refusedWrites).append(" refused since Switchyard last woke, ")
+                .append(unknownWrites).append(" unknown since the proxy started; the paths and the rules are in the status JSON.</p>\n");
+        page.append("<p>Details are in the authenticated status JSON at <code>/q/switchyard/status</code>.</p>\n");
         page.append("<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
         sendPage(ctx, page.toString());
     }
@@ -366,18 +384,37 @@ public class ManagementRoutes {
             page.append("<p>No preflight check ran since the proxy started. Run one:</p>\n<pre>").append(escape(Advice.PREFLIGHT_COMMAND)).append("</pre>\n");
             return;
         }
-        long problems = result.checks().stream().filter(c -> c.status() != Preflight.Status.OK).count();
+        var items = new ArrayList<String>();
+        var workflows = new EnumMap<ClusterName, Set<String>>(ClusterName.class);
+        var workflowCounts = new EnumMap<ClusterName, Integer>(ClusterName.class);
+        var workflowChecks = new EnumMap<ClusterName, Preflight.Check>(ClusterName.class);
+        for (Preflight.Check check : result.checks()) {
+            if (check.status() == Preflight.Status.OK) {
+                continue;
+            }
+            if (check.code() == StatusCode.WORKFLOW_ACROSS_SWITCH && check.cluster() != null) {
+                workflows.computeIfAbsent(check.cluster(), c -> new HashSet<>()).add(String.valueOf(check.realm()));
+                workflowCounts.merge(check.cluster(), 1, Integer::sum);
+                workflowChecks.putIfAbsent(check.cluster(), check);
+                continue;
+            }
+            items.add("<li><strong class=\"" + (check.status() == Preflight.Status.ERROR ? "Problem" : "Attention") + "\">" + check.status()
+                    + "</strong> " + escape(check.code().name()) + (check.cluster() == null ? "" : " (" + escape(check.cluster().name()) + ")")
+                    + ": " + escape(check.next()) + "</li>\n");
+        }
+        workflowChecks.forEach((cluster, check) -> {
+            int count = workflowCounts.get(cluster);
+            int realms = workflows.get(cluster).size();
+            items.add("<li><strong class=\"Attention\">" + check.status() + "</strong> " + escape(check.code().name()) + " (" + escape(cluster.name()) + "): "
+                    + count + (count == 1 ? " workflow in " : " workflows in ") + realms + (realms == 1 ? " realm" : " realms") + "; " + escape(check.next())
+                    + ". The names are in the authenticated status JSON.</li>\n");
+        });
+        long problems = items.size();
         page.append("<p>Last run at ").append(result.at().truncatedTo(ChronoUnit.SECONDS)).append(": ").append(problems == 0 ? "all checks passed" : problems + (problems == 1 ? " check needs" : " checks need") + " attention")
                 .append(".</p>\n");
         if (problems > 0) {
             page.append("<ul>\n");
-            for (Preflight.Check check : result.checks()) {
-                if (check.status() != Preflight.Status.OK) {
-                    page.append("<li><strong class=\"").append(check.status() == Preflight.Status.ERROR ? "Problem" : "Attention").append("\">").append(check.status())
-                            .append("</strong> ").append(escape(check.code().name())).append(check.cluster() == null ? "" : " (" + escape(check.cluster().name()) + ")")
-                            .append(": ").append(escape(check.next())).append("</li>\n");
-                }
-            }
+            items.forEach(page::append);
             page.append("</ul>\n");
         }
     }

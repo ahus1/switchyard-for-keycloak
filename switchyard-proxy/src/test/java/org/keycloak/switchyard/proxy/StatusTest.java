@@ -198,6 +198,16 @@ class StatusTest {
         return values;
     }
 
+    // R-STA-18
+    @Test
+    void showsTheWritesWithoutRulesWhenNoRulesFileIsSet() throws Exception {
+        JsonNode writes = status().get("writes");
+        assertTrue(writes.get("refused").isObject());
+        assertTrue(writes.get("unknown").isObject());
+        assertTrue(writes.has("since"));
+        assertFalse(writes.has("rules"));
+    }
+
     @Test
     void rejectsMissingOrWrongSecret() throws Exception {
         assertEquals(401, get(null).statusCode());

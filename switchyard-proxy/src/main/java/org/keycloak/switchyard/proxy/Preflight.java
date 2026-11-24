@@ -62,9 +62,16 @@ public class Preflight {
 
     public enum Status { OK, WARN, ERROR }
 
-    /** One check: {@code cluster} is null when it concerns both or none, {@code detail} and {@code next} are null for an {@code OK} check. */
+    /**
+     * One check: {@code cluster} is null when it concerns both or none, {@code detail} and {@code next} are null for an {@code OK} check.
+     * {@code realm} is the realm of a {@code WORKFLOW_ACROSS_SWITCH} check and absent otherwise; the status page counts realms with it and never shows it (R-STA-20).
+     */
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record Check(StatusCode code, Status status, ClusterName cluster, String detail, String next) {
+    public record Check(StatusCode code, Status status, ClusterName cluster, String detail, String next, @JsonInclude(JsonInclude.Include.NON_NULL) String realm) {
+
+        public Check(StatusCode code, Status status, ClusterName cluster, String detail, String next) {
+            this(code, status, cluster, detail, next, null);
+        }
     }
 
     /** The checks of one run, and when it ran. */
@@ -126,6 +133,10 @@ public class Preflight {
         client.close();
     }
 
+    void remember(Result result) {
+        last = result;
+    }
+
     /** The result of the latest run since the proxy started, or null. */
     public Result last() {
         return last;
@@ -155,7 +166,7 @@ public class Preflight {
         }
         Instant now = Instant.now();
         var result = new Result(now, evaluate(new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, now, clusters)));
-        last = result;
+        remember(result);
         LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
         return result;
     }
@@ -494,9 +505,10 @@ public class Preflight {
                             case SCHEDULED_STEPS -> "steps wait in the workflow state, including failed ones, which either cluster runs again";
                         });
                     }
-                    problems.add(problem(StatusCode.WORKFLOW_ACROSS_SWITCH, Status.WARN, cluster,
+                    problems.add(new Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Status.WARN, cluster,
                             "realm " + realm.name() + ", workflow " + workflow.name() + ": " + String.join("; ", reasons) + ", so a step may run twice or not at all across a switch",
-                            "disable the workflow on " + cluster + " for the window, or accept that a step runs twice or not at all, see what users and operators may notice in the operations guide"));
+                            "disable the workflow on " + cluster + " for the window, or accept that a step runs twice or not at all, see what users and operators may notice in the operations guide",
+                            realm.name()));
                 }
             }
         }

@@ -54,6 +54,12 @@ class StatusPageTest {
     NodeReports nodeReports;
 
     @Inject
+    WriteStats writeStats;
+
+    @Inject
+    Preflight preflight;
+
+    @Inject
     SwitchyardEventStore store;
 
     private final HttpClient http = HttpClient.newHttpClient();
@@ -115,6 +121,47 @@ class StatusPageTest {
 
         nodeReport("secret-host-b");
         assertTrue(row(get("/").body(), "<th>Nodes</th>", "BLUE").contains("2 of 2 record"));
+    }
+
+    // R-STA-19
+    @Test
+    void pageShowsTheNumbersOfRefusedAndUnknownWritesWithoutKeys() throws Exception {
+        writeStats.refused(StatusCode.STRUCTURAL_FREEZE);
+        writeStats.unknown("POST /admin/realms/{realm}/secret-provider");
+        writeStats.unknown("POST /admin/realms/{realm}/secret-provider");
+        long refused = writeStats.refused().values().stream().mapToLong(Long::longValue).sum();
+        long unknown = writeStats.unknown().values().stream().mapToLong(Long::longValue).sum();
+        String page = get("/").body();
+        assertTrue(page.contains(refused + " refused since Switchyard last woke, " + unknown + " unknown since the proxy started"), page);
+        assertTrue(unknown >= 2 && refused >= 1);
+        assertFalse(page.contains("secret-provider"), page);
+        assertFalse(page.contains("STRUCTURAL_FREEZE"), page);
+        assertTrue(get("/q/switchyard/status", SECRET).body().contains("secret-provider"));
+    }
+
+    // R-STA-20
+    @Test
+    void pageCountsWorkflowsAndRealmsPerClusterWithoutNames() throws Exception {
+        var next = "disable the workflow on BLUE for the window";
+        preflight.remember(new Preflight.Result(java.time.Instant.now(), List.of(
+                new Preflight.Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Preflight.Status.WARN, ClusterName.BLUE,
+                        "realm secret-realm-a, workflow secret-wf-1: a step runs after 30d", next, "secret-realm-a"),
+                new Preflight.Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Preflight.Status.WARN, ClusterName.BLUE,
+                        "realm secret-realm-a, workflow secret-wf-2: a step runs after 30d", next, "secret-realm-a"),
+                new Preflight.Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Preflight.Status.WARN, ClusterName.BLUE,
+                        "realm secret-realm-b, workflow secret-wf-3: a step runs after 30d", next, "secret-realm-b"),
+                new Preflight.Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Preflight.Status.WARN, ClusterName.GREEN,
+                        "realm secret-realm-a, workflow secret-wf-4: a step runs after 30d", next, "secret-realm-a"))));
+        try {
+            String page = get("/").body();
+            assertTrue(page.contains("WORKFLOW_ACROSS_SWITCH (BLUE): 3 workflows in 2 realms;"), page);
+            assertTrue(page.contains("WORKFLOW_ACROSS_SWITCH (GREEN): 1 workflow in 1 realm;"), page);
+            assertTrue(page.contains("2 checks need attention"), page);
+            assertFalse(page.contains("secret-"), page);
+            assertTrue(get("/q/switchyard/status", SECRET).body().contains("secret-wf-3"));
+        } finally {
+            preflight.remember(null);
+        }
     }
 
     @Test

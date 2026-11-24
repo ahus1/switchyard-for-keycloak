@@ -19,14 +19,37 @@ import org.keycloak.switchyard.common.ResyncRequest;
  * {@code forcedCutover} is the latest forced cutover with the resync body of its pending batches, kept until the next cutover that is not forced or a restart (R-PRX-46).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
+ * {@code writes} counts the writes that the proxy refused or did not know, and shows the operator's rules (R-STA-18).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
         @JsonInclude(JsonInclude.Include.NON_NULL) ForcedCutover forcedCutover, Timeline timeline, Map<ClusterName, Target> targets,
-        List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight) {
+        List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes) {
 
     public static final int SCHEMA_VERSION = 1;
+
+    /**
+     * {@code refused} counts the refused writes per code since {@code since}, the time Switchyard last woke, {@code null} while it has not since the proxy started;
+     * {@code unknown} counts the unknown writes per key since the proxy started, the keys beyond the bound under {@code other}.
+     * {@code rules} is absent when the option of the rules file is not set.
+     */
+    public record Writes(Map<StatusCode, Long> refused, @JsonInclude(JsonInclude.Include.ALWAYS) Instant since, Map<String, Long> unknown,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Rules rules) {
+    }
+
+    /** The operator's rules file in use: its path, SHA-256 hash, when it was loaded, at start or by the last valid reload, and its rules (R-STA-18). */
+    public record Rules(String path, String sha256, Instant loadedAt, List<RuleView> rules) {
+    }
+
+    /** One rule of the file; {@code response} is absent when the rule sets none of its fields. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RuleView(String name, List<String> methods, List<String> pattern, WriteRules.Category category, ResponseView response) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ResponseView(Integer status, String message, String mediaType, String body) {
+    }
 
     /**
      * A switch in progress: {@code step} is {@code DRAIN} or {@code CLOSING}, {@code deadline} the end of the drain, absent for a drain without one,

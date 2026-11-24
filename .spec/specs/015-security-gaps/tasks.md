@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-182, Status.
+Next: T-183, Facts from the extension.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -70,7 +70,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   The kinds `RULES`, `START` and `STOP`, the hash on the capture entry to `RECORDING`, the field `running` and the stop's counters before the queue is discarded (`R-STA-21`, `R-STA-22`, `D-199`).
   Done when: `StateFileTest`, `FileStateStoreTest`, `RulesReloadTest` and `LifecycleTest` cover the cases of the mapping.
 
-- [ ] **T-182 Status.**
+- [x] **T-182 Status.**
   `writes` in the status JSON and the counts on the status page (`R-STA-18` … `R-STA-20`).
   Done when: `StatusTest` and `StatusPageTest` cover the fields and the page's numbers.
 

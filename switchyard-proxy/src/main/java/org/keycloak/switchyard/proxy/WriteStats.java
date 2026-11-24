@@ -55,6 +55,12 @@ public class WriteStats {
         return copy;
     }
 
+    /** When the counts of {@link #refused()} start: the change of capture state to RECORDING they synced to, or {@code null} while Switchyard has not woken since the proxy started. */
+    synchronized Instant since() {
+        syncWake();
+        return woke;
+    }
+
     /** The unknown writes per key since the proxy started; the writes of keys beyond the bound are under {@code other}. */
     synchronized Map<String, Long> unknown() {
         return new LinkedHashMap<>(unknown);

@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ public class OperatorRules {
 
     private final AtomicReference<Optional<WriteRules>> rules;
     private final Optional<String> file;
+    private volatile Instant loadedAt;
 
     /** The rules a reload added, removed and changed, by name, and whether the file's hash differs from the rules before. */
     public record Reload(String file, String sha256, boolean hashChanged, List<String> added, List<String> removed, List<String> changed) {
@@ -36,11 +38,22 @@ public class OperatorRules {
     public OperatorRules(SwitchyardConfig config) {
         this.file = config.rulesFile();
         this.rules = new AtomicReference<>(load(file));
+        this.loadedAt = file.isPresent() ? Instant.now() : null;
     }
 
     /** The operator's rules, or none when the option is not set. */
     public Optional<WriteRules> rules() {
         return rules.get();
+    }
+
+    /** The path of the rules file, or none when the option is not set. */
+    public Optional<String> path() {
+        return file;
+    }
+
+    /** When the rules in use were loaded, at start or by the last valid reload; {@code null} without a rules file. */
+    public Instant loadedAt() {
+        return loadedAt;
     }
 
     /** The SHA-256 hash of the rules file in use, or none when the option is not set. */
@@ -51,6 +64,7 @@ public class OperatorRules {
     /** Makes the rules the ones that {@link WriteGate} classifies with from the next request on. */
     void replace(WriteRules next) {
         rules.set(Optional.of(next));
+        loadedAt = Instant.now();
     }
 
     /**
