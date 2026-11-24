@@ -23,6 +23,8 @@ In scope:
 - Timeline entries for a changed rules file, and for each start and graceful stop of the proxy while Switchyard records or a drain is open.
 - The preflight warning about workflows: which step or setting, and advice that does not suggest disabling as a remedy.
 - SSF's transmitter endpoints and the adapters' node registration, sorted into open and frozen writes.
+- The SCIM API, enabled by default since Keycloak 26.8, sorted into open writes for users and frozen writes for groups.
+- Preflight warnings about custom resource providers that no rule covers, about SSF streams that deliver by poll, and a next step for user-managed access that fits the enforced freeze.
 - Organization invitations, which Keycloak stores in a table of their own since 26.5 and Switchyard does not replicate, as frozen writes.
 - The operations guide, the reference, the architecture guide, the threat model, the known limitations and the roadmap.
 
@@ -59,7 +61,8 @@ Out of scope:
   - every other write under `/admin/` to an endpoint that Keycloak itself provides, including admin API v2 under `/admin/api/`, realm creation and deletion, the realm-wide sign-out of all sessions, which changes the realm's not-before time (`C-14`), and the organization invitations, which Switchyard does not replicate (`L-35`);
   - dynamic client registration, every write under `/realms/{realm}/clients-registrations/`, while reads stay open, since a read only signs the registration access token again;
   - the UMA writes of `D-185`: under `/realms/{realm}/authz/protection/` the paths `resource_set`, `permission/ticket` and `uma-policy` with every path under them, and every write under `/realms/{realm}/account/resources/`; `POST /realms/{realm}/authz/protection/permission` stays open, because it stores nothing;
-  - the stream management of the Shared Signals Framework (SSF), every write under `/realms/{realm}/ssf/transmitter/streams`, including its status, because Keycloak keeps a stream in the receiver's client attributes.
+  - the stream management of the Shared Signals Framework (SSF), every write under `/realms/{realm}/ssf/transmitter/streams`, including its status, because Keycloak keeps a stream in the receiver's client attributes;
+  - the SCIM API's groups, every write under `/realms/{realm}/scim/v2/Groups`, because a group is structural, except a `PATCH` of `Groups/{id}` whose operations all change only the group's members, which Switchyard replicates with the users; the proxy reads the body of such a `PATCH` up to a bounded size and forwards it when each operation's path names `members`, also with the group schema's URN before it and a filter or sub-attribute after it, in any case, or when an operation without a path has a value with no key but `members`, and freezes it otherwise, also when the body is larger, compressed or not JSON; its users and its searches, `POST …/.search`, stay open.
 - **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, `403` for SSF's stream management, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
 - **R-PRX-57** WHILE Switchyard is recording, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE Switchyard sleeps, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
 - **R-PRX-58** THE proxy SHALL classify the path in every form that Keycloak resolves, as `R-PRX-40` does for the extension's paths, and SHALL treat a write as frozen when any of its forms is frozen, and as unknown when any is unknown and none is frozen, so an encoding cannot turn a write into an open one.
@@ -85,6 +88,9 @@ Out of scope:
   Why only then: a proxy that sleeps between upgrades may restart often, and its entries would push the last upgrade's out of the 100 that the timeline keeps.
 - **R-STA-19** THE status page SHALL show the number of refused and unknown writes, and no paths, realms or keys (`R-STA-13`), and SHALL point to the status JSON for the detail.
 - **R-PRE-12** WHEN the preflight check runs and the proxy counted unknown writes since it started, THE preflight check SHALL warn, naming their keys, that Switchyard will refuse them while it records, and that a rule opens or freezes them.
+- **R-PRE-13** WHEN the preflight check runs and a node reports a realm resource provider or an admin realm resource provider that Keycloak does not ship, whose provider segment no rule classifies, THE preflight check SHALL warn, naming the provider's ID and the cluster, that Switchyard will refuse its writes while it records, and that a rule opens or freezes them; THE extension SHALL report the IDs of these providers, so the operator learns of a custom endpoint before any request reaches it.
+- **R-PRE-14** WHEN the preflight check runs and a realm has an SSF stream that delivers by poll, THE preflight check SHALL warn, naming the realm and the receiver's client, that the security event tokens pending on the drained-from cluster at a switch never reach the receiver (`L-36`), and the next step SHALL ask the operator to tell the receiver's owner, who decides whether the receiver needs to sync again after the switch.
+- **R-PRE-15** THE next step of the warning about user-managed access (`R-PRE-6`) SHALL say that the proxy refuses the writes of `D-185` while Switchyard records and that permission requests made at the token endpoint during the window are lost (`L-26`), instead of asking to keep the window short.
 
 ### Preflight check: workflows (extension, proxy)
 
@@ -99,7 +105,7 @@ Out of scope:
 
 ### Tests
 
-- **R-TST-2** THE end-to-end tests SHALL show that, while Switchyard records, a frozen admin write, a dynamic client registration, a UMA resource write and an unknown write are refused and reach neither cluster, that an open user write and `POST …/authz/protection/permission` pass and the user write replicates, and that an operator's rule refuses a custom path with its status and opens another; and that, while Switchyard sleeps, all of them pass and the unknown write is counted and warned about.
+- **R-TST-2** THE end-to-end tests SHALL show that, while Switchyard records, a frozen admin write, a dynamic client registration, a UMA resource write, a SCIM group's rename and an unknown write are refused and reach neither cluster, that an open user write, a SCIM `PATCH` of a group's members and `POST …/authz/protection/permission` pass and the user write and the membership replicate, and that an operator's rule refuses a custom path with its status and opens another; and that, while Switchyard sleeps, all of them pass and the unknown write is counted and warned about.
 - **R-TST-3** A test SHALL classify the write endpoints of each supported Keycloak version, from a list the plan builds from Keycloak's sources, so an endpoint that a new version adds shows up as unknown in the review of `R-DEV-2`'s recipe for a new Keycloak minor release.
 
 ### Documentation
@@ -147,6 +153,11 @@ None.
 
 - The sandbox's rules file lives in `dev/.generated/` (`R-SBX-22`), git-ignored like the sandbox's other files, so editing it leaves the worktree clean, and the sandbox writes it only when it is missing, so the edits survive a restart; it is mounted rather than copied, so a reload reads the edited file (user input).
 
+- The preflight check warns about custom resource providers that no rule covers (`R-PRE-13`), so the operator learns of a custom endpoint before Switchyard wakes, not only from requests while it sleeps (`R-PRE-12`), and about SSF streams that deliver by poll (`R-PRE-14`), whose receiver misses the pending events; it does not warn about pending organization invitations, because a leftover invitation fails on the other cluster without harm and an administrator cannot act on it, nor about registered adapter nodes, whose loss is rare and acceptable (user decision).
+
+- The SCIM API, enabled by default in Keycloak 26.8, writes groups as well as users, so its group writes are frozen (`R-PRX-55`); AuthZen's evaluations and the device endpoint change nothing structural and stay open with Keycloak's other endpoints under `/realms/{realm}/`.
+  A `PATCH` that changes only a group's members is open, because Keycloak changes membership on the user, which Switchyard replicates, and identity providers that provision through SCIM, such as Microsoft Entra ID and Okta, change membership this way; the proxy reads that body to tell it from a rename, while a `PUT` replaces the whole group and stays frozen (user decision).
+
 ## Constitution amendments
 
 - **CA-23** `C-14`: the proxy enforces the freeze on structural edits and on UMA for the traffic through it while Switchyard records; the documentation still requires it for traffic that bypasses the proxy and for the operator's rules that open a frozen or unknown write.
@@ -163,12 +174,12 @@ This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open
 | Constitution | Requirements |
 |---|---|
 | `C-11` | `R-PRX-58`, `R-CFG-13`, `R-STA-19`, `R-STA-20` |
-| `C-14` | `R-PRX-53` … `R-PRX-60`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-12` |
+| `C-14` | `R-PRX-53` … `R-PRX-60`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-STA-21`, `R-STA-22`, `R-PRE-10` … `R-PRE-15` |
 | `C-15` | `R-TST-2`, `R-TST-3`, `R-SBX-22`, `R-SBX-23` |
 
 ## Sources
 
 - The roadmap's Milestone 2f, `D-126` and `D-185`.
 - The review of production readiness after 014, which asked for a more specific workflow warning (`L-28`).
-- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API, SSF's transmitter and poll delivery, the adapters' node registration, the error handling of the admin console and of the OAuth-style endpoints, and an inventory of the tables of Keycloak 26.8.2 against what Switchyard replicates, freezes or leaves per cluster.
+- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API, SSF's transmitter and poll delivery, the adapters' node registration, the SCIM API, AuthZen and the other realm resource providers that Keycloak ships, the error handling of the admin console and of the OAuth-style endpoints, and an inventory of the tables of Keycloak 26.8.2 against what Switchyard replicates, freezes or leaves per cluster.
 - OpenID Shared Signals Framework 1.0, section 8.1.1, for the status codes of stream management; RFC 6749, section 5.2, and RFC 7591, section 3.2.2, for the `error` code of OAuth-style errors.
