@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-158, the status, boxes and handover checks in CheckIds.java.
+Next: T-159 and T-160, the pinned tools and the scripts per CI job, with sub-agents; T-163 and on in the main loop meanwhile.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -21,7 +21,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   The next free number per prefix over every occurrence in `.spec/`, `docs/` and `AGENTS.md`, comments included, with `T-` added for this only (`R-DEV-9`, `D-191`), and one line per feature with the `Status:` lines of its spec, plan and tasks (`R-DEV-16`).
   Done when: the output shows both, and the next free IDs match a manual search for `D-`, `TM-` and `T-`.
 
-- [ ] **T-158 Status, boxes and handover in CheckIds.java.**
+- [x] **T-158 Status, boxes and handover in CheckIds.java.**
   The check of `R-DEV-20` with the status `done, awaiting acceptance` (`D-190`), and the handover check of `R-DEV-10`; existing specs that fail are fixed in the same change, each named in the commit.
   Done when: `CheckIds.java` passes on the repository, and fails once on each temporary edit: an open box under `accepted`, every box ticked under `approved`, and a missing handover under `approved`.
 

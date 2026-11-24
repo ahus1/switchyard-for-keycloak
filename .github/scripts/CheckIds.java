@@ -25,6 +25,10 @@ import java.util.stream.Stream;
  * A requirement may be defined once in each file, as a later spec restates the requirements it changes.
  * A list item that starts with the ID and a colon summarises a definition made elsewhere.
  * <p>
+ * It fails when a {@code tasks.md} has every task box ticked but is neither accepted nor done and awaiting acceptance,
+ * or is accepted with a box open (R-DEV-20, D-190), and when one that is neither a draft nor accepted has no handover
+ * with a {@code Next:} line (R-DEV-10).
+ * <p>
  * When the checks pass, it prints each feature with the status of its spec, plan and tasks (R-DEV-16), and the next
  * free number of each ID prefix, counted over every occurrence, so a retired or withdrawn ID is not handed out again
  * (R-DEV-9, D-191).
@@ -64,6 +68,7 @@ public class CheckIds {
         });
         checkDefaultPath(errors);
         checkUserDocs(errors);
+        checkTasks(errors);
 
         errors.forEach(System.err::println);
         if (!errors.isEmpty()) {
@@ -72,6 +77,39 @@ public class CheckIds {
         printFeatures();
         printNextIds();
         System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path and the IDs in the user docs.");
+    }
+
+    private static void checkTasks(List<String> errors) throws IOException {
+        Pattern box = Pattern.compile("^- \\[([ x])\\] \\*\\*T-\\d+");
+        try (Stream<Path> dirs = Files.list(SPECS)) {
+            for (Path tasks : dirs.map(dir -> dir.resolve("tasks.md")).filter(Files::exists).sorted().toList()) {
+                List<String> lines = Files.readAllLines(tasks);
+                String status = status(tasks);
+                long open = lines.stream().map(box::matcher).filter(m -> m.find() && m.group(1).equals(" ")).count();
+                long done = lines.stream().map(box::matcher).filter(m -> m.find() && m.group(1).equals("x")).count();
+                boolean accepted = status.startsWith("accepted");
+                boolean awaiting = status.startsWith("done, awaiting acceptance");
+                if (open == 0 && done > 0 && !accepted && !awaiting) {
+                    errors.add(tasks + ": every task is done but the status is '" + status
+                            + "'; set it to 'done, awaiting acceptance' or 'accepted' (R-DEV-20)");
+                }
+                if (accepted && open > 0) {
+                    errors.add(tasks + ": accepted with " + open + " open task(s) (R-DEV-20)");
+                }
+                boolean handover = false;
+                boolean inHandover = false;
+                for (String line : lines) {
+                    if (line.startsWith("## ")) {
+                        inHandover = line.equals("## Handover");
+                    } else if (inHandover && line.startsWith("Next:")) {
+                        handover = true;
+                    }
+                }
+                if (!accepted && !status.contains("draft") && !handover) {
+                    errors.add(tasks + ": in implementation without a '## Handover' section with a 'Next:' line (R-DEV-10)");
+                }
+            }
+        }
     }
 
     private static void printFeatures() throws IOException {
