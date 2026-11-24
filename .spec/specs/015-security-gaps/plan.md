@@ -12,6 +12,8 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 - Added after acceptance, approved: `R-SBX-22` puts the sandbox's rules file at `dev/.generated/rules/switchyard-rules.yaml` and mounts the directory `dev/.generated/rules/`, not the file.
   Why: editors that save atomically, such as IntelliJ IDEA and vim, replace the file, and a bind mount of a single file keeps showing the replaced one to the container, so a reload would read the old rules.
   Mounting all of `dev/.generated/` was rejected, since it holds the sandbox's secrets.
+- Added after acceptance, approved: `R-PRX-59` rewritten, `R-CFG-14` and `R-LOG-8`, a refusal that says only that the change is blocked for now, with a configurable message and the reference of the rule, which the log names (`D-205`).
+  Why: the body named Switchyard, its state, the rule, the method and the path, and advised editing both clusters directly, which tells a caller with no more than a token about the infrastructure, the upgrade and a way around the freeze.
 - Added after acceptance, approved: `R-LOG-6`, the `azp` and `sid` of a bearer token in the lines about refused and unknown writes, and `R-LOG-7`, the other log lines that hold a value a caller sends, escaped.
 - Added in T-170, approved: `R-PRX-54` opens the admin API of SSF that 26.7 adds for the outbox, the subject check and the verification, and keeps its subject marks frozen.
 
@@ -116,6 +118,7 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 ### Options
 
 - `switchyard.rules-file`, optional, the path of the operator's rules file (`R-CFG-12`).
+- `switchyard.freeze.message`, the message of a refusal, with the default of `R-CFG-14`; blank is invalid and fails the start.
 
 ### Paths
 
@@ -155,10 +158,13 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 - While the desired capture state is `RECORDING`, `WriteGate` answers a frozen or unknown write from the interceptor without sending it upstream (investigation 3, `D-204`), with the rule's response or the JSON body of `R-PRX-59`:
 
   ```json
-  {"code":"STRUCTURAL_FREEZE","reason":"…","next":"…","error":"…","error_description":"…"}
+  {"errorMessage":"This change is paused while Keycloak is being upgraded; try again later or contact your administrator (reference 3f9a2c1d7e04)"}
   ```
 
-  With `errorStyle: oauth`, `error` holds the code in lower case and `error_description` the reason and the next step.
+  With `errorStyle: oauth`, the body is `{"error":"temporarily_unavailable","error_description":"…"}` with the same message.
+  The code, the rule and the reason stay in the proxy: in the log line (`R-LOG-5`, `R-LOG-8`), in the line at `DEBUG` of each refusal (`R-LOG-8`), and in the counts of `WriteStats` (`R-STA-18`).
+  The reference is the first 32 bits of an HMAC-SHA256 over the rule's name or the unknown key, keyed with 32 bytes from a `SecureRandom` at each start, so a caller cannot test which rule a reference stands for, and a reference changes when the proxy restarts; a rule with its own body gets no reference in it, and its log lines still carry one.
+- Every refusal carries `Cache-Control: no-store` (`R-PRX-59`); HTTP's caching rules already keep a `409` to a write from being stored, and the header also covers a cache that ignores them and a rule's own status.
 - A refusal with an `Origin` header carries `Access-Control-Allow-Origin` with that origin and `Vary: Origin`, and no credentials header (`R-PRX-60`).
 - The capture state is read once per request, from `StateStore.current()`; a write admitted just before Switchyard wakes is forwarded, as a change made a moment before the capture change.
 
@@ -166,6 +172,7 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 
 - `WriteStats` counts the refused writes per code since Switchyard last woke, reset by the capture change to `RECORDING`, and the unknown writes per key since the proxy started, in memory (`D-200`).
   It keeps at most 1,000 keys; a new key beyond them is counted under `other` and logged once (`R-LOG-4`, `D-196`).
+- The throttled line about a refused write names the reference of its rule or key; each refusal also logs at `DEBUG` with its reference, method, path quoted with `LogValues` and the caller of `BearerCaller` (`R-LOG-8`).
 - An unknown write while Switchyard sleeps is counted and warned about when the response's status is known and is not `404` or `405`, in the interceptor's response step (`R-LOG-4`).
 - `RateLimitedLog` gains a count of the suppressed lines per key, so a line says how many writes it stands for (`R-LOG-4`, `R-LOG-5`), and `reset()`, which a valid reload calls (`R-CFG-13`).
   The line about a refused batch quotes the `Switchyard-Version` header with `LogValues` (`R-LOG-7`).
@@ -206,7 +213,7 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 
 - The operations guide: the freeze as the proxy enforces it, the unknown writes and the rules file, the reload, the urgent edit on both clusters, the SCIM membership exception, the adapters' registration and SSF's outbox (`R-DOC-39`).
 - The reference: the codes, `switchyard.rules-file`, the YAML format, the reload, the built-in rules rendered from `builtin-rules.yaml`, and the timeline's new entries (`R-DOC-40`).
-- The architecture guide and the threat model (`R-DOC-41`), whose `TM-13` names the unverified `azp` and `sid` in the proxy's log (`R-LOG-6`); the known limitations get `L-35` and `L-36`, and `L-26` and `L-27` narrow as the spec says.
+- The architecture guide and the threat model (`R-DOC-41`), whose new `TM-22` covers what a refusal tells a caller, that changes are paused, and whose `TM-13` names the unverified `azp` and `sid` in the proxy's log (`R-LOG-6`); the known limitations get `L-35` and `L-36`, and `L-26` and `L-27` narrow as the spec says.
 - The sandbox guide: the rules file and the script (`R-SBX-23`).
 
 ## Decisions
@@ -227,6 +234,10 @@ Investigation 4, SSF and SCIM in the environment (T-173):
   Why: the refusal stays in the interceptor where the classification is (`D-193`), and a client such as the admin console keeps its connection.
   Rejected: a Vert.x Web handler before the proxy, which would need its own body handling and duplicate the interceptor's state; closing the connection after a refusal, which costs the client a new connection and TLS handshake for no gain; a reset of the HTTP/2 stream, which a client reports as a network error instead of the refusal.
   Revisit: when Quarkus moves to Vert.x 5 and vertx-http-proxy 5, whose interceptor API changes.
+- `D-205` A refusal's body holds only a configurable message and the reference of the rule or the unknown key, in Keycloak's `errorMessage` or OAuth 2.0's `temporarily_unavailable` (`R-PRX-59`, `R-CFG-14`, `R-LOG-8`), and the operator finds the rule through the reference in the log, and the exact request in the line at `DEBUG`.
+  Why: the caller learns only that a change is blocked for now, while the administrator still finds the rule and, with `DEBUG`, the caller; a reference per rule needs no store of refusals, since the throttled line of the rule names it in each interval.
+  Rejected: the code, the rule and the next step in the body, which showed the infrastructure and a way around the freeze; a line per refusal at `INFO`, which a caller could use to flood the log; a random reference per refusal with a store of the recent refusals and an authenticated lookup, which is more than the first operators need; the reference as the trace ID, which exists only while tracing is on; a response header with the reference, which a console does not show.
+  Revisit: when operators need to find a single refusal without turning on `DEBUG`; when the status `409` is refined.
 
 ## Requirement → verification mapping
 
@@ -234,14 +245,14 @@ Investigation 4, SSF and SCIM in the environment (T-173):
 |---|---|
 | `R-PRX-53`, `R-PRX-58`, `A-68`, `A-70` | `KeycloakPathTest` (forms; the former `ExtensionPathsTest`), `WriteGateTest` (proxy, unit: classification order, any form frozen, reads never classified), `PublicBlockIT` |
 | `R-PRX-54`, `R-PRX-55`, `R-TST-3` | `BuiltInRulesTest` (each line of the lists per version classified as expected, none unknown), `ScimMembersPatchTest` |
-| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `A-69` | `WriteGateTest` (status, codes, both body styles, CORS, no upstream contacted, the connection reused after a refused body on HTTP/1.1 and HTTP/2, forwarded while asleep) |
+| `R-PRX-56`, `R-PRX-57`, `R-PRX-59`, `R-PRX-60`, `R-CFG-14`, `R-LOG-8`, `A-69` | `WriteGateTest` (status, codes, both body styles with the configured or the rule's message and the reference, nothing else in the body, `Cache-Control: no-store`, the same reference for the same rule and another for another rule, the reference in the log line, the line at `DEBUG` per refusal, CORS, no upstream contacted, the connection reused after a refused body on HTTP/1.1 and HTTP/2, forwarded while asleep) |
 | `R-CFG-12`, `R-CFG-13` | `WriteRulesTest` (format, validation errors, named responses, anchors refused), `RulesReloadTest` (proxy, Quarkus test: `200`, `400`, `409`, `401`, the `INFO` diff, the throttling reset, a failed start), `ReferencePageTest` |
 | `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest` (JWT, JWE, opaque, malformed, an oversized header), `LogValuesTest` (common: long values, newlines, escape sequences, U+202E, quotes and backslashes), `ApplyIT` (the failed authentication names the endpoint, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-STA-18`, `R-STA-19`, `R-STA-20` | `StatusTest`, `StatusPageTest` |
 | `R-STA-21`, `R-STA-22` | `StateFileTest`, `FileStateStoreTest` (new kinds, `running`), `RulesReloadTest` (hash entry), `LifecycleTest` (start and stop entries only while recording or draining) |
 | `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields, the providers and an SSF poll receiver from real nodes) |
 | `R-SBX-22`, `R-SBX-23` | `SandboxIT` (the file written once and kept, the reload script answers) |
-| `R-TST-2` | `FreezeIT` (shared environment: refused writes reach neither cluster, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
+| `R-TST-2` | `FreezeIT` (shared environment: refused writes reach neither cluster, the body holds the message and the reference of the rule that the log names, open writes and the SCIM members `PATCH` pass and replicate, an operator's rule, all forwarded while asleep) |
 | `R-DOC-39` … `R-DOC-41`, `CA-23` | review, markdownlint, lychee, CheckIds |
 
 The extended tests run at the end.

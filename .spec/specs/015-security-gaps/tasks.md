@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-187, Guides and decisions.
+Next: T-189, Neutral refusal; then T-187.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -94,10 +94,14 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   `SandboxMain` writes `dev/.generated/rules/switchyard-rules.yaml` from a commented example when missing and mounts its directory; `dev/reload-rules.sh` (`R-SBX-22`, `R-SBX-23`).
   Done when: `SandboxIT` covers the file kept across a restart and the script's answer; ShellCheck passes.
 
+- [ ] **T-189 Neutral refusal.**
+  The refusal's body with only the message and the reference, in both styles; `switchyard.freeze.message`; `Cache-Control: no-store`; the reference of the rule in the body and the log line, and the line at `DEBUG` per refusal; `FreezeIT` asserts the new body and finds its reference in the proxy's log (`R-PRX-59`, `R-CFG-14`, `R-LOG-8`, `D-205`).
+  Done when: `WriteGateTest` shows that no code, rule, method, path or Switchyard's name reaches the body, and `FreezeIT` is green.
+
 ## Phase G: documentation and closing
 
 - [ ] **T-187 Guides and decisions.**
-  The operations guide, the reference, the architecture guide, the threat model, the sandbox guide, `L-35` and `L-36`, `L-26` and `L-27` narrowed, and `D-193` … `D-203` and `CA-23` in `decisions.md` (`R-DOC-39` … `R-DOC-41`).
+  The operations guide, the reference, the architecture guide, the threat model, the sandbox guide, `L-35` and `L-36`, `L-26` and `L-27` narrowed, and `D-193` … `D-205` and `CA-23` in `decisions.md` (`R-DOC-39` … `R-DOC-41`).
   Done when: markdownlint, lychee and `CheckIds.java` pass; each requirement of `R-DOC-39` … `R-DOC-41` has its section.
 
 - [ ] **T-188 Living documents and closing.**
