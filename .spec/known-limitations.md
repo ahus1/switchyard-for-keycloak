@@ -45,7 +45,9 @@ Users see an error, log in again, or see outdated data.
   There, a password reset, an email verification or required actions start a fresh flow and complete, and the user logs in again (`LoginActionsService.handleActionToken` in 26.8.2).
   An identity provider account link confirmed by email fails with "link already confirmed" and is not made, because the handler needs the original session (`IdpVerifyAccountLinkActionTokenHandler`); the user starts the login with the identity provider again.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
-- **L-19** A request that names neither a user nor a session, for example a device poll or a CIBA poll, is not held, so during a backlog it can still fail as if the session did not exist.
+- **L-19** A request that names neither a user nor a session, for example a device poll or a CIBA poll, is not held, so during a backlog it can reach the drained-to cluster before the batch it depends on.
+  A poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds (`DeviceGrantType`, `CibaGrantType` in 26.8.2).
+  A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client (RFC 8628, section 3.5), and the user starts it again.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-30** After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can fail: the React application of the other version has different chunks, so loading one fails, and the other version may refuse tokens that the open console holds.
   For example, the fix for CVE-2026-19688 makes the Admin API require the `kc-admin-api` scope and audience, which tokens from a version without the fix lack; this is one example of such incompatibilities between Keycloak versions, not a complete list.

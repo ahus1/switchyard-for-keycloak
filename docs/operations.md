@@ -1284,8 +1284,9 @@ Delivery and switching:
   The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
   Accepted; not planned.
-- While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach a cluster before the change it depends on and fail. <!-- L-19 -->
-  The user starts the step again.
+- While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach a cluster before the change it depends on. <!-- L-19 -->
+  A poll that comes before the approval gets `authorization_pending`, and the next poll succeeds.
+  A poll that comes before the record of the device authorization or the CIBA request gets `invalid_grant`, and the user starts the flow again.
   Not planned.
 
 Logins and email links:
