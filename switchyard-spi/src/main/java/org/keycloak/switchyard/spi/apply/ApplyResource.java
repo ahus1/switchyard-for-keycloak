@@ -35,6 +35,7 @@ import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.WireHeaders;
@@ -82,7 +83,7 @@ final class ApplyResource implements RealmResourceProvider {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response apply(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
-        if (!authorized(authorization)) {
+        if (!authorized("apply", authorization)) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         // R-TRC-3: a child of the span that Keycloak's HTTP server continued from the delivery
@@ -107,7 +108,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
-        if (!authorized(authorization) || dispatcher.isEmpty()) {
+        if (!authorized("capture", authorization) || dispatcher.isEmpty()) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         return versioned(json(200, dispatcher.get().capture().report()));
@@ -122,7 +123,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
-        if (!authorized(authorization) || dispatcher.isEmpty()) {
+        if (!authorized("capture", authorization) || dispatcher.isEmpty()) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         CaptureState state;
@@ -141,7 +142,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!Config.getAdminRealm().equals(session.getContext().getRealm().getName())) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
-        if (!authorized(authorization)) {
+        if (!authorized("preflight", authorization)) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         // read-only: nothing that the read touches may commit
@@ -232,15 +233,15 @@ final class ApplyResource implements RealmResourceProvider {
         }
     }
 
-    private boolean authorized(String authorization) {
+    private boolean authorized(String endpoint, String authorization) {
         boolean authorized = config.isPresent() && authorization != null
                 && MessageDigest.isEqual(("Bearer " + config.get().secret()).getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8));
         if (!authorized) {
             // R-LOG-2: at most one line per address and minute (D-178)
             String address = session.getContext().getConnection().getRemoteAddr();
             if (FAILED_AUTHENTICATIONS.allow(address)) {
-                LOG.warnf("A request to %s from %s failed authentication: %s; further failures from this address are not logged for a minute",
-                        session.getContext().getUri().getPath(), address,
+                LOG.warnf("A request to the %s endpoint from %s failed authentication: %s; further failures from this address are not logged for a minute",
+                        endpoint, LogValues.quote(address, 64),
                         config.isEmpty() ? "Switchyard is not configured" : authorization == null ? "no secret" : "wrong secret");
             }
         }

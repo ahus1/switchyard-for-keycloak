@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-174, LogValues.
+Next: T-175, KeycloakPath.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -34,7 +34,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Phase B: escaping
 
-- [ ] **T-174 LogValues.**
+- [x] **T-174 LogValues.**
   `LogValues.quote` in `switchyard-common`; the extension's line about a failed authentication names the endpoint and quotes the address; the proxy's line about a refused batch quotes the version header (`R-LOG-7`, `CA-24`, `D-203`).
   Done when: `LogValuesTest`, `ManagementLogTest` and `ApplyIT` cover the plan's cases, and a search of the log statements of both modules finds no other value a caller can influence.
 

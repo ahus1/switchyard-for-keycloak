@@ -36,6 +36,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
@@ -190,7 +191,8 @@ public class ManagementRoutes {
         String extensionVersion = ctx.request().getHeader(WireHeaders.SWITCHYARD_VERSION);
         if (extensionVersion != null && !extensionVersion.isBlank() && !extensionVersion.equals(proxyVersion)) {
             String reason = "the extension of " + batch.sourceCluster() + " runs Switchyard " + extensionVersion + ", the proxy " + proxyVersion;
-            versionRefusals.warn(batch.sourceCluster().name(), "Batch from %s refused: %s", batch.sourceCluster(), reason);
+            versionRefusals.warn(batch.sourceCluster().name(), "Batch from %s refused: the extension of %s runs Switchyard %s, the proxy %s", batch.sourceCluster(),
+                    batch.sourceCluster(), LogValues.quote(extensionVersion, 64), proxyVersion);
             refuse(ctx, 409, StatusCode.VERSION_MISMATCH, reason, "run the Switchyard release of the proxy on every node of " + batch.sourceCluster()
                     + ", then resync from the Keycloak log");
             return;

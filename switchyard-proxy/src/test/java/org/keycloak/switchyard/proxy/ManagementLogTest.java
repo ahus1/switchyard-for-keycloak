@@ -2,9 +2,12 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
@@ -16,6 +19,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
@@ -28,8 +32,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 
-/** The audit lines of the management interface name the caller and the change (R-LOG-1), and failed authentication logs at most once a minute per address (R-LOG-2). */
+/**
+ * The audit lines of the management interface name the caller and the change (R-LOG-1), failed authentication logs at most once a minute per address (R-LOG-2),
+ * and the line about a refused batch quotes the extension's version (R-LOG-7).
+ */
 @QuarkusTest
 @TestProfile(ManagementLogTest.Profile.class)
 class ManagementLogTest {
@@ -81,6 +91,15 @@ class ManagementLogTest {
 
     @Inject
     StateStore modes;
+
+    @Inject
+    ObjectMapper mapper;
+
+    @Inject
+    ClusterVersions versions;
+
+    @ConfigProperty(name = "quarkus.application.version")
+    String proxyVersion;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<String> lines = new CopyOnWriteArrayList<>();
@@ -214,5 +233,20 @@ class ManagementLogTest {
         var warnings = matching("failed authentication");
         assertSingle(warnings, "WARN Management request from 127.0.0.1 failed authentication");
         assertFalse(warnings.get(0).contains("wrong"));
+    }
+
+    @Test
+    void quotesTheVersionOfARefusedBatch() throws Exception {
+        var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "log-realm", 1L,
+                List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY)), null, null);
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
+                .header("Authorization", SECRET).header("Content-Type", "application/json").header("Switchyard-Version", "0.0.1\" FORGED\tTAB")
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch)));
+        try {
+            assertEquals(409, http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertSingle(matching("Batch from"), "WARN Batch from BLUE refused: the extension of BLUE runs Switchyard \"0.0.1\\\" FORGED\\u0009TAB\", the proxy " + proxyVersion);
+        } finally {
+            versions.record(ClusterName.BLUE, Map.of("Switchyard-Version", proxyVersion)::get);
+        }
     }
 }

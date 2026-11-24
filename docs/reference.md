@@ -308,7 +308,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `Cannot read the capture record …` or `Replacing the capture record … that cannot be read` | Set the capture state again through the proxy. |
 | `User … has verifiable credentials on the source's Keycloak …, which this Keycloak version does not store` | None; the user's verifiable credentials return after the next switch to a version that stores them. |
 | `Skipped the stored … event … of the unknown type … from Keycloak …` | None; this Keycloak version does not know the event type. |
-| `A request to … from … failed authentication: …; further failures from this address are not logged for a minute` | Give the caller the same shared secret as this node; if the address is not your proxy, find out who calls. |
+| `A request to the … endpoint from "…" failed authentication: …; further failures from this address are not logged for a minute` | Give the caller the same shared secret as this node; if the address is not your proxy, find out who calls. |
 | `Switchyard cannot reach the verifiable credentials of this Keycloak version, …` | Check that the Keycloak version is supported. |
 | `Switchyard ignores the unknown option …; did you mean …?` | Fix the option's name to the one the message suggests, or remove it. |
 | `The option … was removed and Switchyard ignores it; …` | Replace the option as the message says. |
@@ -327,7 +327,7 @@ The [operations guide](operations.md) explains the cases in more depth.
 | `The nodes of cluster … report the capture state …, but the state file of the proxy says …; …` | Check that no other proxy instance runs on the same clusters; the proxy pushes its own state. |
 | `Cutover by … refused: … -> …: …; the previous mode stays`, `Capture change by … refused: … -> …: …; the previous state stays` or `Timeline clearing by … refused: …; the timeline stays` | Make the state directory writable and request the change again. |
 | `Cutover by … refused: …`, `Capture change by … refused: …` or `Purge by … refused: …` | Do what the reason names, and request the change again. |
-| `Batch from … refused: …` | Run the same Switchyard release on every node as in the proxy, then resync the batch from the extension's log; the proxy logs this at most once per cluster and minute. |
+| `Batch from … refused: the extension of … runs Switchyard "…", the proxy …` | Run the same Switchyard release on every node as in the proxy, then resync the batch from the extension's log; the proxy logs this at most once per cluster and minute. |
 | `Management request from … failed authentication` | Give the caller the proxy's shared secret; if you do not know the address, find out who calls. The proxy logs this at most once per address and minute. |
 | `Cannot write the adopted capture state …, the proxy retries: …` | Make the state directory writable. |
 | `Cannot record the delivery result of seqId …` | Report it; the proxy delivers the batch again. |
