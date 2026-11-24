@@ -13,6 +13,7 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
   Why: editors that save atomically, such as IntelliJ IDEA and vim, replace the file, and a bind mount of a single file keeps showing the replaced one to the container, so a reload would read the old rules.
   Mounting all of `dev/.generated/` was rejected, since it holds the sandbox's secrets.
 - Added after acceptance, approved: `R-LOG-6`, the `azp` and `sid` of a bearer token in the lines about refused and unknown writes, and `R-LOG-7`, the other log lines that hold a value a caller sends, escaped.
+- Added in T-170, approved: `R-PRX-54` opens the admin API of SSF that 26.7 adds for the outbox, the subject check and the verification, and keeps its subject marks frozen.
 
 ## Versions
 
@@ -33,7 +34,29 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 
 ## Investigation notes
 
-None yet.
+Investigation 1, the write endpoints (T-170):
+
+- The lists are `switchyard-proxy/src/test/resources/write-endpoints/26.6.txt`, `26.7.txt` and `26.8.txt`, from 26.6.4, 26.7.5 and 26.8.2, each line `open` or `frozen`, a method and a path template: 330, 368 and 372 writes, of which 121, 143 and 146 are open.
+- The generator reads the tag's main sources through `git cat-file`, without a checkout, and parses them with javac's tree API, without compiling them.
+  It starts at the classes with `@Path` and the realm and admin realm resource providers, and follows locators by their return type, the resource classes they create or that their helper methods return, and four hints for locators that look up a provider: the login protocols, the client registration providers, the OIDC extensions and the identity providers' `callback`.
+  It substitutes the IDs of SCIM's resource types for `{resourceType}`, so `Groups` and `Users` are told apart.
+  It prints a comment for a locator it cannot follow and for a class with writes that the walk does not reach; the three lists have none.
+- Thirty lines, ten per version, were checked by hand against the annotations of the method that `--sources` names, and the provider IDs against the service files that register them.
+- The open list of `R-PRX-54`, as it is in the lists, under `/admin/realms/{realm}/`:
+  - `POST users` and every write under `users/{user-id}` but `PUT users/profile`;
+  - every write under `organizations/{org-id}/members` but `invite-user` and `invite-existing-user`, including `PUT members/{member-id}/membership-type` of 26.8, and `PUT` and `DELETE organizations/{org-id}/groups/{group-id}/members/{userId}`;
+  - `DELETE sessions/{session}`, `POST ui-ext/role-mapping-delete/users/{id}`, `DELETE attack-detection/brute-force/users[/{userId}]`, the four cache clears, `POST user-storage/{id}/sync`;
+  - `partial-export`, `client-description-converter`, `testSMTPConnection`, `testLDAPConnection`, `ldap-server-capabilities`, `identity-provider/import-config`, and `evaluate` under `clients/{client-uuid}/authz/resource-server/policy` and `permission`, with or without `{type}`;
+  - from 26.7, SSF's `ssf/events`, `ssf/events/queued`, `ssf/clients/{clientId}/events`, `events/queued`, `events/emit`, `subjects/check` and `stream/verify`.
+- Under `/realms/{realm}/`, the frozen writes are those of `R-PRX-55` and nothing more; account's `resources` appear both as `account/resources/…` and `account/{version}/resources/…`, where `{version}` matches `v` and a digit, which the rules match too.
+- The realm and admin realm resource providers that Keycloak ships, for `R-PRE-13`: `device` and `scim` on every version, `authzen` and `ssf` from 26.7; admin `clear-crl-cache`, `clear-keys-cache`, `clear-realm-cache`, `clear-user-cache`, `ldap-server-capabilities`, `testLDAPConnection`, `ui-ext` and `user-storage` on every version, `ssf` from 26.7.
+  Each list names them in its header.
+- Facts that the later tasks use:
+  - SCIM ships on all three versions, with the resource types `Users`, `Groups`, `Schemas`, `ResourceTypes` and `ServiceProviderConfig`; the writes to the last three stay open, as Keycloak refuses them.
+  - Admin API v2 is `/admin/api/{realmName}/clients/{version}` in 26.6 and `/admin/api/{realmName}/clients/v2` from 26.7; all of `/admin/api/` is frozen.
+  - `POST /` is the welcome page, outside the classified prefixes; `quarkus/` adds only `GET` endpoints.
+  - Locators make some odd but real routes, such as `policy/{type}/{type}` and `protocol/openid-connect/registrations/device`; the lists keep them.
+- The spec change: the admin API of SSF in 26.7 was not in `R-PRX-54`; it opens as above, and `subjects/add`, `subjects/remove` and `subjects/ignore` stay frozen, since they also mark organizations (user decision).
 
 ## switchyard-common
 

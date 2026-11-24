@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-170, the write endpoints per version.
+Next: T-171, the forms of a path.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -16,7 +16,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Phase A: investigations
 
-- [ ] **T-170 Write endpoints per version.**
+- [x] **T-170 Write endpoints per version.**
   `.github/scripts/ListWriteEndpoints.java` and its output for 26.6.4, 26.7.5 and 26.8.2 as test resources of the proxy, each line a method, a path template and the expected category, reviewed by hand; the exact open list of `R-PRX-54`, and the list of resource providers that Keycloak ships for `R-PRE-13` (investigation 1, `D-201`).
   Done when: the lists hold every write of the admin root, admin API v2, the realm root and each shipped resource provider, checked by hand against a sample of ten endpoints per version; the plan's investigation notes name the open list and any spec change it needs.
 
