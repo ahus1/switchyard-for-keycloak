@@ -45,6 +45,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.trusted-proxies` | `SWITCHYARD_TRUSTED_PROXIES` | Upstream proxies whose forwarding headers name the client; none by default. |
 | `switchyard.trusted-proxy-headers` | `SWITCHYARD_TRUSTED_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
 | `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
+| `switchyard.rules-file` | `SWITCHYARD_RULES_FILE` | The path of a YAML file with rules that classify writes to custom endpoints as open or frozen, ahead of the built-in rules; none by default. The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file. |
 | `switchyard.state.directory` | `SWITCHYARD_STATE_DIRECTORY` | The directory of the [state file](operations.md#the-state-file), relative to the working directory; default `data`. |
 | `switchyard.state.enabled` | `SWITCHYARD_STATE_ENABLED` | Whether the proxy keeps its mode and capture state in the state file; default `true`, and `false` in the Quarkus `dev` and `test` profiles. |
 | `switchyard.status.require-secret` | `SWITCHYARD_STATUS_REQUIRE_SECRET` | Whether the status page shows in full only with the shared secret as a bearer token; without it, the page shows only the name Switchyard, the logo and that the proxy runs; default `false`. |

@@ -60,6 +60,9 @@ public interface SwitchyardConfig {
         XFORWARDED
     }
 
+    /** Path of the operator's YAML file of write rules, which the proxy classifies before its built-in rules (R-CFG-12); none by default. */
+    Optional<String> rulesFile();
+
     interface Status {
         /** Whether the status page shows in full only with the shared secret as a bearer token; without it, only the name, the logo and that the proxy runs (R-STA-12). */
         @WithDefault("false")

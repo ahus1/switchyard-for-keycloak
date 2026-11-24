@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-176, Rules file.
+Next: T-177, Built-in rules and SCIM members.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -44,7 +44,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   `ExtensionPaths` becomes `KeycloakPath` with the forms of T-171 (`R-PRX-58`).
   Done when: `KeycloakPathTest` holds the cases of `ExtensionPathsTest` and the new forms; `PublicBlockIT` stays green.
 
-- [ ] **T-176 Rules file.**
+- [x] **T-176 Rules file.**
   `WriteRules` with the format, the validation, named responses and first-match segment matching; the option `switchyard.rules-file`, with a failed start on an invalid file and the path and hash logged at start (`R-CFG-12`, `D-193` … `D-195`).
   Done when: `WriteRulesTest` covers each validation error, an anchor, a file over 1 MiB, named responses and the matching order.
 
