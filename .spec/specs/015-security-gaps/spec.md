@@ -21,6 +21,7 @@ In scope:
 - A throttled warning for unknown writes while Switchyard sleeps, and a preflight warning about them before it wakes.
 - Timeline entries for a changed rules file, and for each start and graceful stop of the proxy while Switchyard records or a drain is open.
 - The preflight warning about workflows: which step or setting, and advice that does not suggest disabling as a remedy.
+- SSF's transmitter endpoints and the adapters' node registration, sorted into open and frozen writes.
 - Organization invitations, which Keycloak stores in a table of their own since 26.5 and Switchyard does not replicate, as frozen writes.
 - The operations guide, the reference, the architecture guide, the threat model, the known limitations and the roadmap.
 
@@ -50,12 +51,14 @@ Out of scope:
   - the user sync of a user federation, `user-storage/{id}/sync`, which `C-14` allows on the cluster that serves; the sync of a mapper, which can import groups, stays frozen;
   - writes that change nothing, such as `partial-export`, `client-description-converter`, `testSMTPConnection`, `testLDAPConnection`, `ldap-server-capabilities`, `identity-provider/import-config` and the evaluation of authorization policies;
 
-  and under `/realms/{realm}/` the writes to Keycloak's own endpoints, such as those under `protocol`, `login-actions`, `broker` and `account`, except those that `R-PRX-55` freezes.
+  and under `/realms/{realm}/` the writes to Keycloak's own endpoints, such as those under `protocol`, `login-actions`, `broker` and `account`, except those that `R-PRX-55` freezes;
+  among them `clients-managements/register-node` and `unregister-node`, with which adapters register their nodes for the push of revocations, and under `ssf/transmitter/` the poll of a stream, `receivers/{client}/streams/{stream}/poll`, which acknowledges the security event tokens (SETs) it delivered, `subjects/add` and `subjects/remove`, which store the subject on the user, and `verify`.
   The plan settles the exact list against each supported Keycloak version.
 - **R-PRX-55** THE built-in rules SHALL make these writes frozen:
   - every other write under `/admin/` to an endpoint that Keycloak itself provides, including admin API v2 under `/admin/api/`, realm creation and deletion, the realm-wide sign-out of all sessions, which changes the realm's not-before time (`C-14`), and the organization invitations, which Switchyard does not replicate (`L-35`);
   - dynamic client registration, every write under `/realms/{realm}/clients-registrations/`, while reads stay open, since a read only signs the registration access token again;
-  - the UMA writes of `D-185`: under `/realms/{realm}/authz/protection/` the paths `resource_set`, `permission/ticket` and `uma-policy` with every path under them, and every write under `/realms/{realm}/account/resources/`; `POST /realms/{realm}/authz/protection/permission` stays open, because it stores nothing.
+  - the UMA writes of `D-185`: under `/realms/{realm}/authz/protection/` the paths `resource_set`, `permission/ticket` and `uma-policy` with every path under them, and every write under `/realms/{realm}/account/resources/`; `POST /realms/{realm}/authz/protection/permission` stays open, because it stores nothing;
+  - the stream management of the Shared Signals Framework (SSF), every write under `/realms/{realm}/ssf/transmitter/streams`, including its status, because Keycloak keeps a stream in the receiver's client attributes.
 - **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
 - **R-PRX-57** WHILE Switchyard is recording, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE Switchyard sleeps, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
 - **R-PRX-58** THE proxy SHALL classify the path in every form that Keycloak resolves, as `R-PRX-40` does for the extension's paths, and SHALL treat a write as frozen when any of its forms is frozen, and as unknown when any is unknown and none is frozen, so an encoding cannot turn a write into an open one.
@@ -95,6 +98,7 @@ Out of scope:
 ### Documentation
 
 - **R-DOC-39** THE operations guide SHALL describe the freeze as the proxy enforces it: what it refuses and forwards, what an administrator and a resource server see, the unknown writes and how to find them while Switchyard sleeps, the rules file and its reload, and how to make an urgent edit while Switchyard records: the same edit on both clusters directly from the internal network, with explicit values where Keycloak would generate one, such as a client secret.
+  It SHALL also say that an adapter registers its node again after a switch only if it registers periodically, and that an operator using SSF lets the outbox of a cluster empty before stopping it (`L-36`).
 - **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the option of the rules file, the file's YAML format, the reload's endpoint, the built-in rules and the timeline's entries for the rules file and for the proxy's starts and stops.
 - **R-DOC-41** THE architecture guide SHALL describe where the proxy classifies writes and why it does not wrap Keycloak's providers instead (`D-126`), and THE threat model SHALL describe the freeze's mitigation and the operator's rules as a way to open a frozen or unknown write.
 
@@ -136,6 +140,7 @@ None.
 ## Known limitations
 
 - `L-35`: organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one deleted on one cluster still holds on the other; the proxy refuses invitation writes while Switchyard records (`R-PRX-55`).
+- `L-36`: SSF's security event tokens are not replicated: Keycloak keeps a SET in the outbox of the cluster where the change happened, which pushes it or answers a poll with it; after a switch, a poll receiver misses the SETs still pending on the other cluster, and a cluster stopped before its outbox is empty loses them.
 
 This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open rules and custom endpoints that change data on a `GET`, and `L-26` to permission requests at the token endpoint.
 
@@ -151,4 +156,4 @@ This spec narrows `L-27` to traffic that bypasses the proxy, the operator's open
 
 - The roadmap's Milestone 2f, `D-126` and `D-185`.
 - The review of production readiness after 014, which asked for a more specific workflow warning (`L-28`).
-- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API and the admin console's error handling.
+- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API, SSF's transmitter and poll delivery, the adapters' node registration, the admin console's error handling, and an inventory of the tables of Keycloak 26.8.2 against what Switchyard replicates, freezes or leaves per cluster.

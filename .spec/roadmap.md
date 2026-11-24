@@ -50,6 +50,7 @@ Ideas:
   Capture needs a wrapped permission ticket store, as the authorization store fires no events, and Keycloak creates a request in its own transaction after the grant's has rolled back; both are unverified.
 - Handling of organization invitations, so an accepted invitation does not stay pending on the other cluster (`L-35`): either a wrapped organization provider that captures the invitation's removal, or a sweep at the end of recording that removes each invitation whose email belongs to a member of its organization, which Keycloak never invites, so such an invitation is stale.
   The revoked invitation token alone does not name the invitation, as its key holds the user, the expiry and a nonce, not the invitation's or the organization's ID.
+- A proxy that merges an SSF poll from both clusters while the other one runs: it sends the poll's acknowledgments to both, which ignore the IDs they do not hold, and merges the two maps of security event tokens up to the receiver's maximum, since a token left out stays pending; each token keeps its own signature (`L-36`).
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned
