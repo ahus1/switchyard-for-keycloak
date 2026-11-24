@@ -139,8 +139,8 @@ Rolling updates of the proxy and several proxy instances during the migration wi
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
 **When can I download a release?**
-Today you build Switchyard from source.
-Release artifacts that you can download and verify are the next step ([007 spec](../.spec/specs/007-release/spec.md)).
+Now: Switchyard 0.1.0 is out, with the extension, the proxy, their checksums and SBOMs ([007 spec](../.spec/specs/007-release/spec.md)).
+While the repository is private, the [releases](https://github.com/ahus1/switchyard/releases) are visible to preview users with read access to it; the [operations guide](operations.md#download) says how to verify the files.
 
 **What has been delivered so far?**
 Each milestone's spec lists its acceptance criteria, and every requirement has an automated test on real Keycloak containers with two different minor versions:
