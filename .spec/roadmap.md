@@ -45,6 +45,7 @@ Ideas:
 - Routing fields encrypted deterministically under the item key, so single-use records can be resynced and the proxy's log holds no clear IDs (`D-179`).
 - An endpoint that marks a proxy instance not ready, so an operator narrows several instances to one at the load balancer before waking Switchyard (`D-180`).
 - Separate secrets for the extension and the proxy and for operators on the proxy's management interface, as they grant different capabilities (`D-181`).
+- Replication of the state of Keycloak's workflows (`WORKFLOW_STATE`), with due steps run only on the cluster that serves, so a step neither runs twice nor goes missing after a switch (`L-28`).
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned

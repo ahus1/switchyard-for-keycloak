@@ -1,0 +1,134 @@
+# 015 Security gaps
+
+Status: draft; awaiting review.
+
+## Goal
+
+While Switchyard records, an edit that it does not replicate can no longer reach one cluster only through the proxy.
+Today the freeze on structural edits (`C-14`) is an instruction to administrators: a client disabled, a secret rotated or a role removed on one cluster holds there only, so after a switch a revoked client or permission works again (`L-27`).
+User-managed access (UMA) is worse, because resource servers change it through the protection API as part of normal use, so no administrator can keep a freeze on it by hand (`L-26`).
+This milestone, 2f, makes the proxy enforce both freezes, fails closed on endpoints it does not know while recording and tells the operator about them while asleep, and makes the preflight warning about workflows (`L-28`) specific enough to act on.
+
+Personas: the [administrator](../../personas.md#administrator-new-to-switchyard), who sees a refused edit in the admin console; the [on-call SRE](../../personas.md#on-call-sre), who reads the refusals and warnings, adds rules and makes an urgent edit; the [security reviewer](../../personas.md#security-reviewer), who checks what the proxy refuses and what an operator opened; the [application owner](../../personas.md#application-owner), whose resource server gets refusals for UMA writes; and the [team with custom extensions](../../personas.md#team-with-custom-extensions), whose endpoints the proxy does not know.
+
+## Scope
+
+In scope:
+
+- The proxy classifies each write to the admin REST API and to the realms' endpoints as open, frozen or unknown, and refuses frozen and unknown writes while Switchyard records.
+- Dynamic client registration and the UMA writes of `D-185` as frozen writes.
+- A rules file in which an operator adds or overrides rules, reloadable without a restart.
+- A throttled warning for unknown writes while Switchyard sleeps, and a preflight warning about them before it wakes.
+- The preflight warning about workflows: which step or setting, and advice that does not suggest disabling as a remedy.
+- Organization invitations, which Keycloak stores in a table of their own since 26.5 and Switchyard does not replicate, as frozen writes.
+- The operations guide, the reference, the architecture guide, the threat model, the known limitations and the roadmap.
+
+Out of scope:
+
+- Replicating structural edits (`D-105`), UMA (`D-124`), organization invitations or the state of workflows; the roadmap keeps them as ideas.
+- Admin traffic that bypasses the proxy, against `C-14`, and realm imports at startup (`L-27`).
+- Refusing requests that read, including `POST` requests that change nothing; they stay open.
+
+## Terms
+
+- **Write**: a request with a method other than `GET`, `HEAD` or `OPTIONS`.
+- **Open write**: a write the proxy always forwards, such as a change to user data, which Switchyard replicates, or a `POST` that changes nothing, such as a partial export.
+- **Frozen write**: a write the proxy refuses while Switchyard records, because it changes data that Switchyard does not replicate.
+- **Unknown write**: a write to an endpoint that neither the built-in rules nor the operator's rules classify, such as a custom extension's endpoint, or one that a Keycloak version adds or that the built-in rules miss.
+- **Provider segment**: the path segment after the realm under which Keycloak mounts an endpoint, built-in or from a custom provider, as `users` in `/admin/realms/{realm}/users/…` or `my-extension` in `/realms/{realm}/my-extension/…`.
+- **Recording**: the proxy's desired capture state is `RECORDING` (`R-PRX-28`, `R-CAP-7`); **sleeping** is any other.
+
+## Requirements
+
+### Classifying writes (proxy)
+
+- **R-PRX-53** THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding.
+- **R-PRX-54** THE built-in rules SHALL make these writes open, under `/admin/realms/{realm}/`:
+  - user data, which Switchyard replicates: `users` to create a user, and every write under `users/{user}`, except `users/profile`, which is the realm's user profile configuration; `organizations/{org}/members` and every write under it, except `invite-user` and `invite-existing-user`; `organizations/{org}/groups/{group}/members/{user}`; `sessions/{session}`; and `ui-ext/role-mapping-delete/users/{user}`;
+  - state that each cluster keeps for itself: `attack-detection/brute-force/users` and every write under it, and the cache clears `clear-realm-cache`, `clear-user-cache`, `clear-keys-cache` and `clear-crl-cache`;
+  - the user sync of a user federation, `user-storage/{id}/sync`, which `C-14` allows on the cluster that serves; the sync of a mapper, which can import groups, stays frozen;
+  - writes that change nothing, such as `partial-export`, `client-description-converter`, `testSMTPConnection`, `testLDAPConnection`, `ldap-server-capabilities`, `identity-provider/import-config` and the evaluation of authorization policies;
+
+  and under `/realms/{realm}/` the writes to Keycloak's own endpoints, such as those under `protocol`, `login-actions`, `broker` and `account`, except those that `R-PRX-55` freezes.
+  The plan settles the exact list against each supported Keycloak version.
+- **R-PRX-55** THE built-in rules SHALL make these writes frozen:
+  - every other write under `/admin/` to an endpoint that Keycloak itself provides, including admin API v2 under `/admin/api/`, realm creation and deletion, the realm-wide sign-out of all sessions, which changes the realm's not-before time (`C-14`), and the organization invitations, which Switchyard does not replicate (`L-35`);
+  - dynamic client registration, every write under `/realms/{realm}/clients-registrations/`, while reads stay open, since a read only signs the registration access token again;
+  - the UMA writes of `D-185`: under `/realms/{realm}/authz/protection/` the paths `resource_set`, `permission/ticket` and `uma-policy` with every path under them, and every write under `/realms/{realm}/account/resources/`; `POST /realms/{realm}/authz/protection/permission` stays open, because it stores nothing.
+- **R-PRX-56** WHILE Switchyard is recording, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE Switchyard sleeps, THE proxy SHALL forward frozen writes.
+- **R-PRX-57** WHILE Switchyard is recording, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE Switchyard sleeps, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
+- **R-PRX-58** THE proxy SHALL classify the path in every form that Keycloak resolves, as `R-PRX-40` does for the extension's paths, and SHALL treat a write as frozen when any of its forms is frozen, and as unknown when any is unknown and none is frozen, so an encoding cannot turn a write into an open one.
+- **R-PRX-59** THE body of a refusal SHALL carry the code, the reason and the next step of `R-STA-14` and `R-STA-15`, and also `error` with the reason and `error_description` with the next step, which the admin and account consoles show; the reason SHALL name the freeze, the method and the rule or, for an unknown write, its key (`R-LOG-4`), and the next step SHALL say to make the edit after Switchyard sleeps, to make it on both clusters directly if it is urgent (`R-DOC-39`), or, for an unknown write, to add a rule.
+
+### Operator's rules (proxy)
+
+- **R-CFG-12** WHERE the operator sets the option of the rules file, THE proxy SHALL read from that file a list of rules, each with a path pattern, optional methods, defaulting to all writes, a category, open or frozen, and for a frozen rule an optional status between `400` and `599` and an optional message, which the refusal's reason then carries.
+  A path pattern matches the normalized path, with `{name}` for one segment and `**` at its end for any rest.
+- **R-CFG-13** WHEN the proxy starts with a rules file that does not parse or holds an invalid rule, THE proxy SHALL not start and SHALL name the rule and the error; WHEN the operator calls the authenticated reload of the management interface, THE proxy SHALL read the file again and use it only if it is valid, otherwise keep the rules it has and answer `400` with the rule and the error.
+
+### Logging and status (proxy)
+
+- **R-LOG-4** THE proxy SHALL count and log unknown writes under the key of their method and provider segment, such as `POST /admin/realms/{realm}/my-extension/…`, not under the full path, so path parameters do not multiply the warnings; it SHALL log a key at most once per interval (`D-178`), with the number of writes since the last line, SHALL warn about a forwarded write only when the cluster did not answer `404` or `405`, so a path that matches no endpoint does not warn, and SHALL keep at most a bounded number of keys, logging one line when it drops one.
+- **R-LOG-5** THE proxy SHALL log each refused write at most once per rule or key and interval, with the number of refusals since the last line.
+- **R-STA-18** THE status JSON SHALL show the number of refused writes per code since Switchyard last woke, the keys of the unknown writes with their counts since the proxy started, and the operator's rules in effect, with the file's path and the time it was loaded.
+- **R-STA-19** THE status page SHALL show the number of refused and unknown writes, and no paths, realms or keys (`R-STA-13`), and SHALL point to the status JSON for the detail.
+- **R-PRE-12** WHEN the preflight check runs and the proxy counted unknown writes since it started, THE preflight check SHALL warn, naming their keys, that Switchyard will refuse them while it records, and that a rule opens or freezes them.
+
+### Preflight check: workflows (extension, proxy)
+
+- **R-PRE-10** THE preflight warning about a workflow (`R-PRE-5`) SHALL name, for a delayed step, its position in the workflow, its type, such as `notify-user` or `disable-user`, and its `after`, and for a schedule, the setting `schedule.after` and its value, so the operator can judge what running the step twice or not at all would do; THE extension SHALL report these fields through its preflight endpoint.
+- **R-PRE-11** THE next step of the warning SHALL ask the operator to decide whether a step of that type may run twice, or not at all after a switch, and SHALL not suggest disabling the workflow as a remedy, because a disabled workflow still lacks its state on the other cluster after a switch (`L-28`).
+- **R-STA-20** THE status page SHALL show, for the workflow warning, the number of workflows and realms per cluster, and no names (`R-STA-13`), and SHALL point to the status JSON for the detail.
+
+### Tests
+
+- **R-TST-2** THE end-to-end tests SHALL show that, while Switchyard records, a frozen admin write, a dynamic client registration, a UMA resource write and an unknown write are refused and reach neither cluster, that an open user write and `POST …/authz/protection/permission` pass and the user write replicates, and that an operator's rule refuses a custom path with its status and opens another; and that, while Switchyard sleeps, all of them pass and the unknown write is counted and warned about.
+- **R-TST-3** A test SHALL classify the write endpoints of each supported Keycloak version, from a list the plan builds from Keycloak's sources, so an endpoint that a new version adds shows up as unknown in the review of `R-DEV-2`'s recipe for a new Keycloak minor release.
+
+### Documentation
+
+- **R-DOC-39** THE operations guide SHALL describe the freeze as the proxy enforces it: what it refuses and forwards, what an administrator and a resource server see, the unknown writes and how to find them while Switchyard sleeps, the rules file and its reload, and how to make an urgent edit while Switchyard records: the same edit on both clusters directly from the internal network, with explicit values where Keycloak would generate one, such as a client secret.
+- **R-DOC-40** THE reference SHALL list the codes `STRUCTURAL_FREEZE`, `UMA_FREEZE` and `UNKNOWN_WRITE`, the option of the rules file, the file's format, the reload's endpoint and the built-in rules.
+- **R-DOC-41** THE architecture guide SHALL describe where the proxy classifies writes and why it does not wrap Keycloak's providers instead (`D-126`), and THE threat model SHALL describe the freeze's mitigation and the operator's rules as a way to open a frozen or unknown write.
+
+## Assumptions
+
+- **A-68** Keycloak runs without a relative path, as the proxy already assumes for the extension's paths (`R-PRX-39`).
+- **A-69** The admin and account consoles show the `error` and `error_description` of a response they cannot complete, as Keycloak's shared UI code does in 26.6 to 26.8.
+- **A-70** Keycloak's paths are case-sensitive and it ignores headers that override the method, so the method and the normalized path decide which endpoint answers; the plan confirms it on each supported version.
+
+## Open questions
+
+1. **A custom response from a rule:** a status and a message (`R-CFG-12`, proposed), or also a media type and body.
+   A fixed JSON body keeps the consoles and scripts able to parse each refusal; a custom body would let an operator answer in a client's own format.
+2. **Permission requests at the token endpoint:** a UMA grant with `submit_request` stores a permission request; `D-185` left it to this spec.
+   Proposed: forward it and narrow `L-26`, because a request missing on the other cluster grants no access, it only drops the request until the requesting party asks again, and refusing it would mean reading each token request's body.
+3. **The format of the rules file:** YAML (proposed), or the proxy's properties with indexed keys, which suit a list of rules poorly.
+
+## Decisions from the review
+
+- Unknown writes fail closed while Switchyard records and are forwarded with a warning while it sleeps (`R-PRX-57`): failing closed keeps an endpoint that the built-in rules miss from changing one cluster only, and the warnings while asleep let the operator find custom endpoints and add rules before waking; this keeps `D-126`'s failing closed and adds the warning (user decision).
+
+## Constitution amendments
+
+- **CA-23** `C-14`: the proxy enforces the freeze on structural edits and on UMA for the traffic through it while Switchyard records; the documentation still requires it for traffic that bypasses the proxy and for the operator's rules that open a frozen or unknown write.
+
+## Known limitations
+
+- `L-35`: organization invitations are not replicated: an invitation sent on one cluster is invalid on the other after a switch, and one deleted on one cluster still holds on the other; the proxy refuses invitation writes while Switchyard records (`R-PRX-55`).
+
+This spec narrows `L-27` to traffic that bypasses the proxy and the operator's open rules, and `L-26` to permission requests at the token endpoint (open question 2).
+
+## Traceability
+
+| Constitution | Requirements |
+|---|---|
+| `C-11` | `R-PRX-58`, `R-CFG-13`, `R-STA-19`, `R-STA-20` |
+| `C-14` | `R-PRX-53` … `R-PRX-59`, `R-CFG-12`, `R-CFG-13`, `R-LOG-4`, `R-LOG-5`, `R-STA-18`, `R-PRE-10` … `R-PRE-12` |
+| `C-15` | `R-TST-2`, `R-TST-3` |
+
+## Sources
+
+- The roadmap's Milestone 2f, `D-126` and `D-185`.
+- The review of production readiness after 014, which asked for a more specific workflow warning (`L-28`).
+- Keycloak's sources at 26.6.4 and 26.8.2: the admin resources, the organization invitations (`InviteOrgActionTokenHandler`), dynamic client registration, the protection API and the admin console's error handling.
