@@ -1,0 +1,42 @@
+# Pitfalls
+
+Read this page before a change to capture, apply or the tests' environment, to avoid the mistakes that cost the most effort so far.
+Each entry is one that took a long investigation or changed the design; mistakes that a script or helper now prevents are left out.
+When you hit a new one, add it here in the same change.
+
+## Keycloak casts what you wrap
+
+- **Symptom:** a wrapper around a Keycloak provider or model works in tests, then fails with a `ClassCastException`, or a feature silently stops working, on a path or version that casts to Keycloak's own class.
+- **Cause:** some Keycloak code casts a provider or a model to its implementation class, such as a JPA adapter, instead of using its interface.
+- **Resolution:** the extension wraps with dynamic proxies that implement every interface of the wrapped object, so casts to an interface keep working; a cast to a class would still break, so the research for each new Keycloak version checks the casts on the wrapped paths (`D-54`, `D-98`, [research](keycloak-research.md)).
+
+## Many writes fire no event
+
+- **Symptom:** a change on `BLUE` never reaches `GREEN`, or only with the user's next login.
+- **Cause:** Keycloak writes much without an event: credential counters while it validates a one-time code or a WebAuthn signature, also in a login that fails later, changes that an extension makes through the user API, and a session's state when a front-channel logout starts; admin events are optional and off by default.
+- **Resolution:** capture sits under the writes, in the wrapped user provider, its user models and the federated storage, and in a listener on the session rows, not on events (`D-54`, `D-98`, `D-100`, `D-184`).
+
+## Without the user cache there are no invalidations
+
+- **Symptom:** a capture that relies on the user cache's invalidations works by default and misses changes with Keycloak's `stateless` feature.
+- **Cause:** the feature turns the user cache off, so Keycloak sends no invalidations at all.
+- **Resolution:** the wrapped providers replaced the invalidations as the capture path; what bypasses Keycloak's user API stays a known limitation (`D-100`, `L-21`).
+
+## Two nodes of one cluster race
+
+- **Symptom:** with several nodes per cluster, `GREEN` ends with a different user or session than `BLUE`, rarely and only under concurrency.
+- **Cause:** two nodes commit changes to the same user or session, and their batches reach the proxy in a different order than the commits.
+- **Resolution:** a race guard after commit locks the user's and the sessions' rows, without waiting, before it sends the batch, so batches leave in commit order; a user without a stored row is locked through its federated row ([spike](../spike-multi-node-race.md), `D-37`, `D-38`, `D-99`).
+  The extended profile's multi-node test repeats the race.
+
+## A cloned cluster joins the original
+
+- **Symptom:** `GREEN`, cloned from `BLUE`'s database, shares `BLUE`'s caches, and tests or a real upgrade show changes that Switchyard did not deliver.
+- **Cause:** the clone carries `BLUE`'s JGroups discovery rows and the certificate of JGroups' mutual TLS, so `GREEN` finds and is trusted by `BLUE`'s nodes when their JGroups versions match.
+- **Resolution:** the clone deletes both before `GREEN` starts, and the operations guide requires the same and network policies between the clusters ([spike](../spike-multi-node-race.md#the-clone-and-jgroups), `C-14`).
+
+## The extension compiles against the oldest version
+
+- **Symptom:** code that uses a class or method of a newer Keycloak version compiles in the IDE against a newer dependency, then fails the build or at runtime on the oldest supported version.
+- **Cause:** the extension supports several minor versions with one JAR.
+- **Resolution:** it compiles against the oldest version, probes newer APIs at runtime, and compiles against stubs of newer interfaces that its JAR leaves out (`D-41`).

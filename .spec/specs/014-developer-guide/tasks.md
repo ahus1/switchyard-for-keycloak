@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-166, the pitfalls; T-160 with its sub-agent meanwhile.
+Next: T-167, the index and links; T-160 with its sub-agent meanwhile.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
@@ -57,7 +57,7 @@ The scripts and the workflow (T-159 … T-161) go to Sonnet sub-agents, T-159 an
   The five pages under `docs/development/recipes/`, each drawn from the commits the plan names, ending with its line in the release notes where users or operators notice the change; the recipe for a new Keycloak minor release includes the reviews of `R-DEV-2`; the recipe for a new requirement includes the next free IDs of T-157 and the closing task of `R-DEV-19`.
   Done when: each recipe's steps match the files that its source commits changed, without a step those commits did not need.
 
-- [ ] **T-166 Pitfalls.**
+- [x] **T-166 Pitfalls.**
   `docs/development/pitfalls.md` with the pitfalls that cost much effort or changed the design, each with its symptom, its cause and its decision; pitfalls that scripts or helpers now prevent stay out (`R-DEV-5`).
   Done when: each pitfall links a decision or limitation, and the casts that led to the model proxies (`D-98`), the multi-node race and its row lock, and `stateless` sending no invalidations (`L-21`) are covered.
 
