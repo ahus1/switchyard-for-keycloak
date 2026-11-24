@@ -4,7 +4,7 @@ Status: approved; in implementation.
 
 ## Handover
 
-Next: T-179, Counts, logs and the caller.
+Next: T-180, Reload.
 Open questions: none.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the rules and the gate, then the escaping that the later log lines use, the rules, the gate, the preflight check, the end-to-end tests and the sandbox, and the documentation last.
@@ -58,7 +58,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
   Classification in the public interceptor before admission, the refusal while recording with the rule's response or the JSON body in both styles, CORS, forwarding while asleep (`R-PRX-53`, `R-PRX-56` … `R-PRX-60`, `A-68`, `A-69`).
   Done when: `WriteGateTest` covers the cases of the mapping, including no upstream contacted on a refusal and reads never classified.
 
-- [ ] **T-179 Counts, logs and the caller.**
+- [x] **T-179 Counts, logs and the caller.**
   `WriteStats` with the key cap, the counted lines of `RateLimitedLog` and its reset, the warning about an unknown write only after a status other than `404` and `405`, and `BearerCaller` (`R-LOG-4` … `R-LOG-6`, `D-196`, `D-200`).
   Done when: `RateLimitedLogTest`, `WriteGateTest` and `BearerCallerTest` cover the cases of the mapping.
 

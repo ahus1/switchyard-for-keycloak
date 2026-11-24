@@ -13,7 +13,9 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.List;
 import java.util.Optional;
+import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.LogValues;
 
 /**
  * Classifies the writes of the public listener as open, frozen or unknown and refuses the frozen and unknown ones while Switchyard records
@@ -28,11 +30,31 @@ public class WriteGate {
     private static final String NEXT_UNKNOWN = "add a rule for the endpoint to the proxy's rules file as open or frozen, or make the edit after Switchyard sleeps,"
             + " or on both clusters directly if it is urgent";
 
+    private static final Logger LOG = Logger.getLogger(WriteGate.class);
+    private static final String PENDING_KEY = "switchyard.unknown-write";
+    private static final int LOGGED_KEY_CHARS = 200;
+
     @Inject
     StateStore modes;
 
     @Inject
+    WriteStats stats;
+
+    @Inject
     OperatorRules operatorRules;
+
+    private final RateLimitedLog refusals = new RateLimitedLog(LOG);
+    private final RateLimitedLog sleepingWrites = new RateLimitedLog(LOG);
+
+    /** An unknown write forwarded while Switchyard sleeps, counted and warned about once the response's status is known. */
+    private record Pending(String key, String caller) {
+    }
+
+    /** Makes the next line of every key log at once, as a valid reload of the rules does (R-CFG-13). */
+    void resetLogs() {
+        refusals.reset();
+        sleepingWrites.reset();
+    }
 
     /** How a write is classified; {@code rule} is the frozen rule, {@code key} the unknown write's key. */
     record Classification(Kind kind, WriteRules.Rule rule, String key) {
@@ -49,7 +71,8 @@ public class WriteGate {
      * Completes with the refusal of a write that is frozen or unknown while Switchyard records, otherwise with {@code null}, and then the request is forwarded.
      * The capture state is read once (D-193).
      */
-    Future<Refusal> check(ProxyRequest request) {
+    Future<Refusal> check(ProxyContext context) {
+        ProxyRequest request = context.request();
         String method = request.getMethod().name();
         if (!WriteRules.WRITE_METHODS.contains(method)) {
             return Future.succeededFuture();
@@ -83,14 +106,14 @@ public class WriteGate {
             }
         }
         if (frozen != null || membersCandidate == null) {
-            return Future.succeededFuture(decide(request, recording, classification(frozen, unknown)));
+            return Future.succeededFuture(decide(context, recording, classification(frozen, unknown)));
         }
         if (!recording) {
-            return Future.succeededFuture(decide(request, false, classification(membersCandidate, unknown)));
+            return Future.succeededFuture(decide(context, false, classification(membersCandidate, unknown)));
         }
         WriteRules.Rule candidate = membersCandidate;
         String unknownKey = unknown;
-        return readMembersPatch(request).map(membersOnly -> decide(request, true,
+        return readMembersPatch(request).map(membersOnly -> decide(context, true,
                 classification(membersOnly ? null : candidate, unknownKey)));
     }
 
@@ -129,27 +152,47 @@ public class WriteGate {
     }
 
     /**
-     * Where a forwarded write that is frozen or unknown is seen while Switchyard sleeps; counting and warning (R-PRX-57, R-LOG-4) hook in here.
+     * Counts and warns about an unknown write that was forwarded while Switchyard sleeps, once the cluster answered with a status other than
+     * {@code 404} and {@code 405}, so a path that matches no endpoint does not warn (R-PRX-57, R-LOG-4).
      */
-    void forwardedWhileSleeping(String method, Classification classification) {
+    void responded(ProxyContext context, int status) {
+        Pending pending = context.get(PENDING_KEY, Pending.class);
+        if (pending == null || status == 404 || status == 405) {
+            return;
+        }
+        stats.unknown(pending.key());
+        sleepingWrites.warnCounted(pending.key(), count -> "Forwarded an unknown write " + LogValues.quote(pending.key(), LOGGED_KEY_CHARS)
+                + " while Switchyard sleeps: " + count + " since the last line" + pending.caller()
+                + "; add a rule for it to the rules file before waking Switchyard");
     }
 
-    private Refusal decide(ProxyRequest request, boolean recording, Classification classification) {
+    private Refusal decide(ProxyContext context, boolean recording, Classification classification) {
         if (classification.kind() == Classification.Kind.OPEN) {
             return null;
         }
+        ProxyRequest request = context.request();
         String method = request.getMethod().name();
+        String caller = BearerCaller.of(request.headers().get("Authorization")).map(c -> ", " + c).orElse("");
         if (!recording) {
-            forwardedWhileSleeping(method, classification);
+            if (classification.kind() == Classification.Kind.UNKNOWN) {
+                context.set(PENDING_KEY, new Pending(classification.key(), caller));
+            }
             return null;
         }
         if (classification.kind() == Classification.Kind.UNKNOWN) {
+            stats.unknown(classification.key());
+            stats.refused(StatusCode.UNKNOWN_WRITE);
+            refusals.warnCounted("unknown:" + classification.key(), count -> "Refused an unknown write " + LogValues.quote(classification.key(), LOGGED_KEY_CHARS)
+                    + ": " + count + " refused since the last line" + caller);
             return new Refusal(DEFAULT_STATUS, StatusCode.UNKNOWN_WRITE,
                     "Switchyard is recording and refuses a write that no rule classifies: " + classification.key(), NEXT_UNKNOWN, null, null, null);
         }
         WriteRules.Rule rule = classification.rule();
         WriteRules.Response own = rule.response();
         StatusCode code = rule.code() == null ? StatusCode.STRUCTURAL_FREEZE : StatusCode.valueOf(rule.code());
+        stats.refused(code);
+        refusals.infoCounted("rule:" + rule.name(), count -> "Refused a write with " + code + " by the rule " + LogValues.quote(rule.name(), LOGGED_KEY_CHARS)
+                + ": " + count + " refused since the last line" + caller);
         int status = own.status() != null ? own.status() : DEFAULT_STATUS;
         String reason = own.message() != null ? own.message()
                 : "Switchyard is recording and freezes this edit: " + method + " is refused by the rule " + rule.name();

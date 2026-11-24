@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,7 +28,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -98,6 +103,28 @@ class WriteGateTest {
     @Inject
     StateStore modes;
 
+    @Inject
+    WriteGate gate;
+
+    @Inject
+    WriteStats stats;
+
+    private static final List<LogRecord> logged = new CopyOnWriteArrayList<>();
+    private static final Handler HANDLER = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            logged.add(record);
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
     @TestHTTPResource
     URL publicUrl;
 
@@ -105,6 +132,7 @@ class WriteGateTest {
 
     @BeforeAll
     static void startStubs() throws Exception {
+        java.util.logging.Logger.getLogger(WriteGate.class.getName()).addHandler(HANDLER);
         vertx = Vertx.vertx();
         blueStub = listen(BLUE_PORT);
         greenStub = listen(GREEN_PORT);
@@ -112,6 +140,7 @@ class WriteGateTest {
 
     @AfterAll
     static void stopStubs() throws Exception {
+        java.util.logging.Logger.getLogger(WriteGate.class.getName()).removeHandler(HANDLER);
         await(CompletableFuture.allOf(blueStub.close().toCompletionStage().toCompletableFuture(),
                 greenStub.close().toCompletionStage().toCompletableFuture()));
         await(vertx.close().toCompletionStage().toCompletableFuture());
@@ -120,6 +149,8 @@ class WriteGateTest {
     @BeforeEach
     void recording() {
         seen.clear();
+        logged.clear();
+        gate.resetLogs();
         modes.setCapture(CaptureState.RECORDING, "test");
     }
 
@@ -136,7 +167,8 @@ class WriteGateTest {
             }
             req.body().onSuccess(body -> {
                 seen.add(new Seen(req.method().name(), req.uri(), body.toString()));
-                req.response().end("upstream");
+                String status = req.getParam("status");
+                req.response().setStatusCode(status == null ? 200 : Integer.parseInt(status)).end("upstream");
             });
         }).listen(port).toCompletionStage().toCompletableFuture());
     }
@@ -332,5 +364,85 @@ class WriteGateTest {
         } finally {
             client.close();
         }
+    }
+
+    private static String jwt(String payload) {
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        return encoder.encodeToString("{\"alg\":\"none\"}".getBytes()) + "." + encoder.encodeToString(payload.getBytes()) + ".sig";
+    }
+
+    private List<String> lines(Level level) {
+        return logged.stream().filter(r -> r.getLevel().equals(level)).map(LogRecord::getMessage).toList();
+    }
+
+    @Test
+    void refusalsLogOncePerRuleAtInfoWithTheCaller() throws Exception {
+        String bearer = "Bearer " + jwt("{\"azp\":\"console\",\"sid\":\"s\\u202e1\",\"sub\":\"secret-user\"}");
+        for (int i = 0; i < 3; i++) {
+            send("POST", "/admin/realms/r/groups/g" + i, "{}", "Authorization", bearer);
+        }
+        send("POST", "/admin/realms/r/roles", "{}");
+        List<String> lines = lines(Level.INFO);
+        assertEquals(2, lines.size(), lines.toString());
+        assertTrue(lines.get(0).startsWith("Refused a write with STRUCTURAL_FREEZE by the rule \"POST,PUT,PATCH,DELETE /admin/realms/{realm}/groups/**\": 1 refused since the last line"), lines.get(0));
+        assertTrue(lines.get(0).endsWith("caller={\"azp\":\"console\",\"sid\":\"s\\u202e1\",\"verified\":false}"), lines.get(0));
+        assertFalse(lines.get(0).contains("secret-user"));
+        assertFalse(lines.get(1).contains("caller"), lines.get(1));
+        assertEquals(List.of(), lines(Level.WARNING));
+    }
+
+    @Test
+    void refusedWritesAreCountedPerCodeAndStartAgainWhenSwitchyardWakes() throws Exception {
+        Thread.sleep(5);
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        Thread.sleep(5);
+        modes.setCapture(CaptureState.RECORDING, "test");
+        send("POST", "/admin/realms/r/clients", "{}");
+        send("PUT", "/realms/r/authz/protection/resource_set/x", "{}");
+        send("PUT", "/realms/r/authz/protection/resource_set/y", "{}");
+        send("POST", "/admin/realms/r/counted-ext/a", "{}");
+        assertEquals(1L, stats.refused().get(StatusCode.STRUCTURAL_FREEZE));
+        assertEquals(2L, stats.refused().get(StatusCode.UMA_FREEZE));
+        assertEquals(1L, stats.refused().get(StatusCode.UNKNOWN_WRITE));
+        assertEquals(1L, stats.unknown().get("POST /admin/realms/{realm}/counted-ext/…"));
+        Thread.sleep(5);
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        Thread.sleep(5);
+        modes.setCapture(CaptureState.RECORDING, "test");
+        assertEquals(java.util.Map.of(), stats.refused());
+        assertEquals(1L, stats.unknown().get("POST /admin/realms/{realm}/counted-ext/…"), "unknown writes count since the proxy started");
+    }
+
+    @Test
+    void unknownWriteWhileAsleepWarnsOnceAfterAStatusOtherThan404And405() throws Exception {
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        String bearer = "Bearer " + jwt("{\"azp\":\"app\"}");
+        send("POST", "/admin/realms/r/missing-ext/a?status=404", "{}");
+        send("POST", "/admin/realms/r/missing-ext/b?status=405", "{}");
+        assertEquals(List.of(), lines(Level.WARNING));
+        assertNull(stats.unknown().get("POST /admin/realms/{realm}/missing-ext/…"));
+        send("POST", "/admin/realms/r/found-ext/a?status=204", "{}", "Authorization", bearer);
+        send("POST", "/admin/realms/r/found-ext/b", "{}");
+        List<String> warnings = lines(Level.WARNING);
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertEquals("Forwarded an unknown write \"POST /admin/realms/{realm}/found-ext/\\u2026\" while Switchyard sleeps: 1 since the last line, "
+                + "caller={\"azp\":\"app\",\"sid\":null,\"verified\":false}; add a rule for it to the rules file before waking Switchyard", warnings.get(0));
+        assertEquals(2L, stats.unknown().get("POST /admin/realms/{realm}/found-ext/…"));
+        assertEquals(List.of(), lines(Level.INFO));
+    }
+
+    @Test
+    void unknownKeysBeyondTheBoundAreCountedUnderOther() {
+        var own = new WriteStats();
+        for (int i = 0; i < WriteStats.MAX_KEYS; i++) {
+            own.unknown("POST /admin/k" + i + "/…");
+        }
+        assertEquals(WriteStats.MAX_KEYS, own.unknown().size());
+        own.unknown("POST /admin/extra/…");
+        own.unknown("POST /admin/more/…");
+        own.unknown("POST /admin/k0/…");
+        assertEquals(2L, own.unknown().get(WriteStats.OTHER));
+        assertEquals(2L, own.unknown().get("POST /admin/k0/…"));
+        assertEquals(WriteStats.MAX_KEYS + 1, own.unknown().size());
     }
 }

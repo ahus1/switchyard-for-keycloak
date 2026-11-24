@@ -87,13 +87,14 @@ public class PublicRoutes {
         proxy.addInterceptor(new ProxyInterceptor() {
             @Override
             public Future<ProxyResponse> handleProxyRequest(ProxyContext context) {
-                return gate.check(context.request()).compose(refusal -> refusal != null
+                return gate.check(context).compose(refusal -> refusal != null
                         ? Future.succeededFuture(gate.respond(context, refusal))
                         : prepare(context).compose(v -> context.sendRequest()));
             }
 
             @Override
             public Future<Void> handleProxyResponse(ProxyContext context) {
+                gate.responded(context, context.response().getStatusCode());
                 markResponse(context);
                 return context.sendResponse();
             }
