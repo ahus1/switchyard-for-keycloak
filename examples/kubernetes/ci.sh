@@ -45,16 +45,20 @@ for cluster in blue green; do
     --build-arg "KEYCLOAK_VERSION=${image##*:}" --build-arg "CLUSTER=$cluster" --build-arg "SWITCHYARD_VERSION=$proxy_tag" "$repo"
 done
 docker build -q -t switchyard-example/setup:latest "$repo/examples/compose/setup"
-# minikube keeps an image of the same tag that a pod of an earlier run still uses, so remove it first and check the ID after the load
-loaded_id() { minikube -p "$profile" image ls --format json | IMAGE="$1" python3 -c 'import json, os, sys
+# minikube keeps an image of the same tag that a pod of an earlier run still uses, so remove it first and check that it is gone;
+# the IDs of Docker and minikube are not compared, because Docker's containerd image store names an image by its manifest
+loaded() { minikube -p "$profile" image ls --format json | IMAGE="$1" python3 -c 'import json, os, sys
 name = os.environ["IMAGE"]
-print(next((i["id"] for i in json.load(sys.stdin) if name in i["repoTags"] or "docker.io/" + name in i["repoTags"]), ""))'; }
+sys.exit(0 if any(name in i["repoTags"] or "docker.io/" + name in i["repoTags"] for i in json.load(sys.stdin)) else 1)'; }
 for image in "$proxy_image" "$(image_of blue)" "$(image_of green)"; do
   minikube -p "$profile" image rm "$image" >/dev/null 2>&1 || true
+  if loaded "$image"; then
+    echo "minikube still holds an earlier $image; delete the namespace $ns, which uses it, and run again" >&2
+    exit 1
+  fi
   minikube -p "$profile" image load "$image"
-  built="$(docker image inspect -f '{{.Id}}' "$image")"
-  if [ "sha256:$(loaded_id "$image")" != "$built" ]; then
-    echo "minikube still holds another $image; delete the namespace $ns, which uses it, and run again" >&2
+  if ! loaded "$image"; then
+    echo "minikube did not load $image" >&2
     exit 1
   fi
 done
