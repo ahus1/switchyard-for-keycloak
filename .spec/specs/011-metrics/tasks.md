@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-203.
+Next: T-204.
 
 ## Phase A: investigations
 
@@ -23,7 +23,7 @@ Next: T-203.
   For each entry point of `CaptureContext`, the wire type it records and whether it reads before the commit (investigation 2).
   Done when: the plan's investigation notes list each entry point with its type, and the types known only after a read with the type the count uses instead.
 
-- [ ] **T-203 Quarkus' Micrometer and Keycloak's request histogram.**
+- [x] **T-203 Quarkus' Micrometer and Keycloak's request histogram.**
   `/q/metrics` on the proxy's management interface with its TLS, the `quarkus.micrometer.binder.*` options that switch off the HTTP server, HTTP client and Vert.x metrics (investigation 3), and `http_server_requests_seconds_bucket` with its `uri` tag for the login and token endpoints on each Keycloak version (`A-74`, investigation 4).
   Done when: the plan's investigation notes name the options and the `uri` values per version; a difference from `A-74` is a proposed spec change.
 

@@ -78,6 +78,20 @@ Each knows its target's key from its arguments, so the merge by user, session an
   - a federated ID without federated data counts as `FEDERATED_USER_UPSERT` instead of none.
 - The commit decides by the capture state at that moment: while recording it reads and sends, so a target recorded while asleep is read as usual; the admin's removal of a session recorded asleep then sends its logout without a user ID, as a session without a stored row does already (`R-SPI-21`).
 
+### T-203 Quarkus' Micrometer and Keycloak's request histogram
+
+Checked in the sources of `quarkus-micrometer` and `quarkus-micrometer-registry-prometheus` 3.40.1.2, and on running nodes of Keycloak 26.6.4, 26.7.5 and 26.8.2.
+
+- `PrometheusRegistryProcessor` adds the routes of `quarkus.micrometer.export.prometheus.path`, `metrics` by default, with `.management()`, so with `quarkus.management.enabled=true` the proxy serves `/q/metrics` on port 9000 only, with the port's `quarkus.management.ssl.*` settings, as the health endpoints do (`R-MET-9`).
+  The proxy's `ManagementRoutes` check the secret only under `/q/switchyard/*`, so `/q/metrics` needs no exception.
+- The binders are build options, which suits the proxy, as its build sets them:
+  - `quarkus.micrometer.binder.http-server.enabled=false` and `quarkus.micrometer.binder.http-client.enabled=false`;
+  - `quarkus.micrometer.binder.vertx.enabled=false`, which also switches off the HTTP server binder, as `HttpBinderProcessor` needs both;
+  - `quarkus.micrometer.binder.netty.enabled=false`, as Netty's allocator metrics are on by default and not wanted either;
+  - the JVM and system binders stay on by default (`binder-enabled-default=true`), for `R-MET-17`.
+- Keycloak's `http_server_requests_seconds_bucket` has the tags `method`, `outcome`, `status` and `uri` on all three versions, with the same buckets from 1 ms to 30 s, at `:9000/metrics` with `--metrics-enabled=true --http-metrics-histograms-enabled=true`, where `--http-metrics-histograms-enabled` is a start option (`A-75`).
+- The `uri` tag is a template on all three versions, with no realm name: `/realms/{realm}/protocol/{protocol}/auth` for the login page and `/realms/{realm}/protocol/{protocol}/token` for the token endpoint, as `A-74` assumes; no spec change.
+
 ## switchyard-spi
 
 ### Meters
