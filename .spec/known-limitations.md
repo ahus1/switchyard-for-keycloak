@@ -42,6 +42,7 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
   On Keycloak 26.6 and 26.7 the state is in memory only, so `GREEN` starts without it and a switch loses it; on 26.8 and later, persistent login failures (`LOGIN_FAILURES_V2`) are the default, so the clone copies the state and the clusters diverge from then on.
   After a switch, a user locked out temporarily can try again with a new count, and a user whom an administrator unlocked on one cluster may still be locked out on the other, for example after a rollback; a permanent lockout disables the user, which is replicated.
   - Source: review of the clone with the feature `stateless`; status: accepted for now; replicating login failures on 26.8 and later is an idea in the [013 spec](specs/013-completeness/spec.md#replicate-login-failures).
+    That idea widens the 002 spec's scope, which kept the start simple, and its spec records this as a decision.
 
 ## Users
 
