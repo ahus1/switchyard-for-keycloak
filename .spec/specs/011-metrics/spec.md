@@ -25,21 +25,21 @@ Out of scope:
 ### Names and tags
 
 - **R-MET-1** THE extension and the proxy SHALL name their metrics as Keycloak names its own, as Micrometer meters with the prefix `switchyard.`, which Prometheus shows as `switchyard_`, such as `switchyard_capture_items_total`.
-- **R-MET-2** THE metrics SHALL carry only tags with a small, fixed set of values, such as the target cluster, the item type, the capture state, the outcome and whether a switch drains, and no tag for the realm.
+- **R-MET-2** THE metrics SHALL carry only tags with a small, fixed set of values, such as the target cluster, the item type, the capture state, the outcome and whether a switch drains, and no tag for the realm; a tag value that names a value of Switchyard keeps its spelling, such as `GREEN`, `RECORDING` or `USER_UPSERT`, and other values are lower case.
 
 ### Extension
 
-- **R-MET-3** THE extension SHALL count the items each node sends, per type and capture state, such as `switchyard_capture_items_total{type="USER_UPSERT",state="recording"}`; WHILE asleep, it SHALL count the items it would send without reading snapshots or encrypting, with the merge of a transaction's items by user, session and key, so it counts what recording would send (`D-125`).
-- **R-MET-4** WHILE recording, THE extension SHALL measure the JSON size of the batches it sends as a sum and a count, such as `switchyard_capture_batch_bytes_sum` and `_count`, without a maximum or a histogram (`D-125`).
+- **R-MET-3** THE extension SHALL count the items each node sends, per type and capture state, such as `switchyard_capture_items_total{type="USER_UPSERT",state="RECORDING"}`; WHILE asleep, it SHALL count the items it would send without reading snapshots or encrypting, with the merge of a transaction's items by user, session and key, so it counts what recording would send (`D-125`).
+- **R-MET-4** WHILE recording, THE extension SHALL measure the JSON size of the batches it sends as a sum and a count, such as `switchyard_capture_batch_bytes_sum` and `_count`, without buckets (`D-125`); the `_max` series that Micrometer adds stays unused.
 - **R-MET-5** THE extension SHALL measure how long each send to the proxy takes, as a histogram with six fixed buckets around the default dispatch timeout, `300ms`: 25, 50, 100, 200, 300 and 1,000 milliseconds, which are not configurable and do not follow the option.
 - **R-MET-6** WHEN a send does not succeed, THE extension SHALL count it in one counter with the tag `outcome` of `timeout`, `failed` or `rejected`, which is the failure counter of `R-SPI-12` and the number that its `DEBUG` line shows.
-- **R-MET-7** THE extension SHALL measure the wait for the race guard's lock (`CA-12`) as a sum and a count without buckets.
+- **R-MET-7** THE extension SHALL measure the wait for the race guard's lock (`CA-12`) as a sum and a count without buckets; the `_max` series that Micrometer adds stays unused.
 - **R-MET-8** THE extension SHALL count the batches it applies in one counter with the tag `outcome` of `applied` or `rejected`, next to the existing `switchyard_apply_skipped_events_total`.
 
 ### Proxy
 
 - **R-MET-9** THE proxy SHALL expose its metrics at `/q/metrics` on its management port, `9000` by default, next to the status page and the health endpoints, without the shared secret, and with the proxy's TLS settings for the port.
-- **R-MET-10** THE proxy SHALL report per target, for the whole queue, the number of pending batches, their JSON size in bytes as the queue counts it against its limit, the age of the oldest one and the queue's limit, `switchyard.queue.max-size`; and SHALL count the batches it receives in one counter with the tag `outcome` of `accepted` or `rejected`, because the queue is full, its delivery attempts in one counter with the tag `outcome` of `delivered`, `retried` or `failed`, and the items it drops because a logout overtook them.
+- **R-MET-10** THE proxy SHALL report per target, for the whole queue, the number of pending batches, their JSON size in bytes as the queue counts it against its limit, the age of the oldest one and the queue's limit, `switchyard.queue.max-size`; and SHALL count the batches it receives in one counter with the tag `outcome` of `accepted` or `rejected`, because the queue is full, its delivery attempts in one counter with the tag `outcome` of `delivered`, `retried` or `failed`, where a batch given up after the maximum retry time (`R-DLV-5`) counts as `failed`, and the items it drops because a logout overtook them.
 - **R-MET-11** THE proxy SHALL measure per target the replication lag, the time from accepting a batch to its apply at the target, with a tag whether a switch drains, only for batches that found no batch of that target waiting for delivery when the proxy accepted them; batches in delivery, and batches that the claim rules hold back only behind one of the same user or session in delivery (`D-25`), SHALL NOT count as waiting.
   THE proxy SHALL report it as a histogram with six fixed buckets around the default forward timeout, `200ms`: 25, 50, 100, 200, 500 and 1,000 milliseconds, which are not configurable and do not follow the option.
 - **R-MET-12** THE proxy SHALL count per target the seconds that delivery slots are in use, summed over all slots and added when a delivery ends, such as `switchyard_delivery_slot_seconds_total{target="GREEN"}`, and report the configured concurrency, `switchyard.delivery.concurrency`, as a gauge.
@@ -67,7 +67,7 @@ Out of scope:
 
 ### Sandbox
 
-- **R-SBX-24** THE sandbox SHALL run Prometheus, from `quay.io/prometheus/prometheus`, scraping Keycloak's nodes and the proxy and loading the rules file of `R-MET-22`, and Grafana, from `mirror.gcr.io/grafana/grafana`, which loads the distribution's dashboards by provisioning (`D-137`); the nodes SHALL start with `--http-metrics-histograms-enabled=true`.
+- **R-SBX-24** THE sandbox SHALL run Prometheus, from `quay.io/prometheus/prometheus`, scraping Keycloak's nodes and the proxy and loading the rules file of `R-MET-22`, and Grafana, from `mirror.gcr.io/grafana/grafana`, which loads the distribution's dashboards by provisioning (`D-137`); the nodes of the sandbox and of the end-to-end tests SHALL start with `--http-metrics-histograms-enabled=true`.
 - **R-SBX-25** THE sandbox's test without interaction (`R-SBX-9`) SHALL smoke-test Prometheus and Grafana only: both answer as ready, and Grafana lists the distribution's dashboards; the end-to-end tests SHALL NOT start them, though they share the sandbox's environment (`R-SBX-1`).
 
 ### Tests
