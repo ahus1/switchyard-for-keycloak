@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-211.
+Next: T-212.
 
 ## Phase A: investigations
 
@@ -68,7 +68,7 @@ Next: T-211.
 
 ## Phase D: dashboards and sandbox
 
-- [ ] **T-211 The dashboard and the rules file.**
+- [x] **T-211 The dashboard and the rules file.**
   `examples/metrics/` with the dashboard, the rules file, the Prometheus configuration and Grafana's provisioning (`R-MET-21`, `R-MET-22`, `D-219`).
   Prerequisites: T-206, T-209, T-210.
   Done when: the ZIP carries `examples/metrics/`, Prometheus' `promtool check rules` passes on the rules file, and the dashboard loads in Grafana.

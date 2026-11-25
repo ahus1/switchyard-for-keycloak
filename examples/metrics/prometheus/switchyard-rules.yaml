@@ -1,0 +1,123 @@
+# Example alerts for Switchyard; the thresholds are starting points to tune.
+# The `cluster` label of the extension's metrics comes from the scrape configuration in prometheus.yaml.
+groups:
+  - name: switchyard-page
+    rules:
+      - alert: SwitchyardOldestBatchTooOld
+        expr: max by (target) (switchyard_queue_oldest_age_seconds) > 60
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Changes for {{ $labels.target }} have waited more than a minute"
+          description: "The oldest queued batch for {{ $labels.target }} is {{ $value | humanizeDuration }} old. Check that the cluster is ready and applying, and the proxy's status for failed batches."
+
+      - alert: SwitchyardQueueNearLimit
+        expr: switchyard_queue_bytes / switchyard_queue_limit_bytes > 0.8
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The queue for {{ $labels.target }} is over 80% full"
+          description: "The queue holds {{ $value | humanizePercentage }} of its limit. When it is full the proxy rejects batches. Bring the target cluster back, or raise switchyard.queue.max-size."
+
+      - alert: SwitchyardBatchRejected
+        expr: increase(switchyard_queue_received_total{outcome="rejected"}[5m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "The proxy rejected batches for {{ $labels.target }}"
+          description: "The queue was full and refused a batch, so the clusters may differ. Check the queue's size and the target cluster, then resync."
+
+      - alert: SwitchyardDeliveryFailed
+        expr: increase(switchyard_delivery_attempts_total{outcome="failed"}[5m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "The proxy gave up delivering a batch to {{ $labels.target }}"
+          description: "A batch failed for good, so the clusters may differ. Check the proxy's status and log for the batch, and the target cluster's log."
+
+      # The alert for a batch lost to an unreadable line comes with feature 018 (queue spill), with its metric.
+
+  - name: switchyard-warning
+    rules:
+      - alert: SwitchyardSendTimeouts
+        expr: |
+          sum by (cluster) (increase(switchyard_capture_send_failures_total{outcome="timeout"}[10m]))
+            / sum by (cluster) (increase(switchyard_capture_send_seconds_count[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 1% of sends from {{ $labels.cluster }} time out"
+          description: "{{ $value | humanizePercentage }} of the extension's sends to the proxy timed out. Check the proxy's load and the network between them; the timeout is the extension's dispatch-timeout option."
+
+      - alert: SwitchyardAppliesRejected
+        expr: sum by (cluster) (increase(switchyard_apply_batches_total{outcome="rejected"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.cluster }} rejects batches from the proxy"
+          description: "The nodes of {{ $labels.cluster }} refused batches that the proxy delivered. Check the Keycloak log for the reason, such as a version mismatch or a wrong secret."
+
+      - alert: SwitchyardDrainingTooLong
+        expr: switchyard_mode{state=~"DRAINING_TO_.*"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The proxy has been {{ $labels.state }} for 15 minutes"
+          description: "A drain should end within minutes. Check the status for the pending and in-flight batches and the target cluster's readiness."
+
+      - alert: SwitchyardDeliverySaturated
+        expr: |
+          rate(switchyard_delivery_slot_seconds_total[5m]) >= on (target) 0.9 * switchyard_delivery_concurrency
+            and on (target) deriv(switchyard_queue_batches[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Delivery to {{ $labels.target }} cannot keep up"
+          description: "All delivery slots are busy and the queue grows. Check how fast the target cluster applies, or raise switchyard.delivery.concurrency."
+
+      - alert: SwitchyardClusterNotReady
+        expr: |
+          (switchyard_cluster_ready{cluster="BLUE", state="not_ready"} == 1
+              and on () switchyard_mode{state=~"BLUE|DRAINING_TO_GREEN|DRAINING_TO_BLUE"} == 1)
+            or
+          (switchyard_cluster_ready{cluster="GREEN", state="not_ready"} == 1
+              and on () switchyard_mode{state=~"GREEN|DRAINING_TO_GREEN|DRAINING_TO_BLUE"} == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.cluster }} is not ready, and the mode needs it"
+          description: "The mode serves traffic from {{ $labels.cluster }}, or drains with both clusters, but the proxy sees it as not ready. Check its Keycloak nodes and the readiness probe."
+
+  - name: switchyard-info
+    rules:
+      - alert: SwitchyardProxyRestarted
+        expr: process_uptime_seconds{job="switchyard-proxy"} < 300
+        labels:
+          severity: info
+        annotations:
+          summary: "The proxy restarted {{ $value | humanizeDuration }} ago"
+          description: "A restart loses the queue. Check that the clusters still match, and resync if batches were queued."
+
+      - alert: SwitchyardMixedVersionsInCluster
+        expr: count by (cluster) (count by (cluster, version) (switchyard_build_info{cluster!=""})) > 1
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.cluster }} runs more than one extension version"
+          description: "The nodes of {{ $labels.cluster }} run different Switchyard versions. Finish the rolling update, or check for a node that did not restart."
+
+      - alert: SwitchyardWritesRefused
+        expr: sum by (rule) (increase(switchyard_writes_refused_total[5m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "The freeze refused writes under rule {{ $labels.rule }}"
+          description: "Users or administrators tried writes that the freeze refuses. Expected during a switch; if not, check who sends them."
