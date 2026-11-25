@@ -2,7 +2,7 @@
 # Keycloak must run with --metrics-enabled=true; add --http-metrics-histograms-enabled=true for the dashboard's latency heatmaps.
 # The rules file is loaded from the folder of this file.
 global:
-  scrape_interval: 15s
+  scrape_interval: 10s
 
 rule_files:
   - switchyard-rules.yaml

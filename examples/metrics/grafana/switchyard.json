@@ -9,7 +9,7 @@
   "version": 1,
   "editable": true,
   "graphTooltip": 1,
-  "refresh": "30s",
+  "refresh": "10s",
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -117,7 +117,68 @@
             "mode": "thresholds"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLUE"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GREEN"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DRAINING_TO_GREEN"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DRAINING_TO_BLUE"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -154,9 +215,20 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "switchyard_cluster_ready{state=\"ready\"}",
+          "expr": "switchyard_cluster_ready{cluster=\"BLUE\",state=\"ready\"}",
           "legendFormat": "{{cluster}}",
           "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "switchyard_cluster_ready{cluster=\"GREEN\",state=\"ready\"}",
+          "legendFormat": "{{cluster}}",
+          "refId": "B",
           "instant": true,
           "range": false
         }
@@ -386,7 +458,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -412,7 +484,8 @@
           "yHistogram": false
         },
         "rowsFrame": {
-          "layout": "auto"
+          "layout": "auto",
+          "value": "Requests"
         }
       }
     },
@@ -445,7 +518,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -471,7 +544,8 @@
           "yHistogram": false
         },
         "rowsFrame": {
-          "layout": "auto"
+          "layout": "auto",
+          "value": "Requests"
         }
       }
     },
@@ -535,7 +609,112 @@
             }
           ]
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BLUE"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "",
+                        "color": "transparent"
+                      },
+                      "1": {
+                        "text": "active",
+                        "color": "blue"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GREEN"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "",
+                        "color": "transparent"
+                      },
+                      "1": {
+                        "text": "active",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DRAINING_TO_GREEN"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "",
+                        "color": "transparent"
+                      },
+                      "1": {
+                        "text": "active",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DRAINING_TO_BLUE"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "",
+                        "color": "transparent"
+                      },
+                      "1": {
+                        "text": "active",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showValue": "never",
@@ -1072,7 +1251,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -1098,7 +1277,8 @@
           "yHistogram": false
         },
         "rowsFrame": {
-          "layout": "auto"
+          "layout": "auto",
+          "value": "Batches"
         }
       }
     },
