@@ -143,6 +143,49 @@ public class RequestHold {
         return keys;
     }
 
+    /**
+     * The ordering keys that an admin, admin console or SCIM path names (R-PRX-58): {@code u:<id>} after each {@code users} segment
+     * below {@code admin/realms/{realm}/}, {@code s:<id>} for {@code admin/realms/{realm}/sessions/{id}} and {@code u:<id>} for
+     * {@code realms/{realm}/scim/v2/Users/{id}}; every form that Keycloak may resolve counts, a malformed path names nothing.
+     */
+    static Set<String> adminKeys(String path) {
+        Set<String> keys = new HashSet<>();
+        List<List<String>> forms;
+        try {
+            forms = KeycloakPath.forms(path);
+        } catch (KeycloakPath.MalformedPathException e) {
+            return keys;
+        }
+        for (List<String> segments : forms) {
+            int size = segments.size();
+            if (size >= 5 && segments.get(0).equals("admin") && segments.get(1).equals("realms")) {
+                for (int i = 3; i < size - 1; i++) {
+                    if (segments.get(i).equals("users")) {
+                        keys.add("u:" + segments.get(i + 1));
+                    }
+                }
+                if (segments.get(3).equals("sessions")) {
+                    keys.add("s:" + segments.get(4));
+                }
+            } else if (size >= 6 && segments.get(0).equals("realms") && segments.get(2).equals("scim")
+                    && segments.get(3).equals("v2") && segments.get(4).equals("Users")) {
+                keys.add("u:" + segments.get(5));
+            }
+        }
+        return keys;
+    }
+
+    /** The ordering keys of the JWT that an {@code Authorization: Bearer} header carries; an opaque, encrypted, malformed or oversized token names nothing. */
+    static Set<String> bearerKeys(String authorization) {
+        String scheme = "Bearer ";
+        if (authorization == null || authorization.length() > BearerCaller.MAX_HEADER_CHARS
+                || !authorization.regionMatches(true, 0, scheme, 0, scheme.length())) {
+            return Set.of();
+        }
+        String token = authorization.substring(scheme.length()).strip();
+        return token.split("\\.", -1).length == 3 ? tokenKeys(token) : Set.of();
+    }
+
     /** Reads {@code sub} and {@code sid} from the payload of a JWT without checking its signature; anything malformed names nothing. */
     static Set<String> tokenKeys(String jwt) {
         String[] parts = jwt.split("\\.", -1);

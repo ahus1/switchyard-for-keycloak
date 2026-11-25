@@ -163,6 +163,8 @@ public class PublicRoutes {
             }
             Set<String> keys = new HashSet<>(RequestHold.cookieKeys(cookies));
             keys.addAll(RequestHold.parameterKeys(form.body()));
+            keys.addAll(RequestHold.adminKeys(path));
+            keys.addAll(RequestHold.bearerKeys(request.headers().get("Authorization")));
             if (LOGOUT_PATH.matcher(path).matches()) {
                 keys.addAll(RequestHold.parameterKeys(queryOf(request.getURI())));
             }

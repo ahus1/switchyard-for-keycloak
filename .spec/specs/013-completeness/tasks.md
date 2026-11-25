@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-193; T-190 proposes a change of `R-PRX-63` for review.
+Next: T-194 and T-196; T-190 proposes a change of `R-PRX-63` for review.
 
 ## Phase A: investigations
 
@@ -48,7 +48,7 @@ Next: T-193; T-190 proposes a change of `R-PRX-63` for review.
   Prerequisites: T-191.
   Done when: `RequestHoldTest` covers the device and CIBA keys and other grants naming none, and `InMemoryEventStoreTest` shows a CIBA key held by a batch with a single-use key of its realm only, and the delivery order unchanged.
 
-- [ ] **T-197 Admin path and bearer hold keys.**
+- [x] **T-197 Admin path and bearer hold keys.**
   `RequestHold.adminKeys` and `bearerKeys`, added in `PublicRoutes.prepare` while draining (`R-PRX-66`, `R-PRX-67`, `D-212`).
   Done when: `RequestHoldTest` covers each path form of the admin API, `ui-ext`, attack detection and SCIM, other admin paths naming none, and a JWT, a JWE, an opaque, a malformed and an oversized token.
 
