@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-195.
+Next: T-198.
 
 ## Phase A: investigations
 
@@ -38,7 +38,7 @@ Next: T-195.
   Prerequisites: T-190, T-193.
   Done when: `ForwardedParserTest` and `XForwardedRoutingTest` cover the port, `-Ssl: on` with and without `-Proto`, and over `-Proto: http`, the prefix, and malformed values.
 
-- [ ] **T-195 Sending the configured type.**
+- [x] **T-195 Sending the configured type.**
   `PublicRoutes.forwardHeaders` writes `Forwarded` or the `X-Forwarded-*` headers with the prefix of a trusted proxy (`R-PRX-61`, `R-PRX-62`).
   Prerequisites: T-194.
   Done when: `ForwardedHeadersTest` covers the plan's cases against a stub upstream.

@@ -2,7 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -83,30 +83,42 @@ class XForwardedRoutingTest {
     void takesTheClientFromTheXForwardedHeadersOfATrustedPeer() throws Exception {
         var headers = send(HttpClient.newHttpClient(), "X-Forwarded-For", "192.0.2.1, 127.0.0.1", "X-Forwarded-Proto", "https",
                 "X-Forwarded-Host", "idp.example.org", "Forwarded", "for=6.6.6.6");
-        assertEquals("for=192.0.2.1;proto=https;host=idp.example.org", headers.get("Forwarded"));
-        assertTrue(headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+        assertEquals("192.0.2.1", headers.get("X-Forwarded-For"));
+        assertEquals("https", headers.get("X-Forwarded-Proto"));
+        assertEquals("idp.example.org", headers.get("X-Forwarded-Host"));
+        assertNull(headers.get("Forwarded"));
     }
 
     @Test
     void appliesPortSslAndPrefixOfATrustedPeer() throws Exception {
         var headers = send(HttpClient.newHttpClient(), "X-Forwarded-For", "192.0.2.1", "X-Forwarded-Proto", "http", "X-Forwarded-Ssl", "on",
                 "X-Forwarded-Host", "idp.example.org:8080", "X-Forwarded-Port", "8443", "X-Forwarded-Prefix", "/auth/");
-        assertEquals("for=192.0.2.1;proto=https;host=\"idp.example.org:8443\"", headers.get("Forwarded"));
-        assertTrue(headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+        assertEquals("192.0.2.1", headers.get("X-Forwarded-For"));
+        assertEquals("https", headers.get("X-Forwarded-Proto"));
+        assertEquals("idp.example.org:8443", headers.get("X-Forwarded-Host"));
+        assertEquals("/auth", headers.get("X-Forwarded-Prefix"));
+        assertNull(headers.get("X-Forwarded-Port"));
+        assertNull(headers.get("X-Forwarded-Ssl"));
     }
 
     @Test
     void usesTheTrustedPeerItselfWhenItsXForwardedHeadersAreMissingOrMalformed() throws Exception {
-        String own = "for=127.0.0.1;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"";
-        assertEquals(own, send(HttpClient.newHttpClient(), "Forwarded", "for=192.0.2.1").get("Forwarded"));
-        assertEquals(own, send(HttpClient.newHttpClient(), "X-Forwarded-For", "unknown").get("Forwarded"));
+        assertOwn(send(HttpClient.newHttpClient(), "Forwarded", "for=192.0.2.1"), "127.0.0.1");
+        assertOwn(send(HttpClient.newHttpClient(), "X-Forwarded-For", "unknown"), "127.0.0.1");
     }
 
     @Test
     void ignoresTheXForwardedHeadersOfAnUntrustedPeer() throws Exception {
         var untrusted = HttpClient.newBuilder().localAddress(InetAddress.getByName("127.0.0.2")).build();
         var headers = send(untrusted, "X-Forwarded-For", "192.0.2.1", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "evil.example");
-        assertEquals("for=127.0.0.2;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"", headers.get("Forwarded"));
-        assertTrue(headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+        assertOwn(headers, "127.0.0.2");
+    }
+
+    private void assertOwn(Map<String, String> headers, String address) {
+        assertEquals(address, headers.get("X-Forwarded-For"));
+        assertEquals("http", headers.get("X-Forwarded-Proto"));
+        assertEquals("localhost:" + publicUrl.getPort(), headers.get("X-Forwarded-Host"));
+        assertNull(headers.get("X-Forwarded-Prefix"));
+        assertNull(headers.get("Forwarded"));
     }
 }

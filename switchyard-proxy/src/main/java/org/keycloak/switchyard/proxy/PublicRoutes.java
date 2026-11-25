@@ -308,7 +308,25 @@ public class PublicRoutes {
                 request.headers().remove(name);
             }
         }
-        request.putHeader("Forwarded", forwarded(client, incoming, authority));
+        switch (config.proxyHeaders()) {
+            case FORWARDED -> request.putHeader("Forwarded", forwarded(client, incoming, authority));
+            case XFORWARDED -> xForwarded(request, client, incoming, authority);
+        }
+    }
+
+    /** The {@code X-Forwarded-*} form (R-PRX-61, R-PRX-62): the address bare, the port within the host, no {@code -Port} or {@code -Ssl}. */
+    private static void xForwarded(ProxyRequest request, ForwardedParser.Client client, HttpServerRequest incoming, HostAndPort authority) {
+        if (client.address() != null) {
+            request.putHeader("X-Forwarded-For", client.address());
+        }
+        request.putHeader("X-Forwarded-Proto", client.proto() != null ? client.proto() : incoming.isSSL() ? "https" : "http");
+        String host = client.host() != null ? client.host() : authority != null ? authority.toString() : null;
+        if (host != null) {
+            request.putHeader("X-Forwarded-Host", host);
+        }
+        if (client.prefix() != null) {
+            request.putHeader("X-Forwarded-Prefix", "/" + client.prefix());
+        }
     }
 
     /** The client named by a trusted peer's headers, otherwise the peer itself (R-PRX-17, R-PRX-18). */
