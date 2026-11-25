@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-194.
+Next: T-195.
 
 ## Phase A: investigations
 
@@ -33,7 +33,7 @@ Next: T-194.
   `SwitchyardConfig.proxyHeaders()` with `ProxyHeaders`, and `switchyard.trusted-proxy-headers` in `UnknownOptions.REMOVED` (`R-CFG-15`).
   Done when: `ConfigTest` covers the new option and the old one refused as a property and as a variable, naming the new option; `XForwardedRoutingTest` and `ReferencePageTest` use the new name.
 
-- [ ] **T-194 Reading `X-Forwarded-Port`, `-Ssl` and `-Prefix`.**
+- [x] **T-194 Reading `X-Forwarded-Port`, `-Ssl` and `-Prefix`.**
   `ForwardedParser.xForwarded` with T-190's precedence, and the prefix in the client record (`R-PRX-63`).
   Prerequisites: T-190, T-193.
   Done when: `ForwardedParserTest` and `XForwardedRoutingTest` cover the port, `-Ssl: on` with and without `-Proto`, and over `-Proto: http`, the prefix, and malformed values.

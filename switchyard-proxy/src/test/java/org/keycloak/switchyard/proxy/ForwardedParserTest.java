@@ -18,7 +18,12 @@ class ForwardedParserTest {
     }
 
     private static Optional<Client> xForwarded(List<String> forValues, List<String> proto, List<String> host) {
-        return ForwardedParser.xForwarded(forValues, proto, host, TRUSTED);
+        return ForwardedParser.xForwarded(forValues, proto, host, List.of(), List.of(), List.of(), TRUSTED);
+    }
+
+    private static Optional<Client> xForwarded(String proto, String host, String port, String ssl, String prefix) {
+        return ForwardedParser.xForwarded(List.of("192.0.2.1"), proto == null ? List.of() : List.of(proto), host == null ? List.of() : List.of(host),
+                port == null ? List.of() : List.of(port), ssl == null ? List.of() : List.of(ssl), prefix == null ? List.of() : List.of(prefix), TRUSTED);
     }
 
     @Test
@@ -67,6 +72,27 @@ class ForwardedParserTest {
                 xForwarded(List.of("198.51.100.1, 2001:db8::1", "[fd00::2]:80, 10.0.0.1:1234"), List.of("https", "ftp, http"),
                         List.of("a.example, b.example:8443")));
         assertEquals(Optional.of(new Client("10.0.0.1", null, null)), xForwarded(List.of("10.0.0.1, 10.0.0.2"), List.of(), List.of()));
+    }
+
+    @Test
+    void appliesPortSslAndPrefixInTheOrderOfQuarkus() {
+        assertEquals(Optional.of(new Client("192.0.2.1", "https", "idp.example:8443")), xForwarded("https", "idp.example:443", "8443", null, null));
+        assertEquals(Optional.of(new Client("192.0.2.1", "https", "idp.example")), xForwarded("https", "idp.example:8080", "443", null, null));
+        assertEquals(Optional.of(new Client("192.0.2.1", null, "[2001:db8::2]:8443")), xForwarded(null, "[2001:db8::2]:80", "8443", null, null));
+        assertEquals(Optional.of(new Client("192.0.2.1", "https", "idp.example")), xForwarded(null, "idp.example:443", null, "ON", null));
+        assertEquals(Optional.of(new Client("192.0.2.1", "https", "idp.example")), xForwarded("http", "idp.example:443", null, "on", null));
+        assertEquals(Optional.of(new Client("192.0.2.1", "https", "idp.example", "auth/kc")), xForwarded("https", "idp.example", null, null, "//auth/kc/"));
+    }
+
+    @Test
+    void ignoresMalformedPortSslAndPrefix() {
+        for (String port : new String[] {"0", "65536", "x", "-1", "8 0"}) {
+            assertEquals(Optional.of(new Client("192.0.2.1", "http", "idp.example:81")), xForwarded("http", "idp.example:81", port, null, null), port);
+        }
+        assertEquals(Optional.of(new Client("192.0.2.1", "http", "idp.example")), xForwarded("http", "idp.example", null, "off", null));
+        for (String prefix : new String[] {"/", "a b", "a\r\nX: y", "a//b", "/../x", "a?b", "a#b", "%zz", "a\\b"}) {
+            assertEquals(Optional.of(new Client("192.0.2.1", "http", "idp.example")), xForwarded("http", "idp.example", null, null, prefix), prefix);
+        }
     }
 
     @Test

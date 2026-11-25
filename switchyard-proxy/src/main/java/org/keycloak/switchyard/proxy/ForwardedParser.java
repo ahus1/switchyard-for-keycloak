@@ -17,13 +17,18 @@ import java.util.regex.Pattern;
  */
 final class ForwardedParser {
 
-    /** The client; {@code proto} and {@code host} are {@code null} when the headers do not name them. */
-    record Client(String address, String proto, String host) {
+    /** The client; {@code proto}, {@code host} and {@code prefix} are {@code null} when the headers do not name them. */
+    record Client(String address, String proto, String host, String prefix) {
+
+        Client(String address, String proto, String host) {
+            this(address, proto, host, null);
+        }
     }
 
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]+");
     private static final Pattern V4_NODE = Pattern.compile("([0-9.]+)(?::\\d{1,5})?");
     private static final Pattern V6_NODE = Pattern.compile("\\[([0-9A-Fa-f:.]+)](?::\\d{1,5})?");
+    private static final Pattern PREFIX = Pattern.compile("(?:[A-Za-z0-9._~!$&'()*+;=:@-]|%[0-9A-Fa-f]{2})+(?:/(?:[A-Za-z0-9._~!$&'()*+;=:@-]|%[0-9A-Fa-f]{2})+)*");
     private static final Pattern HOST = Pattern.compile("(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+])(?::\\d{1,5})?");
 
     private ForwardedParser() {
@@ -51,8 +56,14 @@ final class ForwardedParser {
         return Optional.of(new Client(node(chosen.get("for"), false), proto, host));
     }
 
+    /**
+     * Applies the headers in the order of Quarkus: {@code -Proto}, {@code -Ssl}, {@code -Host}, {@code -Prefix}, {@code -Port}, {@code -For} (R-PRX-63).
+     * Of several values, the last one counts, as a trusted proxy appends its own.
+     * A {@code -Ssl} other than {@code on}, a {@code -Port} outside 1 to 65535 and a {@code -Prefix} that is not a plain path are ignored;
+     * a {@code -Port} without a host is ignored too, as the host is the connection's.
+     */
     static Optional<Client> xForwarded(List<String> forHeaders, List<String> protoHeaders, List<String> hostHeaders,
-            TrustedProxies trusted) {
+            List<String> portHeaders, List<String> sslHeaders, List<String> prefixHeaders, TrustedProxies trusted) {
         if (forHeaders.isEmpty()) {
             return Optional.empty();
         }
@@ -69,7 +80,35 @@ final class ForwardedParser {
         if (proto != null && (proto = proto(proto)) == null || host != null && !HOST.matcher(host).matches()) {
             return Optional.empty();
         }
-        return Optional.of(new Client(addresses.get(pick(addresses, trusted)), proto, host));
+        if ("on".equalsIgnoreCase(last(sslHeaders))) {
+            proto = "https";
+        }
+        String prefix = prefix(last(prefixHeaders));
+        String port = last(portHeaders);
+        if (host != null && port != null && port.matches("[0-9]{1,5}") && Integer.parseInt(port) >= 1 && Integer.parseInt(port) <= 65535) {
+            host = withoutPort(host) + ":" + Integer.parseInt(port);
+        }
+        if (host != null && proto != null && host.endsWith(proto.equals("https") ? ":443" : ":80")) {
+            host = withoutPort(host);
+        }
+        return Optional.of(new Client(addresses.get(pick(addresses, trusted)), proto, host, prefix));
+    }
+
+    private static String withoutPort(String host) {
+        int colon = host.lastIndexOf(':');
+        return colon > host.lastIndexOf(']') ? host.substring(0, colon) : host;
+    }
+
+    /** The path without its leading and trailing slashes, or {@code null} when empty or not made of plain path segments. */
+    private static String prefix(String value) {
+        if (value == null) {
+            return null;
+        }
+        String path = value.replaceAll("^/+|/+$", "");
+        if (!PREFIX.matcher(path).matches() || List.of(path.split("/")).stream().anyMatch(s -> s.equals(".") || s.equals(".."))) {
+            return null;
+        }
+        return path;
     }
 
     /** Walks from right to left to the first address that is not a trusted proxy; the leftmost one if all are trusted. */

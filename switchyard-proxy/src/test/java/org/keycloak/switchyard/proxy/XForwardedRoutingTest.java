@@ -88,6 +88,14 @@ class XForwardedRoutingTest {
     }
 
     @Test
+    void appliesPortSslAndPrefixOfATrustedPeer() throws Exception {
+        var headers = send(HttpClient.newHttpClient(), "X-Forwarded-For", "192.0.2.1", "X-Forwarded-Proto", "http", "X-Forwarded-Ssl", "on",
+                "X-Forwarded-Host", "idp.example.org:8080", "X-Forwarded-Port", "8443", "X-Forwarded-Prefix", "/auth/");
+        assertEquals("for=192.0.2.1;proto=https;host=\"idp.example.org:8443\"", headers.get("Forwarded"));
+        assertTrue(headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+    }
+
+    @Test
     void usesTheTrustedPeerItselfWhenItsXForwardedHeadersAreMissingOrMalformed() throws Exception {
         String own = "for=127.0.0.1;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"";
         assertEquals(own, send(HttpClient.newHttpClient(), "Forwarded", "for=192.0.2.1").get("Forwarded"));

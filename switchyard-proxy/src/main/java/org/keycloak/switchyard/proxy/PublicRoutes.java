@@ -319,7 +319,8 @@ public class PublicRoutes {
             var client = switch (config.proxyHeaders()) {
                 case FORWARDED -> ForwardedParser.forwarded(headers.getAll("Forwarded"), trustedProxies);
                 case XFORWARDED -> ForwardedParser.xForwarded(headers.getAll("X-Forwarded-For"), headers.getAll("X-Forwarded-Proto"),
-                        headers.getAll("X-Forwarded-Host"), trustedProxies);
+                        headers.getAll("X-Forwarded-Host"), headers.getAll("X-Forwarded-Port"), headers.getAll("X-Forwarded-Ssl"),
+                        headers.getAll("X-Forwarded-Prefix"), trustedProxies);
             };
             if (client.isPresent()) {
                 return client.get();
