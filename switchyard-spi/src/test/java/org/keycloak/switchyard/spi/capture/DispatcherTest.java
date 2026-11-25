@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -23,6 +24,7 @@ import java.util.logging.Logger;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.TraceFlags;
@@ -45,6 +47,7 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
 /**
  * A proxy that rejects a batch neither fails the request nor logs the batch contents (R-SPI-10, R-SPI-12).
@@ -81,12 +84,18 @@ class DispatcherTest {
     };
     private final List<String> traceparents = new CopyOnWriteArrayList<>();
     private HttpServer ingestion;
+    private volatile long delayMillis;
 
     @BeforeEach
     void start() throws IOException {
         ingestion = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         ingestion.createContext("/", exchange -> {
             exchange.getRequestBody().readAllBytes();
+            try {
+                Thread.sleep(delayMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             traceparents.add(String.valueOf(exchange.getRequestHeaders().getFirst("traceparent")));
             exchange.sendResponseHeaders(503, -1);
             exchange.close();
@@ -102,8 +111,12 @@ class DispatcherTest {
     }
 
     private Dispatcher dispatcher() {
+        return dispatcher(ingestion.getAddress().getPort(), Duration.ofSeconds(2));
+    }
+
+    private Dispatcher dispatcher(int port, Duration timeout) {
         Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), SECRET, Duration.ofSeconds(2), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
+                URI.create("http://127.0.0.1:" + port), SECRET, timeout, SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")));
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
         return dispatcher;
@@ -126,6 +139,48 @@ class DispatcherTest {
         assertTrue(logged.stream().anyMatch(m -> m.endsWith("to resync, send {\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u1\"},{\"id\":\"s2\"}],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}")),
                 logged.toString());
         assertFalse(logged.stream().anyMatch(m -> m.contains(SECRET) || m.contains("the-password-hash")), logged.toString());
+    }
+
+    // R-MET-4 … R-MET-6
+    @Test
+    void sendIsMeasuredAndARejectionCounted() {
+        Dispatcher dispatcher = dispatcher();
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        dispatcher.metrics(SwitchyardMetrics.of(registry));
+        byte[] body = BODY.getBytes(StandardCharsets.UTF_8);
+
+        dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), body);
+
+        assertEquals(1, registry.get("switchyard.capture.send").timer().count());
+        assertEquals(body.length, registry.get("switchyard.capture.batch.bytes").summary().totalAmount());
+        assertEquals(1, failures(registry, "rejected"));
+        assertEquals(0, failures(registry, "timeout") + failures(registry, "failed"));
+    }
+
+    // R-MET-6, R-TRC-4: the span keeps "failed" for a timeout, the counter tells it apart
+    @Test
+    void timeoutIsCountedApartFromAFailure() throws IOException {
+        delayMillis = 1_000;
+        Dispatcher slow = dispatcher(ingestion.getAddress().getPort(), Duration.ofMillis(100));
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        slow.metrics(SwitchyardMetrics.of(registry));
+        int closed;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closed = socket.getLocalPort();
+        }
+        Dispatcher refused = dispatcher(closed, Duration.ofSeconds(2));
+        refused.metrics(SwitchyardMetrics.of(registry));
+
+        assertEquals("failed", slow.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8)));
+        assertEquals("failed", refused.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(1, failures(registry, "timeout"));
+        assertEquals(1, failures(registry, "failed"));
+        assertEquals(2, registry.get("switchyard.capture.send").timer().count());
+    }
+
+    private static double failures(SimpleMeterRegistry registry, String outcome) {
+        return registry.get("switchyard.capture.send.failures").tag("outcome", outcome).counter().count();
     }
 
     // R-TRC-1

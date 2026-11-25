@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-205.
+Next: T-206.
 
 ## Phase A: investigations
 
@@ -34,7 +34,7 @@ Next: T-205.
   Prerequisites: T-201.
   Done when: `SwitchyardMetricsTest` covers the no-op without a registry and every meter with its fixed tags present from the start, and `ApplyIT` reads the apply counts on a node's scrape.
 
-- [ ] **T-205 The capture metrics while recording.**
+- [x] **T-205 The capture metrics while recording.**
   The items per type and state, the batch size, the send time with its six buckets, the failure counter with `timeout` told from `failed`, and the guard's lock wait (`R-MET-3`, `R-MET-4`, `R-MET-5`, `R-MET-6`, `R-MET-7`, `R-SPI-12`).
   Prerequisites: T-204.
   Done when: `CaptureContextTest` and `DispatcherTest` cover the counts per type and each send outcome, the dispatch span keeps `failed` for a timeout, the guard's wait is covered in the test that holds the lock already, and `ApplyIT` reads the capture counts on a node's scrape.

@@ -36,6 +36,7 @@ import org.keycloak.models.session.UserSessionPersisterProvider;
 import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.common.ClusterName;
@@ -567,6 +568,7 @@ public final class CaptureContext {
             UUID batchId = UUID.randomUUID();
             SwitchyardBatch batch = batch(batchId, dispatcher, realm, items, null, mode != Mode.GUARDED);
             byte[] body = MAPPER.writeValueAsBytes(batch);
+            dispatcher.metrics().items(items, CaptureState.RECORDING);
             BatchSummary summary = BatchSummary.of(batchId, realm.getName(), batch.items());
             ClusterName source = dispatcher.config().cluster();
             Tracing.describe(span, batchId, realm.getName(), source, source.peer(), Version.VERSION, batch.items(), mode == Mode.GUARDED);

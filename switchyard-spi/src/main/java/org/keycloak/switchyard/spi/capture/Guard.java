@@ -23,6 +23,7 @@ import org.keycloak.models.jpa.session.PersistentUserSessionEntity;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.storage.jpa.entity.FederatedUser;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
 /**
  * Locks the stored rows of users and sessions in a transaction of its own and runs a read and send under the lock, so the
@@ -35,6 +36,12 @@ class Guard {
     private static final long FIRST_BACKOFF_MILLIS = 5;
     private static final long MAX_BACKOFF_MILLIS = 50;
     private static final AttributeKey<Long> ATTEMPT = AttributeKey.longKey("switchyard.attempt");
+
+    private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
+
+    void metrics(SwitchyardMetrics metrics) {
+        this.metrics = metrics;
+    }
 
     /** The work in the guard's transaction; {@code rows} is {@code null} when it runs without the lock. */
     @FunctionalInterface
@@ -74,6 +81,8 @@ class Guard {
      * taken in time, so the work did not run. The work does not run if the realm no longer exists.
      */
     boolean run(KeycloakSession origin, String realmId, Collection<String> users, Collection<String> sessions, long deadlineNanos, Work work) {
+        long start = System.nanoTime();
+        SwitchyardMetrics metrics = this.metrics;
         List<String> userIds = users.stream().distinct().sorted().toList();
         List<String> sessionIds = sessions.stream().distinct().sorted().toList();
         long backoff = FIRST_BACKOFF_MILLIS;
@@ -81,6 +90,8 @@ class Guard {
             try {
                 transaction(origin, realmId, (session, realm) -> {
                     Rows rows = lock(session, userIds, sessionIds);
+                    // R-MET-7: over all attempts, until the lock is taken
+                    metrics.lockWait(System.nanoTime() - start);
                     if (realm != null) {
                         work.run(session, realm, rows);
                     }
@@ -97,6 +108,7 @@ class Guard {
             }
             long remaining = deadlineNanos - System.nanoTime();
             if (remaining <= 0) {
+                metrics.lockWait(System.nanoTime() - start);
                 return false;
             }
             // Full jitter keeps nodes that wait for the same row from retrying in step.

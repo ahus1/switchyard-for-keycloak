@@ -115,9 +115,17 @@ class ApplyIT {
     @Test
     void sessionKeepsItsStartTimeAndItsRefreshTokenWorks() {
         Secrets secrets = environment.secrets();
-        TestUser user = createUser(environment.blueNode());
-        JsonNode tokens = new Browser(environment.publicUrl(), environment.blueNode().baseUrl())
+        KeycloakNode blue = environment.blueNode();
+        String syncs = "switchyard_capture_items_total{state=\"RECORDING\",type=\"SESSION_SYNC\"";
+        String sends = "switchyard_capture_send_seconds_count";
+        double syncsBefore = scrape(blue, syncs);
+        double sendsBefore = scrape(blue, sends);
+        TestUser user = createUser(blue);
+        JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl())
                 .login(user.username(), user.password(), secrets.clientSecret());
+        // R-MET-3, R-MET-5: the source's scrape counts the login's session and its send
+        assertTrue(scrape(blue, syncs) > syncsBefore);
+        assertTrue(scrape(blue, sends) > sendsBefore);
         String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
         String userId = user.id();
         JsonNode source = session(environment.blueNode(), userId, sid);
@@ -600,21 +608,22 @@ class ApplyIT {
     }
 
     private static double skippedEvents(String kind) {
-        return scrape("switchyard_apply_skipped_events_total{kind=\"" + kind + "\"");
+        return scrape(target, "switchyard_apply_skipped_events_total{kind=\"" + kind + "\"");
     }
 
     private static double appliedBatches(String outcome) {
-        return scrape("switchyard_apply_batches_total{outcome=\"" + outcome + "\"");
+        return scrape(target, "switchyard_apply_batches_total{outcome=\"" + outcome + "\"");
     }
 
     // Keycloak's metrics endpoint in the Prometheus format, which adds _total to a counter's name
-    private static double scrape(String prefix) {
+    private static double scrape(KeycloakNode node, String prefix) {
         try {
-            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(target.managementUrl() + "/metrics")).build(),
+            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(node.managementUrl() + "/metrics")).build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, response.statusCode());
             return response.body().lines().filter(line -> line.startsWith(prefix))
-                    .mapToDouble(line -> Double.parseDouble(line.substring(line.indexOf("} ") + 2).split(" ")[0])).sum();
+                    .map(line -> line.contains("}") ? line.substring(line.indexOf('}') + 1) : line.substring(prefix.length()))
+                    .mapToDouble(value -> Double.parseDouble(value.trim().split(" ")[0])).sum();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {

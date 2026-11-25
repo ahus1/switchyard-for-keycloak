@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -76,6 +77,7 @@ public final class Dispatcher {
     /** Set once in the listener factory's {@code postInit}, when Keycloak's registry is in place (D-215). */
     public void metrics(SwitchyardMetrics metrics) {
         this.metrics = metrics;
+        guard.metrics(metrics);
     }
 
     /** Whether the node captures; every capture entry point returns at once while it does not (R-CAP-3, D-75). */
@@ -88,21 +90,29 @@ public final class Dispatcher {
      * Returns the outcome for the dispatch span: {@code sent}, {@code rejected} or {@code failed} (R-TRC-4).
      */
     String send(BatchSummary summary, byte[] body) {
+        SwitchyardMetrics metrics = this.metrics;
+        metrics.batchBytes(body.length);
+        long start = System.nanoTime();
         try {
             HttpResponse<String> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.ofString());
+            metrics.send(System.nanoTime() - start);
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
                 return "sent";
             }
             // R-STA-10: the proxy's refusal names the reason, such as both Switchyard versions
             String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
-            dispatchFailed(summary, "the proxy responded " + response.statusCode() + refusal);
+            dispatchFailed(summary, "the proxy responded " + response.statusCode() + refusal, SwitchyardMetrics.Failure.REJECTED);
             return "rejected";
         } catch (IOException e) {
-            dispatchFailed(summary, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+            metrics.send(System.nanoTime() - start);
+            // the span keeps "failed" for a timeout (R-TRC-4); the counter tells them apart (R-MET-6)
+            dispatchFailed(summary, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()),
+                    e instanceof HttpTimeoutException ? SwitchyardMetrics.Failure.TIMEOUT : SwitchyardMetrics.Failure.FAILED);
         } catch (InterruptedException e) {
+            metrics.send(System.nanoTime() - start);
             Thread.currentThread().interrupt();
-            dispatchFailed(summary, "interrupted");
+            dispatchFailed(summary, "interrupted", SwitchyardMetrics.Failure.FAILED);
         }
         return "failed";
     }
@@ -132,7 +142,8 @@ public final class Dispatcher {
     }
 
     // R-SPI-25: the line carries the resync request that heals the batch
-    private void dispatchFailed(BatchSummary summary, String reason) {
+    private void dispatchFailed(BatchSummary summary, String reason, SwitchyardMetrics.Failure failure) {
+        metrics.sendFailed(failure);
         long failures = dispatchFailures.incrementAndGet();
         LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, json(summary.resync()));
         LOG.debugf("Dispatch failures: %d", failures);

@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi;
 
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
+import com.fasterxml.jackson.annotation.JsonSubTypes;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.SwitchyardPayload;
 
 /**
  * The extension's meters, created once for the fixed sets of their tags, so the hooks look up nothing by name;
@@ -20,6 +32,24 @@ public class SwitchyardMetrics {
     static final String APPLY_BATCHES = "switchyard.apply.batches";
     static final String SKIPPED_EVENTS = "switchyard.apply.skipped.events";
     static final String BUILD_INFO = "switchyard.build.info";
+    static final String CAPTURE_ITEMS = "switchyard.capture.items";
+    static final String BATCH_BYTES = "switchyard.capture.batch.bytes";
+    static final String SEND = "switchyard.capture.send";
+    static final String SEND_FAILURES = "switchyard.capture.send.failures";
+    static final String LOCK_WAIT = "switchyard.guard.lock.wait";
+
+    /** The wire type of each item class, as the batch names it. */
+    static final Map<Class<?>, String> TYPES = Arrays.stream(SwitchyardPayload.class.getAnnotation(JsonSubTypes.class).value())
+            .collect(Collectors.toUnmodifiableMap(JsonSubTypes.Type::value, JsonSubTypes.Type::name));
+
+    /** The outcome of a send that did not succeed (R-MET-6). */
+    public enum Failure {
+        TIMEOUT, FAILED, REJECTED;
+
+        String tag() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
 
     private SwitchyardMetrics() {
     }
@@ -43,11 +73,45 @@ public class SwitchyardMetrics {
     public void skippedEvent(String kind) {
     }
 
+    /** Whether the meters count; the hooks skip the work for a count while they do not (R-MET-19). */
+    public boolean enabled() {
+        return false;
+    }
+
+    /** Counts the items of a batch per wire type in the capture state (R-MET-3). */
+    public void items(List<SwitchyardPayload> items, CaptureState state) {
+    }
+
+    /** Counts {@code count} items of the wire type in the capture state (R-MET-3). */
+    public void items(String type, CaptureState state, int count) {
+    }
+
+    /** The JSON size of a batch sent (R-MET-4). */
+    public void batchBytes(int bytes) {
+    }
+
+    /** The duration of a send to the proxy, whatever its outcome (R-MET-5). */
+    public void send(long nanos) {
+    }
+
+    /** A send that did not succeed (R-MET-6). */
+    public void sendFailed(Failure failure) {
+    }
+
+    /** The wait for the race guard's lock, until taken or given up (R-MET-7). */
+    public void lockWait(long nanos) {
+    }
+
     private static final class Active extends SwitchyardMetrics {
 
         private final Counter applied;
         private final Counter rejected;
         private final Map<String, Counter> skipped;
+        private final Map<String, Map<CaptureState, Counter>> items = new HashMap<>();
+        private final DistributionSummary batchBytes;
+        private final Timer send;
+        private final Map<Failure, Counter> failures = new EnumMap<>(Failure.class);
+        private final Timer lockWait;
 
         Active(MeterRegistry registry) {
             Gauge.builder(BUILD_INFO, () -> 1).tag("version", Switchyard.VERSION)
@@ -55,6 +119,25 @@ public class SwitchyardMetrics {
             applied = applyBatches(registry, "applied");
             rejected = applyBatches(registry, "rejected");
             skipped = Map.of("user", skippedEvents(registry, "user"), "admin", skippedEvents(registry, "admin"));
+            for (String type : TYPES.values()) {
+                Map<CaptureState, Counter> perState = new EnumMap<>(CaptureState.class);
+                for (CaptureState state : CaptureState.values()) {
+                    perState.put(state, Counter.builder(CAPTURE_ITEMS).tag("type", type).tag("state", state.name())
+                            .description("Items this node sends while recording, or would send while asleep").register(registry));
+                }
+                items.put(type, perState);
+            }
+            batchBytes = DistributionSummary.builder(BATCH_BYTES).baseUnit("bytes")
+                    .description("The JSON size of the batches this node sends").register(registry);
+            send = Timer.builder(SEND)
+                    .serviceLevelObjectives(Duration.ofMillis(25), Duration.ofMillis(50), Duration.ofMillis(100), Duration.ofMillis(200),
+                            Duration.ofMillis(300), Duration.ofSeconds(1))
+                    .description("The time of a send to the proxy").register(registry);
+            for (Failure failure : Failure.values()) {
+                failures.put(failure, Counter.builder(SEND_FAILURES).tag("outcome", failure.tag())
+                        .description("Sends to the proxy that did not succeed").register(registry));
+            }
+            lockWait = Timer.builder(LOCK_WAIT).description("The wait for the race guard's lock").register(registry);
         }
 
         private static Counter applyBatches(MeterRegistry registry, String outcome) {
@@ -75,6 +158,42 @@ public class SwitchyardMetrics {
         @Override
         public void skippedEvent(String kind) {
             skipped.get(kind).increment();
+        }
+
+        @Override
+        public boolean enabled() {
+            return true;
+        }
+
+        @Override
+        public void items(List<SwitchyardPayload> batch, CaptureState state) {
+            batch.stream().collect(Collectors.groupingBy(item -> TYPES.get(item.getClass()), Collectors.counting()))
+                    .forEach((type, count) -> items(type, state, count.intValue()));
+        }
+
+        @Override
+        public void items(String type, CaptureState state, int count) {
+            items.get(type).get(state).increment(count);
+        }
+
+        @Override
+        public void batchBytes(int bytes) {
+            batchBytes.record(bytes);
+        }
+
+        @Override
+        public void send(long nanos) {
+            send.record(Duration.ofNanos(nanos));
+        }
+
+        @Override
+        public void sendFailed(Failure failure) {
+            failures.get(failure).increment();
+        }
+
+        @Override
+        public void lockWait(long nanos) {
+            lockWait.record(Duration.ofNanos(nanos));
         }
     }
 }

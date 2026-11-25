@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -29,6 +30,9 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,6 +83,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.util.TokenUtil;
 
 /**
@@ -99,6 +104,7 @@ class CaptureContextTest {
     private final Set<String> federatedRows = new HashSet<>();
     private HttpServer ingestion;
     private Dispatcher dispatcher;
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
     private final class FakeGuard extends Guard {
 
@@ -147,6 +153,7 @@ class CaptureContextTest {
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")), new FakeGuard());
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
+        dispatcher.metrics(SwitchyardMetrics.of(registry));
     }
 
     @AfterEach
@@ -180,6 +187,11 @@ class CaptureContextTest {
         assertEquals(List.of("session-1"), batch.sessionIds());
         assertNull(batch.unguarded());
         assertEquals(Version.VERSION, batch.sourceVersion(), "R-SPI-45, also for resync batches, which the same builder makes");
+        // R-MET-3, R-MET-7
+        assertEquals(batch.items().size(), registry.find("switchyard.capture.items").tag("state", "RECORDING").counters().stream()
+                .mapToDouble(Counter::count).sum());
+        assertEquals(1, registry.get("switchyard.capture.items").tag("type", "SESSION_LOGOUT").tag("state", "RECORDING").counter().count());
+        assertEquals(1, registry.get("switchyard.guard.lock.wait").timer().count());
     }
 
     @Test
@@ -201,6 +213,10 @@ class CaptureContextTest {
         assertEquals(1, received.get());
         assertEquals(true, new ObjectMapper().readValue(lastBody.get(), SwitchyardBatch.class).unguarded());
         assertEquals(1, dispatcher.guardTimeouts());
+        // R-MET-7: one wait over all attempts, until the deadline
+        Timer wait = registry.get("switchyard.guard.lock.wait").timer();
+        assertEquals(1, wait.count());
+        assertTrue(wait.totalTime(TimeUnit.MILLISECONDS) >= 450, String.valueOf(wait.totalTime(TimeUnit.MILLISECONDS)));
     }
 
     @Test

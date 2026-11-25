@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -39,6 +43,17 @@ class SwitchyardMetricsTest {
         for (String kind : new String[] {"user", "admin"}) {
             assertEquals(0, registry.get(SwitchyardMetrics.SKIPPED_EVENTS).tag("kind", kind).counter().count());
         }
+        assertEquals(13 * 2, registry.find(SwitchyardMetrics.CAPTURE_ITEMS).counters().size(), "every item type in both capture states");
+        assertEquals(0, registry.get(SwitchyardMetrics.CAPTURE_ITEMS).tag("type", "USER_SESSIONS").tag("state", "SLEEPING").counter().count());
+        for (SwitchyardMetrics.Failure failure : SwitchyardMetrics.Failure.values()) {
+            assertEquals(0, registry.get(SwitchyardMetrics.SEND_FAILURES).tag("outcome", failure.tag()).counter().count());
+        }
+        assertEquals(0, registry.get(SwitchyardMetrics.BATCH_BYTES).summary().count());
+        assertEquals(0, registry.get(SwitchyardMetrics.SEND).timer().count());
+        // R-MET-5: the six fixed buckets
+        assertEquals(List.of(0.025, 0.05, 0.1, 0.2, 0.3, 1.0), Arrays.stream(registry.get(SwitchyardMetrics.SEND).timer().takeSnapshot().histogramCounts())
+                .map(bucket -> bucket.bucket(TimeUnit.SECONDS)).toList());
+        assertEquals(0, registry.get(SwitchyardMetrics.LOCK_WAIT).timer().count());
     }
 
     /** R-MET-8: a 204 counts as applied, every other answer as rejected. */
