@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-194 and T-196; T-190 proposes a change of `R-PRX-63` for review.
+Next: T-194 and T-196.
 
 ## Phase A: investigations
 
