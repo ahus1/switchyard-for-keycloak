@@ -1,6 +1,6 @@
 # 013 Fitting into existing setups: tasks
 
-Status: draft; not reviewed.
+Status: accepted.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the headers and the holds, then the proxy, the end-to-end tests and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-190, once the tasks are approved.
+Next: T-190.
 
 ## Phase A: investigations
 
