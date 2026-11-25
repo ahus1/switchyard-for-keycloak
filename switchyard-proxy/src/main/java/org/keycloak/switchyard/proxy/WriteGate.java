@@ -48,6 +48,9 @@ public class WriteGate {
     WriteStats stats;
 
     @Inject
+    ProxyMetrics metrics;
+
+    @Inject
     OperatorRules operatorRules;
 
     private final RateLimitedLog refusals = new RateLimitedLog(LOG);
@@ -193,7 +196,7 @@ public class WriteGate {
         if (pending == null || status == 404 || status == 405) {
             return;
         }
-        stats.unknown(pending.key());
+        metrics.writeUnknown(stats.unknown(pending.key()));
         sleepingWrites.warnCounted(pending.key(), count -> "Forwarded an unknown write " + LogValues.quote(pending.key(), LOGGED_KEY_CHARS)
                 + " while Switchyard sleeps: " + count + " since the last line" + pending.caller()
                 + "; add a rule for it to the rules file before waking Switchyard");
@@ -215,7 +218,7 @@ public class WriteGate {
         String path = request.getURI().split("\\?", 2)[0];
         if (classification.kind() == Classification.Kind.UNKNOWN) {
             String reference = reference("unknown:" + classification.key());
-            stats.unknown(classification.key());
+            metrics.writeRefused(stats.unknown(classification.key()));
             stats.refused(StatusCode.UNKNOWN_WRITE);
             refusals.warnCounted("unknown:" + classification.key(), count -> "Refused an unknown write " + LogValues.quote(classification.key(), LOGGED_KEY_CHARS)
                     + ": " + count + " refused since the last line, reference " + reference + caller);
@@ -227,6 +230,7 @@ public class WriteGate {
         StatusCode code = rule.code() == null ? StatusCode.STRUCTURAL_FREEZE : StatusCode.valueOf(rule.code());
         String reference = reference("rule:" + rule.name());
         stats.refused(code);
+        metrics.writeRefused(rule.name());
         refusals.infoCounted("rule:" + rule.name(), count -> "Refused a write with " + code + " by the rule " + LogValues.quote(rule.name(), LOGGED_KEY_CHARS)
                 + ": " + count + " refused since the last line, reference " + reference + caller);
         debug(reference, method, path, caller);

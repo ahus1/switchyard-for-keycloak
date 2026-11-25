@@ -46,10 +46,15 @@ public class ProxyMetrics {
     /** Around the default forward timeout, 200 ms; not configurable (R-MET-11). */
     private static final Duration[] LAG_BUCKETS = {Duration.ofMillis(25), Duration.ofMillis(50), Duration.ofMillis(100), Duration.ofMillis(200),
         Duration.ofMillis(500), Duration.ofMillis(1000)};
+    static final String HOLD_REQUESTS = "switchyard.hold.requests";
+    static final String WRITES_REFUSED = "switchyard.writes.refused";
+    static final String WRITES_UNKNOWN = "switchyard.writes.unknown";
     static final String UNKNOWN = "UNKNOWN";
 
     private final Map<ClusterName, Map<Boolean, Timer>> lags = new EnumMap<>(ClusterName.class);
     private final Clock clock;
+    private final MeterRegistry registry;
+    private final Map<ClusterName, Map<Boolean, Counter>> holds = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> slotSeconds = new EnumMap<>(ClusterName.class);
@@ -65,6 +70,7 @@ public class ProxyMetrics {
     ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
             Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
         this.clock = clock;
+        this.registry = registry;
         registerState(registry, version, states, readiness, observed);
         registerQueues(registry, store, config, clock);
     }
@@ -85,6 +91,23 @@ public class ProxyMetrics {
             Duration lag = Duration.between(queued.acceptedAt(), clock.instant());
             lags.get(target).get(queued.draining()).record(lag.isNegative() ? Duration.ZERO : lag);
         }
+    }
+
+    /** Counts a held request that ended with the batch applied ({@code released}) or with the hold timeout. */
+    void held(ClusterName target, boolean timedOut) {
+        holds.get(target).get(timedOut).increment();
+    }
+
+    /** Counts a refused write by the name of the rule that refused it, or the bounded key of an unknown write (R-MET-15, R-MET-16). */
+    void writeRefused(String rule) {
+        Counter.builder(WRITES_REFUSED).tag("rule", rule).description("Writes refused during the freeze, by rule or by the key of an unknown write")
+                .register(registry).increment();
+    }
+
+    /** Counts an unknown write forwarded while Switchyard sleeps, by its bounded key (R-MET-16). */
+    void writeUnknown(String key) {
+        Counter.builder(WRITES_UNKNOWN).tag("key", key).description("Unknown writes forwarded while Switchyard sleeps, by key")
+                .register(registry).increment();
     }
 
     /** Adds the time a delivery held its slot. */
@@ -123,6 +146,12 @@ public class ProxyMetrics {
                         .description("The time from accepting a batch that found no batch waiting to its apply at the target").register(registry));
             }
             lags.put(target, perDraining);
+            Map<Boolean, Counter> perHold = new java.util.HashMap<>();
+            for (boolean timeout : new boolean[] {true, false}) {
+                perHold.put(timeout, Counter.builder(HOLD_REQUESTS).tag("target", tag).tag("outcome", timeout ? "timeout" : "released")
+                        .description("Requests held for a batch to apply, by outcome").register(registry));
+            }
+            holds.put(target, perHold);
             slotSeconds.put(target, Counter.builder(DELIVERY_SLOT).tag("target", tag).baseUnit("seconds")
                     .description("The seconds that delivery slots were in use, summed over all slots").register(registry));
             Gauge.builder(DELIVERY_CONCURRENCY, () -> config.delivery().concurrency()).tag("target", tag)

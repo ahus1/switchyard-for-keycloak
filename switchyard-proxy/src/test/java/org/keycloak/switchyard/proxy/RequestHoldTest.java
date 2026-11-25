@@ -2,14 +2,101 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.vertx.core.Future;
+import io.vertx.core.Vertx;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
 import java.util.Base64;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.SingleUseKeys;
 
 class RequestHoldTest {
+
+    private static Vertx vertx;
+
+    @BeforeAll
+    static void startVertx() {
+        vertx = Vertx.vertx();
+    }
+
+    @AfterAll
+    static void stopVertx() throws Exception {
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private final MeterRegistry registry = new SimpleMeterRegistry();
+    private final InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+
+    private RequestHold hold(String maxRequests) {
+        Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.hold.timeout", "150ms");
+        properties.put("switchyard.hold.max-requests", maxRequests);
+        SwitchyardConfig config = ConfigTest.map(properties);
+        RequestHold hold = new RequestHold();
+        hold.vertx = vertx;
+        hold.config = config;
+        hold.store = store;
+        hold.metrics = ProxyMetricsTest.create(registry, config, store);
+        return hold;
+    }
+
+    private double held(String target, String outcome) {
+        return registry.get("switchyard.hold.requests").tags("target", target, "outcome", outcome).counter().count();
+    }
+
+    private static void wait(Future<Void> future) throws Exception {
+        future.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void countsAHeldRequestReleasedWhenItsBatchIsApplied() throws Exception {
+        long seqId = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        store.claimNext(ClusterName.GREEN, 1);
+        vertx.setTimer(40, id -> store.complete(seqId, DeliveryOutcome.APPLIED, null));
+
+        wait(hold("10").await(ClusterName.GREEN, Set.of("u:a")));
+
+        assertEquals(1, held("GREEN", "released"));
+        assertEquals(0, held("GREEN", "timeout"));
+        assertEquals(0, held("BLUE", "released"));
+    }
+
+    @Test
+    void countsAHeldRequestThatTimedOut() throws Exception {
+        store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+
+        wait(hold("10").await(ClusterName.GREEN, Set.of("u:a")));
+
+        assertEquals(1, held("GREEN", "timeout"));
+        assertEquals(0, held("GREEN", "released"));
+    }
+
+    @Test
+    void doesNotCountARequestThatOverflowsTheLimitOrNeedsNoHold() throws Exception {
+        store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        RequestHold hold = hold("1");
+
+        Future<Void> first = hold.await(ClusterName.GREEN, Set.of("u:a"));
+        wait(hold.await(ClusterName.GREEN, Set.of("u:a")));
+        wait(hold.await(ClusterName.GREEN, Set.of("u:other")));
+        assertEquals(0, held("GREEN", "timeout") + held("GREEN", "released"), "neither the overflow nor the free request counts");
+        wait(first);
+
+        assertEquals(1, held("GREEN", "timeout") + held("GREEN", "released"));
+        assertTrue(hold.overflows(ClusterName.GREEN) == 1);
+    }
 
     private static String jwt(String payload) {
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();

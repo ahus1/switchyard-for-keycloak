@@ -51,6 +51,9 @@ public class RequestHold {
     @Inject
     SwitchyardEventStore store;
 
+    @Inject
+    ProxyMetrics metrics;
+
     private final Map<ClusterName, Counters> counters = new EnumMap<>(ClusterName.class);
 
     public RequestHold() {
@@ -101,6 +104,7 @@ public class RequestHold {
             if (open) {
                 c.timeouts.incrementAndGet();
             }
+            metrics.held(target, open);
             c.current.decrementAndGet();
             record(span, (System.nanoTime() - start) / 1_000_000, open ? "timeout" : "released");
             done.complete();

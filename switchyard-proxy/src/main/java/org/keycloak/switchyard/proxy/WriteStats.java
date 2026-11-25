@@ -35,7 +35,8 @@ public class WriteStats {
         refused.merge(code, 1L, Long::sum);
     }
 
-    synchronized void unknown(String key) {
+    /** Counts an unknown write and returns the key it counted under: its own, or {@code other} beyond the bound. */
+    synchronized String unknown(String key) {
         String counted = key;
         if (!unknown.containsKey(key) && unknown.size() >= MAX_KEYS + (unknown.containsKey(OTHER) ? 1 : 0)) {
             counted = OTHER;
@@ -45,6 +46,7 @@ public class WriteStats {
             }
         }
         unknown.merge(counted, 1L, Long::sum);
+        return counted;
     }
 
     /** The refused writes per code since Switchyard last woke. */

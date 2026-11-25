@@ -112,6 +112,9 @@ class WriteGateTest {
     @Inject
     WriteStats stats;
 
+    @Inject
+    io.micrometer.core.instrument.MeterRegistry registry;
+
     private static final List<LogRecord> logged = new CopyOnWriteArrayList<>();
     private static final Handler HANDLER = new Handler() {
         @Override
@@ -443,6 +446,43 @@ class WriteGateTest {
         assertEquals(1, lines(Level.INFO).size());
         assertTrue(lines(Level.INFO).get(0).contains(", reference " + reference + ", caller="), lines(Level.INFO).get(0));
         assertTrue(lines(Level.WARNING).get(0).matches(".*, reference [0-9a-f]{8}"), lines(Level.WARNING).get(0));
+    }
+
+    private double metric(String name, String tag, java.util.function.Predicate<String> value) {
+        return registry.find(name).counters().stream().filter(c -> value.test(c.getId().getTag(tag))).mapToDouble(io.micrometer.core.instrument.Counter::count).sum();
+    }
+
+    @Test
+    void metricsCountARulesRefusalAnUnknownWritesKeyAndForwardedUnknownWritesWithoutStatusOrReference() throws Exception {
+        double rule = metric("switchyard.writes.refused", "rule", v -> v.contains("resource_set"));
+        double refusedUnknown = metric("switchyard.writes.refused", "rule", v -> v.equals("POST /admin/realms/{realm}/metric-ext/…"));
+        double forwarded = metric("switchyard.writes.unknown", "key", v -> v.equals("POST /admin/realms/{realm}/metric-ext/…"));
+
+        send("PUT", "/realms/r/authz/protection/resource_set/x", "{}");
+        send("PUT", "/realms/r/authz/protection/resource_set/y", "{}");
+        send("POST", "/admin/realms/r/metric-ext/a", "{}");
+        assertEquals(rule + 2, metric("switchyard.writes.refused", "rule", v -> v.contains("resource_set")));
+        assertEquals(refusedUnknown + 1, metric("switchyard.writes.refused", "rule", v -> v.equals("POST /admin/realms/{realm}/metric-ext/…")));
+        assertEquals(forwarded, metric("switchyard.writes.unknown", "key", v -> v.equals("POST /admin/realms/{realm}/metric-ext/…")),
+                "a refused write is not a forwarded one");
+
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        send("POST", "/admin/realms/r/metric-ext/a?status=204", "{}");
+        send("POST", "/admin/realms/r/metric-ext/b?status=404", "{}");
+        assertEquals(forwarded + 1, metric("switchyard.writes.unknown", "key", v -> v.equals("POST /admin/realms/{realm}/metric-ext/…")));
+        assertTrue(registry.find("switchyard.writes.refused").counters().stream()
+                .allMatch(c -> c.getId().getTags().size() == 1), "only the rule or key is a tag");
+        assertTrue(registry.find("switchyard.writes.unknown").counters().stream().allMatch(c -> c.getId().getTags().size() == 1));
+    }
+
+    @Test
+    void unknownWriteMetricsUseTheKeyWriteStatsCountsAndFallBackToOther() {
+        var own = new WriteStats();
+        for (int i = 0; i < WriteStats.MAX_KEYS; i++) {
+            assertEquals("POST /admin/k" + i + "/…", own.unknown("POST /admin/k" + i + "/…"));
+        }
+        assertEquals(WriteStats.OTHER, own.unknown("POST /admin/extra/…"));
+        assertEquals("POST /admin/k0/…", own.unknown("POST /admin/k0/…"));
     }
 
     @Test

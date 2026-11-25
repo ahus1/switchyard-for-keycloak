@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-210.
+Next: T-211.
 
 ## Phase A: investigations
 
@@ -61,7 +61,7 @@ Next: T-210.
   Prerequisites: T-208.
   Done when: `InMemoryEventStoreTest` covers a batch fresh on an empty queue, not fresh behind a waiting or backed-off batch, and fresh behind batches in delivery or held only behind one in delivery; `DelivererTest` covers the lag with both values of `draining` and the six buckets.
 
-- [ ] **T-210 Holds and writes.**
+- [x] **T-210 Holds and writes.**
   The held requests per outcome, the refused writes per rule or key, and the unknown writes per key within `WriteStats`' bound (`R-MET-13`, `R-MET-15`, `R-MET-16`).
   Prerequisites: T-207.
   Done when: `RequestHoldTest` and `WriteGateTest` cover each outcome, an overflow not counted, a rule's refusal, an unknown write's key and the bound's `other`.
