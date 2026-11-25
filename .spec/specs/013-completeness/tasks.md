@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-198.
+Next: T-199.
 
 ## Phase A: investigations
 
@@ -54,7 +54,7 @@ Next: T-198.
 
 ## Phase C: end to end
 
-- [ ] **T-198 Forwarded headers end to end.**
+- [x] **T-198 Forwarded headers end to end.**
   The shared environment's check of the client's address, host and protocol through the proxy, and `XForwardedIT` in the extended profile (`R-TST-4`, `D-211`).
   Prerequisites: T-195.
   Done when: both pass, and `XForwardedIT` is green with `-Pextended`.

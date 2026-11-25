@@ -119,6 +119,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Future<String> blueImage;
     /** The build options of both clusters' images on the latest version, or {@code null} for BLUE on the baseline version. */
     private String latestFeatures;
+    /** Options of the proxy beyond those of the shared environment. */
+    private Map<String, String> proxyEnv = Map.of();
 
     private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
         this.settings = settings;
@@ -151,6 +153,40 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
         environment.latestFeatures = features;
         return start(environment);
+    }
+
+    /**
+     * Starts a proxy that sends and reads {@code X-Forwarded-*} headers and trusts every peer, in front of one node of {@code BLUE} on the baseline
+     * version, started with {@code start-dev --proxy-headers=xforwarded}, without the extension, a database or {@code --hostname}, so the node builds
+     * its URLs from the headers alone (D-211).
+     */
+    public static SwitchyardEnvironment startXForwarded() {
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
+        // no Jaeger runs here
+        environment.proxyEnv = Map.of("SWITCHYARD_PROXY_HEADERS", "xforwarded", "SWITCHYARD_TRUSTED_PROXIES", "0.0.0.0/0,::/0", "QUARKUS_OTEL_SDK_DISABLED", "true");
+        try {
+            environment.proxy = environment.startProxy();
+            environment.publicUrl = environment.proxy.publicUrl();
+            GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse("quay.io/keycloak/keycloak:" + E2eSettings.imageTag(environment.settings.blueVersion())))
+                    .withNetwork(environment.network)
+                    .withNetworkAliases("kc-blue")
+                    .withEnv("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
+                    .withEnv("KC_BOOTSTRAP_ADMIN_PASSWORD", environment.secrets.adminPassword())
+                    .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_ID", AdminClient.CLIENT_ID)
+                    .withEnv("KC_BOOTSTRAP_ADMIN_CLIENT_SECRET", environment.secrets.adminClientSecret())
+                    .withEnv("KC_HEALTH_ENABLED", "true")
+                    .withEnv("KC_PROXY_HEADERS", "xforwarded")
+                    .withCommand("start-dev")
+                    .withExposedPorts(8080, 9000)
+                    .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
+            environment.forwardLogs(container, "keycloak-BLUE");
+            environment.start(container);
+            environment.blueNode = new KeycloakNode("BLUE", container, environment.secrets.adminClientSecret());
+            return environment;
+        } catch (RuntimeException e) {
+            environment.close();
+            throw e;
+        }
     }
 
     /**
@@ -504,6 +540,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("QUARKUS_OTEL_SDK_DISABLED", "false")
                 .withEnv("QUARKUS_OTEL_SERVICE_NAME", "switchyard-proxy")
                 .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)
+                .withEnv(proxyEnv)
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/switchyard/status").forPort(9000).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(2)));
         if (sandbox == null) {

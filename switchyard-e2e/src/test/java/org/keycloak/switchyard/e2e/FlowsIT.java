@@ -227,4 +227,23 @@ class FlowsIT {
             proxy.cutover("BLUE");
         }
     }
+
+    /**
+     * Step 7: a login through the proxy, which trusts no proxy here, records the address that connected to the proxy, not the proxy's own, and
+     * the URLs that {@code BLUE} builds carry the public host and protocol (R-PRX-61, R-TST-4).
+     */
+    @Test
+    void loginThroughTheProxyRecordsTheClientsAddressAndPublicUrls() {
+        KeycloakNode blue = environment.blueNode();
+        TestUser user = createUser(blue);
+        JsonNode tokens = new Browser(environment.publicUrl(), environment.publicUrl()).login(user.username(), user.password(),
+                environment.secrets().clientSecret());
+        JsonNode claims = Browser.claims(tokens.get("access_token").asText());
+        assertEquals(environment.publicUrl() + "/realms/" + SwitchyardEnvironment.REALM, claims.get("iss").asText());
+
+        var networks = environment.proxy().container().getContainerInfo().getNetworkSettings().getNetworks().values();
+        String address = session(blue, user.id(), claims.get("sid").asText()).get("ipAddress").asText();
+        assertTrue(networks.stream().noneMatch(network -> address.equals(network.getIpAddress())), "the proxy's own address: " + address);
+        assertTrue(networks.stream().anyMatch(network -> address.equals(network.getGateway())), "the address that connected to the proxy: " + address);
+    }
 }
