@@ -1,13 +1,13 @@
 # 013 Completeness
 
-Status: draft, a collection of ideas; not reviewed.
+Status: accepted.
 
 ## Goal
 
 Switchyard fits into the setups that operators already run, so that adding it, and removing it again, changes as little as possible around it, and closes the gaps that remain in the flows it supports.
 This is Milestone 2g (`D-209`).
 
-Personas: the administrator new to Switchyard, who adds the proxy in front of running clusters, the on-call SRE, who may have to take the proxy out of the traffic path again, and the application owner, whose users should not notice the switch.
+Personas: the [administrator](../../personas.md#administrator-new-to-switchyard), who adds the proxy in front of running clusters, the [on-call SRE](../../personas.md#on-call-sre), who may have to take the proxy out of the traffic path again, and the [application owner](../../personas.md#application-owner), whose users should not notice the switch.
 
 ## Scope
 
@@ -21,54 +21,77 @@ Out of scope:
 - Replicating login failures ([016](../016-login-failures/spec.md)).
 - The hold of requests while another one for the same user or session is in flight to the other cluster ([017](../017-in-flight-hold/spec.md)).
 
-## Ideas
+## Requirements
 
-### Forwarded headers towards Keycloak
+### Forwarded headers (proxy)
 
-- THE proxy SHALL send the client's address, protocol and host to the clusters in the headers of a configured type, `forwarded` (RFC 7239 `Forwarded`, the default) or `xforwarded` (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`), and remove the other type, as it already accepts both types from a trusted proxy (`R-PRX-17`).
-  Why: the proxy is then symmetric for incoming and outgoing traffic.
-  A Keycloak that runs with `--proxy-headers=xforwarded` behind a load balancer that sends `X-Forwarded-*` keeps its setting when the proxy joins the traffic path, so the nodes need no restart for it.
-  An administrator can then also take the proxy out again and route the load balancer to the serving cluster directly, without reconfiguring and restarting Keycloak.
-- One option, `switchyard.proxy-headers`, SHALL set the type for both directions, for simplicity and consistency, and the proxy SHALL keep removing every `Forwarded` and `X-Forwarded-*` header it receives, whatever the type (user input).
-  A proxy that faces the internet directly lists no trusted proxies, so it reads none of these headers and names the peer as the client; it still sends the configured type to Keycloak.
-  It replaces `switchyard.trusted-proxy-headers` without an alias, as Switchyard may still break compatibility in this early phase (user input), and the release notes list the rename under Upgrading; the name follows Keycloak's `--proxy-headers`, whose value it must match.
-- THE proxy SHALL send the headers that Keycloak's Quarkus reads, and in its form, following Keycloak and Quarkus (user input):
-  - for `forwarded`, one element with `for`, `proto` and `host`, as it does already, with the port within `host`;
-  - for `xforwarded`, one value each of `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`, with the port within `X-Forwarded-Host`, and no `X-Forwarded-Port`;
-  - for `xforwarded`, the `X-Forwarded-Prefix` that a trusted proxy sent, as Keycloak reads it then.
+- **R-PRX-61** THE proxy SHALL send the client's address, protocol and host to the clusters in the headers of the type that `switchyard.proxy-headers` sets (`R-CFG-15`), in the form that Keycloak's Quarkus reads:
+  - for `forwarded`, one RFC 7239 `Forwarded` element with `for`, `proto` and `host`, with the port within `host`, as today;
+  - for `xforwarded`, one value each of `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`, with the port within `X-Forwarded-Host`, and no `X-Forwarded-Port`.
 
-  Why: Keycloak 26.6.4, 26.7.5 and 26.8.2 map `--proxy-headers=xforwarded` to Quarkus's `allow-x-forwarded`, `enable-forwarded-host` and `enable-forwarded-prefix`, and `forwarded` to `allow-forwarded` and `enable-forwarded-host` (`ProxyPropertyMappers`).
-  Quarkus 3.33 and 3.40 (`ForwardedParser.processForwarded`, `processXForwarded`) read from `Forwarded` the first `for`, `proto` and `host`, with the port within the host, and no prefix.
-  From `X-Forwarded-*` they read the first value of `-For`, `-Proto`, `-Host` with the port within it, `-Port`, which overrides that port, `-Ssl: on` as `https`, and `-Prefix`, which prefixes the request's path.
-  Keycloak takes these values only from a peer it trusts, so the proxy sends the client alone and not the chain of proxies.
-  A load balancer that strips a path prefix and names it in `X-Forwarded-Prefix` works with Keycloak directly, and keeps working through the proxy.
-- WHEN the proxy reads `X-Forwarded-*` from a trusted proxy, it SHALL also read `X-Forwarded-Port` and `X-Forwarded-Ssl` as Quarkus does, so Keycloak sees the same client through the proxy as without it.
-- THE operations guide SHALL show both types, and say that the type sent to Keycloak must match its `--proxy-headers` setting.
-  Its installation order SHALL restart the nodes for `--proxy-headers` only when the proxy's type differs from the nodes' setting (user input): the step that restarts `BLUE`'s nodes with `--proxy-headers=forwarded` when the proxy joins the traffic path, and the advice to keep the current setting when the extension is installed, apply only then, and the same holds for the step that takes the proxy out again.
+  It SHALL keep removing every `Forwarded` and `X-Forwarded-*` header it receives, whatever the type, and send the client alone, not the chain of proxies, because Keycloak takes these values only from a peer it trusts.
+- **R-PRX-62** WHERE the type is `xforwarded`, WHEN the peer is a trusted proxy that sent `X-Forwarded-Prefix`, THE proxy SHALL send its first value on, so a load balancer that strips a path prefix keeps working through the proxy.
+- **R-PRX-63** WHEN the proxy takes the client from the `X-Forwarded-*` headers of a trusted proxy (`R-PRX-17`), it SHALL also read `X-Forwarded-Port`, which replaces the port within the host, and `X-Forwarded-Ssl: on`, which sets the protocol to `https` when `X-Forwarded-Proto` is missing, as Quarkus does, so Keycloak sees the same client through the proxy as without it.
 
-### Hold of device and CIBA polls
+### Holds (proxy)
 
-- WHILE the mode is draining, WHEN a token request polls with a `device_code` or an `auth_req_id` whose record a batch still queued for the request's target creates, THE proxy SHALL hold the request as it holds one that names a user or a session (`R-PRX-19`), until no such batch is queued or the hold timeout expires.
-  Why: a poll that comes before the record gets `invalid_grant`, which ends the flow, and the user starts it again (`L-19`).
-  A poll that comes before the approval or the user session already heals, since Keycloak answers `authorization_pending`, so the hold covers only the record that creates the request.
-- The proxy SHALL find a device poll's record by the hash of `dc.<device_code>`, which it compares with the single-use key's hash in each queued item's envelope (`D-97`).
-  Keycloak 26.6.4, 26.7.5 and 26.8.2 store a device authorization under `dc.<device_code>` without the realm (`OAuth2DeviceCodeModel.createKey`), and the code is random, so the hash needs no realm.
-  The hold is worth its state in the proxy for device codes, even though a backlog at the moment of a switch is rare, as the user would otherwise start the flow again on a second device (user input).
-- A CIBA poll cannot be found this way: Keycloak stores a CIBA request as a device authorization under `dc.<id>`, where the ID is the `jti` of the request, and its user code under `<realm ID>.uc.<auth result ID>` (`BackchannelAuthenticationEndpoint.storeAuthenticationRequest`), but the poll's `auth_req_id` is that request encrypted under the realm's AES key (`CIBAAuthenticationRequest.serialize`), so the proxy cannot read the ID.
-  The extension sees no `auth_req_id` either when it captures the record, as Keycloak stores it only in the ping mode.
-  So the proxy SHALL hold a CIBA poll (`grant_type` `urn:openid:params:grant-type:ciba`) while a batch still queued for the request's target puts any single-use record in the poll's realm, so the envelope needs nothing new.
-  The realm is known already: a single-use record joins the batch of the request's realm (`D-43`), whose header names the realm as the poll's path `/realms/{realm}/…` does, and the backchannel authentication endpoint runs in that realm.
-  The hold is coarse, but CIBA polls and single-use records in the queue at a switch are both rare, so a poll seldom waits without need (user input).
+- **R-PRX-64** WHILE the mode is draining, WHEN a token request polls with a `device_code`, THE proxy SHALL hold it as `R-PRX-19` does while a batch still queued for the request's target puts or removes the single-use record whose key is `dc.<device_code>`, found by that key's hash in the batch's envelope (`D-97`).
+- **R-PRX-65** WHILE the mode is draining, WHEN a token request has the `grant_type` `urn:openid:params:grant-type:ciba`, THE proxy SHALL hold it as `R-PRX-19` does while a batch still queued for the request's target names the poll's realm, the realm of its path `/realms/{realm}/…`, and puts or removes any single-use record.
+- **R-PRX-66** WHILE the mode is draining, WHEN a request to the admin API names a user or a session in its path, `/admin/realms/{realm}/users/{id}` or `/admin/realms/{realm}/sessions/{id}` and every path below them, in any form that Keycloak resolves (`R-PRX-58`), THE proxy SHALL hold it as `R-PRX-19` does for that user or session.
+- **R-PRX-67** WHILE the mode is draining, WHEN a request carries an `Authorization: Bearer` header with a JWT of three parts, THE proxy SHALL take `sub` and `sid` from its payload without verifying it, as it does for logging (`R-LOG-6`), and hold the request as `R-PRX-19` does.
 
-### Hold by the admin API's path and by bearer tokens
+The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-5`) apply to these holds as to the others; an ID read from a path or a token is unverified, like the cookie's, so a forged one only delays the request.
 
-- WHILE the mode is draining, WHEN a request to the admin API names a user or a session in its path, such as `/admin/realms/{realm}/users/{id}/…` or `/admin/realms/{realm}/sessions/{id}`, in any form that Keycloak resolves (`R-PRX-58`), THE proxy SHALL hold it as it holds a request that names them in a cookie or a token (`R-PRX-19`).
-  Why: an administrator who opens or changes a user on the drained-to cluster then sees the batches already queued for it, instead of the state before them; and an administrator's write after them carries the final state to both clusters, which narrows the window in which both clusters change the same user at once and end up each with the other's state, as the last write wins.
-  The hold checks only when the request arrives, so a change committed on the other cluster while the request is in flight still races with it.
-- WHILE the mode is draining, WHEN a request carries an `Authorization: Bearer` header with a JWT of three parts, THE proxy SHALL read `sub` and `sid` from its payload without verifying it, as it does for logging (`R-LOG-6`), and hold the request as for a cookie.
-  Why: the account API, user info and custom REST endpoints are then held without the cookie, for example for a single-page application on another origin.
-- The ID read from the path or the token is unverified, as the cookie's, which only delays a request, within the hold's timeout and its limit (`R-PRX-21`).
+### Configuration (proxy)
+
+- **R-CFG-15** THE proxy SHALL take the type of the forwarded headers, for those it reads from a trusted proxy (`R-PRX-17`) and those it sends (`R-PRX-61`), from the option `switchyard.proxy-headers`, `forwarded` (default) or `xforwarded`, named after Keycloak's `--proxy-headers`, whose value it must match; it replaces `switchyard.trusted-proxy-headers` without an alias, and the proxy SHALL refuse to start with the old option, naming the new one (`R-CFG-9`).
+
+### Tests
+
+- **R-TST-4** THE end-to-end tests SHALL show, for each type, that a cluster whose `--proxy-headers` matches `switchyard.proxy-headers` sees through the proxy the client's address in its events and the client's host and protocol in its URLs, as it would without the proxy; and, while draining with a backlog for the target, that a device poll and a CIBA poll are held until the record's batch is delivered and then succeed, and that a request to the admin API for a user and a request with a bearer token for a user are held until that user's batch is delivered.
+
+### Documentation
+
+- **R-DOC-43** THE operations guide SHALL show both types and say that the type the proxy sends must match Keycloak's `--proxy-headers`; its installation order SHALL restart the nodes for `--proxy-headers` only when the proxy's type differs from the nodes' setting, when the proxy joins the traffic path and when it leaves it again; THE reference SHALL list `switchyard.proxy-headers` in place of `switchyard.trusted-proxy-headers`, and THE release notes SHALL list the rename under Upgrading.
+- **R-DOC-44** THE architecture guide SHALL list the new holds with what each request names, THE operations guide and the guide for applications SHALL state the narrowed `L-19`, and THE threat model SHALL describe that the headers the proxy sends are trusted by Keycloak from whoever reaches it, and that the IDs of the new holds are unverified and only delay a request.
+
+## Assumptions
+
+- **A-71** Keycloak 26.6.4, 26.7.5 and 26.8.2 map `--proxy-headers=xforwarded` to Quarkus's `allow-x-forwarded`, `enable-forwarded-host` and `enable-forwarded-prefix`, and `forwarded` to `allow-forwarded` and `enable-forwarded-host` (`ProxyPropertyMappers`); Quarkus 3.33 and 3.40 (`ForwardedParser`) read from `Forwarded` the first `for`, `proto` and `host`, with the port within the host, and no prefix, and from `X-Forwarded-*` the first value of `-For`, `-Proto`, `-Host` with the port within it, `-Port`, which overrides that port, `-Ssl: on` as `https`, and `-Prefix`; the plan confirms it for the Quarkus of 26.6.4, 3.33.2.1, which was not compared directly.
+- **A-72** Keycloak 26.6.4, 26.7.5 and 26.8.2 store a device authorization under `dc.<device_code>`, without the realm (`OAuth2DeviceCodeModel.createKey`), and the code is random; a CIBA request under `dc.<id>`, where the ID is the `jti` of the request, while the poll's `auth_req_id` is that request encrypted under the realm's AES key (`CIBAAuthenticationRequest.serialize`), so the proxy cannot derive the record's key from a CIBA poll.
 
 ## Open questions
 
 None.
+
+## Decisions from the review
+
+- The proxy sends the type of forwarded headers that it reads (`R-PRX-61`), so it is symmetric for incoming and outgoing traffic: a Keycloak that runs with `--proxy-headers=xforwarded` behind a load balancer keeps its setting when the proxy joins the traffic path, so its nodes need no restart for it, and an administrator can take the proxy out again and route the load balancer to the serving cluster without reconfiguring Keycloak.
+- One option sets the type for both directions (`R-CFG-15`), for simplicity and consistency; whether the proxy reads these headers at all is set by `switchyard.trusted-proxies`, so a proxy that faces the internet lists none, names the peer as the client and still sends the configured type to Keycloak (user input).
+- The option is renamed without an alias, as Switchyard may still break compatibility in this early phase (user input).
+- The proxy sends the headers that Keycloak's Quarkus reads, and in its form, following Keycloak and Quarkus (`R-PRX-61` … `R-PRX-63`, `A-71`, user input).
+- A device poll is held by the hash of its record's key (`R-PRX-64`): the hold is worth its state in the proxy, even though a backlog at the moment of a switch is rare, as the user would otherwise start the flow again on a second device (user input).
+  A poll that comes before the approval or the user session already heals, since Keycloak answers `authorization_pending`, so the hold covers only the record that creates the request.
+- A CIBA poll is held by its realm (`R-PRX-65`), as its record's key cannot be derived from the poll (`A-72`) and the extension sees no `auth_req_id` when it captures the record, which Keycloak stores only in the ping mode; the batch header names the realm already, as a single-use record joins the batch of the request's realm (`D-43`), so the envelope needs nothing new.
+  The hold is coarse, but CIBA polls and single-use records in the queue at a switch are both rare, so a poll seldom waits without need (user input).
+- A request that names a user or a session in the admin API's path (`R-PRX-66`) is held, so an administrator who opens or changes a user on the drained-to cluster sees the batches already queued for it, instead of the state before them, and an administrator's write after them carries the final state to both clusters, which narrows `L-37`; the hold checks only when the request arrives, so a change committed on the other cluster while the request is in flight still races with it ([017](../017-in-flight-hold/spec.md)).
+- A request with a bearer token is held by the token's `sub` and `sid` (`R-PRX-67`), so the account API, user info and custom REST endpoints are held without the cookie, for example for a single-page application on another origin.
+
+## Known limitations
+
+This spec narrows `L-19` to a CIBA poll that waits for a single-use record of another request in the same realm, which delays it within the hold's timeout, and to a device or CIBA poll whose hold times out; and `L-37` to changes through login flows and requests in flight.
+
+## Traceability
+
+| Constitution | Requirements |
+|---|---|
+| `C-4` | `R-PRX-64` … `R-PRX-67` |
+| `C-11` | `R-PRX-61` … `R-PRX-63`, `R-CFG-15`, `R-DOC-44` |
+| `C-15` | `R-TST-4` |
+| `C-16` | `R-CFG-15` |
+
+## Sources
+
+- The roadmap's Milestone 2g (`D-209`), `L-19` and `L-37`.
+- Keycloak's sources at 26.6.4, 26.7.5 and 26.8.2: `ProxyPropertyMappers`, `OAuth2DeviceCodeModel`, `DeviceGrantType`, `BackchannelAuthenticationEndpoint`, `CIBAAuthenticationRequest` and `CibaGrantType`; Quarkus 3.33.4 and 3.40.1: `ForwardedParser`.
+- RFC 7239 for `Forwarded`; RFC 8628, section 3.5, and OpenID CIBA Core 1.0 for the polls.
