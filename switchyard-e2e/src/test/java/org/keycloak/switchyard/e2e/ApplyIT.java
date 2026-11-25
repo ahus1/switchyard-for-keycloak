@@ -546,9 +546,11 @@ class ApplyIT {
         String body = """
                 {"schemaVersion":2,"batchId":"%s","sourceCluster":"BLUE","sourceVersion":"26.6.4","realm":"%s","createdAt":0,"userIds":[],
                  "items":[{"type":"FUTURE_THING","userId":"x"}]}""".formatted(UUID.randomUUID(), SwitchyardEnvironment.REALM);
+        double rejectedBefore = appliedBatches("rejected");
         HttpResponse<String> response = post(target, environment.secrets().switchyardSecret(), body);
         assertEquals(422, response.statusCode());
         assertEquals("not_applicable", read(response.body()).get("error").asText());
+        assertEquals(rejectedBefore + 1, appliedBatches("rejected"), "R-MET-8");
     }
 
     @Test
@@ -578,6 +580,7 @@ class ApplyIT {
                 "FUTURE_OPERATION", "USER", "users/" + userId, null, null, null));
         double userBefore = skippedEvents("user");
         double adminBefore = skippedEvents("admin");
+        double appliedBefore = appliedBatches("applied");
 
         assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(unknownType, known, unknownOperation)).statusCode());
         assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(known)).statusCode(), "applying twice");
@@ -588,15 +591,24 @@ class ApplyIT {
         assertEquals(time, events.get(0).get("time").asLong());
         assertEquals(userBefore + 1, skippedEvents("user"));
         assertEquals(adminBefore + 1, skippedEvents("admin"));
+        // R-MET-8: at least, as the proxy may deliver other batches meanwhile
+        assertTrue(appliedBatches("applied") >= appliedBefore + 2);
         String logs = target.logs();
         assertTrue(logs.contains("Skipped the stored user event " + unknownType.event().id() + " of the unknown type FUTURE_LOGIN from Keycloak 26.6.4"),
                 "the WARN line");
         assertTrue(logs.contains("Skipped the stored admin event " + unknownOperation.event().id() + " of the unknown type FUTURE_OPERATION"));
     }
 
-    // Keycloak's metrics endpoint in the Prometheus format, which adds _total to a counter's name
     private static double skippedEvents(String kind) {
-        String prefix = "switchyard_apply_skipped_events_total{kind=\"" + kind + "\"";
+        return scrape("switchyard_apply_skipped_events_total{kind=\"" + kind + "\"");
+    }
+
+    private static double appliedBatches(String outcome) {
+        return scrape("switchyard_apply_batches_total{outcome=\"" + outcome + "\"");
+    }
+
+    // Keycloak's metrics endpoint in the Prometheus format, which adds _total to a counter's name
+    private static double scrape(String prefix) {
         try {
             HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(target.managementUrl() + "/metrics")).build(),
                     HttpResponse.BodyHandlers.ofString());

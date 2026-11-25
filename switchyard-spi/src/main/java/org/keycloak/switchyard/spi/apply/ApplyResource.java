@@ -43,6 +43,7 @@ import org.keycloak.switchyard.spi.RateLimit;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -90,6 +91,7 @@ final class ApplyResource implements RealmResourceProvider {
         Span span = Tracing.startApply(session);
         try (Scope ignored = span.makeCurrent()) {
             Response response = applyBatch(body);
+            metrics().applied(response.getStatus());
             Tracing.outcome(span, switch (response.getStatus()) {
                 case 204 -> "applied";
                 case 422 -> "not_applicable";
@@ -187,7 +189,7 @@ final class ApplyResource implements RealmResourceProvider {
                 return notApplicable(i, "keyId " + batch.keyId() + ": " + e.getMessage());
             }
         }
-        BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion());
+        BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion(), metrics());
         for (int i = 0; i < items.size(); i++) {
             try {
                 applier.apply(items.get(i));
@@ -198,6 +200,10 @@ final class ApplyResource implements RealmResourceProvider {
             }
         }
         return Response.noContent().build();
+    }
+
+    private SwitchyardMetrics metrics() {
+        return dispatcher.map(Dispatcher::metrics).orElse(SwitchyardMetrics.NONE);
     }
 
     private Response notApplicable(Integer item, String reason) {

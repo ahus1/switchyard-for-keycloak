@@ -18,6 +18,7 @@ import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
 /**
  * Sends serialized batches to the proxy and counts failures; one instance per node (R-SPI-10, R-SPI-12).
@@ -38,6 +39,7 @@ public final class Dispatcher {
     private final AtomicLong captureFailures = new AtomicLong();
     private final AtomicLong guardTimeouts = new AtomicLong();
     private final AtomicLong withoutRows = new AtomicLong();
+    private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
 
     public Dispatcher(SwitchyardConfig config) {
         this(config, new Guard());
@@ -65,6 +67,15 @@ public final class Dispatcher {
 
     public CaptureSwitch capture() {
         return capture;
+    }
+
+    public SwitchyardMetrics metrics() {
+        return metrics;
+    }
+
+    /** Set once in the listener factory's {@code postInit}, when Keycloak's registry is in place (D-215). */
+    public void metrics(SwitchyardMetrics metrics) {
+        this.metrics = metrics;
     }
 
     /** Whether the node captures; every capture entry point returns at once while it does not (R-CAP-3, D-75). */

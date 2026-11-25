@@ -26,6 +26,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.singleuse.AssertionKeys;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
@@ -45,13 +46,13 @@ final class BatchApplier {
     private final StoredEventWriter events;
     private final VerifiableCredentialWriter verifiableCredentials;
 
-    BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion) {
+    BatchApplier(KeycloakSession session, RealmModel realm, String sourceVersion, SwitchyardMetrics metrics) {
         this.session = session;
         this.realm = realm;
         this.sourceVersion = sourceVersion;
         this.users = new UserWriter(session, realm);
         this.federatedUsers = new FederatedUserWriter(session, realm, users);
-        this.events = new StoredEventWriter(session, sourceVersion);
+        this.events = new StoredEventWriter(session, sourceVersion, metrics);
         this.verifiableCredentials = new VerifiableCredentialWriter(session, realm, sourceVersion);
     }
 

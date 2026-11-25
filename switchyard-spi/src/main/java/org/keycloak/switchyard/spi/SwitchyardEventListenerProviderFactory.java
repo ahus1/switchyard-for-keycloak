@@ -4,6 +4,8 @@ package org.keycloak.switchyard.spi;
 import java.util.Optional;
 import java.util.Set;
 
+import io.micrometer.core.instrument.Metrics;
+
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.cluster.ClusterProvider;
@@ -80,6 +82,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     @Override
     public void postInit(KeycloakSessionFactory factory) {
         if (dispatcher != null) {
+            dispatcher.metrics(SwitchyardMetrics.of(Metrics.globalRegistry));
             reporter = new NodeReporter(factory, dispatcher);
             startCapture(factory, dispatcher.capture(), reporter);
             // R-SML-3, D-184

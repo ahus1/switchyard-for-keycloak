@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.apply;
 
-import io.micrometer.core.instrument.Metrics;
 import io.opentelemetry.api.trace.Span;
 import org.jboss.logging.Logger;
 import org.keycloak.events.Event;
@@ -13,6 +12,7 @@ import org.keycloak.events.admin.OperationType;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 
 /**
  * Writes stored events to the target's event store directly, so the realm's event settings do not filter them and no listener runs
@@ -21,16 +21,17 @@ import org.keycloak.switchyard.common.StoredEvent;
 final class StoredEventWriter {
 
     private static final Logger LOG = Logger.getLogger(StoredEventWriter.class);
-    static final String SKIPPED_COUNTER = "switchyard.apply.skipped.events";
     static final String SKIPPED_ATTRIBUTE = "switchyard.skipped_events";
 
     private final KeycloakSession session;
     private final String sourceVersion;
+    private final SwitchyardMetrics metrics;
     private long skipped;
 
-    StoredEventWriter(KeycloakSession session, String sourceVersion) {
+    StoredEventWriter(KeycloakSession session, String sourceVersion, SwitchyardMetrics metrics) {
         this.session = session;
         this.sourceVersion = sourceVersion;
+        this.metrics = metrics;
     }
 
     void write(StoredEvent item) {
@@ -96,7 +97,7 @@ final class StoredEventWriter {
     // R-APL-21, D-94: a type of a newer source; R-CFG-4: the line names no details, IP addresses or representation
     private void skip(String kind, String id, String type) {
         LOG.warnf("Skipped the stored %s event %s of the unknown type %s from Keycloak %s", kind, id, type, sourceVersion);
-        Metrics.counter(SKIPPED_COUNTER, "kind", kind).increment();
+        metrics.skippedEvent(kind);
         Span.current().setAttribute(SKIPPED_ATTRIBUTE, ++skipped);
     }
 

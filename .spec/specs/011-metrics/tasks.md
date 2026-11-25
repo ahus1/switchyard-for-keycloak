@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-204.
+Next: T-205.
 
 ## Phase A: investigations
 
@@ -29,7 +29,7 @@ Next: T-204.
 
 ## Phase B: extension
 
-- [ ] **T-204 The meters' holder.**
+- [x] **T-204 The meters' holder.**
   `SwitchyardMetrics`, created once at start and a no-op without a registry, with `switchyard_build_info`, `switchyard_apply_batches_total` in `ApplyResource`, and `switchyard_apply_skipped_events_total` moved into it (`R-MET-1`, `R-MET-2`, `R-MET-8`, `R-MET-18`, `R-MET-19`, `D-215`).
   Prerequisites: T-201.
   Done when: `SwitchyardMetricsTest` covers the no-op without a registry and every meter with its fixed tags present from the start, and `ApplyIT` reads the apply counts on a node's scrape.
