@@ -97,6 +97,10 @@ CI tests these upgrade paths every night, from the version `BLUE` runs to the ve
 
 Both clusters run the same Switchyard version; to change it, see [Upgrade Switchyard](#upgrade-switchyard).
 
+Switchyard does not support Keycloak's experimental feature `transient-users`, which keeps users who log in through an identity provider only in their session and not in the database. <!-- L-39 -->
+Switchyard has no user to send for them, and after a switch their sessions may not work on the other cluster, so they have to log in again.
+Leave the feature disabled on clusters that Switchyard upgrades.
+
 ## Checklist
 
 This is the one path through an upgrade, in the order you act, from installing the extension to removing Switchyard.

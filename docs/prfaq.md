@@ -133,8 +133,8 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue; from Milestone 3, a graceful stop delivers or saves it, and only a crash loses it.
 
 **What are we deliberately not doing yet?**
-Metrics that show how much Switchyard will queue, even while asleep, come in Milestone 2g, and transient sessions in Milestone 2h.
-A spill of the queue to files, so a long outage of one cluster costs disk instead of memory, comes in Milestone 2g, with the metrics.
+Metrics that show how much Switchyard will queue, even while asleep, come in Milestone 2h.
+A spill of the queue to files, so a long outage of one cluster costs disk instead of memory, comes in Milestone 2i, after the metrics.
 Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 

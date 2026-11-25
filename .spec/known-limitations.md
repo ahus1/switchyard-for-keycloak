@@ -41,8 +41,8 @@ A revocation, sign-out or disabled account that holds on one cluster does not ho
 - **L-38** Brute-force detection is not replicated: each cluster counts failed logins and keeps temporary lockouts and unlocks for itself, as the [002 spec](specs/002-single-upgrade/spec.md#scope) scoped it.
   On Keycloak 26.6 and 26.7 the state is in memory only, so `GREEN` starts without it and a switch loses it; on 26.8 and later, persistent login failures (`LOGIN_FAILURES_V2`) are the default, so the clone copies the state and the clusters diverge from then on.
   After a switch, a user locked out temporarily can try again with a new count, and a user whom an administrator unlocked on one cluster may still be locked out on the other, for example after a rollback; a permanent lockout disables the user, which is replicated.
-  - Source: review of the clone with the feature `stateless`; status: accepted for now; replicating login failures on 26.8 and later is an idea in the [013 spec](specs/013-completeness/spec.md#replicate-login-failures).
-    That idea widens the 002 spec's scope, which kept the start simple, and its spec records this as a decision.
+  - Source: review of the clone with the feature `stateless`; status: accepted for now; replicating login failures on 26.8 and later is the [016 spec](specs/016-login-failures/spec.md).
+    It widens the 002 spec's scope, which kept the start simple, and its plan records this as a decision.
 
 ## Users
 
@@ -60,12 +60,15 @@ Users see an error, log in again, or see outdated data.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client (RFC 8628, section 3.5), and the user starts it again.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-37** While draining, when both clusters change the same user or session at the same moment, for example an administrator on the drained-to cluster and a required action of a login on the drained-from cluster, each cluster applies the other's state over its own, as the last write wins, so each ends with the other's state and they disagree until the next change of that user or a resync.
-  The holds of [013](specs/013-completeness/spec.md), by the admin API's path, by bearer tokens and by requests in flight to the other cluster, would leave only login flows, whose user the proxy cannot tell.
-  - Source: the architecture guide's review of consistency and availability; status: accepted for now, narrowed by 013 once it is scheduled; reporting the binding of an authentication session to its user and convergence by `seqId` are ideas on the [roadmap](roadmap.md#not-scheduled).
+  The holds of [013](specs/013-completeness/spec.md), by the admin API's path and by bearer tokens, and of [017](specs/017-in-flight-hold/spec.md), by requests in flight to the other cluster, would leave only login flows, whose user the proxy cannot tell.
+  - Source: the architecture guide's review of consistency and availability; status: accepted for now, narrowed by 013 and 017 once they are done; reporting the binding of an authentication session to its user and convergence by `seqId` are ideas on the [roadmap](roadmap.md#not-scheduled).
 - **L-30** After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can fail: the React application of the other version has different chunks, so loading one fails, and the other version may refuse tokens that the open console holds.
   For example, the fix for CVE-2026-19688 makes the Admin API require the `kc-admin-api` scope and audience, which tokens from a version without the fix lack; this is one example of such incompatibilities between Keycloak versions, not a complete list.
   The administrator or user reloads the console, stays logged in, and gets new tokens; applications that Keycloak serves are not affected.
   - Source: Keycloak's consoles and its upgrade notes; status: accepted, inherent in Keycloak's consoles; not planned.
+
+- **L-39** Keycloak's experimental feature `transient-users`, which keeps users who log in through an identity provider only in their session and not in the database, is not supported: Switchyard has no user to send for them, and after a switch their sessions may not work on the other cluster, so they log in again.
+  - Source: user decision (`D-209`); status: accepted, not planned.
 
 ## Operators and administrators
 
@@ -80,7 +83,7 @@ Operators plan around a constraint or do extra work.
   A graceful stop logs each lost batch with its resync request (`R-DLV-9`); a crash or forced kill does not, so a sign-out or revocation in a lost batch does not hold on the other cluster, and no log line names it.
   While `BLUE` is active, the operator restores the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so the operator resyncs the users who changed since the crash.
   The single instance is by design: several proxy instances and rolling updates are not planned, and the proxy is replaced only while Switchyard sleeps (`D-60`).
-  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); a restart that loses the queue accepted, as the spill of Milestone 2g only saves memory (`D-206`).
+  - Source: [001 spec](specs/001-walking-skeleton/spec.md); status: single instance accepted (`D-60`); a restart that loses the queue accepted, as the spill of Milestone 2i only saves memory (`D-206`).
 - **L-6** A resync sends the current state, so it heals lost changes, but it would overwrite a newer change on the target and remove sessions the source does not have (`D-28`); `R-RSY-3` restricts resyncs to the case where the target cannot have one.
   - Source: [002 spec](specs/002-single-upgrade/spec.md); status: accepted, by design and bounded by `R-RSY-3`; not planned.
 - **L-15** One shared secret guards the ingestion, apply, capture, status, cutover and purge paths in both directions (`C-11`), and changing the secret needs a restart of the proxy and of every Keycloak node.

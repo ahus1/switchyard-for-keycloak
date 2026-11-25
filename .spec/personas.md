@@ -10,7 +10,7 @@ Runs the organization's Keycloak and plans an upgrade with Switchyard, maybe the
 
 - Needs: to judge whether Switchyard fits the deployment, install it without downtime, and run one upgrade and, if needed, a rollback, without reading code, tests or specs.
 - Reads: `README.md`, `docs/operations.md`, `docs/sandbox.md`.
-- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing), [015](specs/015-security-gaps/spec.md) (a refused edit in the admin console).
+- Specified in: [008](specs/008-adoption/spec.md), [009](specs/009-hardening/spec.md) (preflight check, actionable status page), [011](specs/011-metrics/spec.md) (queue sizing), [018](specs/018-queue-spill/spec.md) (heap and disk sizing), [015](specs/015-security-gaps/spec.md) (a refused edit in the admin console).
 
 ## On-call SRE
 
@@ -26,7 +26,7 @@ Approves Switchyard before it may touch production, since it carries password ha
 
 - Needs: a threat model that matches the code, secure defaults, guidance for the secret and the key, audit attribution, and a supply chain they can verify.
 - Reads: `SECURITY.md`, `docs/threat-model.md`, `docs/operations.md`.
-- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened).
+- Specified in: [007](specs/007-release/spec.md) (signing, SBOM, provenance), [008](specs/008-adoption/spec.md) (secret guidance), [009](specs/009-hardening/spec.md) (secret checks, authentication and audit logging), [016](specs/016-login-failures/spec.md) (brute-force detection across a switch), [015](specs/015-security-gaps/spec.md) (the enforced freeze, what a refusal reveals, the rules an operator opened).
 
 ## Application owner
 
