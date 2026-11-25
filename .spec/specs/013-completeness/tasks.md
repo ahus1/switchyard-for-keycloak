@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-191; T-190 proposes a change of `R-PRX-63` for review.
+Next: T-192; T-190 proposes a change of `R-PRX-63` for review.
 
 ## Phase A: investigations
 
@@ -19,7 +19,7 @@ Next: T-191; T-190 proposes a change of `R-PRX-63` for review.
   `ProxyPropertyMappers` in 26.6.4, 26.7.5 and 26.8.2, and `ForwardedParser` in the Quarkus of each, 3.33.2.1 for 26.6.4 included (`A-71`, investigation 1).
   Done when: the plan's investigation notes name, per version, the headers Keycloak reads for each type, the form of an IPv6 address in `X-Forwarded-For`, the value Quarkus takes of a repeated header, and the precedence of `-Port` and `-Ssl`; a difference from `A-71` is a proposed spec change.
 
-- [ ] **T-191 The device authorization's record.**
+- [x] **T-191 The device authorization's record.**
   The single-use put of `dc.<device_code>` at the device authorization endpoint, and the puts and removals of the approval and the token request, in the batches the extension captures on each version (`A-72`, investigation 2).
   Done when: the plan's investigation notes name the batch and the key hash of each record, checked in a capture of `FlowsIT`'s device flow.
 

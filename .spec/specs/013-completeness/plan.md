@@ -41,6 +41,14 @@ Each ends with a short note in this plan and, where a result differs from the sp
   The proxy sends the address without brackets and without a port in `X-Forwarded-For`, as load balancers such as nginx do, and keeps the brackets that RFC 7239 requires in `for`.
 - Spec change proposed: `R-PRX-63` says that `X-Forwarded-Ssl: on` sets `https` only when `X-Forwarded-Proto` is missing, while Quarkus lets it override `-Proto`; the proxy follows Quarkus, so Keycloak sees the same client through the proxy as without it.
 
+### T-191 The device authorization's record
+
+- In 26.6.4, 26.7.5 and 26.8.2, `DeviceEndpoint` puts `dc.<device_code>` (`OAuth2DeviceCodeModel.serializeKey`) and the user code's record in one request of the client's realm; the approval and the denial `replace` `dc.<device_code>` (`DeviceGrantType.approveUserCode`, `denyUserCode`), each poll puts `dc.<device_code>.polling` if absent, and the redeeming token request removes `dc.<device_code>`.
+- The extension's `SwitchyardSingleUseObjectProvider` captures each put, replace, put-if-absent and remove into the batch of the request's realm (`D-43`), with the key unchanged on the wire, as `ParKeys.toWire` rewrites only PAR's keys, and the header lists `SingleUseKeys.hash` of each key (`CA-9`).
+- So the hold by `k:` and the hash of `dc.<device_code>` holds a poll while the record's creation, its approval or its denial is still queued for the poll's target; the approval's batch is held too, which saves the poll an `authorization_pending`, beyond what `R-PRX-64` needs.
+  `A-72` holds.
+- The check by source replaces the capture of `FlowsIT`'s device flow named in the task: T-199's device case shows the same end to end, through the hold it makes possible.
+
 ## switchyard-proxy
 
 ### Option
