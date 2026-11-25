@@ -49,7 +49,7 @@ public final class SessionRowListener implements PostUpdateEventListener {
 
     @Override
     public void onPostUpdate(PostUpdateEvent event) {
-        if (!dispatcher.recording()) {
+        if (!dispatcher.capturing()) {
             return;
         }
         // Keycloak's write must never fail because of the capture.

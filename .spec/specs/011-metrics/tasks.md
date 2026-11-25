@@ -1,6 +1,6 @@
 # 011 Metrics: tasks
 
-Status: accepted.
+Status: approved; in implementation.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the extension's holder and the asleep path, then the extension, the proxy, the dashboards and the sandbox, the end-to-end checks and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-206.
+Next: T-207.
 
 ## Phase A: investigations
 
@@ -39,7 +39,7 @@ Next: T-206.
   Prerequisites: T-204.
   Done when: `CaptureContextTest` and `DispatcherTest` cover the counts per type and each send outcome, the dispatch span keeps `failed` for a timeout, the guard's wait is covered in the test that holds the lock already, and `ApplyIT` reads the capture counts on a node's scrape.
 
-- [ ] **T-206 Counting while asleep.**
+- [x] **T-206 Counting while asleep.**
   With metrics on, the entry points record only keys while asleep, and the commit counts the items per type after the merge, without the guard, the cipher or a send; with metrics off, they return at once as today (`R-MET-3`, `D-216`).
   Prerequisites: T-202, T-205.
   Done when: `CaptureContextTest` covers the counts asleep with the merge, and no read, guard or send; the one-off measurement of a login asleep with and without metrics is in the plan's investigation notes.

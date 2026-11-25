@@ -40,6 +40,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -53,6 +54,7 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.utils.KeycloakSessionUtil;
@@ -114,7 +116,7 @@ public final class CaptureContext {
      * The wrapped user provider and federated storage capture the users (D-100).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, Event event) {
-        if (!dispatcher.recording()) {
+        if (!dispatcher.capturing()) {
             return;
         }
         if (event.getType() == EventType.REFRESH_TOKEN_ERROR) {
@@ -266,7 +268,7 @@ public final class CaptureContext {
      * {@code sessions/{id}} (R-SPI-20 … R-SPI-22).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, AdminEvent event) {
-        if (!dispatcher.recording() || mirrored(session) || event.getError() != null || event.getRealmId() == null || event.getOperationType() == null
+        if (!dispatcher.capturing() || mirrored(session) || event.getError() != null || event.getRealmId() == null || event.getOperationType() == null
                 || event.getResourcePath() == null) {
             return;
         }
@@ -290,13 +292,17 @@ public final class CaptureContext {
         }
     }
 
-    // D-21: the admin event names only the session; its stored row still names the user until the commit (A-20)
+    // D-21: the admin event names only the session; its stored row still names the user until the commit (A-20).
+    // Asleep, the count needs no user, so the row is not read (D-216).
     private static void removeSession(KeycloakSession session, Dispatcher dispatcher, AdminEvent event, String sessionId) {
         boolean offline = offline(event.getRepresentation());
-        RealmModel realm = session.realms().getRealm(event.getRealmId());
-        UserSessionPersisterProvider persister = session.getProvider(UserSessionPersisterProvider.class);
-        UserSessionModel stored = realm == null || persister == null ? null : persister.loadUserSession(realm, sessionId, offline);
-        String userId = stored == null || stored.getUser() == null ? null : stored.getUser().getId();
+        String userId = null;
+        if (dispatcher.recording()) {
+            RealmModel realm = session.realms().getRealm(event.getRealmId());
+            UserSessionPersisterProvider persister = session.getProvider(UserSessionPersisterProvider.class);
+            UserSessionModel stored = realm == null || persister == null ? null : persister.loadUserSession(realm, sessionId, offline);
+            userId = stored == null || stored.getUser() == null ? null : stored.getUser().getId();
+        }
         of(session, dispatcher, event.getRealmId()).captureSession(Target.session(Kind.LOGOUT, userId, sessionId, offline, false));
     }
 
@@ -316,7 +322,7 @@ public final class CaptureContext {
      * a write that names no realm takes the realm of the session's context.
      */
     public static void userWritten(KeycloakSession session, Dispatcher dispatcher, RealmModel realm, String userId, boolean removed) {
-        if (dispatcher.recording()) {
+        if (dispatcher.capturing()) {
             user(session, dispatcher, realm != null ? realm : session.getContext().getRealm(), userId, removed);
         }
     }
@@ -381,7 +387,7 @@ public final class CaptureContext {
     }
 
     private static void tokenRevoke(KeycloakSession session, Dispatcher dispatcher, String id, long lifespanSeconds, boolean atOnce) {
-        if (!dispatcher.recording()) {
+        if (!dispatcher.capturing()) {
             return;
         }
         singleUse(session, dispatcher, id + SingleUseKeys.REVOKED_SUFFIX, atOnce,
@@ -426,7 +432,7 @@ public final class CaptureContext {
     }
 
     private static boolean storing(KeycloakSession session, Dispatcher dispatcher, String realmId) {
-        return dispatcher.recording() && realmId != null && !mirrored(session) && session.getTransactionManager().isActive();
+        return dispatcher.capturing() && realmId != null && !mirrored(session) && session.getTransactionManager().isActive();
     }
 
     // A-30, D-32: authorization codes and refresh locks matter only on the cluster that wrote them
@@ -436,7 +442,7 @@ public final class CaptureContext {
 
     private static void singleUse(KeycloakSession session, Dispatcher dispatcher, String key, boolean atOnce,
             BiFunction<String, SwitchyardPayload, SwitchyardPayload> write) {
-        if (!dispatcher.recording() || key == null || skipped(key) || mirrored(session) || !session.getTransactionManager().isActive()) {
+        if (!dispatcher.capturing() || key == null || skipped(key) || mirrored(session) || !session.getTransactionManager().isActive()) {
             return;
         }
         String realmId = singleUseRealm(session);
@@ -518,6 +524,11 @@ public final class CaptureContext {
 
     // R-SPI-28 … R-SPI-31, R-SPI-43; R-TRC-1: one span for the capture and dispatch of the batch
     private void sendAfterCommit() {
+        // The state at the commit decides: a transaction that began asleep is read and sent if the node records now.
+        if (!dispatcher.recording()) {
+            countAsleep();
+            return;
+        }
         Span span = Tracing.startDispatch(session);
         try (Scope ignored = span.makeCurrent()) {
             guardAndSend();
@@ -668,6 +679,42 @@ public final class CaptureContext {
         items.addAll(singleUse.values());
         items.addAll(stored);
         return items;
+    }
+
+    /**
+     * Counts the items that {@link #read} would emit, by the targets' kinds and the user IDs, without a read, the guard, the
+     * cipher or a send (R-MET-3, D-216); the plan's investigation notes of T-202 list where the count differs.
+     */
+    private void countAsleep() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        Set<String> countedUsers = new HashSet<>();
+        for (Target target : targets.values()) {
+            if (target.kind() != Kind.DELETE && deletedUsers.contains(target.userId())) {
+                continue;
+            }
+            switch (target.kind()) {
+                case USER -> countUser(target.userId(), countedUsers, counts);
+                case SESSION -> {
+                    if (targets.containsKey("user:" + target.userId())) {
+                        countUser(target.userId(), countedUsers, counts);
+                    }
+                    counts.merge(target.orLogout() ? SessionLogout.TYPE : SessionSync.TYPE, 1, Integer::sum);
+                }
+                case LOGOUT -> counts.merge(SessionLogout.TYPE, 1, Integer::sum);
+                case DELETE -> counts.merge(UserDelete.TYPE, 1, Integer::sum);
+                case USER_LOGOUT -> counts.merge(UserLogout.TYPE, 1, Integer::sum);
+                case GRANT_REVOKE -> counts.merge(GrantRevoke.TYPE, 1, Integer::sum);
+            }
+        }
+        dispatcher.metrics().items(List.copyOf(singleUse.values()), CaptureState.SLEEPING);
+        dispatcher.metrics().items(stored, CaptureState.SLEEPING);
+        counts.forEach((type, count) -> dispatcher.metrics().items(type, CaptureState.SLEEPING, count));
+    }
+
+    private static void countUser(String userId, Set<String> countedUsers, Map<String, Integer> counts) {
+        if (countedUsers.add(userId)) {
+            counts.merge(StorageId.isLocalStorage(userId) ? UserUpsert.TYPE : FederatedUserUpsert.TYPE, 1, Integer::sum);
+        }
     }
 
     private static SessionLogout logout(Target target) {

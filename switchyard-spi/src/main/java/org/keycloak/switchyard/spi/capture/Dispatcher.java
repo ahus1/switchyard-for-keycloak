@@ -80,9 +80,17 @@ public final class Dispatcher {
         guard.metrics(metrics);
     }
 
-    /** Whether the node captures; every capture entry point returns at once while it does not (R-CAP-3, D-75). */
+    /** Whether the node captures and sends (R-CAP-3, D-75). */
     public boolean recording() {
         return capture.recording();
+    }
+
+    /**
+     * Whether the capture entry points record their targets: while recording, or while asleep with metrics on, to count what
+     * recording would send; otherwise they return at once (R-MET-3, D-216).
+     */
+    public boolean capturing() {
+        return capture.recording() || metrics.enabled();
     }
 
     /**

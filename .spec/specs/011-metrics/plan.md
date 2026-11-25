@@ -92,6 +92,21 @@ Checked in the sources of `quarkus-micrometer` and `quarkus-micrometer-registry-
 - Keycloak's `http_server_requests_seconds_bucket` has the tags `method`, `outcome`, `status` and `uri` on all three versions, with the same buckets from 1 ms to 30 s, at `:9000/metrics` with `--metrics-enabled=true --http-metrics-histograms-enabled=true`, where `--http-metrics-histograms-enabled` is a start option (`A-75`).
 - The `uri` tag is a template on all three versions, with no realm name: `/realms/{realm}/protocol/{protocol}/auth` for the login page and `/realms/{realm}/protocol/{protocol}/token` for the token endpoint, as `A-74` assumes; no spec change.
 
+### T-206 A login asleep, with and without metrics
+
+Measured once on a single Keycloak 26.8.2 node in `start-dev` with the extension asleep, its proxy unreachable, and alternately `--metrics-enabled=false` and `--metrics-enabled=true`, in two rounds.
+Each run sent 300 warm-up logins and timed 2,000 logins of `admin-cli` with the password grant in sequence.
+
+| Run | Metrics | Median | 90th percentile | Mean |
+|---|---|---|---|---|
+| 1 | off | 20.57 ms | 23.42 ms | 21.01 ms |
+| 1 | on | 20.81 ms | 23.67 ms | 21.25 ms |
+| 2 | off | 21.20 ms | 24.79 ms | 21.74 ms |
+| 2 | on | 20.91 ms | 24.02 ms | 21.39 ms |
+
+- The difference between on and off is smaller than the difference between two runs of the same setting, so counting while asleep adds no measurable time to a login (`R-MET-3`).
+- With metrics on, the node counted 2,300 `SESSION_SYNC` items and one `USER_UPSERT` in the state `SLEEPING`, one session per login, and sent nothing.
+
 ## switchyard-spi
 
 ### Meters

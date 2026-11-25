@@ -441,6 +441,57 @@ class CaptureContextTest {
         assertEquals(List.of(), batch.sessionIds());
     }
 
+    // R-MET-3, D-216: asleep, the hooks record only keys, and the commit counts per type after the merge, without a read, guard or send
+    @Test
+    void asleepWithMetricsCountsWhatRecordingWouldSend() {
+        dispatcher.capture().update(null);
+        RealmModel realm = stub(RealmModel.class, (name, args) -> name.equals("getId") ? "realm-1" : null);
+        KeycloakContext context = stub(KeycloakContext.class, (name, args) -> name.equals("getRealm") ? realm : null);
+        Transaction committed = record(EventType.LOGIN, "user-1", "session-1", (session, name, args) -> switch (name) {
+            case "getContext" -> context;
+            default -> throw new UnsupportedOperationException(name);
+        }, session -> {
+            CaptureContext.userWritten(session, dispatcher, realm, "user-1", false);
+            CaptureContext.userWritten(session, dispatcher, realm, "user-1", false);
+            CaptureContext.userWritten(session, dispatcher, realm, "f:component-1:fred", false);
+            CaptureContext.userWritten(session, dispatcher, realm, "user-gone", true);
+            CaptureContext.userWritten(session, dispatcher, realm, "user-gone", false);
+            CaptureContext.singleUsePut(session, dispatcher, "p:a", 60, Map.of("x", "1"));
+            CaptureContext.singleUseReplace(session, dispatcher, "p:a", Map.of("x", "2"));
+            CaptureContext.singleUsePut(session, dispatcher, "code:e", 30, Map.of());
+            CaptureContext.eventStored(session, dispatcher, loginError());
+            AdminEvent removal = new AdminEvent();
+            removal.setRealmId("realm-1");
+            removal.setResourceType(ResourceType.USER_SESSION);
+            removal.setOperationType(OperationType.DELETE);
+            removal.setResourcePath("sessions/session-2");
+            CaptureContext.record(session, dispatcher, removal);
+        });
+        committed.afterCompletion.forEach(KeycloakTransaction::commit);
+
+        assertEquals(0, attempts.get(), "no guard");
+        assertEquals(0, received.get(), "no send");
+        assertEquals(Map.of("SESSION_SYNC", 1.0, "USER_UPSERT", 1.0, "FEDERATED_USER_UPSERT", 1.0, "USER_DELETE", 1.0, "SINGLE_USE_PUT", 1.0,
+                "STORED_EVENT", 1.0, "SESSION_LOGOUT", 1.0), counted(CaptureState.SLEEPING));
+        assertEquals(Map.of(), counted(CaptureState.RECORDING));
+    }
+
+    // R-CAP-3, D-75: asleep without metrics, the hooks return at once
+    @Test
+    void asleepWithoutMetricsRecordsNothing() {
+        dispatcher.capture().update(null);
+        dispatcher.metrics(SwitchyardMetrics.NONE);
+        Transaction transaction = logout();
+        assertEquals(List.of(), transaction.afterCompletion, "no context enlisted");
+    }
+
+    private Map<String, Double> counted(CaptureState state) {
+        Map<String, Double> counts = new HashMap<>();
+        registry.find("switchyard.capture.items").tag("state", state.name()).counters().stream().filter(counter -> counter.count() > 0)
+                .forEach(counter -> counts.put(counter.getId().getTag("type"), counter.count()));
+        return counts;
+    }
+
     @Test
     void removalWithoutAStoredRowDeclaresOnlyTheSession() throws IOException {
         UserSessionPersisterProvider persister = stub(UserSessionPersisterProvider.class, (name, args) -> null);
