@@ -37,6 +37,7 @@ Both clusters use the same public hostname, the same signing keys and the same r
   Your application is not affected.
 - **User-managed access.**
   If your application uses user-managed access (UMA), the proxy refuses changes to the resources that users own, the permissions they share, the permission requests they receive and their user-managed policies during the window, with `409` and `temporarily_unavailable` from the protection API, because Switchyard does not copy them. <!-- L-26 -->
+  A user who revokes a share during the window gets an error, and the requesting party keeps access until the window ends, unless the operator makes the revoke on both clusters.
   A permission request at the token endpoint during the window is not refused, but it may be missing after a switch; this grants no access, and the requesting party asks again.
 - **Organization invitations.**
   Switchyard does not copy organization invitations, so the proxy refuses sending or removing them during the window; accepting an invitation keeps working. <!-- R-PRX-55 -->

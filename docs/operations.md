@@ -1483,6 +1483,7 @@ Users:
   The forced cutover logs the users and sessions of the pending batches, and the status keeps them, so you can purge the queue and resync them instead.
 - User-managed access (UMA) is not replicated: the resources that users own, the permissions with which they share them, the permission requests they receive and the user-managed policies stay on the cluster where they were made. <!-- L-26 -->
   A share revoked on one cluster would still hold on the other, and a resource, share or request made on one cluster would be missing on the other, so the proxy refuses these writes while Switchyard records, see [The freeze](#the-freeze).
+  An owner who revokes a share during the window gets an error, and the requesting party keeps access until Switchyard sleeps; to revoke it sooner, make the revoke on both clusters as an [urgent edit](#an-urgent-edit-while-switchyard-records).
   A resource server that creates resources or shares as part of normal use gets errors during the window.
   A permission request that a requesting party makes at the token endpoint during the window is not refused and is missing on the other cluster after a switch; this grants no access, and the party asks again.
 - SSF's security event tokens are not replicated: each cluster keeps the tokens of its own changes in its outbox, from which it pushes them or answers a poll, see [Registered nodes and SSF](#registered-nodes-and-ssf). <!-- L-36 -->
