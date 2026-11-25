@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-207.
+Next: T-208.
 
 ## Phase A: investigations
 
@@ -46,7 +46,7 @@ Next: T-207.
 
 ## Phase C: proxy
 
-- [ ] **T-207 Micrometer on the management interface.**
+- [x] **T-207 Micrometer on the management interface.**
   `quarkus-micrometer-registry-prometheus`, the binders of T-203, `ProxyMetrics` with `switchyard_build_info` and the gauges of the mode, the desired capture state, and each cluster's readiness and capture state (`R-MET-9`, `R-MET-14`, `R-MET-17`, `R-MET-18`, `R-MET-20`, `D-218`).
   Prerequisites: T-203.
   Done when: `ManagementMetricsTest` shows `/q/metrics` on the management port without the secret and without HTTP server metrics, and `ProxyMetricsTest` covers each gauge's values.
