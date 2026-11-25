@@ -40,6 +40,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         SwitchyardBatch batch;
         final long size;
         final Set<String> keys;
+        final Set<String> holdKeys;
         boolean claimed;
         final Context context;
         Instant notBefore = Instant.MIN;
@@ -54,6 +55,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             this.batch = batch;
             this.size = size;
             this.keys = keys;
+            this.holdKeys = holdKeys(batch, keys);
+        }
+
+        boolean holds(Set<String> others) {
+            return holdKeys.stream().anyMatch(others::contains);
         }
 
         boolean sharesKey(Set<String> others) {
@@ -114,6 +120,16 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             return OptionalLong.of(seqId);
         }
+    }
+
+    /** The keys that hold a request: the ordering keys, and {@code r:<realm>} for a batch with single-use keys, which a CIBA request awaits. */
+    private static Set<String> holdKeys(SwitchyardBatch batch, Set<String> keys) {
+        if (batch.singleUseKeys() == null || batch.singleUseKeys().isEmpty()) {
+            return keys;
+        }
+        Set<String> hold = new HashSet<>(keys);
+        hold.add("r:" + batch.realm());
+        return Set.copyOf(hold);
     }
 
     // D-25: the prefixes keep user IDs, session IDs and single-use key hashes apart
@@ -359,7 +375,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     @Override
     public boolean hasOpen(ClusterName target, Set<String> keys) {
         synchronized (lock) {
-            return queues.get(target).open.values().stream().anyMatch(e -> e.sharesKey(keys));
+            return queues.get(target).open.values().stream().anyMatch(e -> e.holds(keys));
         }
     }
 

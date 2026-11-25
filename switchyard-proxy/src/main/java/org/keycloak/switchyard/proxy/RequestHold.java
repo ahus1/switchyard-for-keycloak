@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.SingleUseKeys;
 
 /**
  * Holds a public request while a batch queued for its target names the request's user or session (R-PRX-19 … R-PRX-22, D-47).
@@ -30,6 +31,7 @@ public class RequestHold {
 
     static final String IDENTITY_COOKIE = "KEYCLOAK_IDENTITY";
     static final List<String> TOKEN_PARAMETERS = List.of("refresh_token", "token", "id_token_hint");
+    private static final String CIBA_GRANT = "urn:openid:params:grant-type:ciba";
     private static final long RECHECK_MILLIS = 25;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -141,6 +143,41 @@ public class RequestHold {
             }
         }
         return keys;
+    }
+
+    /**
+     * The keys of the token endpoint's form: those of {@link #parameterKeys}, {@code k:<hash>} of the single-use key {@code dc.<device_code>}
+     * of a device code, and {@code r:<realm>} for a CIBA grant, whose encrypted {@code auth_req_id} does not name its key (R-PRX-64, R-PRX-65).
+     */
+    static Set<String> formKeys(String form, String realm) {
+        Set<String> keys = parameterKeys(form);
+        if (form == null) {
+            return keys;
+        }
+        for (String pair : form.split("&")) {
+            int equals = pair.indexOf('=');
+            if (equals <= 0) {
+                continue;
+            }
+            String name = decode(pair.substring(0, equals));
+            String value = decode(pair.substring(equals + 1));
+            if (name.equals("device_code") && !value.isEmpty()) {
+                keys.add("k:" + SingleUseKeys.hash("dc." + value));
+            } else if (name.equals("grant_type") && value.equals(CIBA_GRANT) && realm != null) {
+                keys.add("r:" + realm);
+            }
+        }
+        return keys;
+    }
+
+    /** The realm name of a {@code /realms/{realm}/...} path as Keycloak decodes it, or {@code null} when the path names none. */
+    static String realmOf(String path) {
+        try {
+            List<String> segments = KeycloakPath.forms(path).get(0);
+            return segments.size() > 2 && segments.get(0).equals("realms") ? segments.get(1) : null;
+        } catch (KeycloakPath.MalformedPathException e) {
+            return null;
+        }
     }
 
     /**

@@ -32,6 +32,7 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
@@ -215,6 +216,36 @@ class InMemoryEventStoreTest {
         long key = store.store(keyBatch("z", "x"));
 
         assertEquals(List.of(user, session, key), ids(store.claimNext(ClusterName.GREEN, 10)));
+    }
+
+    private static SwitchyardBatch realmKeyBatch(String realm, String user, String... hashes) {
+        return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", realm, 0L,
+                List.of(user), List.of(), hashes.length == 0 ? null : List.of(hashes), List.of(), null, null);
+    }
+
+    @Test
+    void realmHoldKeyIsNamedOnlyByBatchesWithSingleUseKeysOfThatRealm() {
+        store.store(realmKeyBatch("other", "u1", "h1"));
+        store.store(realmKeyBatch("r", "u2"));
+        assertFalse(store.hasOpen(ClusterName.GREEN, Set.of("r:r")));
+
+        store.store(realmKeyBatch("r", "u3", "h2"));
+        assertTrue(store.hasOpen(ClusterName.GREEN, Set.of("r:r")));
+    }
+
+    @Test
+    void batchesOfOneRealmWithDistinctSingleUseKeysDeliverInParallel() {
+        long first = store.store(realmKeyBatch("r", "u1", "h1"));
+        long second = store.store(realmKeyBatch("r", "u2", "h2"));
+
+        assertEquals(List.of(first, second), ids(store.claimNext(ClusterName.GREEN, 10)));
+    }
+
+    @Test
+    void deviceCodeHoldKeyEqualsTheKeyOfItsBatch() {
+        store.store(realmKeyBatch("r", "u1", SingleUseKeys.hash("dc.abc")));
+        assertTrue(store.hasOpen(ClusterName.GREEN, RequestHold.formKeys("device_code=abc", "r")));
+        assertFalse(store.hasOpen(ClusterName.GREEN, RequestHold.formKeys("device_code=abd", "r")));
     }
 
     @Test

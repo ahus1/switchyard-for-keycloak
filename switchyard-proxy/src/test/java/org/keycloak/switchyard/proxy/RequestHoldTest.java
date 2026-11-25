@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.SingleUseKeys;
 
 class RequestHoldTest {
 
@@ -81,6 +82,25 @@ class RequestHoldTest {
                 "Bearer a.!!!.c", "Bearer a." + Base64.getUrlEncoder().encodeToString("[]".getBytes(StandardCharsets.UTF_8)) + ".c",
                 oversized}) {
             assertEquals(Set.of(), RequestHold.bearerKeys(header), String.valueOf(header));
+        }
+    }
+
+    @Test
+    void deviceCodeNamesItsSingleUseKey() {
+        assertEquals(Set.of("k:" + SingleUseKeys.hash("dc.abc")),
+                RequestHold.formKeys("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=abc", "r"));
+    }
+
+    @Test
+    void cibaNamesItsRealm() {
+        assertEquals(Set.of("r:my realm"),
+                RequestHold.formKeys("grant_type=urn%3Aopenid%3Aparams%3Agrant-type%3Aciba&auth_req_id=x", RequestHold.realmOf("/realms/my%20realm/protocol/openid-connect/token")));
+    }
+
+    @Test
+    void otherGrantsNameNoDeviceOrRealmKey() {
+        for (String form : new String[] {"grant_type=authorization_code&code=c", "grant_type=refresh_token", "grant_type=client_credentials"}) {
+            assertEquals(Set.of(), RequestHold.formKeys(form, "r"), form);
         }
     }
 }

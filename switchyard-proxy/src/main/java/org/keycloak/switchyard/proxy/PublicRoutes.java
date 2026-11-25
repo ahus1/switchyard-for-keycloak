@@ -162,7 +162,7 @@ public class PublicRoutes {
                 return Future.succeededFuture();
             }
             Set<String> keys = new HashSet<>(RequestHold.cookieKeys(cookies));
-            keys.addAll(RequestHold.parameterKeys(form.body()));
+            keys.addAll(RequestHold.formKeys(form.body(), RequestHold.realmOf(path)));
             keys.addAll(RequestHold.adminKeys(path));
             keys.addAll(RequestHold.bearerKeys(request.headers().get("Authorization")));
             if (LOGOUT_PATH.matcher(path).matches()) {

@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-194 and T-196.
+Next: T-194.
 
 ## Phase A: investigations
 
@@ -43,7 +43,7 @@ Next: T-194 and T-196.
   Prerequisites: T-194.
   Done when: `ForwardedHeadersTest` covers the plan's cases against a stub upstream.
 
-- [ ] **T-196 Device and CIBA hold keys.**
+- [x] **T-196 Device and CIBA hold keys.**
   `RequestHold.formKeys` and the hold keys of `InMemoryEventStore` (`R-PRX-64`, `R-PRX-65`, `D-210`).
   Prerequisites: T-191.
   Done when: `RequestHoldTest` covers the device and CIBA keys and other grants naming none, and `InMemoryEventStoreTest` shows a CIBA key held by a batch with a single-use key of its realm only, and the delivery order unchanged.
