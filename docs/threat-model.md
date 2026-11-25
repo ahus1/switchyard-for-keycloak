@@ -92,10 +92,10 @@ A client reaches a Keycloak node directly and skips the proxy's routing, its mar
 
 ### TM-4 Spoofed client address
 
-A client sends `Forwarded` or `X-Forwarded-*` headers to make Keycloak log, or rate-limit by, another address.
+A client sends `Forwarded` or `X-Forwarded-*` headers to make Keycloak log, or rate-limit by, another address, or build its URLs with another host, protocol or path prefix.
 
-- Mitigation: the proxy takes the client from these headers only when the peer is a configured [trusted proxy](operations.md#trusted-proxies), matched by IP literal or CIDR range, and otherwise uses the peer; it removes the received headers and sends its own `Forwarded` header. <!-- R-PRX-1, R-PRX-17, R-PRX-18 -->
-- Mitigation: Keycloak trusts a `Forwarded` header from whoever reaches it once it runs with `--proxy-headers=forwarded`, so the operator [sets that option](operations.md#start-keycloak-with-the-extension) only when the proxy goes into the traffic path, or earlier if the load balancer in front already overwrites the header, and sets `--proxy-headers` to match the load balancer when Switchyard is removed. <!-- R-DOC-18 -->
+- Mitigation: the proxy takes the client from these headers only when the peer is a configured [trusted proxy](operations.md#trusted-proxies), matched by IP literal or CIDR range, and otherwise uses the peer; it removes the received headers of both types and sends its own, of the type of `switchyard.proxy-headers`, passing on an `X-Forwarded-Prefix` only from a trusted proxy and only as plain path segments. <!-- R-PRX-1, R-PRX-17, R-PRX-18, R-PRX-61, R-PRX-62 -->
+- Mitigation: Keycloak trusts the headers of its `--proxy-headers` type from whoever reaches it, `Forwarded` or `X-Forwarded-*`, so the operator [sets that option](operations.md#start-keycloak-with-the-extension) to the proxy's type only when the proxy goes into the traffic path, or earlier if the load balancer in front already overwrites those headers, and sets `--proxy-headers` to match the load balancer when Switchyard is removed; a deployment whose nodes already run with the proxy's type behind a load balancer keeps it. <!-- R-DOC-18, R-DOC-43 -->
 - Residual: none beyond `TM-3`.
 
 ### TM-5 Forced routing to the drained-from cluster
@@ -145,9 +145,9 @@ During the window, a change that should restrict access happens on one cluster b
 A request reaches the new cluster before a batch it depends on, for example a refresh before the session's last update.
 
 - Mitigation: at a switch, the proxy waits until the batches pending toward the target are applied and refuses the switch when they are not within 10 seconds, <!-- R-DLV-12, R-DLV-13 --> and, while draining, in the closing step and in the entry step, delivers a batch before it answers when the target is ready. <!-- R-DLV-8 -->
-- Mitigation: while draining, the proxy holds a request whose cookie or token names a user or session of a batch still queued for the request's target, until the batch is delivered or the hold timeout expires. <!-- R-PRX-19 -->
+- Mitigation: while draining, the proxy holds a request whose cookie, token, bearer token or admin path names a user or session of a batch still queued for the request's target, and a device poll or a CIBA poll whose record may be in such a batch, until the batch is delivered or the hold timeout expires. <!-- R-PRX-19, R-PRX-64 … R-PRX-67 -->
 - Mitigation: a logout batch is ordered after every earlier snapshot of its sessions, and the proxy drops session snapshots that a logout supersedes. <!-- R-SPI-43, R-PRX-24, R-PRX-25 -->
-- Residual: a request that names neither a user nor a session is not held <!-- L-19 -->, and requests whose hold timed out or that the limit of held requests let through; <!-- R-PRX-21 --> the request fails as if the session did not exist, or a device or CIBA poll finds no request, so the effect is a new login or a restarted flow, not wider access.
+- Residual: a request that names a user or session in none of these ways, such as a step of a login, is not held, and requests whose hold timed out or that the limit of held requests let through, including a device or CIBA poll; <!-- R-PRX-21 --> the request fails as if the session did not exist, or a device or CIBA poll finds no request, so the effect is a new login or a restarted flow, not wider access.
 - Residual: a sign-out of all of a user's sessions or a revoked grant while draining also removes a session the user started at the same moment, as a sign-out a moment later would; <!-- D-56 --> the effect is a new login, not wider access.
 
 ### TM-11 The clone joins `BLUE`'s cluster
@@ -182,9 +182,10 @@ The extension runs inside every Keycloak node with Keycloak's privileges, so a f
 
 ### TM-15 Delaying requests with forged names
 
-A client sends a `KEYCLOAK_IDENTITY` cookie or a token whose unverified payload names a user or session with queued batches, so the per-request hold delays its request, or many such requests fill the proxy's held requests.
+A client sends a `KEYCLOAK_IDENTITY` cookie, a token or a bearer token whose unverified payload names a user or session with queued batches, or an admin or SCIM path with such an ID, so the per-request hold delays its request, or many such requests fill the proxy's held requests.
+A client that sends a token request with the CIBA grant is held while any batch with a single-use record of the realm it names is queued, without naming anything secret. <!-- R-PRX-65, D-210 -->
 
-- Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued; <!-- R-PRX-19, R-PRX-20 --> it reads only bodies within the token body limit; <!-- R-PRX-16 --> each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once; <!-- R-PRX-21 --> the status counts holds and timeouts. <!-- R-PRX-22 -->
+- Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued; <!-- R-PRX-19, R-PRX-20 --> it reads only bodies within the token body limit, and a bearer header only up to its length limit; <!-- R-PRX-16, R-PRX-67 --> each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once; <!-- R-PRX-21 --> the status counts holds and timeouts. <!-- R-PRX-22 -->
 - Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail like any request whose hold timed out <!-- L-2 -->; accepted, user decision.
 
 ### TM-16 A tampered or stale state file

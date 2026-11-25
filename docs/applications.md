@@ -29,7 +29,8 @@ Both clusters use the same public hostname, the same signing keys and the same r
   A link from an email that belongs to a login in progress, such as a password reset, an email verification or a required action, may start a new flow when it is opened during a switch, for example in another browser; the user then logs in again. <!-- L-16 -->
   An identity provider account link confirmed by email then fails, and the user starts the login with the identity provider again.
 - **Device and CIBA polls.**
-  During a switch, a poll of the device authorization flow or of CIBA can reach the new cluster before the approval: it gets `authorization_pending`, and the next poll succeeds. <!-- L-19 -->
+  During a switch, the proxy holds a poll of the device authorization flow or of CIBA until the approval has reached the new cluster, up to the hold timeout; a CIBA poll may also wait for other logins of the same realm.
+  Only when the hold times out during a long backlog can the poll reach the new cluster before the approval: it then gets `authorization_pending`, and the next poll succeeds.
   If it comes before the device authorization or the CIBA request itself has arrived there, it gets `invalid_grant`, which ends the flow, and the user starts it again.
 - **Consoles.**
   After a switch between Keycloak versions, an open Admin Console or Account Console can show an error; reloading the page fixes it, and the user stays logged in. <!-- L-30 -->

@@ -40,3 +40,9 @@ When you hit a new one, add it here in the same change.
 - **Symptom:** code that uses a class or method of a newer Keycloak version compiles in the IDE against a newer dependency, then fails the build or at runtime on the oldest supported version.
 - **Cause:** the extension supports several minor versions with one JAR.
 - **Resolution:** it compiles against the oldest version, probes newer APIs at runtime, and compiles against stubs of newer interfaces that its JAR leaves out (`D-41`).
+
+## A row lock does not delay single-use records
+
+- **Symptom:** a test that holds a row of the target's database to build a backlog, as `holdInDatabase` does, sees a device approval or a CIBA callback applied at once, so the request it wants held is not.
+- **Cause:** single-use records live in Infinispan, so their apply takes no row lock in the database.
+- **Resolution:** pause the target's container for less than the hold timeout instead, as `FlowsIT`'s holds do with `KeycloakNode.pause()`; the delivery and the readiness check wait, and resume when it is unpaused.

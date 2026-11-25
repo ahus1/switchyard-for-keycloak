@@ -56,7 +56,7 @@ The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-5`) apply to t
 ### Documentation
 
 - **R-DOC-43** THE operations guide SHALL show both types and say that the type the proxy sends must match Keycloak's `--proxy-headers`; its installation order SHALL restart the nodes for `--proxy-headers` only when the proxy's type differs from the nodes' setting, when the proxy joins the traffic path and when it leaves it again; THE reference SHALL list `switchyard.proxy-headers` in place of `switchyard.trusted-proxy-headers`, and THE release notes SHALL list the rename under Upgrading.
-- **R-DOC-44** THE architecture guide SHALL list the new holds with what each request names, THE operations guide and the guide for applications SHALL state the narrowed `L-19`, and THE threat model SHALL describe that the headers the proxy sends are trusted by Keycloak from whoever reaches it, and that the IDs of the new holds are unverified and only delay a request.
+- **R-DOC-44** THE architecture guide SHALL list the new holds with what each request names, THE operations guide and the guide for applications SHALL state how device and CIBA polls are held, which removes `L-19`, and THE threat model SHALL describe that the headers the proxy sends are trusted by Keycloak from whoever reaches it, and that the IDs of the new holds are unverified and only delay a request.
 
 ## Assumptions
 
@@ -84,7 +84,7 @@ None.
 
 ## Known limitations
 
-This spec narrows `L-19` to a CIBA poll that waits for a single-use record of another request in the same realm, which delays it within the hold's timeout, and to a device or CIBA poll whose hold times out; and `L-37` to changes through login flows and requests in flight.
+This spec removes `L-19`: what remains, a device or CIBA poll whose hold times out, and a CIBA poll that waits for a single-use record of another request in the same realm within the hold's timeout, is the behaviour of every hold; and it narrows `L-37` to changes through login flows and requests in flight.
 
 ## Traceability
 

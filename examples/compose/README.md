@@ -101,7 +101,7 @@ The theme sets the logo of the account console to the colour and the name of the
 | Option | Value | Must match, and why |
 |---|---|---|
 | `--hostname` (`KC_HOSTNAME`) | `https://switchyard.localhost:8443` | The same on both clusters, and the proxy's public URL: tokens carry it as their issuer, so a token from one cluster is valid on the other only with the same one. |
-| `--proxy-headers` | `forwarded` | The proxy sends a `Forwarded` header, which Keycloak trusts to build its URLs. |
+| `--proxy-headers` | `forwarded` | The proxy sends a `Forwarded` header, which Keycloak trusts to build its URLs; it must match the proxy's `switchyard.proxy-headers`, whose default is `forwarded`. |
 | `--https-certificate-file` and `--https-certificate-key-file` | `kc-blue.pem` and `kc-green.pem`, with their keys | The certificate of each cluster names the host that the proxy calls, `kc-blue` or `kc-green`, and the proxy trusts its authority. |
 | `--truststore-paths` | `ca.pem` | The extension calls the proxy's management port over TLS, so Keycloak has to trust the authority that signed the proxy's certificate. |
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN` | The name of the cluster; the proxy uses it to route batches to the other cluster. |

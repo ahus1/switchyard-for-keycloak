@@ -8,6 +8,8 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 
 ## Spec changes
 
+- Proposed in T-200, approved: `L-19` moves to Removed instead of being narrowed, and `R-DOC-44` states how the polls are held.
+  Why: a hold that times out and the CIBA poll's wait by realm (`D-210`) are the behaviour of every hold, as for `L-2`, not a limitation of their own.
 - Proposed in T-190, approved: `R-PRX-63` lets `X-Forwarded-Ssl: on` override `X-Forwarded-Proto`, as Quarkus does.
 - Added after acceptance, approved: `R-PRX-66` covers the admin extensions, such as `ui-ext` and attack detection, the admin API v2 and the SCIM API's users, besides the admin API, with `A-73`.
   Why: an administrator reaches a user through all of them, and the admin console reads a user's roles through `ui-ext`.
@@ -113,7 +115,7 @@ Each ends with a short note in this plan and, where a result differs from the sp
 - The threat model: `TM-4` for the `X-Forwarded-*` headers that Keycloak trusts from whoever reaches it, as it does `Forwarded` already; `TM-10` with the new holds and the narrowed residual; `TM-15` with the IDs of a path and a bearer token, and the CIBA hold by realm, which a client can trigger for its realm without naming anything.
 - The compose example: `KC_PROXY_HEADERS` must match `switchyard.proxy-headers`.
 - The release notes of 0.3.0: the `X-Forwarded-*` type under Highlights, the holds under Highlights, the rename under Upgrading.
-- The known limitations: `L-19` and `L-37` narrow as the spec says.
+- The known limitations: `L-19` moves to Removed and `L-37` narrows, as the spec says.
 
 ## Decisions
 

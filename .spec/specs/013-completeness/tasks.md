@@ -1,6 +1,6 @@
 # 013 Fitting into existing setups: tasks
 
-Status: approved; in implementation.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the headers and the holds, then the proxy, the end-to-end tests and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-200.
+Next: none; the roadmap's next milestone is 2h.
 
 ## Phase A: investigations
 
@@ -66,6 +66,6 @@ Next: T-200.
 
 ## Phase D: documentation and closing
 
-- [ ] **T-200 Guides and closing.**
+- [x] **T-200 Guides and closing.**
   The operations guide, the reference, the architecture guide, the guide for applications, the threat model's `TM-4`, `TM-10` and `TM-15`, the compose example, the recipe for a new Keycloak minor, `L-19` and `L-37` narrowed, and the release notes of 0.3.0 (`R-DOC-43`, `R-DOC-44`); the review of the living documents against the feature's commits.
   Done when: markdownlint, lychee and `CheckIds.java` pass, the extended tests are green, and the spec, plan and tasks are accepted with all tasks done.

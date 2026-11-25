@@ -114,7 +114,7 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
 3. **Install the extension asleep** on every node of the running cluster, here `BLUE`, with its [start options](#start-keycloak-with-the-extension), and restart the nodes one at a time; keep your current `--proxy-headers` setting for now.
    Every node needs the extension before Switchyard wakes, because a node without it does not capture its writes.
    Check: no node logs a `WARN` or `ERROR` line from `org.keycloak.switchyard` at startup, and `/realms/master/switchyard/capture` answers `401` without the secret on the cluster's URL from the proxy's network.
-4. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, [put it in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers=forwarded`.
+4. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, [put it in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers` set to the proxy's `switchyard.proxy-headers`, only if their setting differs.
    Check: the [status](#cutover) shows `mode` `BLUE`, `BLUE` `ready`, its `switchyardVersion` equal to `proxyVersion`, and its capture `state` `SLEEPING`; a login through the public URL works.
 5. **Wake Switchyard** with the capture state `RECORDING`, and wait until the status shows that all nodes record, see [Wake before an upgrade](#wake-before-an-upgrade).
    Check: the status shows `capture` `RECORDING`, and `BLUE`'s capture `state` `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
@@ -286,8 +286,10 @@ bin/kc.sh start --optimized \
 ```
 
 - Set `--hostname` to the proxy's public URL, the same on both clusters, so the token issuer and the cookies are the same.
-- Set `--proxy-headers=forwarded`, so Keycloak takes the client's address, protocol and host from the `Forwarded` header that the proxy sends.
-  Keycloak then trusts that header from whoever reaches it, so when you install the extension, keep your current `--proxy-headers` setting, unless the load balancer in front of Keycloak already sets or overwrites `Forwarded`, and switch when you [put the proxy in the traffic path](#put-the-proxy-in-the-traffic-path).
+- Set `--proxy-headers` to the type of headers that the proxy sends, its option `switchyard.proxy-headers`: `forwarded`, the default, for the standard `Forwarded` header, or `xforwarded` for the `X-Forwarded-*` headers.
+  Keycloak then takes the client's address, protocol and host from them; with a type that does not match, it sees the proxy as the client and builds its URLs from the cluster's own address.
+  If your nodes run with `--proxy-headers=xforwarded` behind a load balancer today, set `switchyard.proxy-headers=xforwarded` too, and they need no restart for the proxy.
+  Keycloak trusts these headers from whoever reaches it, so when you install the extension, keep your current `--proxy-headers` setting, and change it only when you [put the proxy in the traffic path](#put-the-proxy-in-the-traffic-path), unless the load balancer in front of Keycloak already sets or overwrites the headers of the new type.
 - `--https-certificate-file` and `--https-certificate-key-file` set the certificate that the proxy checks on the cluster's URL, see [TLS](#tls).
 - `--truststore-paths` adds the authority of the proxy's management port, which the extension calls.
 - `--health-enabled=true`, a build option in the image above, serves `/health/ready` on Keycloak's management port for the cluster's load balancer and Keycloak's own probes; the proxy does not use it.
@@ -377,7 +379,7 @@ Expose the management port and the Keycloak instances only on the internal netwo
 1. Start the proxy with a [state file](#the-state-file) on a persistent volume, in mode `BLUE`, the default of `switchyard.initial-mode`.
 2. Point your public load balancer or DNS name at the proxy's public port instead of at `BLUE`'s nodes.
    A load balancer that stays in front keeps clients' addresses, if you list it as a [trusted proxy](#trusted-proxies), and the proxy forwards each request to `BLUE` as before.
-3. Restart `BLUE`'s nodes one at a time with `--proxy-headers=forwarded`, unless they have it already, so Keycloak takes the client's address from the proxy's `Forwarded` header.
+3. If `BLUE`'s nodes run with a `--proxy-headers` setting other than the proxy's `switchyard.proxy-headers`, or without one, restart them one at a time with the proxy's type, so Keycloak takes the client's address from the proxy's headers; if the setting matches, they need no restart.
 
 None of these steps interrupts users.
 The proxy can now stay in place; `GREEN` does not exist yet, so the status shows it as not ready and unreachable.
@@ -416,7 +418,12 @@ Both fit within Kubernetes' default grace period of 30 seconds; set `QUARKUS_SHU
 
 ### Trusted proxies
 
-The proxy sends each cluster a `Forwarded` header with the client's address, protocol and host, and removes the forwarding headers it receives.
+The proxy sends each cluster the client's address, protocol and host in the headers of the type that `switchyard.proxy-headers` sets, and removes the forwarding headers of both types that it receives:
+
+- `forwarded`, the default: one `Forwarded` header with `for`, `proto` and `host`.
+- `xforwarded`: `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`, and `X-Forwarded-Prefix` when a trusted proxy sent one, so a load balancer that strips a path prefix keeps working.
+
+The same option sets the type that the proxy reads from a trusted proxy; it must match Keycloak's `--proxy-headers`, see [Start Keycloak with the extension](#start-keycloak-with-the-extension).
 By default, the client is the peer of the connection.
 When a load balancer or an ingress controller in front of the proxy terminates the connection, list it as a trusted proxy, so that Keycloak sees the user's address and not the load balancer's:
 
@@ -429,7 +436,7 @@ This example is for a load balancer that sends `X-Forwarded-*` headers.
 The default, `forwarded`, reads the standard `Forwarded` header instead; then `switchyard.trusted-proxies` alone is enough.
 
 The proxy then takes the client from the headers of the configured type, walking the `for` or `X-Forwarded-For` values from right to left to the first address that is not a trusted proxy.
-It takes the protocol and host from the same `Forwarded` element, or from the last `X-Forwarded-Proto` and `X-Forwarded-Host` values.
+It takes the protocol and host from the same `Forwarded` element, or from the last `X-Forwarded-Proto` and `X-Forwarded-Host` values, with `X-Forwarded-Port` replacing the host's port and `X-Forwarded-Ssl: on` setting the protocol to `https`, as Keycloak reads them.
 If the headers are missing or malformed, it uses the peer, as for an untrusted one.
 List only proxies that overwrite or append these headers, because a client can send them itself.
 
@@ -728,11 +735,19 @@ Force a cutover only when that is better than waiting.
 
 While the proxy is draining, a request can reach the drained-to cluster before a batch it depends on, for example a refresh of a session whose last update is still queued.
 The proxy then holds the request until no batch queued for that cluster names the request's user or session, and forwards it.
-This covers browser requests with a Keycloak SSO cookie, and requests to the token, revocation, introspection and logout endpoints with a refresh token, token or ID token hint.
+This covers:
+
+- browser requests with a Keycloak SSO cookie;
+- requests to the token, revocation, introspection and logout endpoints with a refresh token, token or ID token hint;
+- requests with a bearer token, such as user info, the Account Console or your own REST endpoints, by the token's user and session;
+- requests to the admin API, the Admin Console's extensions, the admin API v2 and SCIM whose path names a user or a session, so an administrator who opens or changes a user sees the changes already queued for it;
+- a device poll, until the batch with its device code's record is applied;
+- a CIBA poll, until no batch with a single-use record of its realm is queued, as the poll does not tell which record it reads.
 
 - `switchyard.hold.timeout` bounds each hold; after it, the proxy forwards the request anyway, which may then fail as if the session did not exist.
 - `switchyard.hold.max-requests` bounds the requests held at once per target; further requests are forwarded at once.
-- Requests that name neither a user nor a session, such as a device poll or a CIBA poll, and form bodies larger than `switchyard.token-body-limit`, are not held.
+- Requests that name neither a user nor a session in one of these ways, such as the steps of a login, and form bodies larger than `switchyard.token-body-limit`, are not held.
+- The proxy does not verify the IDs it holds by, so a request that names someone else's user only waits, at most the hold timeout, and is answered as without the hold.
 - In `BLUE` and `GREEN`, the proxy holds nothing.
 
 A hold adds at most the hold timeout to a request.
@@ -1425,10 +1440,12 @@ Delivery and switching:
 - One shared secret guards all Switchyard endpoints in both directions: the extension's deliveries, the applies on the other cluster, the capture state, the status, the cutover and the purge. <!-- L-15 -->
   The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes, but whoever holds the secret can post a recorded change again, switch the traffic, put Switchyard to sleep and purge a queue.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
-- While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach the new cluster before the change it depends on. <!-- L-19 -->
-  A poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
+- While draining, a device poll or a CIBA poll is [held](#the-hold) until the change it depends on reaches the new cluster, but only for the hold timeout.
+  When the hold times out during a long backlog, a poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
+  A CIBA poll also waits, up to the hold timeout, while other logins of its realm are queued for the new cluster, as the proxy cannot tell which of their records it reads.
 - While draining, when both clusters change the same user or session at the same moment, for example an administrator on the new cluster and a required action of a login that started on the old one, each cluster applies the other's change over its own, so each ends with the other's and they disagree. <!-- L-37 -->
+  The [hold](#the-hold) narrows this to changes made within moments of each other: an administrator's request for a user, or a request with a user's bearer token, waits until the changes of that user already queued for its cluster are applied, but not for a change still on its way from the other cluster, and the steps of a login are not held.
   The next change of that user on the cluster that serves repairs it; if you notice it, for example after concurrent edits during the drain, [resync](#failed-dispatches-and-resync) the user from that cluster.
   To rule out the likely case, an administrator's edit, freeze the admin API's user writes for the drain only: add a frozen rule for `/admin/realms/{realm}/users/**` to the [rules file](#the-rules-file), reload it before you switch, and remove it and reload again once the drain has ended; logins go on as usual.
   If this matters in your deployment, tell us in an [issue](https://github.com/ahus1/switchyard/issues) how often both clusters change the same user during a drain and what a disagreement costs you, so we can judge how far to go to prevent it.

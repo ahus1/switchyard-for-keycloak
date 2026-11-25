@@ -120,6 +120,7 @@ Sending before the commit, or committing on both clusters together, would make e
 A batch carries the state, not the change, so a later batch of the same user or session from the same cluster repairs whatever an earlier one missed; this is the automatic healing that most rows rely on.
 The other side of it is that the last write wins: the apply replaces the user or session with the batch's state, without comparing versions, so the order of delivery decides, which the [ordering](#ordering) and the [race guard](#the-race-guard) keep for the batches of one cluster.
 While draining, both clusters serve, and nothing orders a change on one against a change of the same user on the other at the same moment: each applies the other's state over its own, so they can end with each other's. <!-- L-37 -->
+The [holds](#the-hold) narrow this to changes in flight and to logins: a request that names a user in a bearer token or an admin path waits for the batches of that user already queued for its cluster, while the steps of a login name no user that the proxy can read.
 What the operator does by hand is a [resync](operations.md#failed-dispatches-and-resync) with the request body of the log line, or a new clone after a crash of the proxy.
 
 | Where | Component | Limit | When it runs out | Accepted consequence | Healed |
@@ -335,9 +336,19 @@ While draining, each protocol step goes to the cluster where it works:
 ### The hold
 
 While draining, a request can reach the drained-to cluster before a batch it depends on, for example a refresh of a session whose last update is still queued.
-The proxy reads the user (`sub`) and the session (`sid`) from the `KEYCLOAK_IDENTITY` cookie, and for the token, revocation, introspection and logout endpoints from the `refresh_token`, `token` or `id_token_hint` parameter.
+The proxy reads keys from the request, each as the extension names it in a batch's ordering or hold keys:
+
+| Request | Keys it holds by |
+|---|---|
+| Any request with the `KEYCLOAK_IDENTITY` cookie | The user (`sub`) and the session (`sid`) of the cookie. |
+| The token, revocation, introspection and logout endpoints | The user and the session of the `refresh_token`, `token` or `id_token_hint` parameter. |
+| A request with `Authorization: Bearer` and a JWT of three parts | The user and the session of the token, so user info, the Account Console and custom REST endpoints are held. <!-- R-PRX-67 --> |
+| A path below `/admin/realms/{realm}/` or `/realms/{realm}/scim/v2/` | The user of each pair of segments `users/{id}` or `Users/{id}`, and the session of `sessions/{id}`, so the admin API, the Admin Console's `ui-ext`, the admin API v2, SCIM and an extension's own endpoints are held without a list per endpoint. <!-- R-PRX-66, D-212 --> |
+| A token request with a `device_code` | The hash of the device code's single-use record, as the extension names the record in a batch. <!-- R-PRX-64 --> |
+| A token request with the CIBA grant | The realm: the store adds it to a batch's hold keys when the batch has a single-use record, as the poll's `auth_req_id` does not name the record that the extension captures. <!-- R-PRX-65, D-210 --> |
+
 It reads them without checking signatures, because they only delay the request.
-While a batch queued for that cluster names the user or the session, the proxy holds the request, up to the hold timeout, and then forwards it.
+While a batch queued for that cluster has one of the keys, the proxy holds the request, up to the hold timeout, and then forwards it.
 
 ## The freeze at the proxy
 
@@ -422,4 +433,6 @@ The proxy uses no Keycloak class, but it relies on how Keycloak behaves on the w
 | The `AUTH_SESSION_ID` cookie and the `code` parameter of an authorization response | The proxy appends its cluster marker to them and strips it before it forwards a request. | Tests. |
 | The paths of login flows, `/realms/{realm}/login-actions/` and `/realms/{realm}/broker/`, and of the token endpoints | The proxy routes a continued login by its marker, and holds token requests while draining. | Tests. |
 | The `KEYCLOAK_IDENTITY` cookie and the tokens, with the claims `sub` and `sid` | The [hold](#the-hold) reads the user and the session from them, without checking signatures. | Tests; a payload it cannot read holds nothing. |
+| The admin paths that name a user as `users/{id}` and a session as `sessions/{id}`, and the key of a device code's single-use record | The [hold](#the-hold) reads the user, the session and the record from them. | Tests; the recipe for a new Keycloak minor checks the admin API v2's paths. |
+| The `X-Forwarded-*` headers in the form that Keycloak's Quarkus reads, with the address bare in `X-Forwarded-For` and the port within `X-Forwarded-Host` | The proxy sends them with `switchyard.proxy-headers=xforwarded`. | `XForwardedIT` in the extended tests. |
 | How Keycloak resolves a path, with percent-encoded characters, dot segments, repeated slashes and path parameters | The proxy answers `404` to the extension's paths in every form that Keycloak resolves to them. | Tests. |

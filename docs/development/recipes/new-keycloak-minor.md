@@ -12,6 +12,7 @@ The [operations guide](../../operations.md#supported-versions) states what is su
    - the [Keycloak follow-ups](../../../.spec/keycloak-follow-ups.md), since an upstream fix can remove a workaround;
    - the [known limitations](../../../.spec/known-limitations.md) that name a Keycloak version;
    - the architecture guide's table of internals;
+   - the paths of the admin API v2 and of `ui-ext` that name a user or a session, which the hold expects as `users/{id}` and `sessions/{id}` (`D-212`); a version between `users` and the ID, or a new form, needs a change of `RequestHold.adminKeys`;
    - the [pitfalls](../pitfalls.md).
 7. **Docs**: the supported versions and upgrade paths in the operations guide, `README.md`, the examples' READMEs and `CONTRIBUTING.md` where they name versions.
 8. **Release notes**: a line in the coming release's notes under `docs/release-notes/`, naming the version and its upgrade paths.

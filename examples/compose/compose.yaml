@@ -15,6 +15,7 @@ x-keycloak: &keycloak
     KC_BOOTSTRAP_ADMIN_PASSWORD: admin
     KC_DB_USERNAME: keycloak
     KC_HOSTNAME: https://${SWITCHYARD_HOST:-switchyard.localhost}:8443
+    # Must match the proxy's SWITCHYARD_PROXY_HEADERS, forwarded by default
     KC_PROXY_HEADERS: forwarded
     KC_TRUSTSTORE_PATHS: /certs/ca.pem
     KC_SPI_EVENTS_LISTENER__SWITCHYARD__PROXY_URL: https://proxy:9000
