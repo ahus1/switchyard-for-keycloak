@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -35,6 +36,8 @@ class FlowsIT {
     private static final String DEVICE_CLIENT = "switchyard-device";
 
     private static final String CONSENT_CLIENT = "switchyard-consent";
+
+    private static final String CIBA_CLIENT = "switchyard-ciba";
 
     private static SwitchyardEnvironment environment;
 
@@ -245,5 +248,114 @@ class FlowsIT {
         String address = session(blue, user.id(), claims.get("sid").asText()).get("ipAddress").asText();
         assertTrue(networks.stream().noneMatch(network -> address.equals(network.getIpAddress())), "the proxy's own address: " + address);
         assertTrue(networks.stream().anyMatch(network -> address.equals(network.getGateway())), "the address that connected to the proxy: " + address);
+    }
+
+    /** Step 8: a device's poll is held while the batch with its approval on {@code BLUE} is queued for {@code GREEN} (R-PRX-64, R-TST-4). */
+    @Test
+    void devicePollIsHeldWhileItsApprovalIsQueued() {
+        KeycloakNode blue = environment.blueNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blue);
+        JsonNode device = browser(blue).client(DEVICE_CLIENT).deviceAuthorization(clientSecret);
+        JsonNode tokens = heldWhileGreenIsPaused(
+                () -> browser(blue).client(DEVICE_CLIENT).approveDevice(device.get("verification_uri_complete").asText(), user.username(), user.password()),
+                () -> publicBrowser().client(DEVICE_CLIENT).pollDevice(device.get("device_code").asText(), clientSecret));
+        assertEquals(user.id(), Browser.claims(tokens.get("access_token").asText()).get("sub").asText());
+    }
+
+    /** Step 9: a CIBA poll is held while the batch with its approval on {@code BLUE} is queued for {@code GREEN} (R-PRX-65, R-TST-4). */
+    @Test
+    void cibaPollIsHeldWhileItsApprovalIsQueued() {
+        KeycloakNode blue = environment.blueNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blue);
+        String authReqId = browser(blue).client(CIBA_CLIENT).cibaAuthentication(user.username(), clientSecret).get("auth_req_id").asText();
+        String channelToken = environment.cibaToken(user.username());
+        JsonNode tokens = heldWhileGreenIsPaused(
+                () -> browser(blue).approveCiba(channelToken),
+                () -> publicBrowser().client(CIBA_CLIENT).pollCiba(authReqId, clientSecret));
+        assertEquals(user.id(), Browser.claims(tokens.get("access_token").asText()).get("sub").asText());
+    }
+
+    /** Step 10: the admin API's read of a user is held while a change of that user on {@code BLUE} is queued for {@code GREEN} (R-PRX-66, R-TST-4). */
+    @Test
+    void adminReadOfAUserIsHeldWhileItsChangeIsQueued() {
+        KeycloakNode blue = environment.blueNode();
+        TestUser user = createUser(blue);
+        String userPath = SharedEnvironment.REALM_PATH + "/users/" + user.id();
+        String adminToken = environment.greenNode().admin().token();
+        JsonNode read = heldWhileGreenIsPaused(
+                () -> blue.admin().put(userPath, Map.of("firstName", "Held")),
+                () -> publicBrowser().bearerGet("/admin/realms" + userPath, adminToken));
+        assertEquals("Held", read.get("firstName").asText());
+    }
+
+    /** Step 11: the admin console's extension's read of a user's roles is held while their change on {@code BLUE} is queued (R-PRX-66, R-TST-4). */
+    @Test
+    void adminConsoleReadOfAUsersRolesIsHeldWhileTheirChangeIsQueued() {
+        KeycloakNode blue = environment.blueNode();
+        TestUser user = createUser(blue);
+        String role = "switchyard-auditor";
+        JsonNode representation = blue.admin().get(SharedEnvironment.REALM_PATH + "/roles/" + role);
+        String adminToken = environment.greenNode().admin().token();
+        JsonNode roles = heldWhileGreenIsPaused(
+                () -> blue.admin().post(SharedEnvironment.REALM_PATH + "/users/" + user.id() + "/role-mappings/realm", List.of(representation)),
+                () -> publicBrowser().bearerGet("/admin/realms" + SharedEnvironment.REALM_PATH + "/ui-ext/effective-roles-all/users/" + user.id(), adminToken));
+        List<String> names = new ArrayList<>();
+        roles.forEach(effective -> names.add(effective.get("name").asText()));
+        assertTrue(names.contains(role), "the user's effective roles on GREEN: " + names);
+    }
+
+    /** Step 12: a request with a user's access token is held while a change of that user on {@code BLUE} is queued (R-PRX-67, R-TST-4). */
+    @Test
+    void bearerRequestIsHeldWhileItsUsersChangeIsQueued() {
+        KeycloakNode blue = environment.blueNode();
+        TestUser user = createUser(blue);
+        String accessToken = browser(blue).login(user.username(), user.password(), environment.secrets().clientSecret()).get("access_token").asText();
+        JsonNode userInfo = heldWhileGreenIsPaused(
+                () -> blue.admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), Map.of("firstName", "Held")),
+                () -> publicBrowser().bearerGet("/realms/" + SwitchyardEnvironment.REALM + "/protocol/openid-connect/userinfo", accessToken));
+        assertEquals("Held", userInfo.get("given_name").asText());
+    }
+
+    private static Browser publicBrowser() {
+        return new Browser(environment.publicUrl(), environment.publicUrl());
+    }
+
+    /**
+     * Cuts over to {@code GREEN} and pauses it, makes the change on {@code BLUE}, whose batch then waits for {@code GREEN}, sends the request
+     * through the proxy, and unpauses {@code GREEN} well within the hold's timeout; the proxy must hold the request until the batch is applied.
+     */
+    private static <T> T heldWhileGreenIsPaused(Runnable changeOnBlue, Supplier<T> throughProxy) {
+        ProxyNode proxy = environment.proxy();
+        KeycloakNode green = environment.greenNode();
+        awaitDelivered();
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        JsonNode before = proxy.status().get("targets").get("GREEN");
+        T result;
+        try {
+            CompletableFuture<T> request;
+            green.pause();
+            try {
+                changeOnBlue.run();
+                request = CompletableFuture.supplyAsync(throughProxy);
+                Thread.sleep(500);
+                assertFalse(request.isDone(), "the request is answered while GREEN is paused");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            } finally {
+                green.unpause();
+            }
+            result = request.join();
+        } finally {
+            awaitDelivered();
+            proxy.cutover("BLUE");
+        }
+        JsonNode after = proxy.status().get("targets").get("GREEN");
+        assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
+        assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");
+        assertEquals(before.get("failed").asLong(), after.get("failed").asLong(), "failed batches");
+        return result;
     }
 }

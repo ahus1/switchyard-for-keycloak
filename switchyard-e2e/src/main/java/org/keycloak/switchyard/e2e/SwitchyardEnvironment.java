@@ -4,6 +4,11 @@ package org.keycloak.switchyard.e2e;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -84,6 +89,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String SANDBOX_THEME = "switchyard";
     private static final String LDAP_ALIAS = "ldap";
     private static final String LDAP_SEED = "/seed/seed.ldif";
+    private static final String CIBA_STUB_ALIAS = "ciba-stub";
 
     private final E2eSettings settings;
     private final Secrets secrets;
@@ -109,6 +115,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private ImageFromDockerfile proxyImage;
     private GenericContainer<?> jaeger;
     private GenericContainer<?> ldap;
+    private GenericContainer<?> cibaStub;
     private ProxyNode proxy;
     private JsonNode capturedBeforeWaking;
     private KeycloakNode blueNode;
@@ -218,6 +225,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
             CompletableFuture<GenericContainer<?>> ldap = CompletableFuture.supplyAsync(environment::startLdap, executor);
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
+            CompletableFuture<GenericContainer<?>> cibaStub = environment.sandbox == null
+                    ? CompletableFuture.supplyAsync(() -> environment.startCibaStub(blueImage), executor)
+                    : CompletableFuture.completedFuture(null);
             CompletableFuture<PostgreSQLContainer> blueDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-blue"), executor);
             CompletableFuture<PostgreSQLContainer> greenDatabase = CompletableFuture.supplyAsync(() -> environment.startDatabase("db-green"), executor);
             CompletableFuture<Void> images = CompletableFuture.runAsync(() -> {
@@ -226,7 +236,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 get(environment.greenImage);
                 environment.progress.accept("Keycloak image of GREEN built");
             }, executor);
-            CompletableFuture.allOf(jaeger, ldap, proxy, blueDatabase, greenDatabase, images).join();
+            CompletableFuture.allOf(jaeger, ldap, proxy, cibaStub, blueDatabase, greenDatabase, images).join();
+            environment.cibaStub = cibaStub.join();
             environment.jaeger = jaeger.join();
             environment.ldap = ldap.join();
             environment.proxy = proxy.join();
@@ -256,6 +267,27 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             JsonNode capture = proxy.status().path("targets").path("BLUE").path("capture");
             return "RECORDING".equals(capture.path("state").asText()) && capture.path("stored").asBoolean();
         });
+    }
+
+    /**
+     * The bearer token of the latest CIBA authentication request for the user, which Keycloak sent to the stub of its HTTP authentication channel;
+     * a test approves the request with it at the callback endpoint.
+     */
+    public String cibaToken(String loginHint) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://" + cibaStub.getHost() + ":" + cibaStub.getMappedPort(CibaChannelStub.PORT)
+                + "/token?login_hint=" + URLEncoder.encode(loginHint, StandardCharsets.UTF_8))).timeout(Duration.ofSeconds(10)).GET().build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException("No CIBA request for " + loginHint + ": " + response.statusCode());
+            }
+            return response.body();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The proxy's status as it was after {@code BLUE} started and before switchyard was woken: {@code BLUE} sleeps without a record. */
@@ -672,6 +704,28 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 """.formatted(uid, ou, LDAP_BASE, Character.toUpperCase(uid.charAt(0)) + uid.substring(1), secrets.userPassword());
     }
 
+    /** The stub of CIBA's HTTP authentication channel (T-192), run with the JDK of a Keycloak image that the environment builds anyway. */
+    private GenericContainer<?> startCibaStub(Future<String> image) {
+        String classFile = CibaChannelStub.class.getName().replace('.', '/') + ".class";
+        byte[] bytes;
+        try (InputStream in = CibaChannelStub.class.getResourceAsStream("/" + classFile)) {
+            bytes = in.readAllBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(get(image)))
+                .withNetwork(network)
+                .withNetworkAliases(CIBA_STUB_ALIAS)
+                .withCopyToContainer(Transferable.of(bytes), "/tmp/stub/" + classFile)
+                .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("java"))
+                .withCommand("-cp", "/tmp/stub", CibaChannelStub.class.getName())
+                .withExposedPorts(CibaChannelStub.PORT)
+                .waitingFor(Wait.forListeningPort());
+        forwardLogs(container, "ciba-stub");
+        start(container);
+        return container;
+    }
+
     private PostgreSQLContainer startDatabase(String alias) {
         PostgreSQLContainer database = new PostgreSQLContainer(DockerImageName.parse(settings.postgresImage()).asCompatibleSubstituteFor("postgres"))
                 .withDatabaseName(DATABASE)
@@ -820,6 +874,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         forwardLogs(container, "keycloak-" + name);
         if (dispatchTimeout != null) {
             container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__DISPATCH_TIMEOUT", dispatchTimeout);
+        }
+        if (cibaStub != null) {
+            container.withEnv("KC_SPI_CIBA_AUTH_CHANNEL__CIBA_HTTP_AUTH_CHANNEL__HTTP_AUTHENTICATION_CHANNEL_URI",
+                    "http://" + CIBA_STUB_ALIAS + ":" + CibaChannelStub.PORT + "/");
         }
         if (importRealm) {
             String realm = (sandbox == null ? withTestFederation(readResource("/realm-test.json")) : readResource("/realm-test.json"))

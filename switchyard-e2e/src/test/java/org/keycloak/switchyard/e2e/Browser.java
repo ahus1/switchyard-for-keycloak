@@ -211,6 +211,41 @@ final class Browser {
         return token(Map.of("grant_type", "urn:ietf:params:oauth:grant-type:device_code", "device_code", deviceCode), clientSecret);
     }
 
+    /** Starts a CIBA authentication request for the user, which Keycloak sends to its HTTP authentication channel. */
+    JsonNode cibaAuthentication(String loginHint, String clientSecret) {
+        HttpResponse<String> response = send(clientRequest("ext/ciba/auth", clientSecret)
+                .POST(HttpRequest.BodyPublishers.ofString(form(Map.of("scope", scope, "login_hint", loginHint)))));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("CIBA authentication returned " + response.statusCode() + ": " + response.body());
+        }
+        return json(response.body());
+    }
+
+    /** Approves a CIBA authentication request at the callback endpoint with the bearer token that the authentication channel received. */
+    void approveCiba(String channelToken) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(publicUrl + "/realms/" + realm + "/protocol/openid-connect/ext/ciba/auth/callback"))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + channelToken)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"SUCCEED\"}")));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("CIBA callback returned " + response.statusCode() + ": " + response.body());
+        }
+    }
+
+    /** Polls the token endpoint once for a CIBA authentication request. */
+    JsonNode pollCiba(String authReqId, String clientSecret) {
+        return token(Map.of("grant_type", "urn:openid:params:grant-type:ciba", "auth_req_id", authReqId), clientSecret);
+    }
+
+    /** A GET of a path below the public URL with a bearer token, such as the userinfo endpoint or the admin API. */
+    JsonNode bearerGet(String path, String accessToken) {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri(publicUrl + path)).header("Authorization", "Bearer " + accessToken).GET());
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("GET " + path + " returned " + response.statusCode() + ": " + response.body());
+        }
+        return json(response.body());
+    }
+
     private String complete(HttpResponse<String> response) {
         return complete(response, false);
     }

@@ -137,7 +137,7 @@ public final class AdminClient {
         }
     }
 
-    private String token() {
+    String token() {
         String form = "grant_type=client_credentials&client_id=" + CLIENT_ID + "&client_secret=" + URLEncoder.encode(clientSecret, StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/realms/master/protocol/openid-connect/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")

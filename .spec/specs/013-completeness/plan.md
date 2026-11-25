@@ -97,7 +97,9 @@ Each ends with a short note in this plan and, where a result differs from the sp
 
 - The shared environment keeps `--proxy-headers=forwarded` and the proxy's default; a test checks that a login through the proxy records the client's address in the event, and that the issuer and the redirect URIs that the cluster builds carry the public host and protocol (`R-TST-4`).
 - `XForwardedIT`, in the extended profile, starts a proxy with `switchyard.proxy-headers=xforwarded` and a trusted proxy, in front of one Keycloak node with `--proxy-headers=xforwarded` and no extension, and checks the same through a request that names a client, a host, a protocol and a prefix (`D-211`).
-- `FlowsIT` or `DrainingIT`, whichever holds the drain's delivery already, gains the holds with a backlog for `GREEN`, held by the database lock of `holdInDatabase`:
+- `FlowsIT` or `DrainingIT`, whichever holds the drain's delivery already, gains the holds with a backlog for `GREEN`, held by a pause of `GREEN`'s container of half a second, well within the hold's timeout.
+  The plan named the database lock of `holdInDatabase`, but the records of an approved device or CIBA request live in Infinispan and take no row lock, so the pause holds every case alike.
+  The cases:
   - a device authorization started and approved on `BLUE`, polled on `GREEN`, held until the record arrives and then answered with tokens;
   - a CIBA request approved on `BLUE`, polled on `GREEN`, held and then answered, if investigation 3 shows a stub channel that fits the shared environment;
   - a `GET` of the user through the admin API, a `GET` of its effective roles through `ui-ext`, and a request with the user's access token as a bearer token, each held until the user's batch arrives, and then showing the user's change from `BLUE`.

@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-199.
+Next: T-200.
 
 ## Phase A: investigations
 
@@ -59,7 +59,7 @@ Next: T-199.
   Prerequisites: T-195.
   Done when: both pass, and `XForwardedIT` is green with `-Pextended`.
 
-- [ ] **T-199 Holds end to end.**
+- [x] **T-199 Holds end to end.**
   The device poll, the CIBA poll if T-192 allows it, the admin API's and `ui-ext`'s reads of a user and a bearer request, each held during a backlog for `GREEN` and then answered with `BLUE`'s change (`R-TST-4`).
   Prerequisites: T-192, T-196, T-197.
   Done when: the cases pass in `FlowsIT` or `DrainingIT`, and the full verify stays within the runtime budget.

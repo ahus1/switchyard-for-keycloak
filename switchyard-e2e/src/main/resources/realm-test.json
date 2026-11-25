@@ -99,6 +99,19 @@
       "protocol": "openid-connect"
     },
     {
+      "clientId": "switchyard-ciba",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@CLIENT_SECRET@",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "oidc.ciba.grant.enabled": "true",
+        "ciba.backchannel.token.delivery.mode": "poll"
+      },
+      "protocol": "openid-connect"
+    },
+    {
       "clientId": "switchyard-app",
       "enabled": true,
       "publicClient": false,
