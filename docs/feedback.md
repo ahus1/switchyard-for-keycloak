@@ -30,3 +30,11 @@ Tell us:
 
 - whether you keep the rollback for hours or for days after a switch, and what makes you sure you won't need it;
 - which edits you could not postpone for that long, so we know which kind to capture first: clients, for example a new application, a changed redirect URI or a rotated client secret, or roles and groups, for example access granted to a new team, or another kind such as identity providers or authentication flows.
+
+## Do the dashboard and the alerts fit how you run an upgrade?
+
+The combined dashboard has the data source and the target as variables, and the example alerts have thresholds that are starting points, such as 60 seconds for the oldest queued batch and 1% of the sends timing out (roadmap: [metrics](../.spec/roadmap.md#milestone-2-hardening-remaining-parts), [011](../.spec/specs/011-metrics/spec.md)).
+Tell us:
+
+- which variables or panels you would add, for example a selector for the proxy when you run more than one, or the realm;
+- which thresholds fired too early or too late during an upgrade, and which alert you missed.

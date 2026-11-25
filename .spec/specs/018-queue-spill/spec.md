@@ -50,7 +50,8 @@ From `D-131`, simplified to an overflow of memory by `D-206`; to be turned into 
   Why the whole file: with the two rules above and the files emptied at each start, only a bug, a faulty disk or tampering leaves such a line, so the simplest handling suffices, and the remedy, a new clone, is the same whether one batch or all are lost (user input).
   Alternative: skipping the line and continuing, as AES-GCM authenticates every other line; revisit if such lines occur.
 - THE status, the retry limit, the failed batches and the resync SHALL count and act on spilled batches as on those in memory.
-- THE proxy SHALL report per target whether it spills, the file's size, the batches and bytes in it not yet read back, and the failed writes, besides the metrics of [011](../011-metrics/spec.md).
+- THE proxy SHALL report per target as gauges the spill file's size and the bytes in it not yet read back, and `switchyard.queue.memory-size` as the limit of the memory, and count the batches it loses to an unreadable line, besides the metrics of [011](../011-metrics/spec.md), which already count the whole queue, memory and file, against `switchyard.queue.max-size`.
+  Why so few: a file size above zero says that the target spills; the file's size against the unread bytes shows a catch-up that fills the queue; a failed write counts as a rejected batch in 011's counter, with its `WARN` line; and the lost batches are the one count that the status shows and an alert needs.
 
 ### Documentation
 
