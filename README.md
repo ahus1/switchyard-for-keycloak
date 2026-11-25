@@ -102,6 +102,7 @@ Start with the page for your role:
 - **Teams with their own Keycloak extensions**: [custom extensions](docs/operations.md#custom-extensions).
 - **Contributors**: [`CONTRIBUTING.md`](CONTRIBUTING.md), the [architecture guide](docs/architecture.md) and the [developer guide](docs/development/README.md).
 - **Keycloak maintainers**: the [Keycloak internals](docs/architecture.md#keycloak-internals) that Switchyard uses, and the [Keycloak follow-ups](.spec/keycloak-follow-ups.md) that would remove them.
+- **Anyone who runs or plans an upgrade**: the [questions where we want your feedback](docs/feedback.md).
 - **Anyone who presents Switchyard**: the [PRFAQ](docs/prfaq.md), why Switchyard exists and what it promises, and the [sandbox guide](docs/sandbox.md) for a demo.
 
 ## Switchyard and Keycloak
