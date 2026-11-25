@@ -67,7 +67,7 @@ Out of scope:
 
 ### Sandbox
 
-- **R-SBX-24** THE sandbox SHALL run Prometheus, from `quay.io/prometheus/prometheus`, scraping Keycloak's nodes and the proxy and loading the rules file of `R-MET-22`, and Grafana, from `mirror.gcr.io/grafana/grafana`, which loads the distribution's dashboards by provisioning (`D-137`); the nodes of the sandbox and of the end-to-end tests SHALL start with `--http-metrics-histograms-enabled=true`.
+- **R-SBX-24** THE sandbox SHALL run Prometheus, from `quay.io/prometheus/prometheus`, scraping Keycloak's nodes and the proxy and loading the rules file of `R-MET-22`, and Grafana, from `mirror.gcr.io/grafana/grafana`, which loads the distribution's dashboards by provisioning (`D-137`), each on a fixed host port that the sandbox prints with its URL next to the other components', `8089` for Prometheus and `8090` for Grafana with the default public URL; the nodes of the sandbox and of the end-to-end tests SHALL start with `--http-metrics-histograms-enabled=true`.
 - **R-SBX-25** THE sandbox's test without interaction (`R-SBX-9`) SHALL smoke-test Prometheus and Grafana only: both answer as ready, and Grafana lists the distribution's dashboards; the end-to-end tests SHALL NOT start them, though they share the sandbox's environment (`R-SBX-1`).
 
 ### Tests

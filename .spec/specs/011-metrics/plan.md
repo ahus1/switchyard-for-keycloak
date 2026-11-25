@@ -129,8 +129,9 @@ None yet.
 
 ## switchyard-e2e
 
-- The sandbox starts Prometheus and Grafana in parallel with the other containers, only when it runs as the sandbox, with the files of `examples/metrics/` mounted from the repository and their ports on the sandbox's loopback address (`R-SBX-24`).
-  Grafana's admin password comes from the sandbox's secrets, as Keycloak's does, and the sandbox prints both addresses when they are ready.
+- The sandbox starts Prometheus and Grafana in parallel with the other containers, only when it runs as the sandbox, with the files of `examples/metrics/` mounted from the repository (`R-SBX-24`).
+  `SandboxAddress` gives them fixed ports after the debug ports, the public port plus 9 and 10, `8089` for Prometheus and `8090` for Grafana by default, and the sandbox prints both URLs with the others when they are ready.
+  Grafana's admin password comes from the sandbox's secrets, as Keycloak's does.
 - Every Keycloak node of the environment, in the sandbox and the tests, adds `--http-metrics-histograms-enabled=true`, next to `--metrics-enabled=true`, which they have already, so both run one configuration and the tests run the asleep counting path (`R-SBX-24`).
   The path with metrics off has unit tests only, as `--metrics-enabled` is a build option and another image would cost a start of its own.
 - `SandboxIT` checks that Prometheus and Grafana answer as ready, and that Grafana lists the dashboard (`R-SBX-25`).
