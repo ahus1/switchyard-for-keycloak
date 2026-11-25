@@ -22,7 +22,7 @@ Tell us whether you would use it, and how you would choose the traffic.
 
 ## How long do you keep the rollback?
 
-While Switchyard records, realm settings, clients, roles, groups, authentication flows and keys must not change, and the proxy refuses such edits through it (see [the freeze](operations.md#the-freeze) and the [known limitations](../.spec/known-limitations.md#security-guarantees)). <!-- L-27 -->
+While Switchyard records, realm settings, clients, roles, groups, authentication flows and keys must not change, and the proxy refuses such edits through it (see [the freeze](operations.md#the-freeze) and the [preconditions](operations.md#preconditions)).
 The freeze lasts until you [give up the rollback](operations.md#decide-when-to-give-up-the-rollback): as long as you might go back to the previous version without losing data, both clusters must keep the same structure.
 So the freeze is as long as it takes you to be sure that you won't need to roll back.
 Capturing structural edits would shorten the freeze, one kind at a time (roadmap: [capture of structural edits](../.spec/roadmap.md#not-scheduled)).

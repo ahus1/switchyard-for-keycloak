@@ -162,7 +162,7 @@ Writes while applying a batch capture nothing, so applying never echoes back.
 
 Because the wrappers see every change, events add no user to a batch: a login or a refresh sends only its session, and an administrator's sign-out of all sessions sends a sign-out, while the new not-before time reaches the batch through the user provider.
 Bulk writes that bypass the per-user methods, such as Keycloak's removal of all users of a realm or of a federation, run only in database migrations and frozen edits.
-Writes that bypass Keycloak's user API, for example directly in the database, are not captured. <!-- L-21 -->
+Writes that bypass Keycloak's user API, for example directly in the database, are not captured, so the preconditions rule them out. <!-- D-214 -->
 
 ### The user provider and its user models
 
@@ -367,7 +367,7 @@ Its body holds a message and a reference: the first bytes of an HMAC of the rule
 The proxy enforces the freeze at its edge and not inside Keycloak, by wrapping the client, realm, role and group providers, for two reasons.
 Keycloak writes structural data itself at runtime, such as a client's registered nodes, `notBefore`, a client secret's rotation and default roles, so a wrapper that rejects writes inside Keycloak's transactions would break logins and token requests.
 And the proxy sees every request at one place, independent of Keycloak's internals, which change between versions; a provider wrapper would see only the writes of the providers it wraps, while an unknown endpoint at the proxy fails closed. <!-- D-126 -->
-The price is that traffic which bypasses the proxy is not refused, which the operator's freeze still covers. <!-- L-27 -->
+The price is that traffic which bypasses the proxy is not refused, so the preconditions send all traffic through it, and the operator makes each write that their rules open on both clusters.
 
 ## Tracing
 

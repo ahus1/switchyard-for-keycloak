@@ -144,9 +144,15 @@ Before you install anything, check that your deployment keeps these during the m
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   Switchyard replicates users, their memberships and their sessions, not the realm configuration.
-  While Switchyard records, the proxy refuses these edits through it, see [The freeze](#the-freeze); keep the freeze yourself for traffic that bypasses the proxy, and for the writes that your rules open.
+  While Switchyard records, the proxy refuses these edits, see [The freeze](#the-freeze).
 - Don't use **Remove imported users** or **Unlink users** of a user federation; they change users in bulk, without naming them, and the proxy refuses them while Switchyard records.
 - Send all traffic through the proxy: browsers, applications on the back channel (token, introspection, userinfo, logout), the admin REST API and the admin console.
+  The only exception is an [urgent edit](#an-urgent-edit-while-switchyard-records), which you make on both clusters.
+- Make each write that a rule of your [rules file](#the-rules-file) opens on both clusters, as for an urgent edit.
+- Don't call an endpoint of your extensions that changes data on a `GET` during the window: the proxy forwards every `GET`, and its rules apply only to `POST`, `PUT`, `PATCH` and `DELETE`, so it cannot refuse such a change.
+- Change users only through Keycloak's user API, as the admin console, the admin REST API, logins and user federations do: not directly in the database, and not with an extension that writes Keycloak's user tables on its own.
+  Switchyard captures only these changes; [resync](#failed-dispatches-and-resync) a user whom you changed in another way.
+- Don't start a node with a realm import (`--import-realm` or `kc.sh import`) during the window; an import changes only the cluster that runs it, and a switch runs none.
 - Give each cluster one URL for the proxy, a load balancer that routes only to ready nodes, see [A load balancer in front of each cluster](#a-load-balancer-in-front-of-each-cluster).
 - Keep the proxy's management port and the Keycloak instances on the internal network.
 - Use TLS between the components, see [TLS](#tls).
@@ -516,7 +522,7 @@ The [reference](reference.md#preflight-checks) lists the checks.
 Switchyard replicates users and their sessions, not the realm configuration, so an edit to a client, a role or a realm setting on one cluster would not reach the other.
 While Switchyard records, the proxy enforces this freeze for the traffic through it: it refuses the writes that Switchyard does not replicate before they reach Keycloak, so they change neither cluster. <!-- R-PRX-56 -->
 While Switchyard sleeps, it forwards every write.
-Traffic that bypasses the proxy, such as a script on the internal network that calls a cluster directly, is not refused, so keep the freeze for it yourself, see [Preconditions](#preconditions).
+Traffic that bypasses the proxy, such as a script on the internal network that calls a cluster directly, is not refused, so send all traffic through the proxy, see [Preconditions](#preconditions).
 
 ### What the proxy refuses and forwards
 
@@ -1255,7 +1261,7 @@ A removed user reaches the other cluster as a removal.
 A login or a refresh sends only the session, not the user, because the user did not change.
 So a user change that the other cluster missed, for example in a batch that a full queue rejected, does not heal with the user's next login; resync the user, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 
-Changes that bypass Keycloak's user API, for example directly in the database, reach the other cluster only with a resync. <!-- L-21 -->
+Changes that bypass Keycloak's user API, for example directly in the database, are not captured, so the [preconditions](#preconditions) rule them out; a user changed this way reaches the other cluster only with a resync.
 User-managed access (UMA) permissions, the resources that users own and the permissions they share and request, are not sent, because Keycloak keeps them in the authorization store, not with the user. <!-- L-26 -->
 So the proxy refuses their writes while Switchyard records, see [The freeze](#the-freeze); only a permission request that a requesting party makes at the token endpoint passes, and is missing on the other cluster after a switch, so the party asks again.
 An administrator's **Clear user cache** changes no user, so the extension sends nothing for it.
@@ -1479,10 +1485,6 @@ Users:
   A share revoked on one cluster would still hold on the other, and a resource, share or request made on one cluster would be missing on the other, so the proxy refuses these writes while Switchyard records, see [The freeze](#the-freeze).
   A resource server that creates resources or shares as part of normal use gets errors during the window.
   A permission request that a requesting party makes at the token endpoint during the window is not refused and is missing on the other cluster after a switch; this grants no access, and the party asks again.
-- The proxy enforces the freeze on structural changes only for the traffic through it, see [The freeze](#the-freeze). <!-- L-27 -->
-  An edit that bypasses the proxy, that a rule of your rules file opens, or that an extension's endpoint makes on a `GET`, reaches only one cluster, such as a disabled client, a rotated client secret, a removed role or a changed authentication flow, so after a switch a revoked client or permission works again.
-  A realm import at startup changes only the cluster that starts with it; a switch runs none.
-  Keep the freeze yourself for these, and make an [urgent edit](#an-urgent-edit-while-switchyard-records) on both clusters.
 - SSF's security event tokens are not replicated: each cluster keeps the tokens of its own changes in its outbox, from which it pushes them or answers a poll, see [Registered nodes and SSF](#registered-nodes-and-ssf). <!-- L-36 -->
   After a switch, a receiver that polls misses the tokens still pending on the other cluster, and a cluster stopped before its outbox is empty loses them; the preflight check warns about each stream that delivers by poll.
 - Switchyard does not replicate the state of Keycloak's workflows, which are enabled by default: each running workflow's state, with the step that is due next and when, stays on the cluster where an event started it, and the scheduled task that runs due steps runs on both clusters. <!-- L-28 -->
@@ -1498,5 +1500,3 @@ Users:
 Changes that need a resync:
 
 - A resync sends the current state of a user and their sessions, so it would overwrite a newer change on the other cluster and remove sessions that the source does not have; the proxy's checks allow a resync only where the other cluster cannot have a newer change, see [Failed dispatches and resync](#failed-dispatches-and-resync). <!-- L-6 -->
-- A user change that bypasses Keycloak's user API, for example a write directly to the database or an extension that writes Keycloak's user tables on its own, is not captured, see [User changes](#user-changes). <!-- L-21 -->
-  It reaches the other cluster only with the user's next change through the API, which sends the whole user, or with a resync; logins and refreshes send no user, so until then the other cluster keeps the user's previous state.

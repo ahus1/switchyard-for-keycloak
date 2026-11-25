@@ -20,7 +20,7 @@ When you hit a new one, add it here in the same change.
 
 - **Symptom:** a capture that relies on the user cache's invalidations works by default and misses changes with Keycloak's `stateless` feature.
 - **Cause:** the feature turns the user cache off, so Keycloak sends no invalidations at all.
-- **Resolution:** the wrapped providers replaced the invalidations as the capture path; what bypasses Keycloak's user API stays a known limitation (`D-100`, `L-21`).
+- **Resolution:** the wrapped providers replaced the invalidations as the capture path; what bypasses Keycloak's user API is ruled out by a precondition (`D-100`, `D-214`).
 
 ## Two nodes of one cluster race
 
