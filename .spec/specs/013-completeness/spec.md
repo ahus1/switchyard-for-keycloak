@@ -11,7 +11,7 @@ Personas: the administrator new to Switchyard, who adds the proxy in front of ru
 
 ## Scope
 
-In scope: options of the proxy and the extension that let Switchyard adapt to an existing setup, the operations guide's sections on them, and the hold of requests that name neither a user nor a session (`L-19`).
+In scope: options of the proxy and the extension that let Switchyard adapt to an existing setup, the operations guide's sections on them, the hold of requests that name neither a user nor a session (`L-19`), of requests that name them only in the admin API's path or a bearer token, and of requests while another one for the same user or session is in flight to the other cluster.
 
 Out of scope:
 
@@ -34,6 +34,23 @@ Out of scope:
 - WHILE the mode is draining, WHEN a token request polls with a `device_code` or an `auth_req_id` whose record a batch still queued for the request's target creates, THE proxy SHALL hold the request as it holds one that names a user or a session (`R-PRX-19`), until no such batch is queued or the hold timeout expires.
   Why: a poll that comes before the record gets `invalid_grant`, which ends the flow, and the user starts it again (`L-19`).
   A poll that comes before the approval or the user session already heals, since Keycloak answers `authorization_pending`, so the hold covers only the record that creates the request.
+
+### Hold by the admin API's path and by bearer tokens
+
+- WHILE the mode is draining, WHEN a request to the admin API names a user or a session in its path, such as `/admin/realms/{realm}/users/{id}/…` or `/admin/realms/{realm}/sessions/{id}`, in any form that Keycloak resolves (`R-PRX-58`), THE proxy SHALL hold it as it holds a request that names them in a cookie or a token (`R-PRX-19`).
+  Why: an administrator who opens or changes a user on the drained-to cluster then sees the batches already queued for it, instead of the state before them; and an administrator's write after them carries the final state to both clusters, which narrows the window in which both clusters change the same user at once and end up each with the other's state, as the last write wins.
+  The hold checks only when the request arrives, so a change committed on the other cluster while the request is in flight still races with it.
+- WHILE the mode is draining, WHEN a request carries an `Authorization: Bearer` header with a JWT of three parts, THE proxy SHALL read `sub` and `sid` from its payload without verifying it, as it does for logging (`R-LOG-6`), and hold the request as for a cookie.
+  Why: the account API, user info and custom REST endpoints are then held without the cookie, for example for a single-page application on another origin.
+- The ID read from the path or the token is unverified, as the cookie's, which only delays a request, within the hold's timeout and its limit (`R-PRX-21`).
+
+### Hold by requests in flight to the other cluster
+
+- WHILE the mode is draining, WHEN a request names a user or a session, by a cookie, a token, a bearer token or the admin API's path, and a request that names the same user or session is in flight to the other cluster, THE proxy SHALL hold the request until that request has finished, and then as long as a batch queued for the request's target names them (`R-PRX-19`), within the hold's timeout and its limit (`R-PRX-21`), and count it with the other holds.
+  Why: Keycloak answers a request only after the extension has sent its batches (`D-176`), so once the first request has finished, its batch is queued and the existing hold takes over; together they cover the whole window from the first request's arrival to its batch's apply, so the second request reads the first one's state and both clusters end with the same, as the last write wins.
+  Without it, an administrator's change on one cluster and a user's change on the other at the same moment can leave each cluster with the other's state (`L-37`).
+- Only a request whose counterpart the proxy has already forwarded waits, so the first request always goes on and two requests cannot wait for each other; requests to the same cluster do not wait, as Keycloak and the race guard order them.
+- A login flow carries only its `AUTH_SESSION_ID` marker until it ends, so the proxy cannot tell its user, and a change in it, such as a required action that updates the email, still races with an administrator's change on the other cluster.
 
 ## Open questions
 

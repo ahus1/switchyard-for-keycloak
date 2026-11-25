@@ -119,6 +119,7 @@ Sending before the commit, or committing on both clusters together, would make e
 
 A batch carries the state, not the change, so a later batch of the same user or session from the same cluster repairs whatever an earlier one missed; this is the automatic healing that most rows rely on.
 The other side of it is that the last write wins: the apply replaces the user or session with the batch's state, without comparing versions, so the order of delivery decides, which the [ordering](#ordering) and the [race guard](#the-race-guard) keep for the batches of one cluster.
+While draining, both clusters serve, and nothing orders a change on one against a change of the same user on the other at the same moment: each applies the other's state over its own, so they can end with each other's. <!-- L-37 -->
 What the operator does by hand is a [resync](operations.md#failed-dispatches-and-resync) with the request body of the log line, or a new clone after a crash of the proxy.
 
 | Where | Component | Limit | When it runs out | Accepted consequence | Healed |

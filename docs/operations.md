@@ -1413,6 +1413,10 @@ Delivery and switching:
 - While draining, a request that names neither a user nor a session, such as a device poll or a CIBA poll, is not held, so during a backlog it can reach the new cluster before the change it depends on. <!-- L-19 -->
   A poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
+- While draining, when both clusters change the same user or session at the same moment, for example an administrator on the new cluster and a required action of a login that started on the old one, each cluster applies the other's change over its own, so each ends with the other's and they disagree. <!-- L-37 -->
+  The next change of that user on the cluster that serves repairs it; if you notice it, for example after concurrent edits during the drain, [resync](#failed-dispatches-and-resync) the user from that cluster.
+  To rule out the likely case, an administrator's edit, freeze the admin API's user writes for the drain only: add a frozen rule for `/admin/realms/{realm}/users/**` to the [rules file](#the-rules-file), reload it before you switch, and remove it and reload again once the drain has ended; logins go on as usual.
+  If this matters in your deployment, tell us in an [issue](https://github.com/ahus1/switchyard/issues) how often both clusters change the same user during a drain and what a disagreement costs you, so we can judge how far to go to prevent it.
 
 Logins and email links:
 

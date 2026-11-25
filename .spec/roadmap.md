@@ -36,6 +36,9 @@ Enhancements:
 Ideas:
 
 - Replication of authentication sessions and authorization codes, so a switch needs no draining; a spike decides first (`D-133`).
+  Only one cluster serves at any time, so this would retire the drain's routing by markers, the protocol steps, signed markers (`D-132`), echoed sign-outs (`R-PRX-27`) and the holds of [013](specs/013-completeness/spec.md) other than the hold by requests in flight, and with them `L-16`, `L-34`, most of `L-19` and `L-37`.
+  At the switch the proxy holds a new request only if it names a user, a session or an authentication session that a request in flight to the old cluster names, until that request has finished and its batches are applied, as the hold by requests in flight of [013](specs/013-completeness/spec.md) does, within the hold's timeout; other requests go on at once, so a long-running request delays only those for the same user or session, and neither cluster changes a user or session the other has just changed.
+  The costs: a wrapped authentication session provider, which waits for the `unwrap` method of `KF-16`; a batch with a synchronous send for every step of every login; notes and authenticator state that may differ between Keycloak versions, so an unknown note restarts the flow; and replication that runs for a session's lifespan before a switch, as a login started before Switchyard woke has nothing replicated (user input).
 - Routing fields encrypted deterministically under the item key, so single-use records can be resynced and the proxy's log holds no clear IDs (`D-179`).
 - An endpoint that marks a proxy instance not ready, so an operator narrows several instances to one at the load balancer before waking Switchyard (`D-180`).
 - Separate secrets for the extension and the proxy and for operators on the proxy's management interface, as they grant different capabilities (`D-181`).
@@ -43,6 +46,10 @@ Ideas:
 - Replication of UMA permission tickets in steps, so sharing and approving need no freeze while Switchyard records: first the pending requests, created only and applied idempotently by resource, scope and requester, then approvals, then revocations; resources and user-managed policies stay frozen (`L-26`).
   Capture needs a wrapped permission ticket store, as the authorization store fires no events, and Keycloak creates a request in its own transaction after the grant's has rolled back; both are unverified.
 - A proxy that merges an SSF poll from both clusters while the other one runs: it sends the poll's acknowledgments to both, which ignore the IDs they do not hold, and merges the two maps of security event tokens up to the receiver's maximum, since a token left out stays pending; each token keeps its own signature (`L-36`).
+- The binding of an authentication session to its user, which the extension reports to the proxy while a switch runs, so the holds of [013](specs/013-completeness/spec.md) also cover login flows, such as a required action that changes the user while an administrator changes it on the other cluster.
+  It needs a wrapped authentication session provider, and Switchyard wraps no further providers until Keycloak offers the `unwrap` method of `KF-16` (user input).
+- Convergence of concurrent changes by `seqId`, so both clusters keep the same state when they change one user or session at once while draining (`L-37`): each cluster stores the `seqId` of the state it holds, the source after the proxy's answer under the race guard's lock, and the apply skips an older batch under the same lock.
+  It needs a table of the extension's own with a schema migration, a `seqId` that never goes back after a restart of the proxy, and one more write per batch; the effort is large for what it brings, as Keycloak itself lets the last write win (user input).
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned
