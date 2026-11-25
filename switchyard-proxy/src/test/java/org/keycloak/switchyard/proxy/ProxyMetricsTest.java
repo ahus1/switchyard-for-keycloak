@@ -191,4 +191,28 @@ class ProxyMetricsTest {
             assertTrue(text.contains(name), name + "\n" + text);
         }
     }
+
+    @Test
+    void replicationLagCountsOnlyFreshBatchesPerDrainingValueInSixBuckets() {
+        var prometheus = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        var rendered = new ProxyMetrics(prometheus, "1.2.3", states, readiness, observed::get, store, config, clock);
+        var now = clock.instant();
+        var batch = batch("a", "a1");
+        rendered.replicated(ClusterName.GREEN, new QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), now.minusMillis(300), true, false));
+        rendered.replicated(ClusterName.GREEN, new QueuedBatch(2, batch, io.opentelemetry.context.Context.root(), now.minusMillis(20), true, true));
+        rendered.replicated(ClusterName.GREEN, new QueuedBatch(3, batch, io.opentelemetry.context.Context.root(), now.minusMillis(5000), false, false));
+
+        var idle = prometheus.get("switchyard.replication.lag").tags("target", "GREEN", "draining", "false").timer();
+        var draining = prometheus.get("switchyard.replication.lag").tags("target", "GREEN", "draining", "true").timer();
+        assertEquals(1, idle.count());
+        assertEquals(0.3, idle.totalTime(java.util.concurrent.TimeUnit.SECONDS), 1e-9);
+        assertEquals(1, draining.count());
+        assertEquals(0, prometheus.get("switchyard.replication.lag").tags("target", "BLUE", "draining", "false").timer().count());
+        assertEquals(List.of(0.025, 0.05, 0.1, 0.2, 0.5, 1.0), java.util.Arrays.stream(idle.takeSnapshot().histogramCounts())
+                .map(c -> c.bucket(java.util.concurrent.TimeUnit.SECONDS)).toList());
+        String text = prometheus.scrape();
+        for (String le : new String[] {"0.025", "0.05", "0.1", "0.2", "0.5", "1.0"}) {
+            assertTrue(text.contains("switchyard_replication_lag_seconds_bucket{draining=\"false\",target=\"GREEN\",le=\"" + le + "\","), le + "\n" + text);
+        }
+    }
 }

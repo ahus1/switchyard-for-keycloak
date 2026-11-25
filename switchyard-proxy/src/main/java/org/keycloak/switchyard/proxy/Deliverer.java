@@ -148,6 +148,7 @@ public class Deliverer {
             }
             if (response != null && response.statusCode() == 204) {
                 store.complete(seqId, DeliveryOutcome.APPLIED, null);
+                metrics.replicated(target, queued);
                 attempts.remove(seqId);
                 outcome = DeliveryOutcome.APPLIED;
                 spanOutcome = "applied";

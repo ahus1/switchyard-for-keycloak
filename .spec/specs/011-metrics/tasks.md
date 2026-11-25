@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-209.
+Next: T-210.
 
 ## Phase A: investigations
 
@@ -56,7 +56,7 @@ Next: T-209.
   Prerequisites: T-207.
   Done when: `ProxyMetricsTest` and `DelivererTest` cover each count, an attempt of each outcome, an expired batch, and the slot seconds of overlapping deliveries.
 
-- [ ] **T-209 The replication lag.**
+- [x] **T-209 The replication lag.**
   The fresh mark in the store, the time of acceptance and the draining flag on `QueuedBatch`, and the lag recorded at a `204`, also for the apply that `Ingestion` waits for (`R-MET-11`, `D-217`).
   Prerequisites: T-208.
   Done when: `InMemoryEventStoreTest` covers a batch fresh on an empty queue, not fresh behind a waiting or backed-off batch, and fresh behind batches in delivery or held only behind one in delivery; `DelivererTest` covers the lag with both values of `draining` and the six buckets.

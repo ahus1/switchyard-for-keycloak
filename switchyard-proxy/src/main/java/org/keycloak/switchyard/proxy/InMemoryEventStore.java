@@ -47,6 +47,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final Instant acceptedAt;
         Instant countedUntil;
         Duration failedFor = Duration.ZERO;
+        boolean fresh;
+        boolean draining;
 
         Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context, Instant acceptedAt) {
             this.acceptedAt = acceptedAt;
@@ -67,7 +69,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
 
         QueuedBatch view() {
-            return new QueuedBatch(seqId, batch, context);
+            return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining);
         }
     }
 
@@ -113,13 +115,30 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             SwitchyardBatch stored = dropSuperseded(origin, queue, batch);
             long seqId = sequencer.next();
-            queue.open.put(seqId, new Entry(seqId, stored, size, keys(batch), context, clock.instant()));
+            Entry entry = new Entry(seqId, stored, size, keys(batch), context, clock.instant());
+            entry.fresh = !anyWaiting(queue);
+            entry.draining = draining;
+            queue.open.put(seqId, entry);
             queue.openBytes += size;
             if (draining) {
                 echo(origin, batch);
             }
             return OptionalLong.of(seqId);
         }
+    }
+
+    /**
+     * Whether a batch of the queue waits for delivery: it is open, not claimed, and does not share a key with a claimed one, which holds it back only
+     * while that one is in delivery (R-MET-11, D-217); a batch in backoff after a failed attempt is not claimed, so it waits.
+     */
+    private static boolean anyWaiting(Queue queue) {
+        Set<String> claimedKeys = new HashSet<>();
+        for (Entry entry : queue.open.values()) {
+            if (entry.claimed) {
+                claimedKeys.addAll(entry.keys);
+            }
+        }
+        return queue.open.values().stream().anyMatch(entry -> !entry.claimed && !entry.sharesKey(claimedKeys));
     }
 
     /** The keys that hold a request: the ordering keys, and {@code r:<realm>} for a batch with single-use keys, which a CIBA request awaits. */

@@ -76,6 +76,64 @@ class InMemoryEventStoreTest {
                 List.of(user), List.of(sessions), null, List.of(), null, null);
     }
 
+    private static boolean fresh(List<QueuedBatch> claimed, long seqId) {
+        return claimed.stream().filter(q -> q.seqId() == seqId).findFirst().orElseThrow().fresh();
+    }
+
+    @Test
+    void aBatchIsFreshOnAnEmptyQueueAndCarriesItsAcceptanceAndTheDrainingFlag() {
+        Instant accepted = clock.instant();
+        long a = store.store(batch(ClusterName.BLUE, "a"), 10, 100, true).orElseThrow();
+        QueuedBatch claimed = store.claimNext(ClusterName.GREEN, 1).get(0);
+
+        assertEquals(a, claimed.seqId());
+        assertTrue(claimed.fresh());
+        assertTrue(claimed.draining());
+        assertEquals(accepted, claimed.acceptedAt());
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        assertFalse(store.claimNext(ClusterName.GREEN, 1).get(0).draining());
+        assertTrue(b > a);
+    }
+
+    @Test
+    void aBatchIsNotFreshBehindAWaitingBatch() {
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        long otherTarget = store.store(batch(ClusterName.GREEN, "c"));
+
+        List<QueuedBatch> claimed = store.claimNext(ClusterName.GREEN, 10);
+        assertTrue(fresh(claimed, a));
+        assertFalse(fresh(claimed, b));
+        assertTrue(fresh(store.claimNext(ClusterName.BLUE, 10), otherTarget), "the other target's queue is empty");
+    }
+
+    @Test
+    void aBatchIsNotFreshBehindABackedOffBatch() {
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        store.claimNext(ClusterName.GREEN, 1);
+        store.release(a, Duration.ofSeconds(10), "boom");
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+
+        assertFalse(fresh(store.claimNext(ClusterName.GREEN, 10), b));
+    }
+
+    @Test
+    void aBatchIsFreshBehindBatchesInDeliveryOrHeldOnlyBehindOne() {
+        long a = store.store(batch(ClusterName.BLUE, "u"));
+        store.claimNext(ClusterName.GREEN, 1);
+        long c = store.store(batch(ClusterName.BLUE, "u"));
+        long d = store.store(batch(ClusterName.BLUE, "u"));
+        long e = store.store(batch(ClusterName.BLUE, "x"));
+
+        store.complete(a, DeliveryOutcome.APPLIED, null);
+        List<QueuedBatch> claimed = store.claimNext(ClusterName.GREEN, 10);
+        assertEquals(List.of(c, e), ids(claimed));
+        assertTrue(fresh(claimed, c), "in delivery does not wait");
+        assertTrue(fresh(claimed, e), "held only behind one in delivery does not wait");
+        store.complete(c, DeliveryOutcome.APPLIED, null);
+        assertTrue(fresh(store.claimNext(ClusterName.GREEN, 10), d));
+    }
+
     static SwitchyardBatch keyBatch(String user, String... hashes) {
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "realm", 0L,
                 List.of(user), List.of(), List.of(hashes), List.of(), null, null);

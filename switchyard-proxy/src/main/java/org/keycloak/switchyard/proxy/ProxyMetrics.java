@@ -5,12 +5,14 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -40,8 +42,14 @@ public class ProxyMetrics {
     static final String DELIVERY_ATTEMPTS = "switchyard.delivery.attempts";
     static final String DELIVERY_SLOT = "switchyard.delivery.slot";
     static final String DELIVERY_CONCURRENCY = "switchyard.delivery.concurrency";
+    static final String REPLICATION_LAG = "switchyard.replication.lag";
+    /** Around the default forward timeout, 200 ms; not configurable (R-MET-11). */
+    private static final Duration[] LAG_BUCKETS = {Duration.ofMillis(25), Duration.ofMillis(50), Duration.ofMillis(100), Duration.ofMillis(200),
+        Duration.ofMillis(500), Duration.ofMillis(1000)};
     static final String UNKNOWN = "UNKNOWN";
 
+    private final Map<ClusterName, Map<Boolean, Timer>> lags = new EnumMap<>(ClusterName.class);
+    private final Clock clock;
     private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> slotSeconds = new EnumMap<>(ClusterName.class);
@@ -56,6 +64,7 @@ public class ProxyMetrics {
 
     ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
             Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
+        this.clock = clock;
         registerState(registry, version, states, readiness, observed);
         registerQueues(registry, store, config, clock);
     }
@@ -68,6 +77,14 @@ public class ProxyMetrics {
     /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
     void attempt(ClusterName target, DeliveryOutcome outcome) {
         attempts.get(target).get(outcome).increment();
+    }
+
+    /** Records the replication lag of a batch applied at the target, when it found no batch waiting at its acceptance (R-MET-11, D-217). */
+    void replicated(ClusterName target, QueuedBatch queued) {
+        if (queued.fresh()) {
+            Duration lag = Duration.between(queued.acceptedAt(), clock.instant());
+            lags.get(target).get(queued.draining()).record(lag.isNegative() ? Duration.ZERO : lag);
+        }
     }
 
     /** Adds the time a delivery held its slot. */
@@ -99,6 +116,13 @@ public class ProxyMetrics {
             perOutcome.put(DeliveryOutcome.QUEUED, attemptCounter(registry, tag, "retried"));
             perOutcome.put(DeliveryOutcome.FAILED, attemptCounter(registry, tag, "failed"));
             attempts.put(target, perOutcome);
+            Map<Boolean, Timer> perDraining = new HashMap<>();
+            for (boolean draining : new boolean[] {true, false}) {
+                perDraining.put(draining, Timer.builder(REPLICATION_LAG).tag("target", tag).tag("draining", String.valueOf(draining))
+                        .serviceLevelObjectives(LAG_BUCKETS)
+                        .description("The time from accepting a batch that found no batch waiting to its apply at the target").register(registry));
+            }
+            lags.put(target, perDraining);
             slotSeconds.put(target, Counter.builder(DELIVERY_SLOT).tag("target", tag).baseUnit("seconds")
                     .description("The seconds that delivery slots were in use, summed over all slots").register(registry));
             Gauge.builder(DELIVERY_CONCURRENCY, () -> config.delivery().concurrency()).tag("target", tag)

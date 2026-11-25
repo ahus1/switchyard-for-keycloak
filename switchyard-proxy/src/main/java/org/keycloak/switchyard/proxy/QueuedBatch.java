@@ -2,8 +2,15 @@
 package org.keycloak.switchyard.proxy;
 
 import io.opentelemetry.context.Context;
+import java.time.Instant;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
-/** A batch the caller holds the claim on, with its assigned {@code seqId} and the trace context of its ingestion, which is kept in memory only (R-TRC-2). */
-public record QueuedBatch(long seqId, SwitchyardBatch batch, Context context) {
+/**
+ * A batch the caller holds the claim on, with its assigned {@code seqId} and the trace context of its ingestion, which is kept in memory only (R-TRC-2).
+ *
+ * @param acceptedAt when the proxy accepted the batch
+ * @param fresh      whether the batch found no batch of its target waiting when the proxy accepted it, so its replication lag counts (R-MET-11, D-217)
+ * @param draining   whether a switch was draining when the proxy accepted the batch
+ */
+public record QueuedBatch(long seqId, SwitchyardBatch batch, Context context, Instant acceptedAt, boolean fresh, boolean draining) {
 }

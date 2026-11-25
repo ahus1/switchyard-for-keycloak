@@ -617,6 +617,36 @@ class DeliveryTest {
         assertEquals(0, registry.get("switchyard.delivery.slot").tag("target", "BLUE").counter().count());
     }
 
+    private io.micrometer.core.instrument.Timer lag(String draining) {
+        return registry.get("switchyard.replication.lag").tags("target", "GREEN", "draining", draining).timer();
+    }
+
+    @Test
+    void recordsTheReplicationLagWithBothValuesOfDraining() throws Exception {
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        Future<IngestResponse> draining = toGreen("a", "d1");
+        await("the apply", () -> greenStub.arrivals.size() == 1);
+        Thread.sleep(150);
+        greenStub.gates.values().forEach(g -> g.tryComplete(204));
+        assertEquals(DeliveryOutcome.APPLIED, get(draining).outcome());
+
+        assertEquals(1, lag("true").count());
+        assertTrue(lag("true").totalTime(TimeUnit.MILLISECONDS) >= 150, "the wait for the apply counts");
+        assertEquals(0, lag("false").count());
+
+        greenStub.auto = label -> 204;
+        Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
+        Ingestion idle = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties),
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics);
+        assertEquals(DeliveryOutcome.QUEUED, get(idle.ingest(batch(ClusterName.BLUE, "b", "b1"), 100)).outcome());
+        await("the queued batch", () -> lag("false").count() == 1);
+        assertEquals(1, lag("true").count());
+    }
+
     private List<String> warnings(String prefix) {
         return LOG_LINES.stream().filter(l -> l.startsWith(prefix)).toList();
     }
