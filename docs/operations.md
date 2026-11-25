@@ -189,7 +189,9 @@ The proxy keeps the queued batches as Java objects with the encrypted bodies as 
 
 Keycloak 26 stores online user sessions in its database by default (the `persistent-user-sessions` feature).
 Keep it that way during the migration window.
-With sessions only in memory, an administrator's removal of a single session and its resync request don't name the session's user, so the removal can reach the other cluster before that user's earlier changes, and the [race guard](#the-race-guard) does not protect the session.
+With online sessions only in memory, a clone of the database holds none of them: the other cluster has only the sessions that started or changed after you woke Switchyard, and every other user has to log in again after the switch.
+Offline sessions are always in the database, so the clone holds them.
+Also, with sessions only in memory, an administrator's removal of a single session and its resync request don't name the session's user, so the removal can reach the other cluster before that user's earlier changes, and the [race guard](#the-race-guard) does not protect the session.
 
 ### Clusters far from the proxy
 
@@ -669,6 +671,15 @@ The procedure:
    Clearing the discovery rows also makes `GREEN` start faster and with fewer warnings.
    `GREEN` creates a certificate of its own.
    Network policies should still block the cluster traffic between `BLUE` and `GREEN`; the cleanup is defence in depth.
+   If `BLUE` runs Keycloak 26.7 or later with the feature `stateless`, it keeps the logins in progress in the database, so also remove them from the clone:
+
+   ```sql
+   DELETE FROM root_auth_session;
+   ```
+
+   The database removes their `auth_session` rows with them.
+   Switchyard does not replicate logins in progress, so otherwise `GREEN` holds each one as it was at the clone, and a request that reaches `GREEN` continues from there, for example asks again for a step that the user already passed on `BLUE`, or continues a login that `BLUE` already finished.
+   Without the copies, such a login starts again on `GREEN`, as it does without `stateless`.
    `GREEN` migrates the database when it starts.
    The proxy queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
 3. Wait until the status shows `GREEN` ready with no pending and no failed batches.
