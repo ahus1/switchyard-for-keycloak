@@ -34,7 +34,7 @@ They run where a feature's plan says, at the end of each feature's implementatio
 ## Runtime budget
 
 Report the runtime after each full verify.
-Raise it with the maintainer when the full verify exceeds 5 minutes, or when one test class runs longer than a minute beyond the environment's start.
+Raise it with the maintainer when the full verify exceeds 7:30 minutes, or when one test class runs longer than a minute beyond the environment's start.
 A timeout that a test waits out on purpose, such as a drain or a lock, gets the shortest value that still shows the behaviour.
 
 ## Removing a test
