@@ -40,7 +40,16 @@ Each ends with a short note in this plan and, where a result differs from the sp
 
 ## Investigation notes
 
-None yet.
+### T-201 Keycloak's registry in the extension
+
+- Quarkus' Micrometer extension adds the Prometheus registry to `Metrics.globalRegistry` in `MicrometerRecorder.configureRegistries`, a runtime-init recorder, alike in Quarkus 3.33.2.1 (26.6.4) and 3.40.1.1 (26.8.2).
+- Keycloak initializes its provider factories in `QuarkusKeycloakApplication.onStartupEvent`, on Quarkus' `StartupEvent`, which follows every runtime-init recorder, in all three versions.
+- `metrics-enabled` is a build option that maps only to `quarkus.micrometer.enabled`, so with it off Quarkus adds no registry.
+- A probe provider on `quay.io/keycloak/keycloak` 26.6.4, 26.7.5 and 26.8.2 with `start-dev` showed, per version:
+  - with `--metrics-enabled=true`, an empty `Metrics.globalRegistry` in `init` and Keycloak's `PrometheusMeterRegistry` in `postInit`;
+  - with `--metrics-enabled=false`, an empty registry in both.
+- So the holder of `D-215` decides in the factory's `postInit`, not in `init`, once: metrics are on when `Metrics.globalRegistry.getRegistries()` is not empty.
+  The plan's risk of a registry that joins after the factories start does not apply.
 
 ## switchyard-spi
 
@@ -194,7 +203,6 @@ None yet.
 
 ## Risks
 
-- If Keycloak's registry joins `Metrics.globalRegistry` only after the factories start, the holder cannot decide at start; it then decides at the first capture, once, and investigation 1 says which.
 - The asleep counting enlists in every transaction that writes, as recording does, while metrics are on; this is the cost that sizing needs, and operators who keep metrics on between upgrades pay it.
   A one-off measurement outside the build compares the time of a login asleep with and without metrics, and the plan notes the result; the build does not repeat it, as it would need another image.
 - The fresh mark skips a batch that arrives before the deliverer claims the previous one, so under steady load the lag samples fewer batches than it delivers, mostly the ones that found the proxy idle.

@@ -11,11 +11,11 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-201.
+Next: T-202.
 
 ## Phase A: investigations
 
-- [ ] **T-201 Keycloak's registry in the extension.**
+- [x] **T-201 Keycloak's registry in the extension.**
   Whether `Metrics.globalRegistry` holds Keycloak's Prometheus registry when a provider factory's `postInit` runs, on 26.6.4, 26.7.5 and 26.8.2, and holds none with `--metrics-enabled=false` (investigation 1).
   Done when: the plan's investigation notes say when the holder can decide whether metrics are on, checked in the source and on a running node of each version.
 
