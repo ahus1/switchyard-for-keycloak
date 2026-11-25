@@ -314,7 +314,7 @@ public class PublicRoutes {
         String peer = incoming.remoteAddress() == null ? null : incoming.remoteAddress().host();
         if (peer != null && !trustedProxies.isEmpty() && trustedProxies.contains(peer)) {
             var headers = request.headers();
-            var client = switch (config.trustedProxyHeaders()) {
+            var client = switch (config.proxyHeaders()) {
                 case FORWARDED -> ForwardedParser.forwarded(headers.getAll("Forwarded"), trustedProxies);
                 case XFORWARDED -> ForwardedParser.xForwarded(headers.getAll("X-Forwarded-For"), headers.getAll("X-Forwarded-Proto"),
                         headers.getAll("X-Forwarded-Host"), trustedProxies);

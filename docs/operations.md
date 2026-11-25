@@ -422,7 +422,7 @@ When a load balancer or an ingress controller in front of the proxy terminates t
 
 ```properties
 switchyard.trusted-proxies=10.0.0.0/24,192.168.10.5
-switchyard.trusted-proxy-headers=xforwarded
+switchyard.proxy-headers=xforwarded
 ```
 
 This example is for a load balancer that sends `X-Forwarded-*` headers.

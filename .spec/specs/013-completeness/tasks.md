@@ -29,7 +29,7 @@ Next: T-193; T-190 proposes a change of `R-PRX-63` for review.
 
 ## Phase B: proxy
 
-- [ ] **T-193 The option `switchyard.proxy-headers`.**
+- [x] **T-193 The option `switchyard.proxy-headers`.**
   `SwitchyardConfig.proxyHeaders()` with `ProxyHeaders`, and `switchyard.trusted-proxy-headers` in `UnknownOptions.REMOVED` (`R-CFG-15`).
   Done when: `ConfigTest` covers the new option and the old one refused as a property and as a variable, naming the new option; `XForwardedRoutingTest` and `ReferencePageTest` use the new name.
 

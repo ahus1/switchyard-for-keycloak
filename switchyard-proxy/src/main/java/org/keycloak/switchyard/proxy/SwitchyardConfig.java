@@ -53,11 +53,14 @@ public interface SwitchyardConfig {
     /** Addresses and CIDR ranges of upstream proxies whose forwarding headers name the client (R-PRX-17); none by default. */
     Optional<List<String>> trustedProxies();
 
-    /** Which headers a trusted proxy sends: {@code forwarded} or {@code xforwarded}. */
+    /**
+     * The type of the forwarding headers, as Keycloak's {@code --proxy-headers}: {@code forwarded} or {@code xforwarded}.
+     * It is the type of the headers the proxy reads from a trusted proxy and of the headers it sends to the clusters.
+     */
     @WithDefault("forwarded")
-    TrustedProxyHeaders trustedProxyHeaders();
+    ProxyHeaders proxyHeaders();
 
-    enum TrustedProxyHeaders {
+    enum ProxyHeaders {
         FORWARDED,
         XFORWARDED
     }

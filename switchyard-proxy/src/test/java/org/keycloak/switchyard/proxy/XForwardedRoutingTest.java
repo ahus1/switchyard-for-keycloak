@@ -25,7 +25,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** {@link RoutingTest}'s trusted proxy cases for {@code switchyard.trusted-proxy-headers=xforwarded} (R-PRX-17, R-PRX-18). */
+/** {@link RoutingTest}'s trusted proxy cases for {@code switchyard.proxy-headers=xforwarded} (R-PRX-17, R-PRX-18). */
 @QuarkusTest
 @TestProfile(XForwardedRoutingTest.Profile.class)
 class XForwardedRoutingTest {
@@ -33,7 +33,7 @@ class XForwardedRoutingTest {
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("switchyard.trusted-proxy-headers", "xforwarded");
+            return Map.of("switchyard.proxy-headers", "xforwarded");
         }
     }
 

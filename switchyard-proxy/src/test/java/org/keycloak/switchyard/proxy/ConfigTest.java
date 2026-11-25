@@ -52,7 +52,7 @@ class ConfigTest {
         assertEquals(URI.create("http://blue:8080"), config.clusters().blueCluster().url());
         assertEquals(URI.create("http://green:8080"), config.clusters().greenCluster().url());
         assertTrue(config.trustedProxies().isEmpty());
-        assertEquals(SwitchyardConfig.TrustedProxyHeaders.FORWARDED, config.trustedProxyHeaders());
+        assertEquals(SwitchyardConfig.ProxyHeaders.FORWARDED, config.proxyHeaders());
         assertEquals("data", config.state().directory());
         assertTrue(config.state().enabled());
     }
@@ -75,6 +75,10 @@ class ConfigTest {
 
         var removed = UnknownOptions.check(Set.of("switchyard.clusters.blue.management-url"), Set.of("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL"), valid);
         assertEquals(2, removed.size(), removed.toString());
+        var renamed = UnknownOptions.check(Set.of("switchyard.trusted-proxy-headers"), Set.of("SWITCHYARD_TRUSTED_PROXY_HEADERS"), valid);
+        assertEquals(2, renamed.size(), renamed.toString());
+        assertTrue(renamed.get(0).startsWith("The option switchyard.trusted-proxy-headers was removed; ") && renamed.get(0).contains("switchyard.proxy-headers"), renamed.get(0));
+        assertTrue(renamed.get(1).contains("SWITCHYARD_TRUSTED_PROXY_HEADERS") && renamed.get(1).contains("switchyard.proxy-headers"), renamed.get(1));
         assertTrue(removed.get(0).startsWith("The option switchyard.clusters.blue.management-url was removed; ")
                 && removed.get(0).contains("switchyard.clusters.blue.url"), removed.get(0));
         assertTrue(removed.get(1).contains("SWITCHYARD_CLUSTERS_GREEN_MANAGEMENT_URL") && removed.get(1).contains("switchyard.clusters.green.url"), removed.get(1));
@@ -92,7 +96,7 @@ class ConfigTest {
         properties.put("switchyard.hold.timeout", "500ms");
         properties.put("switchyard.hold.max-requests", "10");
         properties.put("switchyard.trusted-proxies", "10.0.0.1,fd00::/8");
-        properties.put("switchyard.trusted-proxy-headers", "xforwarded");
+        properties.put("switchyard.proxy-headers", "xforwarded");
         SwitchyardConfig config = map(properties);
         assertEquals(Mode.GREEN, config.initialMode());
         assertEquals(Duration.ofMillis(150), config.forwardTimeout());
@@ -101,6 +105,6 @@ class ConfigTest {
         assertEquals(Duration.ofMillis(500), config.hold().timeout());
         assertEquals(10, config.hold().maxRequests());
         assertEquals(java.util.List.of("10.0.0.1", "fd00::/8"), config.trustedProxies().orElseThrow());
-        assertEquals(SwitchyardConfig.TrustedProxyHeaders.XFORWARDED, config.trustedProxyHeaders());
+        assertEquals(SwitchyardConfig.ProxyHeaders.XFORWARDED, config.proxyHeaders());
     }
 }

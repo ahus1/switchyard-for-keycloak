@@ -43,7 +43,7 @@ The proxy refuses to start with a property `switchyard.*` or a variable `SWITCHY
 | `switchyard.readiness.interval` | `SWITCHYARD_READINESS_INTERVAL` | How often the proxy reads each cluster's capture endpoint, which tells whether the cluster is ready; default `1s`. |
 | `switchyard.readiness.timeout` | `SWITCHYARD_READINESS_TIMEOUT` | How long one read of the capture endpoint may take before the cluster counts as not ready; default `2s`. |
 | `switchyard.trusted-proxies` | `SWITCHYARD_TRUSTED_PROXIES` | Upstream proxies whose forwarding headers name the client; none by default. |
-| `switchyard.trusted-proxy-headers` | `SWITCHYARD_TRUSTED_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
+| `switchyard.proxy-headers` | `SWITCHYARD_PROXY_HEADERS` | `forwarded` (default) or `xforwarded`. |
 | `switchyard.queue.max-size` | `SWITCHYARD_QUEUE_MAX_SIZE` | The largest size of the batches queued for one cluster, as their JSON bytes; default `64M`. A full queue rejects further batches, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). |
 | `switchyard.rules-file` | `SWITCHYARD_RULES_FILE` | The path of a YAML [rules file](#the-rules-file) with rules that classify writes to custom endpoints as open or frozen, ahead of the built-in rules; none by default. The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file. |
 | `switchyard.freeze.message` | `SWITCHYARD_FREEZE_MESSAGE` | What a [refused write](#refused-writes) tells its caller, before its reference; default `This change is paused while Keycloak is being upgraded; try again later or contact your administrator`. The proxy does not start with a blank message. |

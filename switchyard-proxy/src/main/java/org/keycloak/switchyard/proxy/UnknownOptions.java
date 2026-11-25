@@ -33,7 +33,8 @@ public class UnknownOptions {
     /** Options a release removed, with what replaces them. */
     static final Map<String, String> REMOVED = Map.of(
             "switchyard.clusters.blue.management-url", "readiness comes from the capture report of the extension on the cluster's URL, switchyard.clusters.blue.url",
-            "switchyard.clusters.green.management-url", "readiness comes from the capture report of the extension on the cluster's URL, switchyard.clusters.green.url");
+            "switchyard.clusters.green.management-url", "readiness comes from the capture report of the extension on the cluster's URL, switchyard.clusters.green.url",
+            "switchyard.trusted-proxy-headers", "it is renamed switchyard.proxy-headers");
 
     private static final Pattern PROFILE = Pattern.compile("^%[^.]+\\.");
     private static final Pattern INDEX = Pattern.compile("\\[\\d+]$");
