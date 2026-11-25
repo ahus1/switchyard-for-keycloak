@@ -11,7 +11,7 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-192; T-190 proposes a change of `R-PRX-63` for review.
+Next: T-193; T-190 proposes a change of `R-PRX-63` for review.
 
 ## Phase A: investigations
 
@@ -23,7 +23,7 @@ Next: T-192; T-190 proposes a change of `R-PRX-63` for review.
   The single-use put of `dc.<device_code>` at the device authorization endpoint, and the puts and removals of the approval and the token request, in the batches the extension captures on each version (`A-72`, investigation 2).
   Done when: the plan's investigation notes name the batch and the key hash of each record, checked in a capture of `FlowsIT`'s device flow.
 
-- [ ] **T-192 CIBA in the environment.**
+- [x] **T-192 CIBA in the environment.**
   Keycloak's HTTP authentication channel pointed at a stub in the test that approves through the callback endpoint, on 26.6 and 26.8 (investigation 3).
   Done when: the plan's investigation notes name the options and the stub, and whether the shared environment can set them at start without changing other tests; if not, the CIBA hold's end-to-end case is a proposed spec change.
 

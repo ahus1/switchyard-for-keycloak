@@ -49,6 +49,16 @@ Each ends with a short note in this plan and, where a result differs from the sp
   `A-72` holds.
 - The check by source replaces the capture of `FlowsIT`'s device flow named in the task: T-199's device case shows the same end to end, through the hold it makes possible.
 
+### T-192 CIBA in the environment
+
+- CIBA is a default feature in 26.6.4, 26.7.5 and 26.8.2.
+  Its HTTP authentication channel (`HttpAuthenticationChannelProvider`) posts the request to `http-authentication-channel-uri` during the backchannel authentication request, with a bearer token that Keycloak signs and that names the request's `auth_result_id`, and fails the request unless the answer is `201`; an approver then posts `{"status":"SUCCEED"}` to `/realms/{realm}/protocol/openid-connect/ext/ciba/auth/callback` with that token.
+  So the test needs a stub that answers `201` and hands it the token.
+- The stub is a class of `switchyard-e2e`, `CibaChannelStub`, run with `java -cp` in a container of the Keycloak image that the environment builds already, so no image is pulled; it joins the shared network as `ciba-stub` and keeps the last token per `login_hint`, which the test reads through a mapped port.
+  Testcontainers' `exposeHostPorts` was rejected, as it pulls `testcontainers/sshd` from Docker Hub (`D-137`), and the Docker host gateway, as a host firewall can block it.
+- The nodes get `KC_SPI_CIBA_AUTH_CHANNEL__CIBA_HTTP_AUTH_CHANNEL__HTTP_AUTHENTICATION_CHANNEL_URI=http://ciba-stub:8080/`, a runtime option, so the images are not rebuilt; no other test uses the channel, so they do not change.
+- The CIBA hold's end-to-end case stays in T-199; no spec change.
+
 ## switchyard-proxy
 
 ### Option
