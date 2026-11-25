@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-202.
+Next: T-203.
 
 ## Phase A: investigations
 
@@ -19,7 +19,7 @@ Next: T-202.
   Whether `Metrics.globalRegistry` holds Keycloak's Prometheus registry when a provider factory's `postInit` runs, on 26.6.4, 26.7.5 and 26.8.2, and holds none with `--metrics-enabled=false` (investigation 1).
   Done when: the plan's investigation notes say when the holder can decide whether metrics are on, checked in the source and on a running node of each version.
 
-- [ ] **T-202 The capture hooks while asleep.**
+- [x] **T-202 The capture hooks while asleep.**
   For each entry point of `CaptureContext`, the wire type it records and whether it reads before the commit (investigation 2).
   Done when: the plan's investigation notes list each entry point with its type, and the types known only after a read with the type the count uses instead.
 

@@ -51,6 +51,33 @@ Each ends with a short note in this plan and, where a result differs from the sp
 - So the holder of `D-215` decides in the factory's `postInit`, not in `init`, once: metrics are on when `Metrics.globalRegistry.getRegistries()` is not empty.
   The plan's risk of a registry that joins after the factories start does not apply.
 
+### T-202 The capture hooks while asleep
+
+Every entry point checks `dispatcher.recording()` first: the two `record` methods for events and admin events, `userWritten` for the wrapped user provider and federated storage, `SessionRowListener` for `sessionChanged`, the single-use and revocation methods, and the stored events.
+Each knows its target's key from its arguments, so the merge by user, session and key works without a read; the types:
+
+| Entry point | Target or item | Type while recording | Type counted while asleep |
+|---|---|---|---|
+| `LOGIN`, `CODE_TO_TOKEN`, `REFRESH_TOKEN`, `CLIENT_LOGIN`, `sessionChanged` | session | `SESSION_SYNC`, or none if the session is gone | `SESSION_SYNC` |
+| `captureOffline`, `LOGOUT` of a revoked client, `REVOKE_GRANT` of a refresh token, refresh token reuse | session, or logout if gone | `SESSION_SYNC` or `SESSION_LOGOUT`, after reading the session | `SESSION_LOGOUT` |
+| `LOGOUT`, the admin's removal of a session | logout | `SESSION_LOGOUT` | `SESSION_LOGOUT` |
+| `userWritten`, and a user with a session target in the same transaction | user | `USER_UPSERT` for a local user, `FEDERATED_USER_UPSERT` for one without import that has federated data, none otherwise | `USER_UPSERT` for a local ID, `FEDERATED_USER_UPSERT` for another (`StorageId.isLocalStorage`) |
+| `userWritten` with a removal | delete, which drops the user's other targets | `USER_DELETE` | `USER_DELETE`, with the same drop |
+| Admin `users/{id}/logout` | user logout | `USER_LOGOUT` | `USER_LOGOUT` |
+| `REVOKE_GRANT` of a client, admin `users/{id}/consents/{client}` | grant revoke | `GRANT_REVOKE` | `GRANT_REVOKE` |
+| Single-use `put`, `putIfAbsent`, `replace`, `remove` | item by key, rollback keeps the immediate ones | `SINGLE_USE_PUT`, `SINGLE_USE_REMOVE` | the same |
+| A revoked token | item by token ID | `TOKEN_REVOKE` | the same |
+| `eventStored`, `adminEventStored` | item | `STORED_EVENT`, `STORED_ADMIN_EVENT` | the same |
+
+- `USER_SESSIONS` comes only from a resync, which needs Switchyard to record, so the asleep count never has it.
+- Only four reads happen before or at the commit: the stored row of a session the admin removes, for its user ID, which the count does not need; the session of a target that may be a logout; the local or federated user; and whether a revoked grant's client had online sessions, which is a field of the item.
+  While asleep the extension skips all four; the single-use, revocation and stored-event items are built from the arguments as today, which costs no read.
+- So the asleep count differs from what recording would send in three places, which the operations guide states with the sizing:
+  - a session target that may be a logout counts as `SESSION_LOGOUT`, also when the session lives on, as the online form after a revoked client's logout does, so these logouts count up to one too many per session and the syncs one too few;
+  - a session gone by the commit counts as `SESSION_SYNC` instead of none;
+  - a federated ID without federated data counts as `FEDERATED_USER_UPSERT` instead of none.
+- The commit decides by the capture state at that moment: while recording it reads and sends, so a target recorded while asleep is read as usual; the admin's removal of a session recorded asleep then sends its logout without a user ID, as a session without a stored row does already (`R-SPI-21`).
+
 ## switchyard-spi
 
 ### Meters
