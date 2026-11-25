@@ -108,6 +108,32 @@ A batch whose items were all dropped stays in the queue, empty, so the order of 
 While draining, both clusters serve the user, so the proxy also sends each sign-out and revoked grant back to the cluster it came from, after every batch for that cluster that names the session or the user.
 This errs on the side of signing out: a session that the user started there at the same moment is removed as well, as a sign-out a moment later would.
 
+## Consistency and availability
+
+Switchyard never lets a user's request wait without a bound for the other cluster: each wait has a limit, and when it runs out, Switchyard lets the request go on and gives up consistency with the other cluster for the changes concerned.
+Each such case is logged or counted, so it is visible, and is healed either by a later change or by the operator, as the table says.
+Only edits that nothing could heal later fail closed: structural edits and unknown writes, which the [freeze](#the-freeze-at-the-proxy) refuses.
+
+The extension sends a batch only after Keycloak has committed its change, so a change stands on its own cluster whether or not it reaches the other one: replication never rolls back, delays or refuses a commit, and the cluster that serves the users is the source of the truth that a resync copies. <!-- C-3, C-5 -->
+Sending before the commit, or committing on both clusters together, would make every login depend on the proxy and the other cluster, and would turn their outage into one of Keycloak's.
+
+A batch carries the state, not the change, so a later batch of the same user or session from the same cluster repairs whatever an earlier one missed; this is the automatic healing that most rows rely on.
+The other side of it is that the last write wins: the apply replaces the user or session with the batch's state, without comparing versions, so the order of delivery decides, which the [ordering](#ordering) and the [race guard](#the-race-guard) keep for the batches of one cluster.
+What the operator does by hand is a [resync](operations.md#failed-dispatches-and-resync) with the request body of the log line, or a new clone after a crash of the proxy.
+
+| Where | Component | Limit | When it runs out | Accepted consequence | Healed |
+|---|---|---|---|---|---|
+| Send from Keycloak to the proxy | Extension | The dispatch timeout, `300ms` by default | The request completes, and the extension logs a `WARN` line with the body of a resync. | The other cluster misses the change; a missed sign-out leaves the session usable there by its refresh token after a switch. | Automatically by the next change of the same user or session on the same cluster, a session also by its expiry on the other cluster; otherwise by the operator's resync. |
+| The [race guard's](#the-race-guard) lock | Extension | The dispatch timeout, since the commit | The extension sends the batch without the lock, marked unguarded, and logs a `WARN` line with the body of a resync. | The batch may overtake an older one of the same user from another node, so the other cluster may keep the older state. | Automatically by the next change of the user on the same cluster; otherwise by the operator's resync. |
+| Delivery to the other cluster before the proxy answers the extension, while a switch runs | Proxy | `switchyard.forward-timeout`, `200ms` by default | The proxy answers `queued` and delivers the batch in the background. | A request that the [hold](#the-hold) does not recognise, such as an admin API read or a login with a changed password, may find the old state on the drained-to cluster. | Automatically, once the batch is delivered, usually within seconds. |
+| The [hold](#the-hold) | Proxy | `switchyard.hold.timeout`, `2s` by default, and a limit on held requests | The proxy forwards the request. | The request may find the old state, for example a refresh that fails or a session that still works once after its sign-out. | Automatically, once the batch is delivered; a user whose refresh failed signs in again. |
+| Delivery retries | Proxy | `switchyard.delivery.max-retry-time`, `5m` by default, while the cluster is ready | The proxy marks the batch failed, lists it in the status and logs its resync body, and delivers the later batches of the same users. | The other cluster misses the change. | Automatically by the next change of the same user or session on the same cluster; otherwise by the operator's resync. |
+| The queue | Proxy | `switchyard.queue.max-size` per cluster | The proxy rejects the batch, and the extension logs a `WARN` line with the body of a resync. | The other cluster misses the change. | As for a failed delivery. |
+| The proxy's restart | Proxy | None: the queue is in memory | The queue is lost; a graceful stop logs each batch with the body of a resync, a crash logs nothing. | The other cluster misses the changes queued for it. <!-- L-4 --> | By the operator: a resync after a graceful stop, a [new clone or a resync](operations.md#after-a-proxy-restart) after a crash. |
+| The entry step of a switch | Proxy | 10 seconds for the queue of the drained-to cluster | The proxy refuses the switch and keeps its mode. | The switch waits; no user notices. | By the operator, who requests the switch again. |
+| A sign-out while draining | Proxy | None | The proxy sends the sign-out back to the cluster it came from, after the batches queued there. | A session that the user started on that cluster at the same moment is removed too. | By the user, who signs in again; this errs on the side of security. |
+| Structural edits and unknown writes while recording | Proxy | None | The proxy refuses the write. | The administrator or client cannot make the change until Switchyard sleeps, unless an operator's rule opens it. | Nothing to heal: the clusters stay consistent. |
+
 ## What the extension captures
 
 The extension captures through Keycloak's own extension points, so Keycloak runs unchanged:
