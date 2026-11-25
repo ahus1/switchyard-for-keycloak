@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-212.
+Next: T-213.
 
 ## Phase A: investigations
 
@@ -73,7 +73,7 @@ Next: T-212.
   Prerequisites: T-206, T-209, T-210.
   Done when: the ZIP carries `examples/metrics/`, Prometheus' `promtool check rules` passes on the rules file, and the dashboard loads in Grafana.
 
-- [ ] **T-212 Prometheus and Grafana in the sandbox.**
+- [x] **T-212 Prometheus and Grafana in the sandbox.**
   Both containers in the sandbox only, with the files of T-211 mounted, on the fixed ports `8089` and `8090` of `SandboxAddress` with their URLs printed, and `--http-metrics-histograms-enabled=true` on every node of the environment (`R-SBX-24`, `R-SBX-25`).
   Prerequisites: T-211.
   Done when: `SandboxIT` shows both ready on their fixed ports and the dashboard listed, the sandbox's guide lists both URLs, and the dashboard shows each panel with data in the sandbox during a switch.

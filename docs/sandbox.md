@@ -20,6 +20,8 @@ The first start pulls these images and builds the others from them, which takes 
 | `quay.io/keycloak/keycloak`, the versions of `BLUE` and `GREEN` | Quay | Each cluster's image, built with the extension and the sandbox's theme |
 | `mirror.gcr.io/library/postgres:17` | Google's mirror of Docker Hub | The database of each cluster |
 | `mirror.gcr.io/jaegertracing/jaeger:2.11.0` | Google's mirror of Docker Hub | The Jaeger UI |
+| `quay.io/prometheus/prometheus:v3.16.0` | Quay | Prometheus, which scrapes both clusters and the proxy and loads the example alerts |
+| `mirror.gcr.io/grafana/grafana:13.3.2` | Google's mirror of Docker Hub | Grafana, with the Switchyard dashboard |
 | `mirror.gcr.io/library/alpine:3.22` | Google's mirror of Docker Hub | The LDAP directory, built with OpenLDAP |
 | `registry.access.redhat.com/hi/openjdk:21-runtime` | Red Hat | The proxy's image, built from `switchyard-proxy/target/` |
 | `testcontainers/ryuk` | Docker Hub | Testcontainers' cleanup of the containers when the process ends |
@@ -54,6 +56,8 @@ When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` addre
 | Jaeger UI with the traces of both clusters and the proxy | `http://localhost:8083/` |
 | Proxy management interface, with the status page | `http://localhost:8084/` |
 | LDAP directory that both clusters share, for `ldapsearch` | `ldap://localhost:8085` |
+| Prometheus, with the metrics and the example alerts | `http://localhost:8089/` |
+| Grafana with the dashboard "Switchyard"; on `localhost` it needs no login, otherwise sign in as `admin` with the admin password above | `http://localhost:8090/` |
 
 ```mermaid
 flowchart LR
@@ -93,7 +97,7 @@ To try a change to the extension on `GREEN`, build the JAR in another terminal, 
 ./mvnw -B -pl switchyard-spi -am package -DskipTests
 ```
 
-To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the proxy's management interface the fourth, and the LDAP directory the fifth.
+To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the proxy's management interface the fourth, and the LDAP directory the fifth; Prometheus and Grafana use the ninth and tenth, after the debug ports.
 
 ### Debug
 

@@ -82,7 +82,7 @@ public final class SandboxMain {
         long start = System.nanoTime();
         // R-SBX-14: one line per component that is ready, also while GREEN starts later
         Path rules = writeRulesFileIfMissing(envFile.toAbsolutePath().getParent().resolve("rules"));
-        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address, rules,
+        SwitchyardEnvironment environment = SwitchyardEnvironment.startSandbox(address, rules, metricsDirectory(),
                 line -> out.printf("[%4ds] %s%n", Duration.ofNanos(System.nanoTime() - start).toSeconds(), line));
         AtomicBoolean closed = new AtomicBoolean();
         CountDownLatch stopped = new CountDownLatch(1);
@@ -103,6 +103,8 @@ public final class SandboxMain {
             out.println("BLUE admin console: " + address.adminUrl("BLUE") + "/admin/");
             out.println("GREEN admin console: " + address.adminUrl("GREEN") + "/admin/ (after 'rebuild-green')");
             out.println("Jaeger UI:         " + address.jaegerUrl());
+            out.println("Prometheus:        " + address.prometheusUrl());
+            out.println("Grafana:           " + address.grafanaUrl() + " (dashboard 'Switchyard')");
             out.println("Credentials:       " + envFile.toAbsolutePath());
             out.println("Rules file:        " + rules.resolve(RULES_FILE_NAME) + " (run dev/reload-rules.sh after an edit)");
             if (SwitchyardEnvironment.DEBUG) {
@@ -129,6 +131,16 @@ public final class SandboxMain {
               rebuild-green     rebuild GREEN's image from switchyard-spi/target/, clone the BLUE database and (re)start GREEN
               stop, exit, quit  stop the sandbox and remove its containers
               help              list the commands""";
+
+    /** The distribution's {@code examples/metrics} folder, found from the repository's root or from a module's directory (R-SBX-24). */
+    static Path metricsDirectory() {
+        for (Path candidate : new Path[] {Path.of("examples", "metrics"), Path.of("..", "examples", "metrics")}) {
+            if (Files.isDirectory(candidate.resolve("prometheus"))) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("No examples/metrics folder at " + Path.of("").toAbsolutePath() + "; run the sandbox from the repository's root");
+    }
 
     private static void deleteQuietly(Path file) {
         try {
@@ -210,6 +222,8 @@ public final class SandboxMain {
         values.put("BLUE_ADMIN_URL", address.adminUrl("BLUE") + "/admin/");
         values.put("GREEN_ADMIN_URL", address.adminUrl("GREEN") + "/admin/");
         values.put("JAEGER_URL", address.jaegerUrl());
+        values.put("PROMETHEUS_URL", address.prometheusUrl());
+        values.put("GRAFANA_URL", address.grafanaUrl());
         values.put("ADMIN_USERNAME", "admin");
         values.put("ADMIN_PASSWORD", secrets.adminPassword());
         values.put("REALM", SwitchyardEnvironment.REALM);

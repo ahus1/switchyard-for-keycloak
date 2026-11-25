@@ -79,6 +79,10 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String JAEGER_ALIAS = "jaeger";
     private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
     private static final int JAEGER_UI_PORT = 16686;
+    private static final String PROMETHEUS_ALIAS = "prometheus";
+    private static final int PROMETHEUS_PORT = 9090;
+    private static final String GRAFANA_ALIAS = "grafana";
+    private static final int GRAFANA_PORT = 3000;
     private static final int DEBUG_PORT = 8787;
     /** {@code -Dswitchyard.debug=true} opens a debug port in the proxy and in each Keycloak container. */
     static final boolean DEBUG = Boolean.getBoolean("switchyard.debug");
@@ -96,6 +100,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private final SandboxAddress sandbox;
     /** The sandbox's directory of the rules file on the host, which the proxy mounts (R-SBX-22). */
     private Path sandboxRules;
+    /** The distribution's {@code examples/metrics} folder on the host, which the sandbox's Prometheus and Grafana mount (R-SBX-24). */
+    private Path sandboxMetrics;
     /** Where the sandbox reports each component that is ready (R-SBX-14); the tests report nothing. */
     private Consumer<String> progress = line -> {
     };
@@ -114,6 +120,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
     private GenericContainer<?> jaeger;
+    private GenericContainer<?> prometheus;
+    private GenericContainer<?> grafana;
     private GenericContainer<?> ldap;
     private GenericContainer<?> cibaStub;
     private ProxyNode proxy;
@@ -202,11 +210,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * have no time offset provider (D-11), and container logs are not forwarded to the console; each component that is
      * ready is reported to {@code progress} instead (R-SBX-14).
      */
-    public static SwitchyardEnvironment startSandbox(SandboxAddress address, Path rulesDirectory, Consumer<String> progress) {
+    public static SwitchyardEnvironment startSandbox(SandboxAddress address, Path rulesDirectory, Path metricsDirectory, Consumer<String> progress) {
         E2eSettings settings = E2eSettings.load();
         SwitchyardEnvironment environment = new SwitchyardEnvironment(settings, Secrets.sandbox(address.loopback()), address);
         environment.progress = progress;
         environment.sandboxRules = rulesDirectory.toAbsolutePath();
+        environment.sandboxMetrics = metricsDirectory.toAbsolutePath().normalize();
         return start(environment);
     }
 
@@ -224,6 +233,13 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                     : blueImage;
             CompletableFuture<GenericContainer<?>> jaeger = CompletableFuture.supplyAsync(environment::startJaeger, executor);
             CompletableFuture<GenericContainer<?>> ldap = CompletableFuture.supplyAsync(environment::startLdap, executor);
+            // R-SBX-24: only the sandbox runs them, the end-to-end tests do not
+            CompletableFuture<GenericContainer<?>> prometheus = environment.sandbox == null
+                    ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.supplyAsync(environment::startPrometheus, executor);
+            CompletableFuture<GenericContainer<?>> grafana = environment.sandbox == null
+                    ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.supplyAsync(environment::startGrafana, executor);
             CompletableFuture<ProxyNode> proxy = CompletableFuture.supplyAsync(environment::startProxy, executor);
             CompletableFuture<GenericContainer<?>> cibaStub = environment.sandbox == null
                     ? CompletableFuture.supplyAsync(() -> environment.startCibaStub(blueImage), executor)
@@ -236,10 +252,12 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 get(environment.greenImage);
                 environment.progress.accept("Keycloak image of GREEN built");
             }, executor);
-            CompletableFuture.allOf(jaeger, ldap, proxy, cibaStub, blueDatabase, greenDatabase, images).join();
+            CompletableFuture.allOf(jaeger, ldap, prometheus, grafana, proxy, cibaStub, blueDatabase, greenDatabase, images).join();
             environment.cibaStub = cibaStub.join();
             environment.jaeger = jaeger.join();
             environment.ldap = ldap.join();
+            environment.prometheus = prometheus.join();
+            environment.grafana = grafana.join();
             environment.proxy = proxy.join();
             environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
             environment.blueDatabase = blueDatabase.join();
@@ -402,7 +420,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return startKeycloak("BLUE-X", "BLUE", "kc-blue-x", blueImage, "db-blue", false,
                 Map.of("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_REFRESH_INTERVAL", "5s"), container -> container
                 .withCopyFileToContainer(MountableFile.forHostPath(jar), "/opt/keycloak/providers/switchyard-spi.jar")
-                .withCommand("start", "--db=postgres", "--health-enabled=true", "--metrics-enabled=true", "--tracing-enabled=true"));
+                .withCommand("start", "--db=postgres", "--health-enabled=true", "--metrics-enabled=true",
+                        "--http-metrics-histograms-enabled=true", "--tracing-enabled=true"));
     }
 
     /** Stops a node that {@link #startBlueNodeWithExtensionVersion} started. */
@@ -636,6 +655,44 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return container;
     }
 
+    /** Prometheus scrapes the nodes and the proxy by their network aliases and loads the rules file of {@code examples/metrics} (R-SBX-24). */
+    private GenericContainer<?> startPrometheus() {
+        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(settings.prometheusImage()))
+                .withNetwork(network)
+                .withNetworkAliases(PROMETHEUS_ALIAS)
+                .withCommand("--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus")
+                .withExposedPorts(PROMETHEUS_PORT)
+                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(new Bind(sandboxMetrics.resolve("prometheus").toString(),
+                        new Volume("/etc/prometheus"), AccessMode.ro, SELContext.shared)))
+                .waitingFor(Wait.forHttp("/-/ready").forPort(PROMETHEUS_PORT).withStartupTimeout(Duration.ofMinutes(2)));
+        container.setPortBindings(List.of(sandbox.binding(sandbox.prometheusPort(), PROMETHEUS_PORT)));
+        start(container);
+        progress.accept("Prometheus ready");
+        return container;
+    }
+
+    /** Grafana provisions the Prometheus data source and the dashboard of {@code examples/metrics}; its admin password is the sandbox's (R-SBX-24). */
+    private GenericContainer<?> startGrafana() {
+        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(settings.grafanaImage()))
+                .withNetwork(network)
+                .withNetworkAliases(GRAFANA_ALIAS)
+                .withEnv("GF_SECURITY_ADMIN_PASSWORD", secrets.adminPassword())
+                .withExposedPorts(GRAFANA_PORT)
+                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(
+                        new Bind(sandboxMetrics.resolve("grafana/provisioning").toString(), new Volume("/etc/grafana/provisioning"), AccessMode.ro, SELContext.shared),
+                        new Bind(sandboxMetrics.resolve("grafana/switchyard.json").toString(), new Volume("/var/lib/grafana/dashboards/switchyard.json"),
+                                AccessMode.ro, SELContext.shared)))
+                .waitingFor(Wait.forHttp("/api/health").forPort(GRAFANA_PORT).withStartupTimeout(Duration.ofMinutes(2)));
+        if (sandbox.loopback()) {
+            // the fixed password "admin" makes Grafana force a change at the first login; only this machine reaches the port, so skip the login
+            container.withEnv("GF_AUTH_ANONYMOUS_ENABLED", "true").withEnv("GF_AUTH_ANONYMOUS_ORG_ROLE", "Admin");
+        }
+        container.setPortBindings(List.of(sandbox.binding(sandbox.grafanaPort(), GRAFANA_PORT)));
+        start(container);
+        progress.accept("Grafana ready");
+        return container;
+    }
+
     /**
      * The shared LDAP directory (D-120): OpenLDAP from Alpine's packages, configured at start with the generated administrator
      * password and loaded with a seed LDIF generated with the user password (C-15).
@@ -844,6 +901,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_HOSTNAME", publicUrl)
                 .withEnv("KC_HTTP_ENABLED", "true")
                 .withEnv("KC_PROXY_HEADERS", "forwarded")
+                .withEnv("KC_HTTP_METRICS_HISTOGRAMS_ENABLED", "true")
                 .withEnv("KC_TRACING_ENDPOINT", OTLP_ENDPOINT)
                 .withEnv("KC_TRACING_SERVICE_NAME", "keycloak-" + cluster.toLowerCase())
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)

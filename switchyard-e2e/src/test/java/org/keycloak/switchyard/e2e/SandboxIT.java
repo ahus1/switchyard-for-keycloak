@@ -25,6 +25,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Properties;
@@ -83,7 +84,7 @@ class SandboxIT {
             assertEquals(address.publicUrl(), values.getProperty("PUBLIC_URL"));
             assertEquals(address.managementUrl(), values.getProperty("MANAGEMENT_URL"));
             assertEquals(address.ldapUrl(), values.getProperty("LDAP_URL"));
-            for (String key : List.of("BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
+            for (String key : List.of("BLUE_ADMIN_URL", "GREEN_ADMIN_URL", "JAEGER_URL", "PROMETHEUS_URL", "GRAFANA_URL", "ADMIN_PASSWORD", "TEST_USERNAME",
                     "TEST_PASSWORD", "CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_USERNAME", "LDAP_PASSWORD")) {
                 assertFalse(values.getProperty(key, "").isEmpty(), key);
             }
@@ -130,6 +131,14 @@ class SandboxIT {
             assertTrue(Browser.claims(tokens.get("access_token").asText()).get("sub").asText().startsWith("f:" + SwitchyardEnvironment.LDAP_WITHOUT_IMPORT_ID + ":"));
             assertEquals(200, get(values.getProperty("LDAP_ACCOUNT_URL")).statusCode(), "the account console of the LDAP realm");
             bindToDirectory(values);
+            // Prometheus and Grafana answer on their fixed ports, and Grafana lists the provisioned dashboard (R-SBX-24, R-SBX-25)
+            assertEquals(address.publicPort() + 9, address.prometheusPort());
+            assertEquals(address.publicPort() + 10, address.grafanaPort());
+            assertEquals(200, get(address.prometheusUrl() + "/-/ready").statusCode());
+            assertEquals(200, get(address.grafanaUrl() + "/api/health").statusCode());
+            HttpResponse<String> dashboards = get(address.grafanaUrl() + "/api/search?type=dash-db", Secrets.SANDBOX_ADMIN_PASSWORD);
+            assertEquals(200, dashboards.statusCode(), dashboards.body());
+            assertTrue(dashboards.body().contains("\"uid\":\"switchyard\""), dashboards.body());
             // GREEN does not run, so its host name does not resolve while the proxy probes its readiness (R-PRX-16)
             String proxyLogs = environment.get().proxy().logs();
             assertFalse(proxyLogs.contains("Thread blocked"), proxyLogs);
@@ -193,8 +202,17 @@ class SandboxIT {
     }
 
     private static HttpResponse<String> get(String url) {
+        return get(url, null);
+    }
+
+    /** A request with Basic authentication as {@code admin} when a password is given. */
+    private static HttpResponse<String> get(String url, String adminPassword) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30));
+        if (adminPassword != null) {
+            request.header("Authorization", "Basic " + Base64.getEncoder().encodeToString(("admin:" + adminPassword).getBytes(StandardCharsets.UTF_8)));
+        }
         try (HttpClient http = HttpClient.newHttpClient()) {
-            return http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofString());
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
@@ -226,18 +244,19 @@ class SandboxIT {
         new InitialDirContext(environment).close();
     }
 
-    /** A free port whose next five ports are free as well, for the admin consoles, the Jaeger UI, the management interface and the directory. */
+    /** A free port whose next ten ports are free as well, for the admin consoles, the Jaeger UI, the management interface, the directory,
+     * the debug ports, Prometheus and Grafana. */
     private static int freePorts() throws IOException {
         for (int attempt = 0; attempt < 20; attempt++) {
             int port;
             try (ServerSocket socket = new ServerSocket(0)) {
                 port = socket.getLocalPort();
             }
-            if (port < 65530 && free(port + 1) && free(port + 2) && free(port + 3) && free(port + 4) && free(port + 5)) {
+            if (port < 65520 && java.util.stream.IntStream.rangeClosed(1, 10).allMatch(offset -> free(port + offset))) {
                 return port;
             }
         }
-        throw new IllegalStateException("No six consecutive free ports");
+        throw new IllegalStateException("No eleven consecutive free ports");
     }
 
     private static boolean free(int port) {
