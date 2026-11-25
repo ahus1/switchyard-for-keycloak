@@ -26,6 +26,7 @@ To be turned into EARS requirements once the open questions are settled.
 - WHILE the mode is `BLUE` or `GREEN`, THE proxy SHALL route a request to the other cluster when it matches a canary rule: by client IP address, a canary cookie, a user ID, or a chosen session ID (`D-129`).
 - THE proxy SHALL take the canary rules on its management interface, authenticated with the shared secret, keep them in its state file, and show them on the status page and in the status JSON.
 - THE proxy SHALL refuse canary rules while the other cluster is not ready or does not record, so a canary's changes reach the serving cluster.
+- THE proxy SHALL refuse canary rules while the queue for the other cluster has spilled batches, and SHALL route a canary's traffic to the serving cluster while it spills, so a canary user meets no state hours old and the parking of a spilling cluster's state snapshots (`D-221`, [018](../018-queue-spill/spec.md)) never delays a canary's changes for hours.
 - THE operations guide SHALL say how an application team tries the new version through a canary, and how a canary user returns to the serving cluster.
 
 ## Open questions
@@ -36,3 +37,4 @@ To be turned into EARS requirements once the open questions are settled.
 - What happens to the canary rules when the operator starts draining: are they cleared, or is draining refused until they are?
 - Does a login that starts on one cluster always finish there, through the same marker on the `AUTH_SESSION_ID` cookie as while draining?
 - Does a canary need its own readiness and pending-batch checks, since a cluster that receives only canary traffic still has to catch up first?
+  For a spill, yes (`D-221`); for a backlog in memory, still open.

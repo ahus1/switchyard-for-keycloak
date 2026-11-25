@@ -99,6 +99,19 @@ If the lock cannot be taken in time, the extension sends the batch without it an
 A batch whose users and sessions have no stored rows, for example for a user without import who has no local data and sessions kept only in memory, has nothing to lock and is unguarded as well.
 A batch that holds only single-use records or revoked tokens carries only what its transaction wrote and needs no lock.
 
+### Kinds of items
+
+The proxy's rules treat the item types of a batch in three kinds:
+
+| Kind | Item types | What applying it does |
+|---|---|---|
+| State snapshots | `USER_UPSERT`, `FEDERATED_USER_UPSERT`, `SESSION_SYNC`, `USER_SESSIONS`, `SINGLE_USE_PUT` | Replaces the object with the state read on the source cluster, or creates it; a later snapshot of the same object supersedes an earlier one and repairs what it missed. |
+| Terminal items | `SESSION_LOGOUT`, `USER_LOGOUT`, `GRANT_REVOKE`, `TOKEN_REVOKE`, `SINGLE_USE_REMOVE`, `USER_DELETE` | Ends an object: a session, the user's sessions, a grant, a token, a single-use record or the user; applied late or twice, it never grants access. |
+| Append-only items | `STORED_EVENT`, `STORED_ADMIN_EVENT` | Adds a record to the event store and changes nothing else. |
+
+A terminal item is undone only by a snapshot of the same object that was read before the end reached the cluster it came from, which is what the rules on [sign-outs and session updates](#sign-outs-and-session-updates) prevent.
+An offline session takes the ID of the online session it comes from, so a grant given again after a revoke reuses the ID; a late sign-out of it removes the new grant too, which errs on the side of security.
+
 ### Sign-outs and session updates
 
 A sign-out on one cluster can race with a session update that the other cluster read just before the sign-out reached it.
