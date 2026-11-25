@@ -58,7 +58,7 @@ Out of scope:
   Why: an administrator who unlocks a user on one cluster unlocks the user on both, and a temporary lockout holds after a switch, so a switch no longer gives an attacker a new count (`L-38`).
   The extension SHALL wrap the login failure provider only when its delegate is `jpa`, as it does for the event store (`D-92`); Keycloak 26.8 reaches that provider only through its interface, so this needs no change in Keycloak, unlike the in-memory provider (`KF-16`).
 - WHEN the preflight check runs and a node of Keycloak 26.8 or later runs the deprecated in-memory login failures (`LOGIN_FAILURES_V1`), THE preflight check SHALL warn, naming the cluster and the node, that Switchyard does not replicate its login failures (`L-38`), and the next step SHALL suggest enabling `login-failures:v2`, the default; THE extension SHALL then capture none on that node, as on 26.6 and 26.7.
-- On Keycloak 26.6 and 26.7, which keep login failures only in memory, the extension SHALL capture none and log this once at startup, and SHALL still apply the login failures that a cluster of 26.8 or later sends, through Keycloak's provider API, so a rollback from 26.8 keeps them; `L-38` stays for changes made on these versions.
+- On Keycloak 26.6 and 26.7, which keep login failures only in memory, the extension SHALL capture none and log this once at startup, and SHALL still apply the login failures that a cluster of 26.8 or later sends, through Keycloak's provider API, so a rollback from 26.8 keeps them; `L-38` stays for changes made on these versions, unless a patch release of them backports the fix of `KF-16` for the in-memory login failures, which Switchyard may then require (`D-208`).
 
 ## Open questions
 
