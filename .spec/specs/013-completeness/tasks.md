@@ -1,6 +1,6 @@
 # 013 Fitting into existing setups: tasks
 
-Status: accepted.
+Status: approved; in implementation.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the headers and the holds, then the proxy, the end-to-end tests and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -11,11 +11,11 @@ The investigations and the end-to-end tests run in the main loop, since they dep
 
 ## Handover
 
-Next: T-190.
+Next: T-191; T-190 proposes a change of `R-PRX-63` for review.
 
 ## Phase A: investigations
 
-- [ ] **T-190 Forwarded headers in Keycloak and Quarkus.**
+- [x] **T-190 Forwarded headers in Keycloak and Quarkus.**
   `ProxyPropertyMappers` in 26.6.4, 26.7.5 and 26.8.2, and `ForwardedParser` in the Quarkus of each, 3.33.2.1 for 26.6.4 included (`A-71`, investigation 1).
   Done when: the plan's investigation notes name, per version, the headers Keycloak reads for each type, the form of an IPv6 address in `X-Forwarded-For`, the value Quarkus takes of a repeated header, and the precedence of `-Port` and `-Ssl`; a difference from `A-71` is a proposed spec change.
 
@@ -36,7 +36,7 @@ Next: T-190.
 - [ ] **T-194 Reading `X-Forwarded-Port`, `-Ssl` and `-Prefix`.**
   `ForwardedParser.xForwarded` with T-190's precedence, and the prefix in the client record (`R-PRX-63`).
   Prerequisites: T-190, T-193.
-  Done when: `ForwardedParserTest` and `XForwardedRoutingTest` cover the port, `-Ssl: on` with and without `-Proto`, the prefix, and malformed values.
+  Done when: `ForwardedParserTest` and `XForwardedRoutingTest` cover the port, `-Ssl: on` with and without `-Proto`, and over `-Proto: http`, the prefix, and malformed values.
 
 - [ ] **T-195 Sending the configured type.**
   `PublicRoutes.forwardHeaders` writes `Forwarded` or the `X-Forwarded-*` headers with the prefix of a trusted proxy (`R-PRX-61`, `R-PRX-62`).

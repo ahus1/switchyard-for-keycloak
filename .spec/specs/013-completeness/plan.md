@@ -8,6 +8,7 @@ Facts marked "to verify" are checked in the investigations of the first tasks, i
 
 ## Spec changes
 
+- Proposed in T-190: `R-PRX-63` lets `X-Forwarded-Ssl: on` override `X-Forwarded-Proto`, as Quarkus does.
 - Added after acceptance, approved: `R-PRX-66` covers the admin extensions, such as `ui-ext` and attack detection, the admin API v2 and the SCIM API's users, besides the admin API, with `A-73`.
   Why: an administrator reaches a user through all of them, and the admin console reads a user's roles through `ui-ext`.
 
@@ -25,6 +26,21 @@ Each ends with a short note in this plan and, where a result differs from the sp
 2. The device authorization's single-use record (`A-72`): that the extension captures the put of `dc.<device_code>` at the device authorization endpoint into the batch of the request's realm, with the hash of that key in the header, in all three versions, and which removal or put the approval and the token request add.
 3. A CIBA flow in the end-to-end tests: Keycloak's HTTP authentication channel, `spi-ciba-auth-channel-ciba-http-auth-channel-http-authentication-channel-uri`, pointed at a stub in the test that approves through the callback endpoint, and whether the shared environment can set it at start without changing other tests.
 
+## Investigation notes
+
+### T-190 Forwarded headers in Keycloak and Quarkus
+
+- Keycloak 26.6.4 (Quarkus 3.33.2.1), 26.7.5 (3.33.4) and 26.8.2 (3.40.1.1) map `--proxy-headers` alike: either type sets `proxy-address-forwarding` and `enable-forwarded-host`, `forwarded` sets `allow-forwarded`, and `xforwarded` sets `allow-x-forwarded` and `enable-forwarded-prefix`; 26.6.4 and later also set `enable-trusted-proxy-header`, which makes Quarkus set `X-Forwarded-Trusted-Proxy` itself, so the proxy never sends it.
+  `A-71` holds.
+- `ForwardedParser` is the same in 3.33.2.1 and 3.33.4; 3.40.1.1 adds the validation of the protocol, which rejects a value that is not a URI scheme, and no longer answers `400` itself when both types disagree, which Keycloak never meets, as it enables one type.
+  The proxy sends only `http` or `https`, which every version accepts.
+- From `X-Forwarded-*`, Quarkus reads, in this order, each from the first header line and its first comma-separated value: `-Proto`, which resets the port; `-Ssl: on`, in any case, which sets `https` and resets the port, **even when `-Proto` names another protocol**; `-Host` with the port within it; `-Prefix`, the whole first line, with leading and trailing slashes stripped; `-Port`, which replaces the port; `-For`, with the port within it.
+  A port of 80 for `http` or 443 for `https` is dropped from the host.
+- From `Forwarded`, Quarkus finds the first `proto=`, `host=` and `for=` anywhere in the first header line, quoted or not, so the proxy's single element is read as sent.
+- An IPv6 address in `X-Forwarded-For` or `for`, with or without brackets, becomes the same address for Keycloak: Vert.x parses both through Netty into an `InetAddress`, and Keycloak's `QuarkusClientConnection.getRemoteAddr` returns its `getHostAddress()`.
+  The proxy sends the address without brackets and without a port in `X-Forwarded-For`, as load balancers such as nginx do, and keeps the brackets that RFC 7239 requires in `for`.
+- Spec change proposed: `R-PRX-63` says that `X-Forwarded-Ssl: on` sets `https` only when `X-Forwarded-Proto` is missing, while Quarkus lets it override `-Proto`; the proxy follows Quarkus, so Keycloak sees the same client through the proxy as without it.
+
 ## switchyard-proxy
 
 ### Option
@@ -34,7 +50,7 @@ Each ends with a short note in this plan and, where a result differs from the sp
 
 ### Forwarded headers
 
-- `ForwardedParser.xForwarded` also takes `X-Forwarded-Port`, which replaces the port within the host, and `X-Forwarded-Ssl: on`, which gives `https` when `X-Forwarded-Proto` is missing, with the precedence of Quarkus that investigation 1 confirms (`R-PRX-63`).
+- `ForwardedParser.xForwarded` also takes `X-Forwarded-Port`, which replaces the port within the host, and `X-Forwarded-Ssl: on`, which gives `https` when `X-Forwarded-Proto` is missing, with the order of Quarkus in T-190's notes (`R-PRX-63`).
   The client record gains the prefix, read only for `xforwarded`.
 - `PublicRoutes.forwardHeaders` keeps removing every `Forwarded` and `X-Forwarded-*` header, and then writes the configured type (`R-PRX-61`):
   - `forwarded`: the `Forwarded` element of today;

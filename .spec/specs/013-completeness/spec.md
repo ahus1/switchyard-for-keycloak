@@ -31,7 +31,7 @@ Out of scope:
 
   It SHALL keep removing every `Forwarded` and `X-Forwarded-*` header it receives, whatever the type, and send the client alone, not the chain of proxies, because Keycloak takes these values only from a peer it trusts.
 - **R-PRX-62** WHERE the type is `xforwarded`, WHEN the peer is a trusted proxy that sent `X-Forwarded-Prefix`, THE proxy SHALL send its first value on, so a load balancer that strips a path prefix keeps working through the proxy.
-- **R-PRX-63** WHEN the proxy takes the client from the `X-Forwarded-*` headers of a trusted proxy (`R-PRX-17`), it SHALL also read `X-Forwarded-Port`, which replaces the port within the host, and `X-Forwarded-Ssl: on`, which sets the protocol to `https` when `X-Forwarded-Proto` is missing, as Quarkus does, so Keycloak sees the same client through the proxy as without it.
+- **R-PRX-63** WHEN the proxy takes the client from the `X-Forwarded-*` headers of a trusted proxy (`R-PRX-17`), it SHALL also read `X-Forwarded-Port`, which replaces the port within the host, and `X-Forwarded-Ssl: on`, which sets the protocol to `https` even over `X-Forwarded-Proto`, as Quarkus does, so Keycloak sees the same client through the proxy as without it.
 
 ### Holds (proxy)
 
