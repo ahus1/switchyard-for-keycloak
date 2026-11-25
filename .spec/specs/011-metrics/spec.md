@@ -1,6 +1,6 @@
 # 011 Metrics
 
-Status: accepted.
+Status: done, awaiting acceptance.
 
 ## Goal
 

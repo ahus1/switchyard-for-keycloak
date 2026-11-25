@@ -10,6 +10,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Milestone 2a to 2e: correct for one real upgrade ([002](specs/002-single-upgrade/spec.md)), high risk ([003](specs/003-multi-node/spec.md)), operating ([004](specs/004-operating/spec.md)), completeness ([005](specs/005-completeness/spec.md)), and federated users and closing gaps ([006](specs/006-federated-users/spec.md)).
 - Milestone 2f, security gaps: the proxy enforces the freeze on structural edits and on UMA permissions while Switchyard records ([015](specs/015-security-gaps/spec.md)).
 - Milestone 2g, completeness: the proxy sends the forwarding headers of Keycloak's type, so it fits into existing setups and can be taken out again without reconfiguring Keycloak, and holds device and CIBA polls, bearer requests and requests to the admin APIs for a user ([013](specs/013-completeness/spec.md)).
+- Milestone 2h, metrics: the items each node sends per type and capture state, also while asleep, and the size of each batch, on Keycloak's metrics endpoint, and the proxy's queue, delivery and replication lag on its management interface, with a dashboard and example alerts ([011](specs/011-metrics/spec.md)).
 
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
@@ -17,7 +18,6 @@ The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 In this order (`D-209`):
 
-- 2h, metrics: a counter of the items each node sends, per type and capture state, also while asleep, and the size of each batch sent, on Keycloak's metrics endpoint, so operators can size the queue before they wake Switchyard, and the proxy's queue, delivery and replication lag on its management interface (`D-122`, `D-125`, [011](specs/011-metrics/spec.md)).
 - 2i, queue spill: a spill of each target's queue to local files once it passes a size in memory, as scratch space, not persistence (`D-131`, `D-206`, [018](specs/018-queue-spill/spec.md)).
 - 2j, login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - 2k, hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).

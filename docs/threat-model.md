@@ -9,9 +9,9 @@ The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-
 In scope:
 
 - the proxy's public listener, which carries all Keycloak traffic;
-- the proxy's management interface, with the ingestion, node reports, status, cutover, capture, purge and timeline endpoints, the status page and the health endpoints;
+- the proxy's management interface, with the ingestion, node reports, status, cutover, capture, purge and timeline endpoints, the status page, the metrics and the health endpoints;
 - the proxy's state file;
-- the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture and resync endpoints, and its capture record;
+- the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture and resync endpoints, its capture record, and the metrics it adds to Keycloak's;
 - the trace data that the extension and the proxy export;
 - the data that the extension replicates, and how the two clusters can disagree during the migration window.
 
@@ -48,6 +48,7 @@ Out of scope:
 | Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none, and refuses frozen and unknown writes while Switchyard records |
 | Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge, reload of the rules file) | Shared secret as a bearer token |
 | Status page (`:9000/`) | Operators with a browser | None; read-only |
+| Metrics (`:9000/q/metrics`) | Prometheus | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The proxy | Shared secret as a bearer token |
@@ -112,7 +113,8 @@ Public traffic creates batches with every login, refresh and logout; while the t
 An attacker, or simply a long outage of the target, can fill the queue, and with a bound set too high the proxy's memory; a restart then loses the queue. <!-- L-4 -->
 
 - Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB; <!-- R-PRX-16 --> the queue per target is limited by `switchyard.queue.max-size`, which the operator [sizes](operations.md#size-the-queue), and a full queue rejects further batches, which the extension logs with their resync requests; <!-- R-DLV-10, D-30 --> the status shows the pending and rejected batches.
-- Residual: an attacker who fills the queue makes the proxy reject changes until it drains, and the operator resyncs them; there is no alert threshold beyond the status.
+- Mitigation: the proxy's metrics give the queued bytes against the limit and the rejected batches, and the example alerts page the operator when a queue passes 80% of its limit and when it rejects a batch, see [The alerts](operations.md#the-alerts). <!-- R-MET-22, R-DOC-50 -->
+- Residual: an attacker who fills the queue makes the proxy reject changes until it drains, and the operator resyncs them; the alerts tell the operator, but do not stop it.
 
 ### TM-7 Abuse of the cutover, the capture state and the purge
 
@@ -195,14 +197,16 @@ Someone with write access to the proxy's state directory, or a volume left from 
 - Mitigation: the proxy reads [the file](operations.md#the-state-file) only at startup, refuses to start on a file it cannot parse or with an unknown format version, and logs its mode at startup; <!-- R-PRX-30 --> the file holds no queue data, no `seqId` and no secret, <!-- R-PRX-33 --> so its directory needs only the proxy's permissions; the status shows the mode and the capture state; a wrong mode routes to a cluster of the same deployment, and a switch from it follows the usual checks. <!-- R-PRX-12 -->
 - Residual: the proxy cannot tell a stale file from a current one; the operator mounts the state directory of this deployment only, writable by the proxy's user only.
 
-### TM-17 The status page without credentials
+### TM-17 The status page and the metrics without credentials
 
 By default the status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness, pending batches and counters, and the internal URLs of both clusters, including that an upgrade is underway.
+The metrics at `/q/metrics` on the same port need no secret either; they tell the mode, the capture state, each cluster's readiness, the queues, the delivery and the lag, the versions, and the names of the rules that refused writes and the keys of unknown writes, which name the paths of extensions.
 
 - Mitigation: the page shows no secret, Keycloak or Switchyard version, error message, batch, user or node ID, realm or control, only counts, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo; <!-- R-STA-3, R-STA-5 --> it is read-only, and the endpoints that change anything still need the secret. <!-- R-STA-2 -->
   The health endpoints need no secret either; they tell only whether the proxy is up and ready, and name no cluster, URL or state. <!-- R-PRX-49 -->
+  The metrics hold no secret, no ID and no URL of a cluster, and a key of an unknown write replaces the realm's name and ends at the segment of the provider; at most 1,000 keys are counted. <!-- R-MET-20 -->
 - Mitigation: the option `switchyard.status.require-secret` shows a request without the secret only the name, the logo and that the proxy runs. <!-- R-STA-12 -->
-- Residual: the management port is exposed only on the internal network, as the operations guide says for [the status page](operations.md#the-status-page); without the option, whoever reaches it sees the page.
+- Residual: the management port is exposed only on the internal network, as the operations guide says for [the status page](operations.md#the-status-page) and [the metrics](operations.md#turn-the-metrics-on); without the option, whoever reaches it sees the page, and the option does not cover the metrics, which Prometheus scrapes without a token.
 
 ### TM-18 Stored events in batches
 

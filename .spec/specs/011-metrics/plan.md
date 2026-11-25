@@ -1,6 +1,6 @@
 # 011 Metrics: technical plan
 
-Status: accepted.
+Status: done, awaiting acceptance.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [013 plan](../013-completeness/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-215` and are in [decisions.md](../../decisions.md).
@@ -106,6 +106,21 @@ Each run sent 300 warm-up logins and timed 2,000 logins of `admin-cli` with the 
 
 - The difference between on and off is smaller than the difference between two runs of the same setting, so counting while asleep adds no measurable time to a login (`R-MET-3`).
 - With metrics on, the node counted 2,300 `SESSION_SYNC` items and one `USER_UPSERT` in the state `SLEEPING`, one session per login, and sent nothing.
+
+### T-214 Sizes per item type
+
+Measured once in the end-to-end environment with a temporary test that is not kept: 20 of each action against one `BLUE` node, which recorded, reading the deltas of `switchyard_capture_batch_bytes` and `switchyard_capture_items_total` on that node.
+The user had a password and two realm roles, and each session one client.
+
+| Action | Batches per action | Items per action | Bytes per action |
+|---|---|---|---|
+| Login with the code flow | 2 | 2 `SESSION_SYNC` | 4,052 |
+| Refresh | 1 | 1 `SESSION_SYNC` | 2,026 |
+| Change to a user by the admin API | 1 | 1 `USER_UPSERT` | 1,909 |
+| Logout with the refresh token | 1 | 1 `SESSION_LOGOUT` | 697 |
+| Revocation of an access token | 1 | 1 `TOKEN_REVOKE` | 638 |
+
+- Each batch held one item, so a size includes the batch's envelope; the operations guide rounds them to 2.0, 1.9, 0.7 and 0.6 KB, and they match its sizes per change.
 
 ## switchyard-spi
 

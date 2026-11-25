@@ -1,6 +1,6 @@
 # 011 Metrics: tasks
 
-Status: approved; in implementation.
+Status: done, awaiting acceptance.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the extension's holder and the asleep path, then the extension, the proxy, the dashboards and the sandbox, the end-to-end checks and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-214.
+Next: acceptance by the user.
 
 ## Phase A: investigations
 
@@ -87,7 +87,7 @@ Next: T-214.
 
 ## Phase F: documentation and closing
 
-- [ ] **T-214 Guides and closing.**
+- [x] **T-214 Guides and closing.**
   The operations guide's section "Metrics" with the sizes per item type measured in the environment, the architecture guide, the feedback page, the threat model's flooded queue and `TM-17`, the code map, the sandbox's guide and the release notes of 0.3.0 (`R-DOC-45`, `R-DOC-47`, `R-DOC-48`, `R-DOC-49`, `R-DOC-50`); the review of the living documents against the feature's commits.
   Prerequisites: T-213.
   Done when: markdownlint, lychee and `CheckIds.java` pass, the extended tests are green, and the spec, plan and tasks are accepted with all tasks done.

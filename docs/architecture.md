@@ -273,6 +273,7 @@ sequenceDiagram
   Each node also reads the record at startup, before Keycloak serves requests, and every capture refresh interval, because a node that starts during a change can read the old record and join after the notification, and a cluster event can be lost in a network split.
 - **The gate**: each node keeps its state in one field, and every capture entry point, the event listener, the wrapped user provider, user models and federated storage, the single-use and revoked-token stores, the listener on the session rows and the resync endpoint, returns at once while it sleeps.
   A sleeping node takes no lock, reads nothing and sends no batches, but still applies the batches it receives.
+  With Keycloak's metrics on, the entry points of a sleeping node instead record the key of each change in the request's context, as while recording, but read no snapshot, row or user; the commit merges the keys and counts the items per type, without the race guard, the cipher or a send, see [Metrics](#metrics).
 - **The node report**: each node also reports to the proxy on its own thread, also while it sleeps: at startup, after each change of its capture state, after each change of its Infinispan view and after each refresh, coalescing requests that arrive while one is sent.
   The report carries the node's name from Keycloak's node info, the view and cluster name of its Infinispan transport, and the cache clusters whose nodes announce themselves in the `JGROUPS_PING` table of the node's database within the last minute, the staleness timeout of `KEYCLOAK_JDBC_PING2`.
   Keycloak before 26.7 records no time in that table and a node without a transport has no view, so such a node reports only its own cache cluster or none.
@@ -384,6 +385,21 @@ flowchart LR
 The extension uses Keycloak's `TracingProvider`, so it follows Keycloak's `tracing-enabled` option and sampler: the dispatch span is a child of the request that committed the change, and the apply span a child of the span that Keycloak's HTTP server continued from the delivery.
 The proxy uses Quarkus' OpenTelemetry extension, keeps the ingest span's context with the queued batch, and starts each delivery attempt as a child of it, so a batch delivered minutes later still joins its trace.
 The spans name the batch, never the users, sessions or single-use keys in it.
+
+## Metrics
+
+The extension registers its meters in Keycloak's Micrometer registry, which serves them with Keycloak's own on `:9000/metrics`.
+One holder creates every meter once when the extension's factory starts, for the fixed sets of its tags, such as each item type in both capture states, so a capture hook only increments a meter it holds and looks up nothing by name.
+When Keycloak's metrics are off, the holder is a no-op whose methods return at once, and a sleeping node returns at once from every capture entry point as before.
+While recording, the commit counts the items of each batch, records the length of the JSON body it sends, which is what the proxy counts against its queue's limit, and times the send; the race guard times the wait for its lock over all retries.
+
+The proxy registers its meters in one bean when it starts.
+Its gauges read the state it keeps for the status JSON, such as the mode, each cluster's readiness and capture report, and each target's queue, and new counters cover only what it did not count before, such as delivery attempts, held requests and refused writes.
+Quarkus' Micrometer extension serves them on the management interface at `/q/metrics`, with the JVM's metrics but without those of the HTTP server, HTTP client and Vert.x, whose tags would carry the paths of the public traffic.
+
+The replication lag is the time from the proxy accepting a batch to its apply at the target, measured only for a fresh batch: one that found no batch of the same target waiting when the proxy accepted it, that is, no queued batch that is neither in delivery nor sharing a key with one in delivery.
+A batch that queues behind others, for example while the target is down, would measure the outage rather than the replication, so it counts in the queue's age instead.
+The proxy marks the batch when it stores it, and records the lag when the target answers its delivery, also when the ingestion waits for that apply while draining; the tag `draining` tells the two apart.
 
 ## Keycloak internals
 

@@ -113,6 +113,7 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
    Check: `/realms/master/switchyard/capture` answers `404` or `403` from outside.
 3. **Install the extension asleep** on every node of the running cluster, here `BLUE`, with its [start options](#start-keycloak-with-the-extension), and restart the nodes one at a time; keep your current `--proxy-headers` setting for now.
    Every node needs the extension before Switchyard wakes, because a node without it does not capture its writes.
+   With Keycloak's [metrics](#metrics) on, the nodes count what they would send, so you can size the queue from your traffic before you wake Switchyard.
    Check: no node logs a `WARN` or `ERROR` line from `org.keycloak.switchyard` at startup, and `/realms/master/switchyard/capture` answers `401` without the secret on the cluster's URL from the proxy's network.
 4. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, [put it in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers` set to the proxy's `switchyard.proxy-headers`, only if their setting differs.
    Check: the [status](#cutover) shows `mode` `BLUE`, `BLUE` `ready`, its `switchyardVersion` equal to `proxyVersion`, and its capture `state` `SLEEPING`; a login through the public URL works.
@@ -186,11 +187,13 @@ One MB of queue holds about:
 
 These sizes come from a session with one client and a user with a password and two realm roles.
 Logins and refreshes carry only the session; a change to the user adds a batch with the user.
+A login sends the session twice: once when the user has logged in, so that the other cluster knows the session before the browser follows the redirect, and once when the client exchanges the code for its tokens, which changes the session again.
 Attributes, more credentials, groups, client roles and sessions with several clients make the batches larger, so plan with a margin, for example half these numbers.
 
 To estimate the time the queue can bridge, divide the limit by the rate of changes.
 For example, 10 logins and 100 refreshes per second need 10 × 4.0 KB + 100 × 2.0 KB = 240 KB per second, so the default `64M` lasts about 4 minutes, or 2 minutes with the margin.
 If your clone takes longer, raise the limit.
+To size it from your own traffic, turn on the metrics some days before and read what the nodes would send, see [Size the queue from the metrics](#size-the-queue-from-the-metrics).
 
 Single-use records and revoked tokens add small batches, for example for a device authorization, a used action token or a revoked token.
 The proxy keeps the queued batches as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects, so give the proxy a heap well above the limit.
@@ -222,7 +225,7 @@ If an update is lost, the other cluster accepts the previous refresh token once 
 ## Install asleep
 
 The administrator installs Switchyard into the running deployment while it sleeps, without interrupting users: the extension on every node of the running cluster, here `BLUE`, then the proxy in front of it.
-A sleeping extension captures nothing, sends nothing and takes no lock, so it adds no overhead; Switchyard does nothing until you [wake it](#wake-before-an-upgrade).
+A sleeping extension captures nothing, sends nothing and takes no lock, so it adds no overhead; with Keycloak's [metrics](#metrics) on, it only counts what it would send; Switchyard does nothing until you [wake it](#wake-before-an-upgrade).
 
 ### Download
 
@@ -409,7 +412,7 @@ A second table counts, for each cluster, the batches delivered, in flight, faile
 An advice section lists the next steps for the current state, what blocks each and the command to copy; the status JSON lists the same steps in `advice`.
 The page names no causes, IDs, realms or versions; the [status JSON](#cutover) and the proxy's log do.
 
-By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-without-credentials) in the threat model.
+By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-and-the-metrics-without-credentials) in the threat model.
 Set `switchyard.status.require-secret` to `true` to show the page in full only to a request with the shared secret as a bearer token; any other request sees only the name Switchyard, the logo and that the proxy runs.
 A browser cannot send the header by itself, so use it with a tool that adds the header, such as `curl`, or a proxy in front of the management port.
 
@@ -462,6 +465,7 @@ The directory holds only this file and its temporary file, so mount it from a pe
 
 Switchyard records only during an upgrade, and sleeps the rest of the time; the administrator wakes it before the clone and puts it to sleep after the upgrade.
 While it sleeps, the extension captures nothing, sends no batches and takes no lock, so it adds no overhead; it still applies the batches it receives.
+With Keycloak's [metrics](#metrics) on, it counts the items it would send, which costs no time that a login shows.
 While it records, it captures every change and sends it to the proxy.
 
 You set one capture state for both clusters through the proxy.
@@ -1382,6 +1386,114 @@ A replaced session provider works if it keeps Keycloak's persistent sessions in 
 **Event listeners** don't see the changes that Switchyard applies from the other cluster, because Switchyard applies them without user or admin events.
 Each event reaches the listeners of the cluster where it happens, once; so a listener that audits or provisions sees every event as long as it runs on the active cluster, and the cluster that only receives changes stays silent.
 Stored events are replicated to the other cluster's event store, see [Stored events](#stored-events).
+
+## Metrics
+
+The extension and the proxy expose metrics in the Prometheus format: what each node captures, also what it would capture while Switchyard sleeps, and the proxy's queue, delivery, replication lag, hold and freeze.
+The [reference](reference.md#metrics) lists every metric with its type, tags and meaning.
+The folder `examples/metrics/` of the distribution holds a Grafana dashboard, example alerts and the Prometheus configuration that the [developer sandbox](sandbox.md) uses.
+
+### Turn the metrics on
+
+Enable Keycloak's metrics on both clusters; `--metrics-enabled` is a build option, and `--http-metrics-histograms-enabled` adds the latency histograms that the dashboard's heatmaps of logins and token requests need:
+
+```shell
+bin/kc.sh build --metrics-enabled=true
+bin/kc.sh start --optimized --http-metrics-histograms-enabled=true
+```
+
+Keycloak serves its metrics and the extension's on the management port, `:9000/metrics`.
+Without `--metrics-enabled=true`, the extension counts nothing and takes no time for its metrics.
+
+The proxy always serves its metrics on its management port, `:9000/q/metrics`, without the shared secret and with the port's TLS settings, next to the status page.
+They hold no secret and no ID, but tell the mode, the queues, the names of the rules that refused writes and the keys of unknown writes, which name the paths of extensions, so keep the port on the internal network, as for [the status page](#the-status-page).
+Besides Switchyard's, the proxy serves the JVM's metrics, such as the heap, the garbage collection and the uptime, and no metrics per request path.
+
+### Scrape the nodes and the proxy
+
+Each Keycloak node reports only its own metrics, so Prometheus scrapes every node, and a label tells which cluster each belongs to.
+The scrape configuration of [`examples/metrics/prometheus/prometheus.yaml`](../examples/metrics/prometheus/prometheus.yaml) does this for one node per cluster; list all nodes of a cluster as its targets:
+
+```yaml
+scrape_configs:
+  - job_name: switchyard-proxy
+    metrics_path: /q/metrics
+    static_configs:
+      - targets: ["switchyard-proxy:9000"]
+  - job_name: keycloak-blue
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["kc-blue-1:9000", "kc-blue-2:9000"]
+        labels:
+          cluster: BLUE
+  - job_name: keycloak-green
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["kc-green-1:9000", "kc-green-2:9000"]
+        labels:
+          cluster: GREEN
+```
+
+Use `BLUE` and `GREEN` as the values of `cluster`, as the proxy names the clusters, since the dashboard and the alerts compare the two.
+With TLS on a management port, add `scheme: https` and the `tls_config` that trusts its certificate authority, as the comments of the file show.
+To get a cluster's total, sum over its nodes, for example the items that `BLUE` captures per second, by type:
+
+```promql
+sum by (type) (rate(switchyard_capture_items_total{cluster="BLUE"}[5m]))
+```
+
+### Size the queue from the metrics
+
+While Switchyard sleeps and Keycloak's metrics are on, each node counts the items it would send if it recorded, with the tag `state="SLEEPING"`, without reading or sending anything.
+Turn the metrics on some days before the upgrade, and read the rate at your busiest time:
+
+```promql
+sum by (type) (rate(switchyard_capture_items_total{cluster="BLUE", state="SLEEPING"}[5m]))
+```
+
+Multiply each type's rate by its size and add them up, to get the bytes per second that the queue for `GREEN` grows by while `GREEN` is not ready:
+
+| Item type | Size | Sent for |
+|---|---|---|
+| `SESSION_SYNC` | 2.0 KB | each login (two items, see [Size the queue](#size-the-queue)), refresh and other change to a session |
+| `USER_UPSERT` | 1.9 KB | each change to a user |
+| `SESSION_LOGOUT` | 0.7 KB | each logout |
+| `TOKEN_REVOKE` | 0.6 KB | each revoked token |
+
+The sizes come from the end-to-end tests, with a session of one client and a user with a password and two realm roles, each item in a batch of its own; plan with a margin as [Size the queue](#size-the-queue) says.
+Count the other types, such as single-use records and stored events, as a session, and more for stored admin events that include representations.
+Divide `switchyard.queue.max-size` by the sum to get the time the queue bridges, and compare it to the time the clone and the start of `GREEN` take.
+Once Switchyard records, `sum(rate(switchyard_capture_batch_bytes_sum{cluster="BLUE"}[5m]))` gives the bytes per second that the nodes send, and `switchyard_queue_bytes` the bytes that the proxy holds.
+
+### The dashboard
+
+Import [`examples/metrics/grafana/switchyard.json`](../examples/metrics/grafana/switchyard.json) into Grafana; it has two variables:
+
+- **Data source**: the Prometheus that scrapes the nodes and the proxy.
+- **Target cluster**: the cluster the proxy delivers to, `GREEN` for an upgrade from `BLUE`; the panels of the queue, the delivery and the replication lag show the queue for this cluster, the panels of the capture show the other cluster's nodes, and the panel of the applies shows this cluster's nodes.
+  Switch it to `BLUE` for a rollback.
+
+The annotation **Draining** shades the time series while the proxy drains, so you see whether a peak in the lag, the held requests or the queue falls into a switch.
+The top row shows the mode, each cluster's readiness and the queue for the target cluster at a glance; it does not depend on the variable, except for the queue.
+
+### The alerts
+
+[`examples/metrics/prometheus/switchyard-rules.yaml`](../examples/metrics/prometheus/switchyard-rules.yaml) holds example alerts in three groups by their label `severity`; the file states each expression and threshold, which are starting points to tune.
+
+| Alert | Severity | Means | What to do |
+|---|---|---|---|
+| `SwitchyardOldestBatchTooOld` | `page` | Changes for a cluster have waited for more than a minute. | Check that the target cluster is ready and applies, and the status for failed batches. |
+| `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of `switchyard.queue.max-size`; when it is full, the proxy rejects batches. | Bring the target cluster back; a higher limit needs a restart of the proxy, which loses the queue, so size it before the upgrade. |
+| `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above, then [resync](#failed-dispatches-and-resync) from the nodes' logs. |
+| `SwitchyardDeliveryFailed` | `page` | The proxy gave up on a batch, so the clusters differ. | Find the batch in the status and the proxy's log, its reason in the target's log, and resync. |
+| `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends to the proxy time out, and those changes wait for a resync. | Check the proxy's load and the network; the extension's `dispatch-timeout` sets the limit. |
+| `SwitchyardAppliesRejected` | `warning` | A cluster's nodes refuse batches from the proxy. | Read the reason in the Keycloak log, such as a wrong secret, key or version. |
+| `SwitchyardDrainingTooLong` | `warning` | The proxy has drained for 15 minutes. | Check the status for the pending and in-flight batches and the target's readiness, or [finish the switch](#while-draining). |
+| `SwitchyardDeliverySaturated` | `warning` | All delivery slots are busy and the queue grows. | Check how fast the target applies, or raise `switchyard.delivery.concurrency`. |
+| `SwitchyardClusterNotReady` | `warning` | A cluster that the mode needs is not ready. | Check its nodes and the readiness probe. |
+| `SwitchyardProxyRestarted` | `info` | The proxy restarted in the last 5 minutes, which loses the queue. | See [After a proxy restart](#after-a-proxy-restart). |
+| `SwitchyardMixedVersionsInCluster` | `info` | The nodes of a cluster have run different extension versions for 30 minutes. | Finish the rolling update, or find the node that did not restart. |
+| `SwitchyardWritesRefused` | `info` | The freeze refused writes. | Expected during a switch; otherwise find who sends them, see [What callers see](#what-callers-see). |
 
 ## Tracing
 

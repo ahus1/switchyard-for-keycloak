@@ -63,6 +63,8 @@ The proxy takes its TLS settings from Quarkus; the [TLS section](operations.md#t
 - `quarkus.http.insecure-requests` (`QUARKUS_HTTP_INSECURE_REQUESTS`): `disabled` to answer on HTTPS only.
 - `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files` (`QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES`, `QUARKUS_MANAGEMENT_SSL_CERTIFICATE_KEY_FILES`): the certificate and key of the management port, see the [Quarkus management interface reference](https://quarkus.io/guides/management-interface-reference).
 
+The proxy turns off Quarkus' metrics of its HTTP server, its HTTP client, Vert.x and Netty with `quarkus.micrometer.binder.http-server.enabled`, `quarkus.micrometer.binder.http-client.enabled`, `quarkus.micrometer.binder.vertx.enabled` and `quarkus.micrometer.binder.netty.enabled` set to `false`, as their tags would carry the paths of the public traffic with realm names and IDs; don't turn them on.
+
 The container image sets `SWITCHYARD_STATE_DIRECTORY` to `/home/build/data`, the directory to mount a persistent volume at, see [The state file](operations.md#the-state-file).
 
 ## Endpoints of the proxy
@@ -71,7 +73,7 @@ The public port, `8080` by default, serves all traffic to Keycloak.
 It answers `404` for `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them, without contacting a cluster, in every form Keycloak resolves to them, such as percent-encoded characters, dot segments, repeated slashes and path parameters, and `400` for a path that does not decode as UTF-8 percent-encoding.
 
 The management port, `9000` by default, serves the endpoints below.
-Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it; the health endpoints need no secret, and the status page needs none unless `switchyard.status.require-secret` is `true`.
+Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token and answers `401` without it; the health endpoints and the metrics need no secret, and the status page needs none unless `switchyard.status.require-secret` is `true`.
 
 ### For operators
 
@@ -86,6 +88,7 @@ Each endpoint under `/q/switchyard/` needs the shared secret as a bearer token a
 | `POST /q/switchyard/timeline/clear` | Starts a new [timeline](#the-status-json) whose first entry records the clearing and your address; nothing else clears it. | `200` with the new timeline; `503` when the proxy cannot write its state file, and the timeline stays. |
 | `GET /` | The status page, for a browser; it shows the numbers of refused and unknown writes, and no paths, realms or keys, and it needs no secret unless `switchyard.status.require-secret` is `true`, and then a request without it gets a page with only the name, the logo and that the proxy runs. | `200`. |
 | `GET /q/health/ready` | Readiness, for a load balancer or a Kubernetes probe: whether the proxy has read its state file and serves public traffic, not whether the clusters are ready; it needs no secret. | `200` with `UP`; `503` with `DOWN` before the proxy serves and while it stops. |
+| `GET /q/metrics` | The [metrics](#metrics) in the Prometheus text format, for Prometheus to scrape; it needs no secret. | `200`. |
 | `GET /q/health/live` and `GET /q/health/started` | Liveness and startup, for Kubernetes probes; they need no secret. | `200` with `UP`; `503` with `DOWN`. |
 
 ### Internal to Switchyard
@@ -429,7 +432,7 @@ The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is
 | `switchyard_writes_refused_total` | counter | writes | `rule` | Writes refused while Switchyard records, by the name of the rule that refused them, or by the key of an unknown write; the series appears with the first refusal. |
 | `switchyard_writes_unknown_total` | counter | writes | `key` | Unknown writes forwarded while Switchyard sleeps, by key; the series appears with the first such write. |
 
-The `key` of an unknown write is its method and its path with the IDs replaced, as the status JSON's `writes.unknown` names it, and at most 1,000 keys are counted, then `other`.
+The `key` of an unknown write is its method and its path up to the segment of the provider, with the realm's name replaced by `{realm}`, such as `PUT /admin/realms/{realm}/my-extension/…`, as the status JSON's `writes.unknown` names it; at most 1,000 keys are counted, the writes of further keys under `other`.
 The proxy also serves the JVM and system metrics of Quarkus, such as `process_uptime_seconds`, and none of the HTTP server, HTTP client or Vert.x metrics.
 
 ## Log messages
