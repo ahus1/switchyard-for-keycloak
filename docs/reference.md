@@ -377,6 +377,61 @@ The status page shows the same steps in words; the commands use the variables `S
 | `FINISH_SWITCH` | While the switch drains: end the drain now, when the logins started on the other cluster have finished, by requesting the mode of `cluster` with `drain=0s`; `blockedBy` has the refusals of that request. Once the drain ended, there is no command: the proxy switches by itself, and `blockedBy` has `REQUESTS_IN_FLIGHT` for the cluster the switch leaves and `PENDING_BATCHES` for the target while they hold it. | Request the mode of `cluster` with `drain=0s`. |
 | `RETURN` | While draining: return to the cluster the switch left (`cluster`); `blockedBy` has the refusals of that request. | Request the mode of `cluster`. |
 
+## Metrics
+
+The tables list each metric by the name of its `# TYPE` line in the Prometheus text format; a histogram or summary adds the series `_bucket` (histograms only), `_sum` and `_count` to that name, and a timer or summary also adds a gauge with the suffix `_max`, which the tables leave out.
+Every metric of Switchyard is registered when the extension or the proxy starts, so a series with fixed tag values exists before the first event; only the counters named by a rule or a key appear with their first write.
+No tag holds an ID, a request path or a secret.
+The [operations guide](operations.md) says how to turn the metrics on and how to use them.
+An end-to-end test checks that this page, a scrape of each component, the example dashboard and the example alert rules use the same names and types.
+
+### The extension
+
+Keycloak serves the extension's metrics on its management port, `:9000/metrics`, when it starts with `--metrics-enabled=true`; without it the extension counts nothing.
+Each node counts for itself, so sum over the nodes of a cluster.
+
+| Metric | Type | Unit | Tags | Meaning |
+|---|---|---|---|---|
+| `switchyard_build_info` | gauge | | `version` | Always `1`; `version` is the version of the extension. |
+| `switchyard_capture_items_total` | counter | items | `type`, `state` | Items this node sends while `state` is `RECORDING`, or would send while it is `SLEEPING`, by the wire type of the item, such as `USER_UPSERT` or `SESSION_SYNC`. The count while asleep sizes the queue before Switchyard records. |
+| `switchyard_capture_batch_bytes` | summary | bytes | | The JSON size of each batch this node sends to the proxy, which is what the proxy counts against its queue limit. |
+| `switchyard_capture_send_seconds` | histogram | seconds | | The time of each send to the proxy, whatever its outcome; the buckets are 25, 50, 100, 200, 300 and 1000 ms. |
+| `switchyard_capture_send_failures_total` | counter | sends | `outcome` | Sends that did not succeed: `timeout`, `failed` (another error) or `rejected` (the proxy refused the batch). |
+| `switchyard_guard_lock_wait_seconds` | summary | seconds | | The wait for the race guard's lock, until taken or given up. |
+| `switchyard_apply_batches_total` | counter | batches | `outcome` | Batches the proxy delivered to this node: `applied` or `rejected`. |
+| `switchyard_apply_skipped_events_total` | counter | events | `kind` | Stored events of a type this Keycloak does not know, which the apply skipped, by `kind` `user` or `admin`. |
+
+Keycloak's own metrics, such as `http_server_requests_seconds` with `--http-metrics-histograms-enabled=true`, and the JVM's, are not Switchyard's and not listed here.
+
+### The proxy
+
+The proxy serves its metrics on its management port, `:9000/q/metrics`, and the port serves them to anyone who reaches it, as it serves the status page.
+The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is for; the `cluster` tag is the cluster itself.
+
+| Metric | Type | Unit | Tags | Meaning |
+|---|---|---|---|---|
+| `switchyard_build_info` | gauge | | `version` | Always `1`; `version` is the version of the proxy. |
+| `switchyard_mode` | gauge | | `state` | `1` for the proxy's current mode, `0` for each other mode. |
+| `switchyard_capture_desired` | gauge | | `state` | `1` for the capture state the proxy wants, `RECORDING` or `SLEEPING`; both are `0` while it is unknown. |
+| `switchyard_cluster_ready` | gauge | | `cluster`, `state` | `1` for the readiness of the cluster, `ready` or `not_ready`, and `0` for the other. |
+| `switchyard_cluster_capture` | gauge | | `cluster`, `state` | `1` for the capture state the cluster reports, `RECORDING`, `SLEEPING` or `UNKNOWN` while it is unreachable, and `0` for the others. |
+| `switchyard_queue_batches` | gauge | batches | `target` | The batches in the target's queue, waiting or in delivery. |
+| `switchyard_queue_bytes` | gauge | bytes | `target` | The JSON size of the queued batches, as the queue counts it against its limit. |
+| `switchyard_queue_oldest_age_seconds` | gauge | seconds | `target` | The age of the oldest queued batch, `0` when the queue is empty. |
+| `switchyard_queue_limit_bytes` | gauge | bytes | `target` | The queue's limit, `switchyard.queue.max-size`. |
+| `switchyard_queue_received_total` | counter | batches | `target`, `outcome` | Batches the queue received: `accepted`, or `rejected` because it was full. |
+| `switchyard_queue_dropped_items_total` | counter | items | `target` | Items dropped because a logout overtook them. |
+| `switchyard_delivery_attempts_total` | counter | attempts | `target`, `outcome` | Delivery attempts: `delivered`, `retried` or `failed`; a batch given up counts as `failed`. |
+| `switchyard_delivery_slot_seconds_total` | counter | seconds | `target` | The seconds that delivery slots were in use, summed over all slots. |
+| `switchyard_delivery_concurrency` | gauge | slots | `target` | The configured number of concurrent deliveries, `switchyard.delivery.concurrency`. |
+| `switchyard_replication_lag_seconds` | histogram | seconds | `target`, `draining` | The time from accepting a batch that found no batch waiting to its apply at the target, with `draining` `true` while a switch drains; the buckets are 25, 50, 100, 200, 500 and 1000 ms. |
+| `switchyard_hold_requests_total` | counter | requests | `target`, `outcome` | Requests held for a batch to apply: `released` when it applied, `timeout` when the hold ended first. |
+| `switchyard_writes_refused_total` | counter | writes | `rule` | Writes refused while Switchyard records, by the name of the rule that refused them, or by the key of an unknown write; the series appears with the first refusal. |
+| `switchyard_writes_unknown_total` | counter | writes | `key` | Unknown writes forwarded while Switchyard sleeps, by key; the series appears with the first such write. |
+
+The `key` of an unknown write is its method and its path with the IDs replaced, as the status JSON's `writes.unknown` names it, and at most 1,000 keys are counted, then `other`.
+The proxy also serves the JVM and system metrics of Quarkus, such as `process_uptime_seconds`, and none of the HTTP server, HTTP client or Vert.x metrics.
+
 ## Log messages
 
 These messages ask for an action.

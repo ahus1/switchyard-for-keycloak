@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-213.
+Next: T-214.
 
 ## Phase A: investigations
 
@@ -80,7 +80,7 @@ Next: T-213.
 
 ## Phase E: end to end
 
-- [ ] **T-213 The names against a scrape.**
+- [x] **T-213 The names against a scrape.**
   The reference's section "Metrics" (`R-DOC-46`), and `MetricsIT`, which scrapes a node of each cluster and the proxy after a refused write and an unknown write (`R-TST-5`, `R-TST-6`, `R-MET-20`, `D-220`).
   Prerequisites: T-212.
   Done when: `MetricsIT` passes without starting or restarting a container, and the full verify stays within the runtime budget.
