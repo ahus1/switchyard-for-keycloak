@@ -408,7 +408,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             OptionalLong oldest = queue.open.isEmpty() ? OptionalLong.empty() : OptionalLong.of(queue.open.firstKey());
             Optional<Instant> oldestAccepted = queue.open.values().stream().map(e -> e.acceptedAt).min(Comparator.naturalOrder());
             return new TargetStats(queue.open.size() - inFlight, inFlight, queue.delivered, queue.failed.size(), queue.rejected,
-                    queue.droppedItems, queue.echoedLogouts, oldest, oldestAccepted, queue.lastError);
+                    queue.droppedItems, queue.echoedLogouts, queue.openBytes, oldest, oldestAccepted, queue.lastError);
         }
     }
 

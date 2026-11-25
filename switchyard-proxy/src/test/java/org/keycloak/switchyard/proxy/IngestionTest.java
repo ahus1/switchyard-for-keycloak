@@ -239,10 +239,11 @@ class IngestionTest {
             SwitchyardConfig config = ConfigTest.map(properties);
             readiness.update(ClusterName.BLUE, true);
             readiness.update(ClusterName.GREEN, true);
-            deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing);
+            ProxyMetrics metrics = ProxyMetricsTest.create(new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), config, own);
+            deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing, metrics);
             worker = new DeliveryWorker(vertx, config, own, readiness, deliverer);
             worker.start();
-            ingestion = new Ingestion(own, readiness, deliverer, worker, cutover, vertx, config, new InMemoryStateStore(mode, Clock.systemUTC()), tracing);
+            ingestion = new Ingestion(own, readiness, deliverer, worker, cutover, vertx, config, new InMemoryStateStore(mode, Clock.systemUTC()), tracing, metrics);
         }
 
         IngestResponse ingest(ClusterName source) throws Exception {

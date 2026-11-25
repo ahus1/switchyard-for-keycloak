@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
 
 /**
  * The proxy's meters, all registered at start with fixed tag values; the gauges read the state the proxy keeps already (R-MET-9, D-218).
@@ -23,15 +31,92 @@ public class ProxyMetrics {
     static final String CAPTURE_DESIRED = "switchyard.capture.desired";
     static final String CLUSTER_READY = "switchyard.cluster.ready";
     static final String CLUSTER_CAPTURE = "switchyard.cluster.capture";
+    static final String QUEUE_BATCHES = "switchyard.queue.batches";
+    static final String QUEUE_BYTES = "switchyard.queue.bytes";
+    static final String QUEUE_OLDEST_AGE = "switchyard.queue.oldest.age";
+    static final String QUEUE_LIMIT = "switchyard.queue.limit";
+    static final String QUEUE_RECEIVED = "switchyard.queue.received";
+    static final String QUEUE_DROPPED = "switchyard.queue.dropped.items";
+    static final String DELIVERY_ATTEMPTS = "switchyard.delivery.attempts";
+    static final String DELIVERY_SLOT = "switchyard.delivery.slot";
+    static final String DELIVERY_CONCURRENCY = "switchyard.delivery.concurrency";
     static final String UNKNOWN = "UNKNOWN";
+
+    private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, Counter> slotSeconds = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, Map<DeliveryOutcome, Counter>> attempts = new EnumMap<>(ClusterName.class);
 
     @Inject
     public ProxyMetrics(MeterRegistry registry, StateStore states, ReadinessMonitor readiness, CaptureMonitor captures,
+            SwitchyardEventStore store, SwitchyardConfig config, Clock clock,
             @ConfigProperty(name = "quarkus.application.version") String version) {
-        register(registry, version, states, readiness, captures::observed);
+        this(registry, version, states, readiness, captures::observed, store, config, clock);
     }
 
-    static void register(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
+    ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
+            Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
+        registerState(registry, version, states, readiness, observed);
+        registerQueues(registry, store, config, clock);
+    }
+
+    /** Counts a batch the queue accepted or refused because it was full. */
+    void received(ClusterName target, boolean accepted) {
+        (accepted ? this.accepted : rejected).get(target).increment();
+    }
+
+    /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
+    void attempt(ClusterName target, DeliveryOutcome outcome) {
+        attempts.get(target).get(outcome).increment();
+    }
+
+    /** Adds the time a delivery held its slot. */
+    void slotUsed(ClusterName target, long nanos) {
+        slotSeconds.get(target).increment(nanos / 1e9);
+    }
+
+    private void registerQueues(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
+        for (ClusterName target : ClusterName.values()) {
+            String tag = target.name();
+            Gauge.builder(QUEUE_BATCHES, () -> {
+                TargetStats stats = store.stats(target);
+                return stats.pending() + stats.inFlight();
+            }).tag("target", tag).description("The batches in the queue, waiting or in delivery").register(registry);
+            Gauge.builder(QUEUE_BYTES, () -> store.stats(target).openBytes()).tag("target", tag).baseUnit("bytes")
+                    .description("The JSON size of the queued batches, as the queue counts it against its limit").register(registry);
+            Gauge.builder(QUEUE_OLDEST_AGE, () -> store.stats(target).oldestPendingAcceptedAt()
+                    .map(at -> Duration.between(at, clock.instant()).toMillis() / 1000.0).orElse(0.0))
+                    .tag("target", tag).baseUnit("seconds").description("The age of the oldest queued batch, 0 when the queue is empty")
+                    .register(registry);
+            Gauge.builder(QUEUE_LIMIT, () -> config.queue().maxSize().asLongValue()).tag("target", tag).baseUnit("bytes")
+                    .description("The queue's limit, switchyard.queue.max-size").register(registry);
+            accepted.put(target, receivedCounter(registry, tag, "accepted"));
+            rejected.put(target, receivedCounter(registry, tag, "rejected"));
+            FunctionCounter.builder(QUEUE_DROPPED, store, s -> s.stats(target).droppedItems()).tag("target", tag)
+                    .description("Items dropped because a logout overtook them").register(registry);
+            Map<DeliveryOutcome, Counter> perOutcome = new EnumMap<>(DeliveryOutcome.class);
+            perOutcome.put(DeliveryOutcome.APPLIED, attemptCounter(registry, tag, "delivered"));
+            perOutcome.put(DeliveryOutcome.QUEUED, attemptCounter(registry, tag, "retried"));
+            perOutcome.put(DeliveryOutcome.FAILED, attemptCounter(registry, tag, "failed"));
+            attempts.put(target, perOutcome);
+            slotSeconds.put(target, Counter.builder(DELIVERY_SLOT).tag("target", tag).baseUnit("seconds")
+                    .description("The seconds that delivery slots were in use, summed over all slots").register(registry));
+            Gauge.builder(DELIVERY_CONCURRENCY, () -> config.delivery().concurrency()).tag("target", tag)
+                    .description("The configured number of concurrent deliveries").register(registry);
+        }
+    }
+
+    private static Counter receivedCounter(MeterRegistry registry, String target, String outcome) {
+        return Counter.builder(QUEUE_RECEIVED).tag("target", target).tag("outcome", outcome)
+                .description("Batches the queue received, by outcome").register(registry);
+    }
+
+    private static Counter attemptCounter(MeterRegistry registry, String target, String outcome) {
+        return Counter.builder(DELIVERY_ATTEMPTS).tag("target", target).tag("outcome", outcome)
+                .description("Delivery attempts, by outcome; a batch given up counts as failed").register(registry);
+    }
+
+    private static void registerState(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
             Function<ClusterName, CaptureMonitor.Observed> observed) {
         Gauge.builder(BUILD_INFO, () -> 1).tag("version", version)
                 .description("The version of the Switchyard proxy").register(registry);

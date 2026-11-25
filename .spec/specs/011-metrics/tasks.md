@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: T-208.
+Next: T-209.
 
 ## Phase A: investigations
 
@@ -51,7 +51,7 @@ Next: T-208.
   Prerequisites: T-203.
   Done when: `ManagementMetricsTest` shows `/q/metrics` on the management port without the secret and without HTTP server metrics, and `ProxyMetricsTest` covers each gauge's values.
 
-- [ ] **T-208 Queue and delivery metrics.**
+- [x] **T-208 Queue and delivery metrics.**
   The queue's batches, bytes, oldest age and limit, the received and dropped counts, the delivery attempts with a batch given up as `failed`, the slot seconds and the concurrency (`R-MET-10`, `R-MET-12`).
   Prerequisites: T-207.
   Done when: `ProxyMetricsTest` and `DelivererTest` cover each count, an attempt of each outcome, an expired batch, and the slot seconds of overlapping deliveries.

@@ -44,6 +44,7 @@ public class Deliverer {
     private final ObjectMapper mapper;
     private final ClusterVersions versions;
     private final Tracing tracing;
+    private final ProxyMetrics metrics;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final Map<Long, Integer> attempts = new ConcurrentHashMap<>();
@@ -52,13 +53,15 @@ public class Deliverer {
     private final List<Consumer<ClusterName>> finishedListeners = new CopyOnWriteArrayList<>();
 
     @Inject
-    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions, Tracing tracing) {
+    public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions, Tracing tracing,
+            ProxyMetrics metrics) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;
         this.mapper = mapper;
         this.versions = versions;
         this.tracing = tracing;
+        this.metrics = metrics;
         var clientOptions = new WebClientOptions();
         this.client = WebClient.wrap(HttpClients.create(vertx, clientOptions,
                 new PoolOptions().setHttp1MaxSize(config.delivery().concurrency()),
@@ -113,6 +116,7 @@ public class Deliverer {
      * The future completes after the store is updated with {@code APPLIED}, {@code FAILED}, or {@code QUEUED} for a retry, and never fails.
      */
     Future<DeliveryOutcome> send(ClusterName target, QueuedBatch queued) {
+        long started = System.nanoTime();
         Span span = tracing.startDeliver(target, queued);
         Future<HttpResponse<Buffer>> response;
         try {
@@ -125,7 +129,7 @@ public class Deliverer {
         } catch (Exception e) {
             response = Future.failedFuture(e);
         }
-        return response.transform(result -> Future.succeededFuture(finish(target, queued, span, result.succeeded() ? result.result() : null,
+        return response.transform(result -> Future.succeededFuture(finish(target, queued, span, started, result.succeeded() ? result.result() : null,
                 result.cause())));
     }
 
@@ -134,7 +138,7 @@ public class Deliverer {
         return config.clusters().of(target).url().toString().replaceAll("/+$", "") + "/realms/" + realm + "/switchyard/apply";
     }
 
-    private DeliveryOutcome finish(ClusterName target, QueuedBatch queued, Span span, HttpResponse<Buffer> response, Throwable cause) {
+    private DeliveryOutcome finish(ClusterName target, QueuedBatch queued, Span span, long started, HttpResponse<Buffer> response, Throwable cause) {
         long seqId = queued.seqId();
         DeliveryOutcome outcome;
         String spanOutcome = "retry";
@@ -171,8 +175,10 @@ public class Deliverer {
             outcome = DeliveryOutcome.QUEUED;
         } finally {
             tracing.endDeliver(span, spanOutcome);
+            metrics.slotUsed(target, System.nanoTime() - started);
             releaseSlots(target, 1);
         }
+        metrics.attempt(target, outcome);
         notifyFinished(target);
         return outcome;
     }
@@ -181,6 +187,7 @@ public class Deliverer {
     void expire(ClusterName target, boolean ready) {
         for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
             attempts.remove(batch.seqId());
+            metrics.attempt(target, DeliveryOutcome.FAILED);
             String resync;
             try {
                 resync = mapper.writeValueAsString(batch.resync());

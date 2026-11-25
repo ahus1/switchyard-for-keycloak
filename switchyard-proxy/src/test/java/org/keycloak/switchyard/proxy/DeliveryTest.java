@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -152,6 +153,8 @@ class DeliveryTest {
     private Ingestion ingestion;
     private InMemorySpanExporter spans;
     private Tracing tracing;
+    private SimpleMeterRegistry registry;
+    private ProxyMetrics metrics;
 
     @BeforeAll
     static void startVertx() {
@@ -199,9 +202,11 @@ class DeliveryTest {
         spans = InMemorySpanExporter.create();
         tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
-        deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing);
+        registry = new SimpleMeterRegistry();
+        metrics = ProxyMetricsTest.create(registry, config, store);
+        deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing, metrics);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
-        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing);
+        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics);
         captureMonitor.start();
         worker.start();
     }
@@ -360,8 +365,8 @@ class DeliveryTest {
         SwitchyardConfig config = ConfigTest.map(properties);
         // A store of its own, so the shared worker, which delivers through the traced deliverer, never claims this batch
         InMemoryEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
-        Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off);
-        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off);
+        Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off, metrics);
+        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off, metrics);
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
@@ -379,7 +384,7 @@ class DeliveryTest {
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.queue.max-size", "150");
-        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing);
+        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing, metrics);
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -389,6 +394,8 @@ class DeliveryTest {
         assertInstanceOf(Ingestion.QueueFullException.class, rejected.cause());
         assertEquals(2, store.stats(ClusterName.GREEN).pending());
         assertEquals(1, store.stats(ClusterName.GREEN).rejected());
+        assertEquals(2, count("switchyard.queue.received", "GREEN", "accepted"));
+        assertEquals(1, count("switchyard.queue.received", "GREEN", "rejected"));
         assertEquals(1, spans.getFinishedSpanItems().stream().filter(s -> "rejected".equals(s.getAttributes().get(Tracing.OUTCOME))).count());
     }
 
@@ -566,6 +573,50 @@ class DeliveryTest {
         assertTrue(warnings("Delivery to cluster BLUE").isEmpty());
     }
 
+    private double count(String name, String target, String outcome) {
+        return registry.get(name).tags("target", target, "outcome", outcome).counter().count();
+    }
+
+    @Test
+    void countsTheAttemptsOfEachOutcome() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        AtomicInteger flaky = new AtomicInteger();
+        greenStub.auto = label -> switch (label) {
+            case "bad" -> 422;
+            case "flaky" -> flaky.getAndIncrement() == 0 ? 500 : 204;
+            default -> 204;
+        };
+
+        get(toGreen("a", "ok"));
+        get(toGreen("b", "bad"));
+        get(toGreen("c", "flaky"));
+        await("the retry", () -> count("switchyard.delivery.attempts", "GREEN", "delivered") == 2);
+
+        assertEquals(2, count("switchyard.delivery.attempts", "GREEN", "delivered"));
+        assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"));
+        assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "retried"));
+        assertEquals(0, count("switchyard.delivery.attempts", "BLUE", "delivered"));
+    }
+
+    @Test
+    void addsUpTheSlotSecondsOfOverlappingDeliveries() throws Exception {
+        greenStub.ready = true;
+        greenStub.auto = null;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        toGreen("a", "s1");
+        toGreen("b", "s2");
+        await("both in flight", () -> greenStub.arrivals.size() == 2);
+        Thread.sleep(300);
+        greenStub.gates.values().forEach(g -> g.tryComplete(204));
+        await("both delivered", () -> store.stats(ClusterName.GREEN).delivered() == 2);
+
+        double seconds = registry.get("switchyard.delivery.slot").tag("target", "GREEN").counter().count();
+        assertTrue(seconds >= 0.55 && seconds < 3, "two slots held for about 0.3 s each: " + seconds);
+        assertEquals(0, registry.get("switchyard.delivery.slot").tag("target", "BLUE").counter().count());
+    }
+
     private List<String> warnings(String prefix) {
         return LOG_LINES.stream().filter(l -> l.startsWith(prefix)).toList();
     }
@@ -663,6 +714,7 @@ class DeliveryTest {
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
                 && l.contains("HTTP 500") && l.endsWith(expected)), LOG_LINES.toString());
         assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(store.failed(ClusterName.GREEN).get(0).resync()));
+        assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"), "a batch given up counts as failed");
         assertTrue(greenStub.arrivals.indexOf("a2") > greenStub.arrivals.lastIndexOf("a1"));
     }
 

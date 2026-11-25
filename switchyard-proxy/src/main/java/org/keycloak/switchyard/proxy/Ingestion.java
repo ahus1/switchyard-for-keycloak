@@ -43,13 +43,15 @@ public class Ingestion {
     private final SwitchyardConfig config;
     private final StateStore modes;
     private final Tracing tracing;
+    private final ProxyMetrics metrics;
     private final Object claimLock;
     private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
     private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
 
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
-            Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing) {
+            Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
+            ProxyMetrics metrics) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;
@@ -59,6 +61,7 @@ public class Ingestion {
         this.config = config;
         this.modes = modes;
         this.tracing = tracing;
+        this.metrics = metrics;
         this.claimLock = deliverer.claimLock();
     }
 
@@ -117,12 +120,14 @@ public class Ingestion {
                 if (full.add(target)) {
                     LOG.warnf("The queue for %s is full (switchyard.queue.max-size) and rejects batches; the SPI logs each with its resync body", target);
                 }
+                metrics.received(target, false);
                 tracing.endIngest(traced, "rejected");
                 return Future.failedFuture(new QueueFullException("the queue for " + target + " is full (switchyard.queue.max-size)"));
             }
             if (full.remove(target)) {
                 LOG.infof("The queue for %s accepts batches again", target);
             }
+            metrics.received(target, true);
             seqId = stored.getAsLong();
             tracing.setSeqId(traced, seqId);
             if (beforeAnswer) {
