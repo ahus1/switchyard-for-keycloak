@@ -1,14 +1,14 @@
 # 013 Fitting into existing setups: technical plan
 
-Status: draft; not reviewed.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [015 plan](../015-security-gaps/plan.md), whose decisions stay in force unless this plan names a change.
-Decisions continue at `D-210` and go into [decisions.md](../../decisions.md) once accepted.
+Decisions continue at `D-210` and are in [decisions.md](../../decisions.md).
 Facts marked "to verify" are checked in the investigations of the first tasks, in the Keycloak source of 26.6.4, 26.7.5 and 26.8.2 and in the Quarkus of each.
 
 ## Spec changes
 
-- Proposed after acceptance: `R-PRX-66` covers the admin extensions, such as `ui-ext` and attack detection, the admin API v2 and the SCIM API's users, besides the admin API, with `A-73`.
+- Added after acceptance, approved: `R-PRX-66` covers the admin extensions, such as `ui-ext` and attack detection, the admin API v2 and the SCIM API's users, besides the admin API, with `A-73`.
   Why: an administrator reaches a user through all of them, and the admin console reads a user's roles through `ui-ext`.
 
 ## Versions
