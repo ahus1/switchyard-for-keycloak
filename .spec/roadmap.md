@@ -50,6 +50,17 @@ Ideas:
   It needs a wrapped authentication session provider, and Switchyard wraps no further providers until Keycloak offers the `unwrap` method of `KF-16` (user input).
 - Convergence of concurrent changes by `seqId`, so both clusters keep the same state when they change one user or session at once while draining (`L-37`): each cluster stores the `seqId` of the state it holds, the source after the proxy's answer under the race guard's lock, and the apply skips an older batch under the same lock.
   It needs a table of the extension's own with a schema migration, a `seqId` that never goes back after a restart of the proxy, and one more write per batch; the effort is large for what it brings, as Keycloak itself lets the last write win (user input).
+- Merging concurrent changes instead of replacing state, in the manner of CRDTs, for the data where a merge has a clear meaning, so both clusters keep both changes made while draining (`L-37`) or after a forced cutover (`L-32`); outside these windows only one cluster writes and the proxy orders the batches, so replacing state stays correct (user input).
+  Single-use records, revoked tokens and stored events already merge as sets that only grow, and a logout wins over an older session snapshot without tombstones: the proxy drops a snapshot that a logout still in its queue supersedes, and while draining sends the logout back to its origin as well (`D-37`, `D-55`); a session's state cannot serve as a tombstone, as Keycloak deletes the row when the logout ends and a login into the session sets `LOGGED_IN` again.
+  - Login failures, once replicated on 26.8 ([013](specs/013-completeness/spec.md#replicate-login-failures)): a wrapper of the model sends each transaction's calls as one change: the increments of failures, temporary lockouts and secondary failures as additions, `failedLoginNotBefore` and `lastFailure` as the larger value, the IP with the latest failure, and each clear or removal as a reset of the counts it read, so a failure that the other cluster recorded meanwhile survives; the model's interface needs no change.
+    A merge does not run the brute-force protector's decisions again, so a merged count above the threshold locks only at the user's next failure, which decides from the merged counts.
+    `clearFailures` stands both for a successful login and for a failure after the realm's maximum delta, which both merge as a reset.
+  - User fields per field rather than per user, as the finer capture (`D-101`) sends them, so an administrator's change of the email and a user's required action on the other cluster both remain.
+  - Role, group and required action memberships as sets whose additions and removals merge, instead of one cluster's list replacing the other's.
+  - The client sessions of a user session merged by client, so a client session added on each cluster while draining remains, with `lastSessionRefresh` as the larger value.
+  - Counters that only rise, the HOTP counter and the WebAuthn signature counter, as the larger value, so an older snapshot cannot lower them and let an old code or signature pass again.
+  - Not a fit: a password or a secret, where the last write wins, and whether a user is enabled, where a disable should win by rule.
+  The cost: Keycloak stores state, not operations, so each item needs the changes in the capture or a value per cluster, and a read, merge and write on apply under the row lock (`D-99`).
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned

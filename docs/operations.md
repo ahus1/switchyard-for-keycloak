@@ -1469,6 +1469,10 @@ Users:
   Workflows that an event starts run once, on the serving cluster.
   The preflight check warns about each enabled workflow; disabling a workflow does not help, because a disabled workflow still lacks its state on the other cluster after a switch.
   Judge for each workflow what a step that runs twice or not at all means in your environment, and plan for it: for example, schedule the migration window so that no step falls due in it, accept a duplicate email, or check after the window which steps ran.
+- Switchyard does not replicate brute-force detection: each cluster counts failed logins and keeps temporary lockouts and unlocks for itself. <!-- L-38 -->
+  Keycloak 26.6 and 26.7 keep them only in memory, so `GREEN` starts without them and a switch loses them; Keycloak 26.8 and later keep them in the database by default, so the clone copies them, and the clusters differ from then on.
+  After a switch, a user locked out temporarily can try again with a new count, and a user whom an administrator unlocked on one cluster may still be locked out on the other, for example after a rollback; unlock the user again on the serving cluster.
+  A permanent lockout disables the user, which Switchyard replicates.
 
 Changes that need a resync:
 

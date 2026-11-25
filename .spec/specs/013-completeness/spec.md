@@ -52,6 +52,14 @@ Out of scope:
 - Only a request whose counterpart the proxy has already forwarded waits, so the first request always goes on and two requests cannot wait for each other; requests to the same cluster do not wait, as Keycloak and the race guard order them.
 - A login flow carries only its `AUTH_SESSION_ID` marker until it ends, so the proxy cannot tell its user, and a change in it, such as a required action that updates the email, still races with an administrator's change on the other cluster.
 
+### Replicate login failures
+
+- WHILE Switchyard records on a node of Keycloak 26.8 or later with persistent login failures (`LOGIN_FAILURES_V2`, the default), WHEN a transaction adds, changes or removes a user's login failure, THE extension SHALL send the record's state after the commit, or its removal, in the transaction's batch, and THE other cluster SHALL store that state or remove the record.
+  Why: an administrator who unlocks a user on one cluster unlocks the user on both, and a temporary lockout holds after a switch, so a switch no longer gives an attacker a new count (`L-38`).
+  The extension SHALL wrap the login failure provider only when its delegate is `jpa`, as it does for the event store (`D-92`); Keycloak 26.8 reaches that provider only through its interface, so this needs no change in Keycloak, unlike the in-memory provider (`KF-16`).
+- WHEN the preflight check runs and a node of Keycloak 26.8 or later runs the deprecated in-memory login failures (`LOGIN_FAILURES_V1`), THE preflight check SHALL warn, naming the cluster and the node, that Switchyard does not replicate its login failures (`L-38`), and the next step SHALL suggest enabling `login-failures:v2`, the default; THE extension SHALL then capture none on that node, as on 26.6 and 26.7.
+- On Keycloak 26.6 and 26.7, which keep login failures only in memory, the extension SHALL capture none and log this once at startup, and SHALL still apply the login failures that a cluster of 26.8 or later sends, through Keycloak's provider API, so a rollback from 26.8 keeps them; `L-38` stays for changes made on these versions.
+
 ## Open questions
 
 - The envelope of each item already carries the single-use key's hash in the clear (`D-97`), so the proxy can hash the key that a poll names, for example `dc.<deviceCode>`, and compare; which keys does Keycloak use for a CIBA request, and does the hash need the realm?
@@ -60,3 +68,6 @@ Out of scope:
 - Is the option independent of `switchyard.trusted-proxy-headers`, or does it default to the type the trusted proxy sends, so one setting covers the common case?
 - Does the proxy also send `X-Forwarded-Port` and `X-Forwarded-Prefix`, or a port within `X-Forwarded-Host`, and which of them does Keycloak's Quarkus read on each supported version?
 - Does the installation order of the operations guide change, since the step that restarts the nodes with `--proxy-headers=forwarded` is no longer needed with `xforwarded`?
+
+- Each failed login then makes a batch, so guessing passwords also fills the proxy's queue: does the extension send only clears and lockouts, or does it coalesce a user's failures, and how does that bound the queue?
+- Does it change the 002 spec's scope, which keeps the counters and temporary lockouts per cluster, and need a decision?
