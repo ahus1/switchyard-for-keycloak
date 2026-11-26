@@ -22,7 +22,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 
 1. An empty `switchyard.queue.spill-directory` (`R-PRX-75`): whether SmallRye Config 3.40's mapping can tell an option set to an empty value, in `application.properties`, a system property and the environment variable `SWITCHYARD_QUEUE_SPILL_DIRECTORY=`, from one that is not set, with `@WithDefault("spill")`; SmallRye treats an empty value as missing, to verify.
    If it cannot, the spec changes to a value such as `none`, or to an option of its own, `switchyard.queue.spill=false`.
-2. The write time of a record (`R-PRX-86`, `A-77`): a single-file Java program, outside the build, that appends 30,000 encrypted records of 2 KB, 4 KB and 16 KB through one `FileChannel.write` each, on the developer's machine and on a CI runner, and reports the mean, the 99th percentile and the maximum, with and without a concurrent reader; it confirms that the 1,000 batches waiting for the writer are not reached at the ingest rates of 011's sizing, and gives the threshold of the alert of `R-MET-26`.
+2. The write time of a record (`R-PRX-86`, `A-77`): a single-file Java program, outside the build, that appends 30,000 encrypted records of 2 KB, 4 KB and 16 KB through one `FileChannel.write` each, on the developer's machine and on a CI runner, and reports the mean, the 99th percentile and the maximum, with and without a concurrent reader; it confirms that the 10,000 batches waiting for the writer are not reached at the ingest rates of 011's sizing, and gives the threshold of the alert of `R-MET-26`.
    The program is kept in `dev/` for 019's benchmark, which can reuse its harness.
 
 ## Investigation notes
@@ -41,9 +41,10 @@ Investigation 2, the write time of a record (T-216):
 - In a container with a memory limit, whose page cache counts against it, the same machine and 150,000 records, twice each:
   - 512 MiB: a mean up to 31 µs and a 99th percentile up to 73 µs, but single writes of up to 215 ms, in most runs, while the kernel writes back the cache that hit the limit;
   - 2 GiB: a maximum up to 27 ms.
-- So the disk keeps up by two orders of magnitude over the ingest of 011's sizing, a few MB/s, which holds `A-77`, and the 1,000 batches waiting for the writer are not reached even during a stall of 215 ms below 4,000 batches per second.
+- So the disk keeps up by two orders of magnitude over the ingest of 011's sizing, a few MB/s, which holds `A-77`, and the 10,000 batches waiting for the writer are not reached even during a stall of 215 ms below 40,000 batches per second.
 - The spikes come from the container's memory limit, not the disk; they stay below the default dispatch timeout of 300 ms, but not by much, which confirms the advice of `R-DOC-51` to leave room in the limit for the cache.
-  The alert of `R-MET-26` warns at a maximum of 150 ms, half the default dispatch timeout, which a proxy with too little room for the cache reaches.
+  Before the amendment of `R-PRX-86`, such a spike would have made the extension log a resync body for a batch the proxy delivers; the proxy now answers at the hand-off, so the spikes stay inside the proxy.
+  The alert of `R-MET-26` warns at a maximum of 150 ms, which a proxy with too little room for the cache reaches.
 - Open: the run on a CI runner, which needs a push to `main`; it is done when the maintainer agrees to the next push.
 
 ## switchyard-common
@@ -74,17 +75,16 @@ The spill is part of `InMemoryEventStore`, as a `Spill` per target, with a `Segm
 Every rule of the queue, the claims and the accounting stay in the store and see only batches in memory; the spill is a source that refills memory in `seqId` order.
 
 - `store` takes a `Limits` record of the memory size, the maximum and whether the target may spill, which `Ingestion` computes per batch: the target may spill while the mode is `BLUE` or `GREEN`, the target is the unserved cluster and the spill is on (`D-223`).
-- `store` returns a `Stored` result: the `seqId` and a `Future<Void>` that completes when the batch is in memory, at once, or written to the spill; or a rejection with its reason, a full queue or a writer that is behind (`R-PRX-86`).
-  `Ingestion` composes the answer with that future and answers `503` with the reason when the write fails, counting the batch as `rejected`.
+- `store` returns a `Stored` result: the `seqId`, or a rejection with its reason, a full queue or a writer that is behind (`R-PRX-86`); `Ingestion` answers at once, as for a batch in memory.
 - Per target, the store keeps `memoryBytes`, the second running sum next to `openBytes`, and `spilledBytes`, the bytes of records written and not yet read back; the limit in force (`R-DLV-10`) compares `openBytes + spilledBytes` with the maximum for a target that may spill, and `memoryBytes` with the memory size otherwise.
 - A batch goes to the spill when the target may spill and either it already spills, or `memoryBytes` plus the batch's size passes the memory size; once a target spills, every new batch for it goes to the spill until the reader has read every record back, so memory always holds the lowest `seqId`s and no batch passes another (`R-PRX-78`).
-- The `seqId` is taken, and the batch handed to the writer, under the store's lock; the writer's queue holds at most 1,000 hand-offs, batch records and parked keys together, counted under the lock (`R-PRX-86`).
+- The `seqId` is taken, and the batch handed to the writer, under the store's lock; the writer's queue holds at most 10,000 hand-offs, batch records and parked keys together, counted under the lock (`R-PRX-86`).
 
 ### Writer, reader and segments
 
 - Each target has one writer thread and one reader thread, platform threads named `switchyard-spill-writer-BLUE` and so on, created when the spill is on and started at the first spill (`R-PRX-69`, `D-224`).
-- The writer takes hand-offs in order, encrypts each into one `ByteBuffer` and writes it with `FileChannel.write` until the buffer is empty, without `force`; then it publishes the end of the last complete record, as a segment number and an offset in a `volatile` field, and completes the batch's future on the Vert.x context of its ingest.
-- A failed write truncates the segment to the last complete record (`R-PRX-79`), fails the batch's future and frees its accounting under the lock.
+- The writer takes hand-offs in order, encrypts each into one `ByteBuffer` and writes it with `FileChannel.write` until the buffer is empty, without `force`; then it publishes the end of the last complete record, as a segment number and an offset in a `volatile` field.
+- A failed write truncates the segment to the last complete record, frees the batch's accounting under the lock, counts it as `failed` and logs its resync body as `Deliverer` does for a batch it gives up (`R-PRX-79`).
 - Segments are `spill-<target>-<n>.seg`, of 64 MiB; the writer opens segment `n+1` when segment `n` passes half, and moves to it when a record would pass the end, so no write waits for a file's creation (`R-PRX-71`).
 - The reader is woken under the lock when `memoryBytes` falls below half the memory size while the target spills; it reads records from the current offset up to the published end, decrypts and parses each, and adds them to memory under the lock until `memoryBytes` reaches the memory size (`R-PRX-70`).
   It deletes a segment once it has read past its end.
@@ -143,7 +143,7 @@ The names follow 011's scheme and are final in the task that adds them; the refe
 ## Dashboards and alerts
 
 - `examples/metrics/grafana/switchyard.json` gains a row "Spill" with the panels of `R-MET-25`, and the top row a stat whether the selected target spills; the estimate of the catch-up is the unread bytes divided by their rate of decrease over 5 minutes, shown only while that rate is positive.
-- `examples/metrics/prometheus/switchyard-rules.yaml` gains the alerts of `R-MET-26`; the write-time warning fires when the maximum passes 150 ms, half the default dispatch timeout (investigation 2).
+- `examples/metrics/prometheus/switchyard-rules.yaml` gains the alerts of `R-MET-26`; the write-time warning fires when the maximum passes 150 ms (investigation 2).
 - `MetricsIT` checks that each new query returns a series.
 
 ## Sandbox
@@ -176,10 +176,10 @@ In the task that changes the behaviour, or the feature's last task for the livin
 - `D-222` The spill lives inside `InMemoryEventStore` as a source that refills memory, not as a second `SwitchyardEventStore`.
   Why: the claims, the logout rules and the accounting all work on entries in memory, and the spill only defers when a batch becomes one.
   Rejected: a separate store that wraps the memory store, which would need the rules to look through it; a `JdbcSwitchyardEventStore`, which the spec rules out (`D-206`).
-- `D-223` `Ingestion` decides per batch whether its target may spill and passes it with the limits to `store`, which returns a future of the write.
-  Why: the mode lives in `Ingestion`, the queue's state in the store; a future keeps the event loop free while the writer writes.
+- `D-223` `Ingestion` decides per batch whether its target may spill and passes it with the limits to `store`, and answers once `store` has handed the batch to the writer.
+  Why: the mode lives in `Ingestion`, the queue's state in the store; answering at the hand-off keeps the disk out of the extension's request path (`R-PRX-86`).
 - `D-224` One writer and one reader thread per target, not one for both targets and not an executor shared with other work.
-  Why: only the unserved cluster spills, but either can be it; a reader that reads a segment does not delay a write that the extension waits for (`R-PRX-69`).
+  Why: only the unserved cluster spills, but either can be it; a reader that reads a segment does not delay a write, so the batches waiting for the writer stay below their bound (`R-PRX-69`, `R-PRX-86`).
 - `D-225` One AES-256-GCM key per process and a nonce of a random prefix and a shared counter.
   Why: a counter never repeats under one key, while random 96-bit nonces would need a bound on the number of records; the random prefix keeps two processes on a copied volume apart, though the key differs anyway.
 - `D-226` A cluster's state of behind its spill is derived from the last spilled `seqId` and the first open one, not tracked per batch.
@@ -196,7 +196,7 @@ In the task that changes the behaviour, or the feature's last task for the livin
 | Requirements | Verification |
 |---|---|
 | `R-PRX-68`, `R-PRX-70`, `R-PRX-71`, `R-PRX-76`, `R-PRX-77`, `R-PRX-79`, `R-PRX-80`, `R-TST-7` | `SegmentFilesTest` (record layout, segments of a small size, read up to the published end, delete after read, next segment created ahead, truncate after a failed write, tampered and swapped records, file modes), `SpillTest` (store with a memory size of a few batches) |
-| `R-PRX-69`, `R-PRX-86` | `SpillTest` (the writer's thread, the future completes after the write, a failed write rejects, the 1,000 bound with a blocked writer), `IngestionTest` (answer after the write, `503` on a failed write) |
+| `R-PRX-69`, `R-PRX-86` | `SpillTest` (the writer's thread, the answer at the hand-off, a failed write counted as failed with its resync body, the 10,000 bound with a blocked writer), `IngestionTest` (the answer at the hand-off) |
 | `R-PRX-78`, `R-DLV-17`, `R-DLV-10` | `SpillTest` (order across memory, spill and back; claims; limits in force per target), `DeliveryTest` (retry time of a read-back batch) |
 | `R-PRX-72` … `R-PRX-75`, `R-PRX-81`, `R-CFG-16` | `ConfigTest`, `SpillStartTest` (Quarkus tests: unwritable directory refuses start, leftover files deleted with the line, free-space warning, spill off), investigation 1 |
 | `R-PRX-82` … `R-PRX-85`, `R-LOG-9`, `R-PRX-24`, `R-PRX-25` | `BehindSpillTest` (split by kind, parking, dropping, echo into the spill, empty batch answered, key file and lost keys, log lines), `InMemoryEventStoreTest` (`USER_DELETE` rules), `ItemKindTest` |
