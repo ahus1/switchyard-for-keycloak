@@ -5,7 +5,7 @@ Status: draft, a collection of ideas; not reviewed.
 ## Goal
 
 Brute-force detection holds across a switch and a rollback: a user locked out on one cluster stays locked out on the other, and an administrator who unlocks a user unlocks the user on both, where Keycloak persists login failures (`L-38`).
-This is Milestone 2j (`D-209`), split from [013](../013-completeness/spec.md).
+This is part of Milestone 2 (`D-209`, `D-235`), split from [013](../013-completeness/spec.md).
 
 Personas: the security reviewer, who checks that a switch gives an attacker no new count, and the on-call SRE, who unlocks a user during an upgrade.
 

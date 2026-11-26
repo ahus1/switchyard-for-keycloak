@@ -17,11 +17,11 @@ The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 ## Milestone 2, hardening: remaining parts
 
-In this order (`D-209`):
+In this order, named by their specs rather than letters, so a change of order renames nothing (`D-209`, `D-235`):
 
-- 2j, login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
-- 2k, hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
-- 2l, queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs the same with tens of thousands of batches in memory ([019](specs/019-queue-complexity/spec.md)).
+- Queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs O(1) or O(log n) with tens of thousands of batches in memory, and a span per hold that links to the batches it waits for ([019](specs/019-queue-complexity/spec.md)).
+- Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
+- Hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 
 ## Not scheduled
 

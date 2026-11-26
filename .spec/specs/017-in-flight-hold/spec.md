@@ -5,7 +5,7 @@ Status: draft, a collection of ideas; not reviewed.
 ## Goal
 
 While a switch drains, a request does not race with a request for the same user or session still in flight to the other cluster, so both clusters end with the same state (`L-37`).
-This is Milestone 2k (`D-209`), split from [013](../013-completeness/spec.md), as it adds state per request in flight to the proxy and needs tests of concurrent requests.
+This is part of Milestone 2, after [019](../019-queue-complexity/spec.md) (`D-209`, `D-235`), split from [013](../013-completeness/spec.md), as it adds state per request in flight to the proxy and needs tests of concurrent requests.
 
 Personas: the application owner, whose users should not notice the switch, and the on-call SRE, who changes users while a switch drains.
 

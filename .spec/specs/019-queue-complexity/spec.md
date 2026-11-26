@@ -7,7 +7,7 @@ Status: draft, a collection of ideas; not reviewed.
 The proxy's queue costs the same per batch whether it holds ten batches or the tens of thousands that `switchyard.queue.memory-size` admits, so a long backlog drains in linear time and the hold of a draining switch does not stall the event loop.
 Each operation on the queue and each check of a hold costs O(1), or O(log n) in the batches or O(log k) in a batch's keys, never a scan of the queue (user input).
 Waiting batches and held requests wake on events from the batches they wait for, not by polling.
-This is Milestone 2l, after the spill of [018](../018-queue-spill/spec.md), which bounds the batches in memory but not the cost of each operation on them.
+This is part of Milestone 2, after the spill of [018](../018-queue-spill/spec.md) (`D-235`), which bounds the batches in memory but not the cost of each operation on them.
 
 Personas: the on-call SRE, who drains a switch with a backlog, and the application owner, whose users should not wait on the proxy.
 
@@ -70,4 +70,3 @@ The plan takes its design from these, not from scratch (user input):
 ## Open questions
 
 - Whether the benchmark runs in the regular build or the extended profile, and which thresholds it asserts.
-- Whether 2l moves ahead of 2j and 2k, as 017 builds on the hold.
