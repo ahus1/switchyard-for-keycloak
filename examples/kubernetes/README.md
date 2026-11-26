@@ -151,6 +151,7 @@ To serve users outside the cluster, pick the name users resolve, run the setup w
 ## Developer mode
 
 `ci.sh` is the developer mode too.
-In a checkout, build the extension and the proxy with `./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests`, start minikube, for example with `minikube start -p <name> --driver=docker`, and run `MINIKUBE_PROFILE=<name> examples/kubernetes/ci.sh`, which deletes the namespace `switchyard` of an earlier run first.
+In a checkout, run `examples/kubernetes/ci.sh`: it builds the extension and the proxy, starts the minikube profile `switchyard` with the Docker driver unless it runs, and deletes the namespace `switchyard` of an earlier run first.
+It runs `kubectl` in that profile's context only and leaves your current context as it is; set `MINIKUBE_PROFILE=<name>` to use another profile.
 It builds the three images, loads them into the cluster, and runs steps 2 to 6.
 `ci.sh collect <directory>` writes the logs and the events of the namespace into the directory.

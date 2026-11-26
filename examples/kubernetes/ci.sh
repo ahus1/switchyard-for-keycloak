@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Deploys the Kubernetes example on the cluster of the current kubectl context, a minikube cluster, with the images of the
+# Deploys the Kubernetes example on a minikube cluster with the images of the
 # current build, runs the smoke test as a Job (R-K8S-2), and replaces the sleeping proxy with a rolling update while requests
 # keep coming (R-K8S-3); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
 # Builds the modules it needs. Needs the Java of the build, Docker or Podman, kubectl, python3 and minikube on the PATH.
-# It starts the minikube profile named by MINIKUBE_PROFILE (default minikube) unless it runs, so a developer's cluster is reused.
+# It starts the minikube profile named by MINIKUBE_PROFILE (default switchyard) unless it runs, so a developer's cluster is reused,
+# and runs kubectl in that profile's context only, whatever the current context, which it leaves as it is.
 # "collect" writes the cluster's logs and events.
 # It deletes the namespace of an earlier run first, so each run starts from new images and an empty database.
 set -euo pipefail
@@ -15,7 +16,8 @@ repo="$(cd "$here/../.." && pwd)"
 ns=switchyard
 host="proxy.$ns.svc.cluster.local"
 generated="$here/.generated"
-profile="${MINIKUBE_PROFILE:-minikube}"
+profile="${MINIKUBE_PROFILE:-switchyard}"
+kubectl() { command kubectl --context "$profile" "$@"; }
 kc() { kubectl -n "$ns" "$@"; }
 
 if [ "${1:-}" = collect ]; then
@@ -37,7 +39,7 @@ proxy_image="quay.io/ahus1/switchyard:$proxy_tag"
 
 if ! minikube -p "$profile" status >/dev/null 2>&1; then
   echo "Starting minikube …"
-  minikube -p "$profile" start --driver=docker --memory=no-limit --cpus=no-limit --wait=all
+  minikube -p "$profile" start --driver=docker --memory=no-limit --cpus=no-limit --wait=all --keep-context
 fi
 
 echo "Building the modules …"
@@ -106,8 +108,8 @@ start_forward() {
     # the old forward holds the port until it exits
     wait "$forward" 2>/dev/null || true
   fi
-  # kubectl itself, not the function kc, so that $! is the process that holds the port
-  kubectl -n "$ns" port-forward service/proxy 9000:9000 > /dev/null &
+  # kubectl itself, not a function, so that $! is the process that holds the port
+  command kubectl --context "$profile" -n "$ns" port-forward service/proxy 9000:9000 > /dev/null &
   forward=$!
   sleep 2
 }
@@ -204,6 +206,11 @@ spec:
           secret:
             secretName: ca
 YAML
+# the Job creates its pod a moment after the apply, and a wait on a selector without a match fails at once
+for _ in $(seq 60); do
+  [ -n "$(kc get pod -l job-name=rollout-requests -o name)" ] && break
+  sleep 1
+done
 kc wait --for=condition=Ready pod -l job-name=rollout-requests --timeout=120s
 sleep 5
 kc rollout restart deployment/proxy
