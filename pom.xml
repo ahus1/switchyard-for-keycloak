@@ -53,6 +53,8 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <jsoup.version>1.24.1</jsoup.version>
         <awaitility.version>4.3.0</awaitility.version>
+        <!-- needs the exports in .mvn/jvm.config to run inside Maven's JVM -->
+        <errorprone.version>2.53.0</errorprone.version>
         <slf4j.version>2.0.17</slf4j.version>
         <postgres.image>mirror.gcr.io/library/postgres:17</postgres.image>
         <jaeger.image>mirror.gcr.io/jaegertracing/jaeger:2.11.0</jaeger.image>
@@ -146,6 +148,21 @@
                     <version>${compiler-plugin.version}</version>
                     <configuration>
                         <parameters>true</parameters>
+                        <compilerArgs>
+                            <arg>-XDcompilePolicy=simple</arg>
+                            <arg>--should-stop=ifError=FLOW</arg>
+                            <!-- JDK 21 needs it for Error Prone; later JDKs ignore it -->
+                            <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
+                            <!-- only the checks we chose, as errors (D-237) -->
+                            <arg>-Xplugin:ErrorProne -XepDisableAllChecks -Xep:CheckedExceptionNotThrown:ERROR -Xep:RemoveUnusedImports:ERROR</arg>
+                        </compilerArgs>
+                        <annotationProcessorPaths>
+                            <path>
+                                <groupId>com.google.errorprone</groupId>
+                                <artifactId>error_prone_core</artifactId>
+                                <version>${errorprone.version}</version>
+                            </path>
+                        </annotationProcessorPaths>
                     </configuration>
                 </plugin>
                 <plugin>

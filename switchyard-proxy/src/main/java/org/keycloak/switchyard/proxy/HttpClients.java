@@ -4,7 +4,7 @@ package org.keycloak.switchyard.proxy;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
-import io.vertx.core.http.HttpConnection;
+
 import io.vertx.core.http.PoolOptions;
 import java.time.Duration;
 

@@ -28,7 +28,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SwitchyardBatch;
-import org.keycloak.switchyard.common.SwitchyardItem;
+
 
 /** Purge requests (R-PRX-37, R-PRX-38); GREEN is a stub that is not ready unless a test says so, so the delivery worker leaves the batches alone. */
 @QuarkusTest

@@ -46,7 +46,7 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
-import org.keycloak.switchyard.common.DeliveryOutcome;
+
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;

@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.SwitchyardBatch;
+
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.common.VerifiableCredentialSnapshot;
 
