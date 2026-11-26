@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-229.
+Next: T-230.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -89,7 +89,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
 
 ## Phase E: end to end
 
-- [ ] **T-229 A spill end to end.**
+- [x] **T-229 A spill end to end.**
   `SpillIT` in the extended profile, as the plan's steps describe (`R-TST-8`, `A-76`).
   Prerequisites: T-225, T-228.
   Done when: `SpillIT` passes in the extended profile, and the full verify stays within the runtime budget.

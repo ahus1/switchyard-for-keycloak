@@ -155,10 +155,10 @@ The names follow 011's scheme and are final in the task that adds them; the refe
 
 `SpillIT`, in the extended profile (`R-TST-8`, `D-50`), with the proxy at a `memory-size` of `16K`:
 
-1. In mode `BLUE`, pause `GREEN` and sign in until the status shows `GREEN` spilling.
+1. In mode `BLUE`, cut the proxy off from `GREEN`, which keeps running, with a relay on its URL (`D-231`), and sign in until the status shows `GREEN` spilling.
 2. Write on `GREEN` past the proxy: update a user, sign a session out, and delete a user that `BLUE` also knows.
 3. Request a cutover to `GREEN` and expect `409` `BACKLOG_SPILLED`.
-4. Unpause `GREEN`, wait until the status shows no spill, no parked keys and no resync running.
+4. Restore the relay, wait until the status shows no spill, no parked keys and no resync running.
 5. Check that both clusters agree on the users and sessions of steps 1 and 2: the logout and the delete on both, the update on `BLUE` after the resync.
 
 ## Documentation

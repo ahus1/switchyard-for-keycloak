@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -94,6 +95,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String LDAP_ALIAS = "ldap";
     private static final String LDAP_SEED = "/seed/seed.ldif";
     private static final String CIBA_STUB_ALIAS = "ciba-stub";
+    private static final String GREEN_RELAY_ALIAS = "kc-green-relay";
+    private static final int TOXIPROXY_API_PORT = 8474;
 
     private final E2eSettings settings;
     private final Secrets secrets;
@@ -136,6 +139,8 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private String latestFeatures;
     /** Options of the proxy beyond those of the shared environment. */
     private Map<String, String> proxyEnv = Map.of();
+    /** The relay between the proxy and {@code GREEN}, or {@code null} when the proxy reaches {@code GREEN} directly. */
+    private GenericContainer<?> greenRelay;
 
     private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
         this.settings = settings;
@@ -168,6 +173,62 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
         environment.latestFeatures = features;
         return start(environment);
+    }
+
+    /**
+     * Starts the same environment with a Toxiproxy relay between the proxy and {@code GREEN} and the proxy options in {@code proxyEnv}; the proxy
+     * reaches {@code GREEN} only through the relay, which {@link #relayToGreen} cuts and restores while {@code GREEN} keeps running, accepts
+     * writes past the proxy and sends its batches to the proxy (D-231).
+     */
+    public static SwitchyardEnvironment startWithRelayToGreen(Map<String, String> proxyEnv) {
+        SwitchyardEnvironment environment = new SwitchyardEnvironment(E2eSettings.load(), Secrets.generate(), null);
+        Map<String, String> env = new HashMap<>(proxyEnv);
+        env.put("SWITCHYARD_CLUSTERS_GREEN_URL", "http://" + GREEN_RELAY_ALIAS + ":8080");
+        environment.proxyEnv = Map.copyOf(env);
+        environment.greenRelay = new GenericContainer<>(DockerImageName.parse(environment.settings.toxiproxyImage()))
+                .withNetwork(environment.network)
+                .withNetworkAliases(GREEN_RELAY_ALIAS)
+                .withExposedPorts(TOXIPROXY_API_PORT)
+                .waitingFor(Wait.forHttp("/version").forPort(TOXIPROXY_API_PORT).withStartupTimeout(Duration.ofMinutes(2)));
+        try {
+            environment.start(environment.greenRelay);
+            environment.toxiproxy("POST", "/proxies",
+                    "{\"name\":\"green\",\"listen\":\"0.0.0.0:8080\",\"upstream\":\"kc-green:8080\",\"enabled\":true}", 201);
+        } catch (RuntimeException e) {
+            environment.close();
+            throw e;
+        }
+        return start(environment);
+    }
+
+    /**
+     * Cuts the relay between the proxy and {@code GREEN}, which closes its open connections, or restores it; while it is cut, the proxy's
+     * capture reports and deliveries to {@code GREEN} fail, so it counts {@code GREEN} as not ready.
+     */
+    public void relayToGreen(boolean enabled) {
+        if (greenRelay == null) {
+            throw new IllegalStateException("Start the environment with startWithRelayToGreen");
+        }
+        toxiproxy("POST", "/proxies/green", "{\"enabled\":" + enabled + "}", 200);
+    }
+
+    private void toxiproxy(String method, String path, String body, int expected) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://" + greenRelay.getHost() + ":" + greenRelay.getMappedPort(TOXIPROXY_API_PORT) + path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != expected) {
+                throw new IllegalStateException("Toxiproxy " + method + " " + path + " returned " + response.statusCode() + ": " + response.body());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

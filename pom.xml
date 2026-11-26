@@ -59,6 +59,8 @@
         <grafana.image>mirror.gcr.io/grafana/grafana:13.3.2</grafana.image>
         <!-- the base of the shared LDAP directory, which adds OpenLDAP from Alpine's packages (D-120) -->
         <alpine.image>mirror.gcr.io/library/alpine:3.22</alpine.image>
+        <!-- the relay that cuts the proxy off from GREEN in SpillIT (D-231) -->
+        <toxiproxy.image>ghcr.io/shopify/toxiproxy:2.12.0</toxiproxy.image>
 
         <compiler-plugin.version>3.16.0</compiler-plugin.version>
         <surefire-plugin.version>3.6.1</surefire-plugin.version>

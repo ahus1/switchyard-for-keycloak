@@ -162,6 +162,7 @@
                     <!-- D-50: only the profile extended runs these -->
                     <excludes>
                         <exclude>**/MultiNodeIT.java</exclude>
+                        <exclude>**/SpillIT.java</exclude>
                         <exclude>**/StatelessIT.java</exclude>
                         <exclude>**/VerifiableCredentialsIT.java</exclude>
                         <exclude>**/XForwardedIT.java</exclude>
@@ -191,6 +192,7 @@
                         <configuration>
                             <includes>
                                 <include>**/MultiNodeIT.java</include>
+                                <include>**/SpillIT.java</include>
                                 <include>**/StatelessIT.java</include>
                                 <include>**/VerifiableCredentialsIT.java</include>
                                 <include>**/XForwardedIT.java</include>

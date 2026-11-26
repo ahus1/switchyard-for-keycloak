@@ -10,7 +10,8 @@ import java.util.Properties;
 /**
  * The clusters' Keycloak versions (D-140), images and build output locations, filtered in by Maven from the parent POM.
  */
-public record E2eSettings(String blueVersion, String greenVersion, String postgresImage, String jaegerImage, String prometheusImage, String grafanaImage, String alpineImage, Path spiJar,
+public record E2eSettings(String blueVersion, String greenVersion, String postgresImage, String jaegerImage, String prometheusImage, String grafanaImage, String alpineImage, String toxiproxyImage,
+        Path spiJar,
         Path e2eProvidersJar, Path proxyImage, Path testProviders) {
 
     public static E2eSettings load() {
@@ -28,6 +29,7 @@ public record E2eSettings(String blueVersion, String greenVersion, String postgr
                 properties.getProperty("prometheus.image"),
                 properties.getProperty("grafana.image"),
                 properties.getProperty("alpine.image"),
+                properties.getProperty("toxiproxy.image"),
                 Path.of(properties.getProperty("switchyard.spi.jar")).normalize(),
                 Path.of(properties.getProperty("switchyard.e2e.providers.jar")).normalize(),
                 Path.of(properties.getProperty("switchyard.proxy.image")).normalize(),
