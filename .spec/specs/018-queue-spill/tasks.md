@@ -12,11 +12,11 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-215.
+Next: T-216.
 
 ## Phase A: investigations
 
-- [ ] **T-215 An empty option value.**
+- [x] **T-215 An empty option value.**
   Whether SmallRye Config in Quarkus 3.40 tells `switchyard.queue.spill-directory` set to an empty value, in `application.properties`, a system property and the environment, from one that is not set, with `@WithDefault("spill")` (investigation 1).
   Done when: the plan's investigation notes give the result per source; if an empty value cannot turn the spill off, a proposed spec change for `R-PRX-75` and `R-CFG-16` is approved.
 

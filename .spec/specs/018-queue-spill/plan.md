@@ -25,6 +25,15 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 2. The write time of a record (`R-PRX-86`, `A-77`): a single-file Java program, outside the build, that appends 30,000 encrypted records of 2 KB, 4 KB and 16 KB through one `FileChannel.write` each, on the developer's machine and on a CI runner, and reports the mean, the 99th percentile and the maximum, with and without a concurrent reader; it confirms that the 1,000 batches waiting for the writer are not reached at the ingest rates of 011's sizing, and gives the threshold of the alert of `R-MET-26`.
    The program is kept in `dev/` for 019's benchmark, which can reuse its harness.
 
+## Investigation notes
+
+Investigation 1, an empty option value (T-215):
+
+- Probed with SmallRye Config of Quarkus 3.40 and a mapping like the proxy's, with sources for `application.properties`, system properties and the environment.
+- `Optional<String>` with `@WithDefault("spill")` yields `spill` when the option is not set, and `Optional.empty()` when it is set to an empty value in any of the three sources, also when a source of lower ordinal sets another value; so `SWITCHYARD_QUEUE_SPILL_DIRECTORY=` turns the spill off.
+- A plain `String` with a default fails at start with `SRCFG00040`, the empty string converted to null; the option is therefore `Optional<String>`.
+- No spec change.
+
 ## switchyard-common
 
 - `ItemKind`, an enum of `STATE_SNAPSHOT`, `TERMINAL` and `APPEND_ONLY`, with `of(String type)` mapping each item type as the architecture guide's table does (`D-221`), so the proxy's rules name kinds and not lists of types; an unknown type maps to `STATE_SNAPSHOT`, which parks it, the safe side (`D-229`).
@@ -42,7 +51,7 @@ Each is a task of its own that ends with a short note in this plan and, where a 
 ### Options
 
 - `switchyard.queue.memory-size`, a `MemorySize` with default `64M` and a minimum of `1K`, checked at start (`R-CFG-16`).
-- `switchyard.queue.spill-directory`, default `spill`, resolved against the working directory; empty turns the spill off, depending on investigation 1.
+- `switchyard.queue.spill-directory`, an `Optional<String>` with default `spill`, resolved against the working directory; empty turns the spill off (investigation 1).
 - `switchyard.queue.max-size` defaults to `2G`.
 - The start logs one `INFO` line with the limits in force: the memory size and either the maximum and the spill directory, or that the spill is off (`R-PRX-75`).
 - The `Dockerfile` creates `/home/build/spill`, owned by the image's user as `data/` is, and sets `SWITCHYARD_QUEUE_SPILL_DIRECTORY` to it (`R-PRX-72`).
@@ -192,4 +201,3 @@ In the task that changes the behaviour, or the feature's last task for the livin
 - The store's work under its lock stays linear in the batches in memory (019); the spill bounds them by the memory size, so the sandbox's and the tests' small sizes keep it fast, and the default `64M` matches today's maximum.
 - A cluster that keeps writing while it catches up keeps parking keys and stays behind its spill longer; `A-76` expects few such writes, and the counter and its alert show them.
 - The resync of parked keys reads the cluster's current state, which a concurrent change can make newer than the key's change; this sends the newer state, which converges as for an administrator's resync.
-- Investigation 1 may change the spec's way to turn the spill off.
