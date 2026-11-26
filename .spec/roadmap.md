@@ -73,6 +73,8 @@ Ideas:
   - Counters that only rise, the HOTP counter and the WebAuthn signature counter, as the larger value, so an older snapshot cannot lower them and let an old code or signature pass again.
   - Not a fit: a password or a secret, where the last write wins, and whether a user is enabled, where a disable should win by rule.
   The cost: Keycloak stores state, not operations, so each item needs the changes in the capture or a value per cluster, and a read, merge and write on apply under the row lock (`D-99`).
+- A small load script for the sandbox, `dev/Load.java`, run with `java` as a single file: it logs users in and out, or refreshes their tokens, through the proxy at a given rate per second, and prints the rate, the errors and the 50th and 99th percentiles of the latency, so a contributor sees the spill, the delivery and the hold under steady traffic (user input).
+  It uses about ten users of the sandbox by default, as the hold and the per-key ordering serialize one user's requests, and `--users 1` shows that worst case; the load driver of `keycloak-benchmark` remains the tool for real load tests.
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned
