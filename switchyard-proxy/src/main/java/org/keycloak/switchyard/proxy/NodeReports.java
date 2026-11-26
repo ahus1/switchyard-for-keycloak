@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Inject;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,6 +12,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;

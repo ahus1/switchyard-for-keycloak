@@ -14,13 +14,14 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.remainingRecoveryCodes;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;

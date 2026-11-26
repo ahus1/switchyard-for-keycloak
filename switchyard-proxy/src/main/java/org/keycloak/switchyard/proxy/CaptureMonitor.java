@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.Startup;
 import io.vertx.core.Future;
@@ -14,12 +21,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import java.time.Duration;
-import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;

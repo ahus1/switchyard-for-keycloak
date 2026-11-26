@@ -3,7 +3,6 @@ package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.batch;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.federatedUpsert;
@@ -12,12 +11,6 @@ import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.items;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.sync;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.upsert;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.api.trace.SpanContext;
-import io.opentelemetry.api.trace.TraceFlags;
-import io.opentelemetry.api.trace.TraceState;
-import io.opentelemetry.context.Context;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
@@ -25,7 +18,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -35,6 +27,13 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.SimpleFormatter;
 import java.util.stream.Stream;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Context;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,8 +55,8 @@ import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.proxy.SwitchyardEventStore.BehindAction;
 import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
-import org.keycloak.switchyard.proxy.SwitchyardEventStore.Rejection;
 import org.keycloak.switchyard.proxy.SwitchyardEventStore.ParkedKey;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Rejection;
 import org.keycloak.switchyard.proxy.SwitchyardEventStore.Stored;
 
 /**

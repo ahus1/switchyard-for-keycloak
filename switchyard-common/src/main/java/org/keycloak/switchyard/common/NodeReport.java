@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.common;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.List;
 import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 /**
  * What a node sends to the proxy's management interface about itself (R-CAP-12, R-PRE-7, D-171).

@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import jakarta.persistence.EntityManager;
-
 import org.keycloak.common.util.DurationConverter;
 import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.models.KeycloakSession;

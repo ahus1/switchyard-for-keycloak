@@ -5,7 +5,6 @@ import java.util.Optional;
 import java.util.Set;
 
 import io.micrometer.core.instrument.Metrics;
-
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.cluster.ClusterProvider;
@@ -19,8 +18,8 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.provider.Provider;
 import org.keycloak.storage.configuration.ServerConfigStorageProvider;
-import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
+import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.NodeReporter;
 import org.keycloak.switchyard.spi.capture.SessionRowListener;

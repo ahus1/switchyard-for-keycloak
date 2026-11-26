@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * How the nodes of one cache cluster of a cluster record (R-CAP-16, R-CAP-17): {@code name} is null for a node without a transport,

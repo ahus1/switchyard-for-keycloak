@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import org.keycloak.switchyard.common.ClusterName;
-
-import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import org.keycloak.switchyard.common.ClusterName;
 
 /**
  * The latest changes of mode and capture state with their times, kept in the state file (R-STA-16).

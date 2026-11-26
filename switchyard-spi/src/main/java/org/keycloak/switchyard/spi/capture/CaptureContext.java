@@ -37,8 +37,6 @@ import org.keycloak.storage.StorageId;
 import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureState;
-import org.keycloak.switchyard.common.SwitchyardItem;
-import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
@@ -50,15 +48,17 @@ import org.keycloak.switchyard.common.SingleUseRemove;
 import org.keycloak.switchyard.common.StoredAdminEvent;
 import org.keycloak.switchyard.common.StoredEvent;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
-import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.TokenRevoke;
+import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
-import org.keycloak.utils.KeycloakSessionUtil;
 import org.keycloak.util.TokenUtil;
+import org.keycloak.utils.KeycloakSessionUtil;
 
 /**
  * The capture targets of one realm in one transaction, and the hooks that turn them into one batch (C-3, C-4).

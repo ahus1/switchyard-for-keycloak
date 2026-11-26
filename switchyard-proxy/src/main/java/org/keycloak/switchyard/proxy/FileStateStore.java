@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import org.keycloak.switchyard.common.CaptureState;
-import org.keycloak.switchyard.common.ClusterName;
-
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -21,7 +16,12 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 
 /**
  * A {@link StateStore} that persists every change to a state file before it publishes the change (R-PRX-31).

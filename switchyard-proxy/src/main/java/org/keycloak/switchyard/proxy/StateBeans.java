@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import java.nio.file.Path;
+import java.time.Clock;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
-import java.nio.file.Path;
-import java.time.Clock;
 import org.jboss.logging.Logger;
 
 /** Wires the single-instance state seams and the clock as CDI beans (C-12). */

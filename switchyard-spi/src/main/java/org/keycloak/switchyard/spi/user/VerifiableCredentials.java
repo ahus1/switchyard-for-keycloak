@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import jakarta.persistence.EntityManager;
-
 import org.jboss.logging.Logger;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserProvider;

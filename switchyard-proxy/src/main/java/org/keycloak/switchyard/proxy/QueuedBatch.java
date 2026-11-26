@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import io.opentelemetry.context.Context;
 import java.time.Instant;
+
+import io.opentelemetry.context.Context;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 
 /**

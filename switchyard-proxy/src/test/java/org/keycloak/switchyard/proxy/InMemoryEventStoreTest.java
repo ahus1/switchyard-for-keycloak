@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import static org.keycloak.switchyard.proxy.TestBodies.BODY;
-import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
-import static org.keycloak.switchyard.proxy.TestBodies.bytes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.keycloak.switchyard.proxy.TestBodies.BODY;
+import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
+import static org.keycloak.switchyard.proxy.TestBodies.bytes;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -24,11 +24,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.Test;
-import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
 import org.keycloak.switchyard.common.ClearFields;
-import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
@@ -42,6 +42,7 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserSessions;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
 
 class InMemoryEventStoreTest {
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import java.time.Duration;
+
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
-
 import io.vertx.core.http.PoolOptions;
-import java.time.Duration;
 
 /** Builds the HTTP clients to the clusters, whose pooled connections close after a maximum lifetime (R-PRX-48). */
 final class HttpClients {

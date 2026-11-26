@@ -14,9 +14,8 @@ import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.switchyard.common.BatchSummary;
-import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.ClusterName;
-
+import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.tracing.TracingProvider;
 
 /**

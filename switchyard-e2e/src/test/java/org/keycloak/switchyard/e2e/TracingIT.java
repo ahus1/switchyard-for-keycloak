@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.Jaeger.tag;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 
 import java.util.HashMap;

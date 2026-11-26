@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import org.keycloak.switchyard.common.CaptureState;
-import org.keycloak.switchyard.common.ClusterName;
-
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 
 /** A {@link StateStore} that keeps its state only in memory, for the {@code dev} and {@code test} profiles (R-PRX-35). */
 public final class InMemoryStateStore implements StateStore {

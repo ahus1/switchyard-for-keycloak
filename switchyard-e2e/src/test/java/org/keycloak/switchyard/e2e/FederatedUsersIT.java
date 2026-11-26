@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.REALM_PATH;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
@@ -18,10 +18,8 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
-
 import java.util.List;
 import java.util.Map;
-
 import java.util.UUID;
 
 import com.fasterxml.jackson.core.JsonProcessingException;

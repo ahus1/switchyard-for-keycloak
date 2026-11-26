@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 
 /** Constant-time check of the shared secret in an {@code Authorization: Bearer} header (R-CFG-4). */
 @Startup

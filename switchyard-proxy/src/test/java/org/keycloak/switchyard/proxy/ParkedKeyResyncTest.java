@@ -9,9 +9,6 @@ import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.itemBatch;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.sync;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.upsert;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.vertx.core.Vertx;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -27,6 +24,10 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.SimpleFormatter;
 import java.util.stream.Stream;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.vertx.core.Vertx;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -41,8 +42,8 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.proxy.FakeCluster.ResyncAnswer;
 import org.keycloak.switchyard.proxy.FakeCluster.ResyncCall;
-import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
 import org.keycloak.switchyard.proxy.ParkedKeyResync.Outcome;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
 
 /** The resync of the parked keys of GREEN, as BLUE is served, against a stub of GREEN's extension (R-RSY-3, R-RSY-7, R-RSY-9, D-227). */
 class ParkedKeyResyncTest {

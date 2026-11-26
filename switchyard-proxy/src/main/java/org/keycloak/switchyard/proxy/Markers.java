@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+
 import org.keycloak.switchyard.common.ClusterName;
 
 /** Adds, reads and strips the cluster markers of D-9 (R-PRX-3 … R-PRX-6). All methods are pure string functions. */

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.common;
 
+import java.util.Objects;
+
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import java.util.Objects;
 
 /**
  * The key of a state snapshot from a cluster behind its spill, kept for a resync once that cluster has caught up (R-PRX-82, R-PRX-85).

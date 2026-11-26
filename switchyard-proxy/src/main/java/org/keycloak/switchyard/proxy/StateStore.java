@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import org.keycloak.switchyard.common.CaptureState;
-import org.keycloak.switchyard.common.ClusterName;
-
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
 
 /** Holds the proxy's mode, desired capture state and last change, and changes them only by compare-and-set (C-10, C-12, D-77). */
 public interface StateStore {
