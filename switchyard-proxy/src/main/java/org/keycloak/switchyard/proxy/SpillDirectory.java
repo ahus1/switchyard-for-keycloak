@@ -9,6 +9,7 @@ import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -34,6 +35,11 @@ public class SpillDirectory {
     private static final int RECORD_HEADER = 16;
 
     private final Path directory;
+    private final long maxSize;
+
+    /** The free space of the directory and the bytes of the spill files in it, against the maximum; {@code error} is set when the space could not be read (R-PRE-16). */
+    public record Space(Path directory, long usable, long files, long maxSize, String error) {
+    }
 
     @Inject
     SpillDirectory(SwitchyardConfig config) {
@@ -46,6 +52,7 @@ public class SpillDirectory {
             LOG.error(message);
             throw new IllegalStateException(message);
         }
+        this.maxSize = maxSize;
         if (configured.isBlank()) {
             directory = null;
             LOG.infof("The queue spill is off; the queue is bounded by switchyard.queue.memory-size of %d bytes per target", memorySize);
@@ -75,6 +82,28 @@ public class SpillDirectory {
             throw new IllegalStateException("The queue spill is off");
         }
         return directory;
+    }
+
+    /** Reads the free space and the sizes of the spill files now; null with the spill off. */
+    public Space space() {
+        if (directory == null) {
+            return null;
+        }
+        try {
+            long files = 0;
+            try (var list = Files.list(directory)) {
+                for (Path file : list.filter(f -> LEFTOVER.matcher(f.getFileName().toString()).matches()).toList()) {
+                    try {
+                        files += Files.size(file);
+                    } catch (NoSuchFileException e) {
+                        // deleted by the reader since the listing
+                    }
+                }
+            }
+            return new Space(directory, Files.getFileStore(directory).getUsableSpace(), files, maxSize, null);
+        } catch (IOException | RuntimeException e) {
+            return new Space(directory, -1, -1, maxSize, e.toString());
+        }
     }
 
     private void prepare(long maxSize) throws IOException {

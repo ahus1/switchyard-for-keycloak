@@ -109,6 +109,8 @@ public enum StatusCode {
     CUSTOM_ENDPOINT(Kind.CHECK),
     /** A realm has an SSF stream that delivers by poll. */
     SSF_POLL_STREAM(Kind.CHECK),
+    /** The spill directory's free space plus its spill files is below the queue's maximum. */
+    SPILL_SPACE_LOW(Kind.CHECK),
     /** A node loads a provider of a wrapped SPI that Keycloak and Switchyard do not ship. */
     CUSTOM_PROVIDER(Kind.CHECK),
     /** An option bypasses a wrapper of the extension. */

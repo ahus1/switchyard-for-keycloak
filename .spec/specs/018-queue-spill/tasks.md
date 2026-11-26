@@ -101,7 +101,12 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-229.
   Done when: the plan's tests for these requirements pass, the guides size the volume from `switchyard.queue.max-size` alone, and the full verify is green.
 
+- [x] **T-232 The preflight check of the spill's free space.**
+  The check `SPILL_SPACE_LOW` warns when the spill directory's free space plus its spill files is below `switchyard.queue.max-size` (`R-PRE-16`, `D-234`), with its row in the reference and its mention in the operations guide.
+  Prerequisites: T-231.
+  Done when: the plan's tests for `R-PRE-16` pass, the reference lists the check, and the full verify is green.
+
 - [ ] **T-230 Guides and closing.**
   The operations and architecture guides, the reference, the threat model, the release notes, the README's `L-4`, the PRFAQ, the feedback page, `L-40` and `L-41` in the known limitations, the decisions in the log, the roadmap's 2i, the code map, and the review of the living documents against the feature's commits (`R-DOC-51` … `R-DOC-57`).
-  Prerequisites: T-229, T-231.
+  Prerequisites: T-229, T-231, T-232.
   Done when: markdownlint, lychee and `CheckIds.java` pass, the extended tests are green, and the spec, plan and tasks are accepted with all tasks done.

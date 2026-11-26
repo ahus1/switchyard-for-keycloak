@@ -128,6 +128,7 @@ Every rule of the queue, the claims and the accounting stay in the store and see
 - `TargetStats` gains `spilling`, `spilledBatches`, `spilledBytes`, `diskBytes`, `memoryBytes`, `behindSpill`, `parkedKeys`, `resyncRunning` and `lostBatches`; the status JSON and the status page show them per target (`R-STA-23`).
 - The purge removes the spill and the key file of its target under the lock, and stops a resync of its keys (`R-PRX-37`).
 - At start, before the HTTP server opens, the proxy creates the directory or refuses to start (`R-PRX-73`), counts the key file's records by their length fields without decrypting, deletes every file in it and logs the `WARN` line (`R-PRX-81`), and checks the free space against `switchyard.queue.max-size` with `FileStore.getUsableSpace` (`R-PRX-74`).
+- `SpillDirectory.space()` reads the usable space and the sizes of the spill files in the directory each time it is called; `Preflight` passes it in its `Inputs` and the check `SPILL_SPACE_LOW` compares their sum with `switchyard.queue.max-size`, a `WARN` without a cluster, as the directory serves both (`R-PRE-16`, `D-234`).
 - `ShutdownReport` writes one `WARN` line per target with a spill or parked keys, then deletes the files (`R-DLV-9`).
 
 ### Metrics
@@ -197,6 +198,9 @@ In the task that changes the behaviour, or the feature's last task for the livin
 - `D-233` `switchyard.queue.max-size` bounds the bytes of the queue's memory and of its spill files: admission counts each spilled batch as its record and the bytes on disk not yet freed, and the writer refuses a record that would pass the maximum, as the record it serialises can be larger than the ingested batch and an echo or a parked key takes no reservation.
   Why: operators size the volume from the option alone, and the proxy never writes more than it; a batch rejected early or a write refused is a resync, as at a full queue (user input).
   Rejected: counting the ingested bytes only, which needed a margin of two segments and about 2% on the volume.
+- `D-234` The preflight check warns when the spill directory's free space plus its spill files is below `switchyard.queue.max-size`, with the space read at each run.
+  Why: operators see a shrinking disk at the steps where it matters, on the status page, not only in the log at the start (user input).
+  Rejected: a gauge of the free space, which an alert would need to know the option for; refusing a wake or a cutover, as other files may share the volume and its space can still free up.
 
 ## Requirement → verification mapping
 
@@ -212,6 +216,7 @@ In the task that changes the behaviour, or the feature's last task for the livin
 | `R-MET-23` … `R-MET-26`, `R-MET-10` | `ProxyMetricsTest`, `MetricsIT`, review in the sandbox |
 | `R-SBX-26` | `SandboxIT` |
 | `R-TRC-7` | `SpillTest` (the trace context of a batch read back), `SegmentFilesTest` unchanged, as the context is part of the payload |
+| `R-PRE-16` | `PreflightTest` (`SPILL_SPACE_LOW`: below, enough, the files counted as space, an unreadable free space, the spill off), `SpillStartTest` (`space()` reads the files' sizes) |
 | `R-TST-8`, `A-76` | `SpillIT` |
 | `A-77` | investigation 2 |
 | `R-DOC-51` … `R-DOC-57` | review, markdownlint, lychee, CheckIds |

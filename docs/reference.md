@@ -376,6 +376,7 @@ The status page shows the code, the cluster and the next step, not the detail; f
 | `USER_MANAGED_ACCESS` | A realm has user-managed access on, whose permissions, shared resources and policies Switchyard does not capture yet. | `WARN` |
 | `WORKFLOW_ACROSS_SWITCH` | A realm has a workflow with a delayed step, a schedule or scheduled steps, which can run on both clusters or lapse across the switch; the `detail` names the realm, the workflow and why. | `WARN` |
 | `PREFLIGHT_UNREADABLE` | The proxy could not read the preflight facts of a ready cluster, for example because the extension answers with another secret or an older release. | `WARN` |
+| `SPILL_SPACE_LOW` | The free space of the spill directory plus its spill files is below `switchyard.queue.max-size`, or the proxy cannot read it, so a full disk could fail writes of the spill before the queue reaches its limit; the check names no cluster. | `WARN` |
 
 ### Advice
 

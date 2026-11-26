@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -152,13 +153,13 @@ class PreflightTest {
     @Test
     void aHealthyDeploymentPassesEveryCheck() {
         var checks = evaluate(healthy(ClusterName.BLUE, "blue-1"), healthy(ClusterName.GREEN, "green-1"));
-        assertEquals(Set.of(StatusCode.VERSION_MISMATCH, StatusCode.NODE_NOT_RECORDING, StatusCode.CLUSTER_NOT_READY, StatusCode.KEY_ID_DIFFERS,
+        assertEquals(Set.of(StatusCode.SPILL_SPACE_LOW, StatusCode.VERSION_MISMATCH, StatusCode.NODE_NOT_RECORDING, StatusCode.CLUSTER_NOT_READY, StatusCode.KEY_ID_DIFFERS,
                 StatusCode.CLUSTERS_SHARE_MEMBER, StatusCode.CLOCK_DIFFERS, StatusCode.UNTESTED_VERSION, StatusCode.DISPATCH_TIMEOUT_TOO_SHORT,
                 StatusCode.CUSTOM_PROVIDER, StatusCode.WRAPPER_BYPASSED, StatusCode.DATABASE_NOT_TESTED, StatusCode.USER_MANAGED_ACCESS,
                 StatusCode.WORKFLOW_ACROSS_SWITCH, StatusCode.PREFLIGHT_UNREADABLE, StatusCode.UNKNOWN_WRITES, StatusCode.CUSTOM_ENDPOINT,
                 StatusCode.SSF_POLL_STREAM), checks.stream().map(Check::code).collect(Collectors.toSet()));
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.OK), checks.toString());
-        assertEquals(17, checks.size());
+        assertEquals(18, checks.size());
     }
 
     @Test
@@ -368,6 +369,27 @@ class PreflightTest {
         var check = only(Preflight.evaluate(withUnknown), StatusCode.UNKNOWN_WRITES, Status.WARN);
         assertTrue(check.detail().contains("POST /admin/realms/{realm}/my-ext/… (3)"), check.detail());
         assertTrue(check.next().contains("refuses these writes while it records") && check.next().contains("add a rule"), check.next());
+    }
+
+    // R-PRE-16
+    @Test
+    void aSpillDirectoryWhoseFreeSpaceAndFilesAreBelowTheMaximumWarns() {
+        var in = inputs(CaptureState.RECORDING, healthy(ClusterName.BLUE, "blue-1"), healthy(ClusterName.GREEN, "green-1"));
+        var dir = java.nio.file.Path.of("/spill");
+        java.util.function.Function<SpillDirectory.Space, List<Check>> run = space -> Preflight.evaluate(new Inputs(in.proxyVersion(), in.desired(),
+                in.forwardTimeout(), in.testedMinors(), in.now(), in.clusters(), Map.of(), List.of(), space));
+
+        var low = only(run.apply(new SpillDirectory.Space(dir, 900, 50, 1000, null)), StatusCode.SPILL_SPACE_LOW, Status.WARN);
+        assertNull(low.cluster());
+        assertTrue(low.detail().contains("900 bytes of free space") && low.detail().contains("take 50 bytes") && low.detail().contains("1000 bytes"), low.detail());
+        assertTrue(low.next().contains("switchyard.queue.max-size"), low.next());
+
+        assertOk(run.apply(new SpillDirectory.Space(dir, 900, 100, 1000, null)), StatusCode.SPILL_SPACE_LOW);
+        assertOk(run.apply(new SpillDirectory.Space(dir, Long.MAX_VALUE, 10, Long.MAX_VALUE, null)), StatusCode.SPILL_SPACE_LOW);
+        assertOk(run.apply(null), StatusCode.SPILL_SPACE_LOW);
+
+        var unreadable = only(run.apply(new SpillDirectory.Space(dir, -1, -1, 1000, "java.io.IOException: gone")), StatusCode.SPILL_SPACE_LOW, Status.WARN);
+        assertTrue(unreadable.detail().contains("cannot read the free space") && unreadable.detail().contains("gone"), unreadable.detail());
     }
 
     // R-PRE-13

@@ -98,7 +98,12 @@ public class Preflight {
 
     /** {@code unknownWrites} are the keys of the writes that no rule matched, with their counts, and {@code operatorRules} the operator's rules (R-PRE-12, R-PRE-13). */
     record Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
-            Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules) {
+            Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules, SpillDirectory.Space spill) {
+
+        Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
+                Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules) {
+            this(proxyVersion, desired, forwardTimeout, testedMinors, now, clusters, unknownWrites, operatorRules, null);
+        }
 
         Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
                 Map<ClusterName, ClusterFacts> clusters) {
@@ -129,6 +134,9 @@ public class Preflight {
 
     @Inject
     OperatorRules operatorRules;
+
+    @Inject
+    SpillDirectory spillDirectory;
 
     @Inject
     Vertx vertx;
@@ -187,7 +195,7 @@ public class Preflight {
         }
         Instant now = Instant.now();
         var result = new Result(now, evaluate(new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, now, clusters,
-                writeStats.unknown(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()))));
+                writeStats.unknown(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()), spillDirectory.space())));
         remember(result);
         LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
         return result;
@@ -273,6 +281,7 @@ public class Preflight {
         checks.addAll(workflows(in));
         checks.addAll(ssfPollStreams(in));
         checks.addAll(unreadable(in));
+        checks.addAll(spillSpace(in));
         return List.copyOf(checks);
     }
 
@@ -568,6 +577,28 @@ public class Preflight {
             }
         }
         return outcome(StatusCode.SSF_POLL_STREAM, problems);
+    }
+
+    /** The spill directory's free space and its spill files against the maximum (R-PRE-16); the directory serves both clusters, so the check names none. */
+    private static List<Check> spillSpace(Inputs in) {
+        SpillDirectory.Space space = in.spill();
+        String next = "give the spill directory a volume of at least switchyard.queue.max-size, or lower the option, then run the preflight check again";
+        if (space != null && space.error() != null) {
+            return List.of(problem(StatusCode.SPILL_SPACE_LOW, Status.WARN, null,
+                    "the proxy cannot read the free space of the spill directory " + space.directory() + ": " + space.error(), next));
+        }
+        if (space != null && saturatedAdd(space.usable(), space.files()) < space.maxSize()) {
+            return List.of(problem(StatusCode.SPILL_SPACE_LOW, Status.WARN, null,
+                    "the spill directory " + space.directory() + " has " + space.usable() + " bytes of free space and its spill files take " + space.files()
+                            + " bytes, below switchyard.queue.max-size of " + space.maxSize() + " bytes, so a full disk could fail writes of the spill",
+                    next));
+        }
+        return List.of(new Check(StatusCode.SPILL_SPACE_LOW, Status.OK, null, null, null));
+    }
+
+    private static long saturatedAdd(long a, long b) {
+        long sum = a + b;
+        return sum < 0 ? Long.MAX_VALUE : sum;
     }
 
     private static List<Check> unknownWrites(Inputs in) {

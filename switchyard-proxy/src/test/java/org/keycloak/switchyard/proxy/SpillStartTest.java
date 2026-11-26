@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -136,6 +137,22 @@ class SpillStartTest {
         var warns = lines.stream().filter(l -> l.startsWith("WARN ")).toList();
         assertEquals(1, warns.size(), lines.toString());
         assertTrue(warns.get(0).contains("free space") && warns.get(0).contains(String.valueOf(Long.MAX_VALUE / 2)), warns.get(0));
+    }
+
+    // R-PRE-16
+    @Test
+    void theSpaceCountsTheSpillFilesAndNotOtherFiles() throws IOException {
+        var start = new SpillDirectory(dir.toString(), 1024, 64 * MIB);
+        Files.write(dir.resolve("spill-GREEN-1.seg"), new byte[300]);
+        Files.write(dir.resolve("keys-GREEN.dat"), new byte[20]);
+        Files.write(dir.resolve("other.txt"), new byte[5000]);
+
+        var space = start.space();
+        assertEquals(320, space.files());
+        assertEquals(1024, space.maxSize());
+        assertTrue(space.usable() > 0);
+        assertNull(space.error());
+        assertNull(new SpillDirectory("", 1024, 64 * MIB).space());
     }
 
     @Test

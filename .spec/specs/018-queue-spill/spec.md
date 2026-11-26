@@ -58,6 +58,8 @@ From `D-131`, simplified to an overflow of memory by `D-206`, reviewed in conver
   Why: the raised default of `switchyard.queue.max-size` is safe only with a disk behind it; a proxy that starts without one could take up to `2G` of its heap for a queue and run out of memory while the other cluster is built, which is what the queue is for.
 - **R-PRX-74** WHEN the proxy starts with the spill on, IF the free space of the spill directory is below `switchyard.queue.max-size`, THEN THE proxy SHALL log a `WARN` line with the free space and the space needed, and start.
   Why: a disk that fills while the other cluster is built rejects batches, which costs a resync, and operators expect that least; the check is a hint, not a refusal, as other files may share the volume and free space changes.
+- **R-PRE-16** WHILE the spill is on, WHEN the proxy runs the preflight check, IF the free space of the spill directory plus the bytes of the spill files in it is below `switchyard.queue.max-size`, or the proxy cannot read the free space, THEN THE preflight check SHALL report `SPILL_SPACE_LOW` as a `WARN` with the free space, the files' bytes and the option's value, and an `OK` entry otherwise, also with the spill off.
+  Why: free space changes after the start, when the `WARN` line of `R-PRX-74` has scrolled away; the check runs before a wake and a cutover, the steps after which a cluster spills, and the status page shows it; the files count as space, as the spill reuses what they take (`D-234`).
 - **R-PRX-75** WHERE the operator sets `switchyard.queue.spill-directory` to an empty value, THE proxy SHALL NOT spill, SHALL bound the queue by `switchyard.queue.memory-size` and ignore `switchyard.queue.max-size`, and SHALL log at its start which of the two it uses.
   Why: an operator with no disk, or one who prefers the loss and the resync to the disk, runs the queue in memory as before the spill.
 - **R-PRX-76** THE proxy SHALL encrypt and authenticate each record of a spill file with AES-GCM under a random key it generates when it starts and keeps only in memory, never written or configured, with a nonce from a counter that never repeats under that key, and the batch's `seqId` as the associated data, so a record cannot be swapped for another.
@@ -180,7 +182,7 @@ This spec narrows the note of `L-4`: the spill saves memory, so a target that ta
 | `C-9` | `R-PRX-83`, `R-PRX-24`, `R-PRX-25` |
 | `C-10` | `R-PRX-12` |
 | `C-11` | `R-PRX-76`, `R-PRX-77`, `R-RSY-8`, `R-LOG-9`, `R-MET-23` … `R-MET-26`, `R-STA-23`, `R-TRC-7` |
-| `C-12` | `R-PRX-72` … `R-PRX-75`, `R-PRX-79` … `R-PRX-81`, `R-PRX-37`, `R-DLV-9`, `R-CFG-16` |
+| `C-12` | `R-PRX-72` … `R-PRX-75`, `R-PRX-79` … `R-PRX-81`, `R-PRE-16`, `R-PRX-37`, `R-DLV-9`, `R-CFG-16` |
 | `C-14` | `A-76`, `R-DOC-53` |
 | `C-15` | `R-SBX-26`, `R-TST-7`, `R-TST-8` |
 

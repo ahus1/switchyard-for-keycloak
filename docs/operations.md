@@ -212,7 +212,7 @@ Put it on a local SSD or a fast block volume.
 Avoid a network filesystem, whose writes can stall for seconds: the batches waiting to be written then reach their bound of 10,000, and the proxy rejects further batches, which you then resync.
 Avoid a volume in memory, such as an `emptyDir` with the medium `Memory`, which puts the spill back into the container's memory.
 Only one cluster spills at a time, and the proxy never lets the queue's memory and files together pass `switchyard.queue.max-size`, so a volume of that size suffices.
-The proxy logs a `WARN` line when it starts if the directory has less free space, and refuses to start if it cannot create, empty or write the directory.
+The proxy logs a `WARN` line when it starts if the directory has less free space, and the [preflight check](#the-preflight-check) warns about it at each run; the proxy refuses to start if it cannot create, empty or write the directory.
 If a write fails, for example because the disk is full or the record would pass `switchyard.queue.max-size`, the proxy logs the batch's resync body and counts the batch as failed, as for a delivery that gives up.
 
 To run without a disk, set `switchyard.queue.spill-directory` to an empty value: the proxy then keeps the whole queue in memory, bounds it by `switchyard.queue.memory-size` and ignores `switchyard.queue.max-size`, so raise `switchyard.queue.memory-size` and the heap for the time your clone takes.
