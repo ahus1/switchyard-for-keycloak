@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-228.
+Next: T-229.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -82,7 +82,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-216, T-226.
   Done when: `promtool check rules` passes, the dashboard loads in Grafana, and `MetricsIT` finds a series for each new query.
 
-- [ ] **T-228 Sandbox and examples.**
+- [x] **T-228 Sandbox and examples.**
   The sandbox's memory size of `256K`, printed with the settings, its guide's steps to see a spill, and the Kubernetes example's `emptyDir` for the spill (`R-SBX-26`).
   Prerequisites: T-227.
   Done when: `SandboxIT` passes, the dashboard shows a spill and its catch-up in the sandbox with `GREEN` stopped, and the Kubernetes job of `dev/ci.sh kubernetes` passes.

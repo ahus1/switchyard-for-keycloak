@@ -154,6 +154,7 @@ class SandboxIT {
             String printed = output.toString(StandardCharsets.UTF_8);
             assertTrue(printed.contains(envFile.toString()), printed);
             assertTrue(printed.matches("(?s).*\\[ *\\d+s] BLUE ready.*"), printed);
+            assertTrue(printed.contains("Queue memory size: 256K"), printed);
             assertTrue(printed.contains("Unknown command 'nonsense'"), printed);
             for (String key : List.of("CLIENT_SECRET", "SWITCHYARD_SECRET", "LDAP_BIND_PASSWORD", "ENCRYPTION_KEY")) {
                 assertFalse(printed.contains(values.getProperty(key)), key + " printed to the console");

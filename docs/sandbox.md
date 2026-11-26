@@ -147,6 +147,22 @@ A browser keeps a login to only one admin console at a time, since both are on `
 9. Run `dev/status.sh`: no pending and no failed batches.
 10. Open the Jaeger UI and search for the service `keycloak-blue` or `keycloak-green` and the operation `switchyard dispatch`: each trace follows a batch from the request that changed it through the proxy's queue to the apply on the other cluster, and shows the latency each hop adds.
 
+### See the queue spill
+
+The sandbox starts the proxy with `switchyard.queue.memory-size` set to `256K` and prints it with the URLs.
+Some dozens of logins fill that memory while `GREEN` is not running, so you can watch the queue spill to disk and catch up.
+
+1. Start the sandbox and do not type `rebuild-green`, so `GREEN` stays stopped.
+   If you started `GREEN` before, stop the sandbox and start it again.
+2. Open the Grafana dashboard "Switchyard", select the target `GREEN`, and find the row **Spill**.
+3. Sign in until the memory is full: a few dozen logins in browser windows, or about 150 `curl` requests for a token of the client `admin-cli` in the realm `master` with `ADMIN_USERNAME` and `ADMIN_PASSWORD`, each of which opens a session.
+   `dev/status.sh` shows the pending batches of `GREEN` growing.
+4. Once the memory is full, the row **Spill** shows the memory at its limit and the disk bytes growing, and `dev/status.sh` reports that `GREEN` spills.
+   While it spills, a cutover to `GREEN` is refused with `BACKLOG_SPILLED`.
+5. Type `rebuild-green`.
+   When `GREEN` is ready, the proxy reads the spill back and the row **Spill** shows the unread bytes and the disk bytes going back to zero.
+   A backlog this small drains within seconds, so the estimate of the catch-up, which needs the unread bytes falling for a while, shows only with a larger spill.
+
 ### A user from LDAP without import
 
 The realm `switchyard-ldap` has a user federation for the LDAP directory with import off, so Keycloak keeps no user row for its users, only their credentials, consents and sessions.

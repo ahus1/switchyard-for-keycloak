@@ -105,6 +105,7 @@ public final class SandboxMain {
             out.println("Jaeger UI:         " + address.jaegerUrl());
             out.println("Prometheus:        " + address.prometheusUrl());
             out.println("Grafana:           " + address.grafanaUrl() + " (dashboard 'Switchyard')");
+            out.println("Queue memory size: " + QUEUE_MEMORY_SIZE + " (switchyard.queue.memory-size; a few dozen logins on a stopped GREEN spill to disk)");
             out.println("Credentials:       " + envFile.toAbsolutePath());
             out.println("Rules file:        " + rules.resolve(RULES_FILE_NAME) + " (run dev/reload-rules.sh after an edit)");
             if (SwitchyardEnvironment.DEBUG) {
@@ -125,6 +126,9 @@ public final class SandboxMain {
             stop.run();
         }
     }
+
+    /** Small enough that a few dozen logins fill it, so the sandbox shows a spill (R-SBX-26). */
+    static final String QUEUE_MEMORY_SIZE = "256K";
 
     private static final String COMMANDS = """
             Commands:
