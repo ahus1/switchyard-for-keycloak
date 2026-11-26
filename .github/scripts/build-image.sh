@@ -17,7 +17,7 @@ for tag in "$@"; do
   args+=(--tag "$tag")
 done
 
-mkdir -p "$context/data" # an artifact drops the empty state directory
+mkdir -p "$context/data" "$context/spill" # an artifact drops the empty directories
 docker buildx build "$context" --push --provenance=false \
   --platform linux/amd64,linux/arm64 \
   --build-arg "BASE_IMAGE=$base@$digest" \

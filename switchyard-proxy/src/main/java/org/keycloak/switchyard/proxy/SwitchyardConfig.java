@@ -91,9 +91,20 @@ public interface SwitchyardConfig {
     }
 
     interface Queue {
-        /** Maximum JSON size of a target's pending and in-flight batches; beyond it, the proxy rejects new batches (R-DLV-10). */
-        @WithDefault("64M")
+        /**
+         * Maximum JSON size of a target's pending and in-flight batches; beyond it, the proxy rejects new batches (R-DLV-10).
+         * With the spill on it bounds memory and disk together; with the spill off it is ignored (R-PRX-75).
+         */
+        @WithDefault("2G")
         MemorySize maxSize();
+
+        /** The bytes of batches in memory per target; at least {@code 1K}, checked at start (R-CFG-16). */
+        @WithDefault("64M")
+        MemorySize memorySize();
+
+        /** Directory of the spill files, relative to the working directory; an empty value turns the spill off (R-CFG-16, R-PRX-72, R-PRX-75). */
+        @WithDefault("spill")
+        Optional<String> spillDirectory();
     }
 
     interface Delivery {

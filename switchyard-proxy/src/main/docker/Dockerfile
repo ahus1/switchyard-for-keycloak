@@ -11,8 +11,10 @@ LABEL org.opencontainers.image.title="Switchyard proxy" \
 
 COPY THIRD-PARTY.txt /licenses/THIRD-PARTY.txt
 COPY switchyard-proxy.jar /opt/switchyard/switchyard-proxy.jar
-# The base image has no shell, so the state directory comes from the build context, owned by the image's user
+# The base image has no shell, so the state and spill directories come from the build context, owned by the image's user
 COPY --chown=65532:0 data/ /home/build/data/
-ENV SWITCHYARD_STATE_DIRECTORY=/home/build/data
+COPY --chown=65532:0 spill/ /home/build/spill/
+ENV SWITCHYARD_STATE_DIRECTORY=/home/build/data \
+    SWITCHYARD_QUEUE_SPILL_DIRECTORY=/home/build/spill
 
 ENTRYPOINT ["java", "-jar", "/opt/switchyard/switchyard-proxy.jar"]

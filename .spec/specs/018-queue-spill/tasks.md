@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-219.
+Next: T-221.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -37,7 +37,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
 
 ## Phase C: proxy
 
-- [ ] **T-219 Options, image and start.**
+- [x] **T-219 Options, image and start.**
   `switchyard.queue.memory-size`, `switchyard.queue.spill-directory`, the new default of `switchyard.queue.max-size`, the start line of the limits in force, the image's directory, the refusal to start on a directory that cannot be used, the deletion of leftover files with the count of parked keys, and the free-space warning (`R-CFG-16`, `R-PRX-72` … `R-PRX-75`, `R-PRX-81`).
   Prerequisites: T-215.
   Done when: `ConfigTest` and `SpillStartTest` cover each option's default and bound, the spill off, an unwritable directory, leftover files with their line, and the warning; the image builds with the directory owned by its user.

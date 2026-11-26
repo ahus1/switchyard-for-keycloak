@@ -55,6 +55,9 @@ class ConfigTest {
         assertEquals(SwitchyardConfig.ProxyHeaders.FORWARDED, config.proxyHeaders());
         assertEquals("data", config.state().directory());
         assertTrue(config.state().enabled());
+        assertEquals(2L * 1024 * 1024 * 1024, config.queue().maxSize().asLongValue());
+        assertEquals(64L * 1024 * 1024, config.queue().memorySize().asLongValue());
+        assertEquals(java.util.Optional.of("spill"), config.queue().spillDirectory());
     }
 
     @Test
