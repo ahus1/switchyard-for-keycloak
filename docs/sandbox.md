@@ -57,7 +57,7 @@ When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` addre
 | Proxy management interface, with the status page | `http://localhost:8084/` |
 | LDAP directory that both clusters share, for `ldapsearch` | `ldap://localhost:8085` |
 | Prometheus, with the metrics and the example alerts | `http://localhost:8089/` |
-| Grafana with the dashboard "Switchyard"; on `localhost` it needs no login, otherwise sign in as `admin` with the admin password above | `http://localhost:8090/` |
+| Grafana with the dashboard "Switchyard" and its exemplars linked to Jaeger; on `localhost` it needs no login, otherwise sign in as `admin` with the admin password above | `http://localhost:8090/` |
 
 ```mermaid
 flowchart LR
@@ -162,6 +162,16 @@ Some dozens of logins fill that memory while `GREEN` is not running, so you can 
 5. Type `rebuild-green`.
    When `GREEN` is ready, the proxy reads the spill back and the row **Spill** shows the unread bytes and the disk bytes going back to zero.
    A backlog this small drains within seconds, so the estimate of the catch-up, which needs the unread bytes falling for a while, shows only with a larger spill.
+
+### Follow an exemplar to its trace
+
+The sandbox's Prometheus keeps the exemplars of its scrapes, the trace of a recent request or delivery that a histogram's bucket counted, and its Grafana links them to the Jaeger UI.
+Unlike the files of `examples/metrics/`, the sandbox's dashboard shows the exemplars on its latency panels.
+
+1. Type `rebuild-green` and sign in a few times, so the clusters and the proxy record requests and deliveries.
+2. Open the Grafana dashboard "Switchyard" and select the target `GREEN`.
+3. The panels **Login request latency**, **Token request latency**, **Send latency**, **Replication lag** and **Replication lag distribution** show the exemplars as small markers once Prometheus has scraped them.
+4. Hover over a marker and choose **Open in Jaeger** to open the trace in the Jaeger UI; it follows the batch from the Keycloak request through the proxy to the apply on the other cluster.
 
 ### A user from LDAP without import
 

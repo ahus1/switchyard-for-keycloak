@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -149,7 +150,10 @@ public class Deliverer {
             }
             if (response != null && response.statusCode() == 204) {
                 store.complete(seqId, DeliveryOutcome.APPLIED, null);
-                metrics.replicated(target, queued);
+                // the deliver span is current while the lag is recorded, so the lag's histogram carries its trace as an exemplar (D-230)
+                try (Scope ignored = span.makeCurrent()) {
+                    metrics.replicated(target, queued);
+                }
                 attempts.remove(seqId);
                 outcome = DeliveryOutcome.APPLIED;
                 spanOutcome = "applied";

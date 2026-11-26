@@ -1543,7 +1543,12 @@ Each span carries the batch ID (`switchyard.batch.id`), the realm, the source an
 They carry no user ID, session ID, single-use key or credential material.
 While draining, the proxy adds the duration and outcome of [the hold](#the-hold) to the span of the public request, as `switchyard.hold.millis` and `switchyard.hold.outcome`.
 
-The [developer sandbox](sandbox.md) runs Jaeger and enables tracing by default.
+With tracing and metrics on, Keycloak and the proxy attach a recent sampled trace to their histograms as an exemplar, such as a delivery's trace on the proxy's `switchyard_replication_lag_seconds`, so a dashboard can lead from a slow request or delivery to its trace.
+To see the exemplars, follow Keycloak's guide [Analyzing outliers and errors with exemplars](https://www.keycloak.org/observability/exemplars) for the nodes and the proxy alike: enable exemplar storage in Prometheus, scrape with the protocol `OpenMetricsText1.0.0` only, as the proxy, like Keycloak, answers with the plain text format, which has no exemplars, whenever Prometheus also offers that, link the Prometheus data source to your traces, and turn on exemplars in the dashboard's queries.
+The files of `examples/metrics/` leave exemplars off.
+Grafana's link from an exemplar to a data source asks for a TraceQL query, which a Jaeger data source does not answer, so with Jaeger give the destination a URL to the trace in the Jaeger UI instead, such as `https://jaeger.example.com/trace/${__value.raw}`, written with `$${__value.raw}` in a provisioning file, which Grafana would otherwise read as an environment variable.
+
+The [developer sandbox](sandbox.md) runs Jaeger and enables tracing by default, and its Prometheus and Grafana show the exemplars.
 
 ## What users and operators may notice
 

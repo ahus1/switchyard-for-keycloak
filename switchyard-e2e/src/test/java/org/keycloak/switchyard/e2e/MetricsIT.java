@@ -136,6 +136,14 @@ class MetricsIT {
         assertTrue(known.contains("process_uptime_seconds"), "the process uptime");
     }
 
+    /** The replication lag carries the trace of a delivery as its exemplar, which OpenMetrics, the format of a scrape without an Accept header, shows (D-230). */
+    @Test
+    void replicationLagHasTheExemplarOfADelivery() {
+        assertTrue(scrape(proxy.managementUrl() + "/q/metrics").lines()
+                        .anyMatch(line -> line.startsWith("switchyard_replication_lag_seconds_bucket{") && line.contains(" # {span_id=\"")),
+                "a bucket of the replication lag with an exemplar");
+    }
+
     @Test
     void proxyTagsHoldNoIdNoPathAndNoSecret() {
         Secrets secrets = environment.secrets();

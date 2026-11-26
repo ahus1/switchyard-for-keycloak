@@ -656,15 +656,18 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return container;
     }
 
-    /** Prometheus scrapes the nodes and the proxy by their network aliases and loads the rules file of {@code examples/metrics} (R-SBX-24). */
+    /**
+     * Prometheus scrapes the nodes and the proxy by their network aliases and loads the rules file of {@code examples/metrics} (R-SBX-24);
+     * it scrapes OpenMetrics, the only format that carries exemplars, and keeps them, the trace IDs that Grafana links to Jaeger (D-230).
+     */
     private GenericContainer<?> startPrometheus() {
         GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(settings.prometheusImage()))
                 .withNetwork(network)
                 .withNetworkAliases(PROMETHEUS_ALIAS)
-                .withCommand("--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus")
+                .withCommand("--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus", "--enable-feature=exemplar-storage")
                 .withExposedPorts(PROMETHEUS_PORT)
-                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(new Bind(sandboxMetrics.resolve("prometheus").toString(),
-                        new Volume("/etc/prometheus"), AccessMode.ro, SELContext.shared)))
+                .withCopyToContainer(Transferable.of(prometheusConfigWithExemplars()), "/etc/prometheus/prometheus.yaml")
+                .withCopyToContainer(MountableFile.forHostPath(sandboxMetrics.resolve("prometheus/switchyard-rules.yaml")), "/etc/prometheus/switchyard-rules.yaml")
                 .waitingFor(Wait.forHttp("/-/ready").forPort(PROMETHEUS_PORT).withStartupTimeout(Duration.ofMinutes(2)));
         container.setPortBindings(List.of(sandbox.binding(sandbox.prometheusPort(), PROMETHEUS_PORT)));
         start(container);
@@ -672,17 +675,86 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         return container;
     }
 
-    /** Grafana provisions the Prometheus data source and the dashboard of {@code examples/metrics}; its admin password is the sandbox's (R-SBX-24). */
+    /**
+     * The example's scrape configuration, scraping OpenMetrics only (D-230): Quarkus, in Keycloak and the proxy, answers with the
+     * plain text format, which has no exemplars, whenever the Accept header names it, whatever its weight.
+     */
+    private String prometheusConfigWithExemplars() {
+        try {
+            String config = Files.readString(sandboxMetrics.resolve("prometheus/prometheus.yaml"));
+            if (!config.contains("\nglobal:\n")) {
+                throw new IllegalStateException("No global section in " + sandboxMetrics.resolve("prometheus/prometheus.yaml"));
+            }
+            return config.replace("\nglobal:\n", "\nglobal:\n  scrape_protocols: [OpenMetricsText1.0.0]\n");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * The data sources of the sandbox's Grafana: the example's Prometheus, whose exemplars link to their traces in the Jaeger UI, and Jaeger
+     * for Explore (D-230). The link opens the Jaeger UI, as Grafana's link to a data source asks for a TraceQL query, which only Tempo knows.
+     */
+    private String grafanaDatasources() {
+        return """
+            apiVersion: 1
+
+            datasources:
+              - name: Prometheus
+                type: prometheus
+                uid: prometheus
+                access: proxy
+                url: http://%s:%d
+                isDefault: true
+                editable: false
+                jsonData:
+                  timeInterval: 10s
+                  # $$ keeps Grafana from reading ${...} as an environment variable
+                  exemplarTraceIdDestinations:
+                    - name: trace_id
+                      urlDisplayLabel: Open in Jaeger
+                      url: %s/trace/$${__value.raw}
+              - name: Jaeger
+                type: jaeger
+                uid: jaeger
+                access: proxy
+                url: http://%s:%d
+                editable: false
+            """.formatted(PROMETHEUS_ALIAS, PROMETHEUS_PORT, sandbox.jaegerUrl().replaceAll("/+$", ""), JAEGER_ALIAS, JAEGER_UI_PORT);
+    }
+
+    /** The example dashboard with exemplars on each query of a histogram's buckets, the queries whose samples carry trace IDs (D-230). */
+    private String dashboardWithExemplars() {
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            JsonNode dashboard = mapper.readTree(sandboxMetrics.resolve("grafana/switchyard.json").toFile());
+            for (JsonNode panel : dashboard.path("panels")) {
+                for (JsonNode target : panel.path("targets")) {
+                    if (target.path("expr").asText().contains("_bucket")) {
+                        ((ObjectNode) target).put("exemplar", true);
+                    }
+                }
+            }
+            return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(dashboard);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Grafana provisions the dashboard of {@code examples/metrics}; its admin password is the sandbox's (R-SBX-24).
+     * Unlike the examples, the sandbox links the exemplars of Prometheus to the Jaeger UI and shows them on the dashboard's histogram queries (D-230).
+     */
     private GenericContainer<?> startGrafana() {
         GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(settings.grafanaImage()))
                 .withNetwork(network)
                 .withNetworkAliases(GRAFANA_ALIAS)
                 .withEnv("GF_SECURITY_ADMIN_PASSWORD", secrets.adminPassword())
                 .withExposedPorts(GRAFANA_PORT)
-                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(
-                        new Bind(sandboxMetrics.resolve("grafana/provisioning").toString(), new Volume("/etc/grafana/provisioning"), AccessMode.ro, SELContext.shared),
-                        new Bind(sandboxMetrics.resolve("grafana/switchyard.json").toString(), new Volume("/var/lib/grafana/dashboards/switchyard.json"),
-                                AccessMode.ro, SELContext.shared)))
+                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withBinds(new Bind(sandboxMetrics.resolve("grafana/provisioning/dashboards").toString(),
+                        new Volume("/etc/grafana/provisioning/dashboards"), AccessMode.ro, SELContext.shared)))
+                .withCopyToContainer(Transferable.of(grafanaDatasources()), "/etc/grafana/provisioning/datasources/sandbox.yaml")
+                .withCopyToContainer(Transferable.of(dashboardWithExemplars()), "/var/lib/grafana/dashboards/switchyard.json")
                 .waitingFor(Wait.forHttp("/api/health").forPort(GRAFANA_PORT).withStartupTimeout(Duration.ofMinutes(2)));
         if (sandbox.loopback()) {
             // the fixed password "admin" makes Grafana force a change at the first login; only this machine reaches the port, so skip the login
