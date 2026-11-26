@@ -57,7 +57,7 @@ Users see an error, log in again, or see outdated data.
   - Source: Keycloak's consoles and its upgrade notes; status: accepted, inherent in Keycloak's consoles; not planned.
 
 - **L-39** Keycloak's experimental feature `transient-users`, which keeps users who log in through an identity provider only in their session and not in the database, is not supported: Switchyard has no user to send for them, and after a switch their sessions may not work on the other cluster, so they log in again.
-  - Source: user decision (`D-209`); status: accepted, not planned.
+  - Source: user decision (`D-209`); status: accepted, not planned; the user docs leave it out, as the feature is experimental, until the community raises it.
 - **L-40** While a cluster is behind its spill, the proxy drops its changes of single-use records, such as the approval of a device code, so they never reach the other cluster (`R-PRX-82`, `D-179`); their removals reach it at once.
   In a planned upgrade, nothing calls the unserved cluster, so nothing is lost; a device flow that a client polls on that cluster directly fails after a switch, and the user starts it again.
   - Source: [018 spec](specs/018-queue-spill/spec.md); status: accepted until single-use records can be resynced, as their keys reach the proxy only hashed (roadmap).
