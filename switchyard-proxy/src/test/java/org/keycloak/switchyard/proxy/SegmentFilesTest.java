@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SegmentFilesTest {
+
+    private static final int OVERHEAD = 44;
+
+    @TempDir
+    Path dir;
+
+    private final SpillCipher cipher = new SpillCipher();
+
+    private static byte[] bytes(int size, int fill) {
+        byte[] bytes = new byte[size];
+        Arrays.fill(bytes, (byte) fill);
+        return bytes;
+    }
+
+    private SegmentFiles small(long segmentBytes) {
+        return new SegmentFiles(dir, n -> "spill-BLUE-" + n + ".seg", cipher, segmentBytes);
+    }
+
+    @Test
+    void recordLayout() throws Exception {
+        SegmentFiles files = SegmentFiles.segments(dir, "BLUE", cipher);
+        byte[] payload = "{\"items\":[]}".getBytes(StandardCharsets.UTF_8);
+        assertEquals(OVERHEAD + payload.length, files.append(42, payload));
+        files.append(43, payload);
+
+        ByteBuffer raw = ByteBuffer.wrap(Files.readAllBytes(dir.resolve("spill-BLUE-0.seg")));
+        assertEquals(2 * (OVERHEAD + payload.length), raw.remaining());
+        assertEquals(42, raw.getLong(0));
+        assertEquals(12 + payload.length + 16, raw.getLong(8));
+        byte[] first = new byte[12];
+        byte[] second = new byte[12];
+        raw.get(16, first);
+        raw.get(OVERHEAD + payload.length + 16, second);
+        assertFalse(Arrays.equals(first, second));
+        assertEquals(ByteBuffer.wrap(first).getInt(0), ByteBuffer.wrap(second).getInt(0));
+        assertEquals(1, ByteBuffer.wrap(second).getLong(4) - ByteBuffer.wrap(first).getLong(4));
+        assertFalse(new String(raw.array(), StandardCharsets.ISO_8859_1).contains("items"));
+
+        try (SegmentFiles.Reader reader = files.reader()) {
+            SegmentFiles.Record record = reader.next();
+            assertEquals(42, record.seqId());
+            assertArrayEquals(payload, record.payload());
+            assertEquals(43, reader.next().seqId());
+            assertNull(reader.next());
+        }
+    }
+
+    @Test
+    void readerStopsAtPublishedEnd() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertNull(reader.next());
+            files.append(1, bytes(10, 1));
+            long complete = Files.size(dir.resolve("spill-BLUE-0.seg"));
+            assertEquals(1, reader.next().seqId());
+
+            // The bytes of a record whose write has not finished: beyond the published end, in part and whole.
+            try (FileChannel channel = FileChannel.open(dir.resolve("spill-BLUE-0.seg"), java.nio.file.StandardOpenOption.WRITE)) {
+                channel.write(ByteBuffer.wrap(bytes(20, 7)), complete);
+            }
+            assertNull(reader.next());
+            assertEquals(complete + 20, Files.size(dir.resolve("spill-BLUE-0.seg")));
+            assertEquals(0, files.unreadBytes());
+        }
+    }
+
+    @Test
+    void segmentsOpenAheadMoveOnAndAreDeletedWhenRead() throws Exception {
+        long record = OVERHEAD + 20;
+        SegmentFiles files = small(3 * record + 8);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            files.append(1, bytes(20, 1));
+            assertFalse(Files.exists(dir.resolve("spill-BLUE-1.seg")));
+            files.append(2, bytes(20, 2));
+            assertTrue(Files.exists(dir.resolve("spill-BLUE-1.seg")), "opened once segment 0 passes half");
+            assertEquals(0, Files.size(dir.resolve("spill-BLUE-1.seg")));
+            files.append(3, bytes(20, 3));
+            assertEquals(3 * record, Files.size(dir.resolve("spill-BLUE-0.seg")));
+            files.append(4, bytes(20, 4));
+            assertEquals(record, Files.size(dir.resolve("spill-BLUE-1.seg")));
+            assertEquals(4 * record, files.diskBytes());
+            assertEquals(4 * record, files.unreadBytes());
+
+            for (long seqId = 1; seqId <= 3; seqId++) {
+                assertEquals(seqId, reader.next().seqId());
+                assertTrue(Files.exists(dir.resolve("spill-BLUE-0.seg")));
+            }
+            assertEquals(4, reader.next().seqId());
+            assertFalse(Files.exists(dir.resolve("spill-BLUE-0.seg")), "deleted once read past its end");
+            assertEquals(record, files.diskBytes());
+            assertEquals(0, files.unreadBytes());
+            assertNull(reader.next());
+        }
+        files.deleteAll();
+        try (var listing = Files.list(dir)) {
+            assertEquals(0, listing.count());
+        }
+        assertEquals(0, files.diskBytes());
+    }
+
+    @Test
+    void recordLargerThanASegmentGetsASegmentOfItsOwn() throws Exception {
+        SegmentFiles files = small(120);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            files.append(1, bytes(10, 1));
+            files.append(2, bytes(300, 2));
+            files.append(3, bytes(10, 3));
+            files.append(4, bytes(10, 4));
+            assertEquals(OVERHEAD + 10, Files.size(dir.resolve("spill-BLUE-0.seg")));
+            assertEquals(OVERHEAD + 300, Files.size(dir.resolve("spill-BLUE-1.seg")));
+            assertEquals(2 * (OVERHEAD + 10), Files.size(dir.resolve("spill-BLUE-2.seg")));
+            for (int seqId = 1; seqId <= 4; seqId++) {
+                SegmentFiles.Record read = reader.next();
+                assertEquals(seqId, read.seqId());
+                assertEquals(seqId == 2 ? 300 : 10, read.payload().length);
+            }
+            assertNull(reader.next());
+        }
+    }
+
+    @Test
+    void tamperedRecordIsRefused() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        files.append(1, bytes(30, 1));
+        Path file = dir.resolve("spill-BLUE-0.seg");
+        byte[] raw = Files.readAllBytes(file);
+        raw[16 + 12 + 5] ^= 1;
+        Files.write(file, raw);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertThrows(SpillCorruptException.class, reader::next);
+        }
+    }
+
+    @Test
+    void swappedAndRelabelledRecordsAreRefused() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        files.append(1, bytes(30, 1));
+        files.append(2, bytes(30, 2));
+        Path file = dir.resolve("spill-BLUE-0.seg");
+        byte[] raw = Files.readAllBytes(file);
+        int size = OVERHEAD + 30;
+
+        byte[] swapped = raw.clone();
+        System.arraycopy(raw, size + 16, swapped, 16, size - 16);
+        System.arraycopy(raw, 16, swapped, size + 16, size - 16);
+        Files.write(file, swapped);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertThrows(SpillCorruptException.class, reader::next);
+        }
+
+        byte[] reordered = new byte[raw.length];
+        System.arraycopy(raw, size, reordered, 0, size);
+        System.arraycopy(raw, 0, reordered, size, size);
+        Files.write(file, reordered);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertEquals(2, reader.next().seqId());
+            assertThrows(SpillCorruptException.class, reader::next);
+        }
+
+        byte[] relabelled = raw.clone();
+        ByteBuffer.wrap(relabelled).putLong(0, 2);
+        Files.write(file, relabelled);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertThrows(SpillCorruptException.class, reader::next);
+        }
+    }
+
+    @Test
+    void inconsistentHeaderIsRefused() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        files.append(1, bytes(30, 1));
+        Path file = dir.resolve("spill-BLUE-0.seg");
+        byte[] raw = Files.readAllBytes(file);
+        ByteBuffer.wrap(raw).putLong(8, 1_000_000);
+        Files.write(file, raw);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertThrows(SpillCorruptException.class, reader::next);
+        }
+    }
+
+    @Test
+    void failedWriteIsTruncatedAndLaterWritesContinue() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        Path file = dir.resolve("spill-BLUE-0.seg");
+        files.append(1, bytes(40, 1));
+        long complete = Files.size(file);
+
+        files.channelWrite = (channel, buffer, position) -> {
+            ByteBuffer part = buffer.slice(buffer.position(), 25);
+            channel.write(part, position);
+            throw new IOException("disk full");
+        };
+        assertThrows(IOException.class, () -> files.append(2, bytes(40, 2)));
+        assertEquals(complete, Files.size(file));
+        assertEquals(complete, files.unreadBytes());
+
+        files.channelWrite = FileChannel::write;
+        files.append(3, bytes(40, 3));
+        assertEquals(2 * complete, Files.size(file));
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertEquals(1, reader.next().seqId());
+            SegmentFiles.Record record = reader.next();
+            assertEquals(3, record.seqId());
+            assertArrayEquals(bytes(40, 3), record.payload());
+            assertNull(reader.next());
+        }
+    }
+
+    @Test
+    void keyFileIsASingleFileReadFromItsStart() throws Exception {
+        SegmentFiles keys = SegmentFiles.keyFile(dir, "green", cipher);
+        for (long n = 0; n < 5; n++) {
+            keys.append(n, bytes(100, (int) n));
+        }
+        try (SegmentFiles.Reader reader = keys.reader()) {
+            for (long n = 0; n < 5; n++) {
+                assertEquals(n, reader.next().seqId());
+            }
+            assertNull(reader.next());
+        }
+        assertTrue(Files.exists(dir.resolve("keys-green.dat")));
+        keys.deleteAll();
+        assertFalse(Files.exists(dir.resolve("keys-green.dat")));
+    }
+
+    @Test
+    void filesAreOwnerOnly() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        SegmentFiles files = small(100);
+        files.append(1, bytes(80, 1));
+        files.append(2, bytes(80, 2));
+        SegmentFiles keys = SegmentFiles.keyFile(dir, "blue", cipher);
+        keys.append(1, bytes(8, 1));
+        for (String name : new String[] {"spill-BLUE-0.seg", "spill-BLUE-1.seg", "keys-blue.dat"}) {
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.resolve(name))), name);
+        }
+    }
+}

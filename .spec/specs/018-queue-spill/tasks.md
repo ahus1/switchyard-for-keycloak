@@ -42,7 +42,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-215.
   Done when: `ConfigTest` and `SpillStartTest` cover each option's default and bound, the spill off, an unwritable directory, leftover files with their line, and the warning; the image builds with the directory owned by its user.
 
-- [ ] **T-220 Segment files and records.**
+- [x] **T-220 Segment files and records.**
   `SegmentFiles` with the record layout, AES-GCM with the nonce of `D-225`, the published end, the next segment opened ahead, the deletion of read segments, the truncation after a failed write, and owner-only modes (`R-PRX-68`, `R-PRX-71`, `R-PRX-76`, `R-PRX-77`, `R-PRX-79`).
   Done when: `SegmentFilesTest` covers the layout, a read stopping at the published end, segments of a small test size, a tampered and a swapped record refused, the truncation, and the file modes.
 
