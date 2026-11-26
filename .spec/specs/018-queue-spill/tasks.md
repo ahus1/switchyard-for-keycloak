@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-226.
+Next: T-227.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -70,7 +70,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-224.
   Done when: `CutoverTest`, `StatusTest`, `StatusPageTest`, `PurgeTest`, `ShutdownReportTest` and `SpillTest` cover each, and the reference page test lists the new code.
 
-- [ ] **T-226 Spill metrics.**
+- [x] **T-226 Spill metrics.**
   The gauges, the write timer, and the counters of lost batches, items of a cluster behind its spill, resyncs and lost keys (`R-MET-23`, `R-MET-24`).
   Prerequisites: T-225.
   Done when: `ProxyMetricsTest` covers each meter's values and tags.

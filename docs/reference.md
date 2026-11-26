@@ -423,7 +423,7 @@ Keycloak's own metrics, such as `http_server_requests_seconds` with `--http-metr
 ### The proxy
 
 The proxy serves its metrics on its management port, `:9000/q/metrics`, and the port serves them to anyone who reaches it, as it serves the status page.
-The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is for; the `cluster` tag is the cluster itself.
+The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is for; the `source` tag is the cluster that is behind its spill and wrote the items or keys; the `cluster` tag is the cluster itself.
 
 | Metric | Type | Unit | Tags | Meaning |
 |---|---|---|---|---|
@@ -436,7 +436,17 @@ The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is
 | `switchyard_queue_bytes` | gauge | bytes | `target` | The JSON size of the queued batches, as the queue counts it against its limit. |
 | `switchyard_queue_oldest_age_seconds` | gauge | seconds | `target` | The age of the oldest queued batch, `0` when the queue is empty. |
 | `switchyard_queue_limit_bytes` | gauge | bytes | `target` | The queue's limit, `switchyard.queue.max-size`. |
-| `switchyard_queue_received_total` | counter | batches | `target`, `outcome` | Batches the queue received: `accepted`, or `rejected` because it was full. |
+| `switchyard_queue_received_total` | counter | batches | `target`, `outcome` | Batches the queue received: `accepted`, `rejected` because it was full, or `parked`, when the queue parked or dropped all items of a batch from a cluster behind its spill. |
+| `switchyard_queue_memory_bytes` | gauge | bytes | `target` | The JSON size of the batches in the target's memory, which counts against `switchyard.queue.memory-size`. |
+| `switchyard_queue_memory_limit_bytes` | gauge | bytes | `target` | The limit of the memory, `switchyard.queue.memory-size`. |
+| `switchyard_spill_disk_bytes` | gauge | bytes | `target` | The bytes the target's spill segments take on disk. |
+| `switchyard_spill_unread_bytes` | gauge | bytes | `target` | The bytes in the target's spill that the proxy has not yet read back. |
+| `switchyard_spill_write_seconds` | summary | seconds | `target` | The time each write of a batch to the target's spill took, as a count, a sum and a maximum, without buckets. |
+| `switchyard_spill_lost_batches_total` | counter | batches | `target` | Batches lost to a spill that could not be read. |
+| `switchyard_parked_keys` | gauge | keys | `source` | The keys of snapshots that the cluster wrote while it was behind its spill and that its resync has not yet answered. |
+| `switchyard_parked_keys_lost_total` | counter | keys | `source` | Keys that the proxy could not park, such as when the disk was full; their snapshots stay stale on the other cluster. |
+| `switchyard_parked_resync_total` | counter | requests | `source`, `outcome` | Resync requests for parked keys that the proxy sent to the cluster: `accepted`, `retried` or `failed`. |
+| `switchyard_behind_spill_items_total` | counter | items | `source`, `type`, `action` | Items that the cluster wrote while it was behind its spill, by item type and `action`: `parked`, `dropped`, `forwarded` or `echoed`; a type of a newer extension appears with its first item. |
 | `switchyard_queue_dropped_items_total` | counter | items | `target` | Items dropped because a logout overtook them. |
 | `switchyard_delivery_attempts_total` | counter | attempts | `target`, `outcome` | Delivery attempts: `delivered`, `retried` or `failed`; a batch given up counts as `failed`. |
 | `switchyard_delivery_slot_seconds_total` | counter | seconds | `target` | The seconds that delivery slots were in use, summed over all slots. |

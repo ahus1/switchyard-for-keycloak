@@ -179,6 +179,14 @@ public interface SwitchyardEventStore {
     default void onWriteFailed(BiConsumer<ClusterName, FailedBatch> listener) {
     }
 
+    /** Called with the source cluster, the type and the action of items of a cluster behind its spill that the queue counted, once its lock is released, so a meter registers their series (R-MET-24). */
+    default void onBehindItem(BiConsumer<ClusterName, TargetStats.ItemAction> listener) {
+    }
+
+    /** Called with the target and the nanoseconds of each write of a batch to the spill, failed ones too; not under the queue's lock (R-MET-23). */
+    default void onSpillWrite(BiConsumer<ClusterName, Long> listener) {
+    }
+
     /** Stops the spill's threads and deletes its files. */
     default void close() {
     }

@@ -14,12 +14,15 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.ItemKind;
 
 /**
  * The proxy's meters, all registered at start with fixed tag values; the gauges read the state the proxy keeps already (R-MET-9, D-218).
@@ -46,11 +49,23 @@ public class ProxyMetrics {
     /** Around the default forward timeout, 200 ms; not configurable (R-MET-11). */
     private static final Duration[] LAG_BUCKETS = {Duration.ofMillis(25), Duration.ofMillis(50), Duration.ofMillis(100), Duration.ofMillis(200),
         Duration.ofMillis(500), Duration.ofMillis(1000)};
+    static final String QUEUE_MEMORY = "switchyard.queue.memory";
+    static final String QUEUE_MEMORY_LIMIT = "switchyard.queue.memory.limit";
+    static final String SPILL_DISK = "switchyard.spill.disk";
+    static final String SPILL_UNREAD = "switchyard.spill.unread";
+    static final String SPILL_WRITE = "switchyard.spill.write";
+    static final String SPILL_LOST_BATCHES = "switchyard.spill.lost.batches";
+    static final String BEHIND_SPILL_ITEMS = "switchyard.behind.spill.items";
+    static final String PARKED_KEYS = "switchyard.parked.keys";
+    static final String PARKED_RESYNC = "switchyard.parked.resync";
+    static final String PARKED_KEYS_LOST = "switchyard.parked.keys.lost";
     static final String HOLD_REQUESTS = "switchyard.hold.requests";
     static final String WRITES_REFUSED = "switchyard.writes.refused";
     static final String WRITES_UNKNOWN = "switchyard.writes.unknown";
     static final String UNKNOWN = "UNKNOWN";
 
+    private final Map<ClusterName, Timer> spillWrites = new EnumMap<>(ClusterName.class);
+    private final Map<BehindKey, FunctionCounter> behindItems = new ConcurrentHashMap<>();
     private final Map<ClusterName, Map<Boolean, Timer>> lags = new EnumMap<>(ClusterName.class);
     private final Clock clock;
     private final MeterRegistry registry;
@@ -63,17 +78,24 @@ public class ProxyMetrics {
 
     @Inject
     public ProxyMetrics(MeterRegistry registry, StateStore states, ReadinessMonitor readiness, CaptureMonitor captures,
-            SwitchyardEventStore store, SwitchyardConfig config, Clock clock,
+            SwitchyardEventStore store, SwitchyardConfig config, Clock clock, ParkedKeyResync resync,
             @ConfigProperty(name = "quarkus.application.version") String version) {
-        this(registry, version, states, readiness, captures::observed, store, config, clock);
+        this(registry, version, states, readiness, captures::observed, store, config, clock, resync::resyncs);
     }
 
     ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
             Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
+        this(registry, version, states, readiness, observed, store, config, clock, (cluster, outcome) -> 0L);
+    }
+
+    ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
+            Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock,
+            BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs) {
         this.clock = clock;
         this.registry = registry;
         registerState(registry, version, states, readiness, observed);
         registerQueues(registry, store, config, clock);
+        registerSpill(registry, store, config, resyncs);
     }
 
     /** Counts a batch the queue accepted or refused because it was full. */
@@ -164,6 +186,54 @@ public class ProxyMetrics {
             Gauge.builder(DELIVERY_CONCURRENCY, () -> config.delivery().concurrency()).tag("target", tag)
                     .description("The configured number of concurrent deliveries").register(registry);
         }
+    }
+
+    private void registerSpill(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config,
+            BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs) {
+        for (ClusterName cluster : ClusterName.values()) {
+            String tag = cluster.name();
+            Gauge.builder(QUEUE_MEMORY, () -> store.stats(cluster).memoryBytes()).tag("target", tag).baseUnit("bytes")
+                    .description("The JSON size of the batches in memory, which counts against switchyard.queue.memory-size").register(registry);
+            Gauge.builder(QUEUE_MEMORY_LIMIT, () -> config.queue().memorySize().asLongValue()).tag("target", tag).baseUnit("bytes")
+                    .description("The limit of the memory, switchyard.queue.memory-size").register(registry);
+            Gauge.builder(SPILL_DISK, () -> store.stats(cluster).diskBytes()).tag("target", tag).baseUnit("bytes")
+                    .description("The bytes the target's spill segments take on disk").register(registry);
+            Gauge.builder(SPILL_UNREAD, () -> store.stats(cluster).unreadBytes()).tag("target", tag).baseUnit("bytes")
+                    .description("The bytes in the target's spill not yet read back").register(registry);
+            spillWrites.put(cluster, Timer.builder(SPILL_WRITE).tag("target", tag)
+                    .description("The time each write of a batch to the target's spill took").register(registry));
+            FunctionCounter.builder(SPILL_LOST_BATCHES, store, s -> s.stats(cluster).lostBatches()).tag("target", tag)
+                    .description("Batches lost to a spill that could not be read").register(registry);
+            Gauge.builder(PARKED_KEYS, () -> store.stats(cluster).parkedKeys()).tag("source", tag)
+                    .description("The keys parked while the cluster was behind its spill and not yet answered").register(registry);
+            FunctionCounter.builder(PARKED_KEYS_LOST, store, s -> s.stats(cluster).lostKeys()).tag("source", tag)
+                    .description("The keys that could not be parked").register(registry);
+            for (ParkedKeyResync.Outcome outcome : ParkedKeyResync.Outcome.values()) {
+                FunctionCounter.builder(PARKED_RESYNC, resyncs, r -> r.apply(cluster, outcome)).tag("source", tag)
+                        .tag("outcome", outcome.name().toLowerCase(java.util.Locale.ROOT))
+                        .description("The resync requests for parked keys, by outcome").register(registry);
+            }
+        }
+        store.onSpillWrite((target, nanos) -> spillWrites.get(target).record(nanos, TimeUnit.NANOSECONDS));
+        for (ClusterName source : ClusterName.values()) {
+            for (String type : ItemKind.types()) {
+                for (SwitchyardEventStore.BehindAction action : InMemoryEventStore.behindActions(type)) {
+                    behindItems(registry, store, source, new TargetStats.ItemAction(type, action));
+                }
+            }
+        }
+        // a type this version does not know, from a newer extension, registers its series with its first item
+        store.onBehindItem((source, item) -> behindItems(registry, store, source, item));
+    }
+
+    private void behindItems(MeterRegistry registry, SwitchyardEventStore store, ClusterName source, TargetStats.ItemAction item) {
+        behindItems.computeIfAbsent(new BehindKey(source, item), key ->
+                FunctionCounter.builder(BEHIND_SPILL_ITEMS, store, s -> s.stats(source).behindSpillItems().getOrDefault(item, 0L))
+                        .tag("source", source.name()).tag("type", item.type()).tag("action", item.action().name().toLowerCase(java.util.Locale.ROOT))
+                        .description("Items of a cluster behind its spill, by item type and action").register(registry));
+    }
+
+    private record BehindKey(ClusterName source, TargetStats.ItemAction item) {
     }
 
     private static Counter receivedCounter(MeterRegistry registry, String target, String outcome) {

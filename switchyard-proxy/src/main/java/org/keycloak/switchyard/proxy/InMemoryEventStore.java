@@ -184,6 +184,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private final ObjectMapper mapper;
     private final List<BiConsumer<ClusterName, FailedBatch>> writeFailedListeners = new CopyOnWriteArrayList<>();
     private final RateLimitedLog droppedPutLog;
+    private final List<BiConsumer<ClusterName, TargetStats.ItemAction>> behindItemListeners = new CopyOnWriteArrayList<>();
+    private final List<BiConsumer<ClusterName, Long>> writeTimeListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<ClusterName>> readBackListeners = new CopyOnWriteArrayList<>();
     private SpillCipher cipher;
     private boolean closed;
@@ -278,8 +280,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             // the echo comes before the keys, which find the writer's queue full rather than the echo
             List<SwitchyardItem> echoedItems = echo(origin, stored, InMemoryEventStore::echoedBehindSpill);
             applySplit(origin, batch, split, logged);
-            countBehind(origin, stored.items(), BehindAction.FORWARDED);
-            countBehind(origin, echoedItems, BehindAction.ECHOED);
+            countBehind(origin, stored.items(), BehindAction.FORWARDED, logged);
+            countBehind(origin, echoedItems, BehindAction.ECHOED, logged);
             stored.items().stream().filter(i -> UserDelete.TYPE.equals(i.type())).forEach(logged.deletes::add);
         } else if (draining) {
             echo(origin, stored, InMemoryEventStore::isLogout);
@@ -333,7 +335,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private static boolean isLogout(SwitchyardItem item) {
-        return SessionLogout.TYPE.equals(item.type()) || UserLogout.TYPE.equals(item.type()) || GrantRevoke.TYPE.equals(item.type());
+        return isLogout(item.type());
+    }
+
+    private static boolean isLogout(String type) {
+        return SessionLogout.TYPE.equals(type) || UserLogout.TYPE.equals(type) || GrantRevoke.TYPE.equals(type);
     }
 
     // R-PRX-24: a user's deletion supersedes the user's snapshots as a logout supersedes sessions
@@ -425,7 +431,22 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** R-PRX-83: the terminal items that a cluster behind its spill also gets back, so that the state it catches up on ends too. */
     private static boolean echoedBehindSpill(SwitchyardItem item) {
-        return isLogout(item) || SingleUseRemove.TYPE.equals(item.type()) || UserDelete.TYPE.equals(item.type());
+        return echoedBehindSpill(item.type());
+    }
+
+    private static boolean echoedBehindSpill(String type) {
+        return isLogout(type) || SingleUseRemove.TYPE.equals(type) || UserDelete.TYPE.equals(type);
+    }
+
+    /** What the queue does with an item of the type that a cluster behind its spill wrote: the one source of the split (R-PRX-82, R-PRX-83) and of the series of the counter (R-MET-24). */
+    static List<BehindAction> behindActions(String type) {
+        if (SingleUsePut.TYPE.equals(type)) {
+            return List.of(BehindAction.DROPPED);
+        }
+        if (ItemKind.of(type) == ItemKind.STATE_SNAPSHOT) {
+            return List.of(BehindAction.PARKED);
+        }
+        return echoedBehindSpill(type) ? List.of(BehindAction.FORWARDED, BehindAction.ECHOED) : List.of(BehindAction.FORWARDED);
     }
 
     /**
@@ -471,9 +492,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         Set<ParkedKey> parked = new LinkedHashSet<>();
         List<SwitchyardItem> dropped = new ArrayList<>();
         for (SwitchyardItem item : batch.items()) {
-            if (SingleUsePut.TYPE.equals(item.type())) {
+            List<BehindAction> actions = behindActions(item.type());
+            if (actions.contains(BehindAction.DROPPED)) {
                 dropped.add(item);
-            } else if (ItemKind.of(item.type()) == ItemKind.STATE_SNAPSHOT) {
+            } else if (actions.contains(BehindAction.PARKED)) {
                 parkedItems.add(item);
                 parked.add(new ParkedKey(batch.realm(), item.userId(), isSync(item) ? clear(item).sessionId() : null));
             } else {
@@ -494,17 +516,19 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private void applySplit(Queue origin, SwitchyardBatch batch, BehindSplit split, Logged logged) {
-        countBehind(origin, split.parkedItems(), BehindAction.PARKED);
-        countBehind(origin, split.dropped(), BehindAction.DROPPED);
+        countBehind(origin, split.parkedItems(), BehindAction.PARKED, logged);
+        countBehind(origin, split.dropped(), BehindAction.DROPPED, logged);
         logged.droppedPuts.addAll(split.dropped());
         for (ParkedKey key : split.parked()) {
             park(batch.sourceCluster(), origin, key);
         }
     }
 
-    private static void countBehind(Queue origin, List<SwitchyardItem> items, BehindAction action) {
+    private static void countBehind(Queue origin, List<SwitchyardItem> items, BehindAction action, Logged logged) {
         for (SwitchyardItem item : items) {
-            origin.behindItems.merge(new TargetStats.ItemAction(item.type(), action), 1L, Long::sum);
+            TargetStats.ItemAction key = new TargetStats.ItemAction(item.type(), action);
+            origin.behindItems.merge(key, 1L, Long::sum);
+            logged.behindItems.add(key);
         }
     }
 
@@ -535,8 +559,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private final class Logged {
         final List<SwitchyardItem> deletes = new ArrayList<>();
         final List<SwitchyardItem> droppedPuts = new ArrayList<>();
+        /** The type and action of each item counted behind the spill, for the listeners that register their meters outside the lock. */
+        final Set<TargetStats.ItemAction> behindItems = new HashSet<>();
 
         void emit(SwitchyardBatch batch, Context context) {
+            for (TargetStats.ItemAction item : behindItems) {
+                behindItemListeners.forEach(listener -> listener.accept(batch.sourceCluster(), item));
+            }
             if (deletes.isEmpty() && droppedPuts.isEmpty()) {
                 return;
             }
@@ -883,7 +912,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failed.size(), queue.rejected,
                     queue.droppedItems, queue.echoedLogouts, queue.memoryBytes + spill.spilledBytes, oldest, oldestAccepted,
-                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
+                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
         }
     }
@@ -916,6 +945,16 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     @Override
     public void onWriteFailed(BiConsumer<ClusterName, FailedBatch> listener) {
         writeFailedListeners.add(listener);
+    }
+
+    @Override
+    public void onBehindItem(BiConsumer<ClusterName, TargetStats.ItemAction> listener) {
+        behindItemListeners.add(listener);
+    }
+
+    @Override
+    public void onSpillWrite(BiConsumer<ClusterName, Long> listener) {
+        writeTimeListeners.add(listener);
     }
 
     private void startEpisode(ClusterName target, Spill spill) {
@@ -993,6 +1032,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             Exception failure = null;
             long written = 0;
+            long started = System.nanoTime();
             try {
                 switch (work) {
                     // the one write of a batch; its duration is the seam of the write-time metric (R-MET-23)
@@ -1001,6 +1041,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 }
             } catch (IOException | RuntimeException e) {
                 failure = e;
+            }
+            if (work instanceof BatchWork) {
+                long nanos = System.nanoTime() - started;
+                writeTimeListeners.forEach(listener -> listener.accept(target, nanos));
             }
             FailedBatch failed = null;
             synchronized (lock) {

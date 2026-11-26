@@ -20,6 +20,7 @@ import java.util.OptionalLong;
  * @param memoryBytes       the JSON size of the batches in memory, which counts against {@code switchyard.queue.memory-size} (R-PRX-68)
  * @param spilledBytes      the JSON size of the batches handed to the spill's writer or written and not yet read back (R-PRX-70)
  * @param diskBytes         the bytes the target's spill segments take on disk, from counters (R-MET-23)
+ * @param unreadBytes      the bytes of complete records in the spill not yet read back, from counters (R-MET-23)
  * @param spilledBatches    their number; the pending count includes them
  * @param lostBatches       the batches lost to a spill that could not be read (R-PRX-80)
  * @param behindSpill       whether the cluster is behind its spill (D-226)
@@ -45,6 +46,7 @@ public record TargetStats(
         long memoryBytes,
         long spilledBytes,
         long diskBytes,
+        long unreadBytes,
         long spilledBatches,
         long lostBatches,
         boolean behindSpill,

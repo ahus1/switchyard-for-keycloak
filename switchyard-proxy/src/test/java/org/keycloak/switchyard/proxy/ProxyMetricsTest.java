@@ -6,12 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.RandomAccessFile;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
@@ -213,6 +217,123 @@ class ProxyMetricsTest {
         String text = prometheus.scrape();
         for (String le : new String[] {"0.025", "0.05", "0.1", "0.2", "0.5", "1.0"}) {
             assertTrue(text.contains("switchyard_replication_lag_seconds_bucket{draining=\"false\",target=\"GREEN\",le=\"" + le + "\","), le + "\n" + text);
+        }
+    }
+
+    @TempDir
+    Path dir;
+
+    private static void await(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "timed out");
+            Thread.sleep(2);
+        }
+    }
+
+    @Test
+    void spillMetersReadTheStoreAndTheWriterAndTheResyncs() throws Exception {
+        var spilling = new InMemoryEventStore(new InMemorySequencer(), clock, dir, new ObjectMapper().findAndRegisterModules());
+        var resyncs = new java.util.concurrent.atomic.AtomicLong();
+        var spillRegistry = new SimpleMeterRegistry();
+        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        try {
+            new ProxyMetrics(spillRegistry, "1.2.3", states, readiness, observed::get, spilling, config, clock,
+                    (cluster, outcome) -> cluster == ClusterName.GREEN && outcome == ParkedKeyResync.Outcome.RETRIED ? resyncs.get() : 0L);
+            for (int i = 0; i < 5; i++) {
+                spilling.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "b" + i), 100, limits, false);
+            }
+            await(() -> spilling.stats(ClusterName.GREEN).unreadBytes() > 0 && spillRegistry.get("switchyard.spill.write").tag("target", "GREEN").timer().count() == 2);
+
+            for (ClusterName source : ClusterName.values()) {
+                for (var series : new String[][] {{"USER_UPSERT", "parked"}, {"FEDERATED_USER_UPSERT", "parked"}, {"USER_SESSIONS", "parked"},
+                        {"SESSION_SYNC", "parked"}, {"SINGLE_USE_PUT", "dropped"}, {"TOKEN_REVOKE", "forwarded"}, {"STORED_EVENT", "forwarded"},
+                        {"STORED_ADMIN_EVENT", "forwarded"}, {"SESSION_LOGOUT", "forwarded"}, {"SESSION_LOGOUT", "echoed"}, {"USER_LOGOUT", "echoed"},
+                        {"GRANT_REVOKE", "echoed"}, {"SINGLE_USE_REMOVE", "echoed"}, {"USER_DELETE", "forwarded"}, {"USER_DELETE", "echoed"}}) {
+                    assertEquals(0, spillRegistry.get("switchyard.behind.spill.items").tags("source", source.name(), "type", series[0], "action", series[1])
+                            .functionCounter().count());
+                }
+            }
+            assertTrue(spillRegistry.find("switchyard.behind.spill.items").tags("type", "TOKEN_REVOKE", "action", "echoed").functionCounters().isEmpty());
+            assertTrue(spillRegistry.find("switchyard.behind.spill.items").tags("type", "USER_UPSERT", "action", "forwarded").functionCounters().isEmpty());
+
+            var stats = spilling.stats(ClusterName.GREEN);
+            assertEquals(300, spillRegistry.get("switchyard.queue.memory").tag("target", "GREEN").gauge().value());
+            assertEquals(0, spillRegistry.get("switchyard.queue.memory").tag("target", "BLUE").gauge().value());
+            assertEquals(config.queue().memorySize().asLongValue(), spillRegistry.get("switchyard.queue.memory.limit").tag("target", "GREEN").gauge().value());
+            assertEquals(config.queue().memorySize().asLongValue(), spillRegistry.get("switchyard.queue.memory.limit").tag("target", "BLUE").gauge().value());
+            assertTrue(stats.diskBytes() > 0);
+            assertEquals(stats.diskBytes(), spillRegistry.get("switchyard.spill.disk").tag("target", "GREEN").gauge().value());
+            assertEquals(stats.unreadBytes(), spillRegistry.get("switchyard.spill.unread").tag("target", "GREEN").gauge().value());
+            assertTrue(stats.unreadBytes() > 0 && stats.unreadBytes() <= stats.diskBytes());
+            var write = spillRegistry.get("switchyard.spill.write").tag("target", "GREEN").timer();
+            assertTrue(write.totalTime(java.util.concurrent.TimeUnit.NANOSECONDS) > 0 && write.max(java.util.concurrent.TimeUnit.NANOSECONDS) > 0);
+            assertEquals(0, spillRegistry.get("switchyard.spill.write").tag("target", "BLUE").timer().count());
+
+            spilling.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("u1"), new org.keycloak.switchyard.common.UserLogout("u2")),
+                    1, new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+            await(() -> spilling.stats(ClusterName.GREEN).keyBytes() > 0);
+            assertEquals(1, spillRegistry.get("switchyard.parked.keys").tag("source", "GREEN").gauge().value());
+            assertEquals(0, spillRegistry.get("switchyard.parked.keys").tag("source", "BLUE").gauge().value());
+            assertEquals(1, spillRegistry.get("switchyard.behind.spill.items")
+                    .tags("source", "GREEN", "type", "USER_UPSERT", "action", "parked").functionCounter().count());
+            assertEquals(1, spillRegistry.get("switchyard.behind.spill.items")
+                    .tags("source", "GREEN", "type", "USER_LOGOUT", "action", "forwarded").functionCounter().count());
+            assertEquals(1, spillRegistry.get("switchyard.behind.spill.items")
+                    .tags("source", "GREEN", "type", "USER_LOGOUT", "action", "echoed").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.behind.spill.items")
+                    .tags("source", "BLUE", "type", "USER_UPSERT", "action", "parked").functionCounter().count());
+
+            resyncs.set(3);
+            assertEquals(3, spillRegistry.get("switchyard.parked.resync").tags("source", "GREEN", "outcome", "retried").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.parked.resync").tags("source", "GREEN", "outcome", "accepted").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.parked.resync").tags("source", "GREEN", "outcome", "failed").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.parked.keys.lost").tag("source", "GREEN").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.spill.lost.batches").tag("target", "GREEN").functionCounter().count());
+
+            try (RandomAccessFile raf = new RandomAccessFile(dir.resolve("spill-GREEN-0.seg").toFile(), "rw")) {
+                long offset = SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3;
+                raf.seek(offset);
+                int b = raf.read();
+                raf.seek(offset);
+                raf.write(b ^ 0xff);
+            }
+            for (QueuedBatch claimed : spilling.claimNext(ClusterName.GREEN, 10)) {
+                spilling.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
+            }
+            await(() -> {
+                for (QueuedBatch claimed : spilling.claimNext(ClusterName.GREEN, 10)) {
+                    spilling.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
+                }
+                return spilling.stats(ClusterName.GREEN).lostBatches() > 0;
+            });
+            assertEquals(spilling.stats(ClusterName.GREEN).lostBatches(),
+                    (long) spillRegistry.get("switchyard.spill.lost.batches").tag("target", "GREEN").functionCounter().count());
+        } finally {
+            spilling.close();
+        }
+    }
+
+    @Test
+    void lostKeysAreCountedPerSourceCluster() throws Exception {
+        var spilling = new InMemoryEventStore(new InMemorySequencer(), clock, dir, new ObjectMapper().findAndRegisterModules());
+        var spillRegistry = new SimpleMeterRegistry();
+        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        try {
+            new ProxyMetrics(spillRegistry, "1.2.3", states, readiness, observed::get, spilling, config, clock);
+            for (int i = 0; i < 5; i++) {
+                spilling.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "b" + i), 100, limits, false);
+            }
+            spilling.channelWrite = (channel, buffer, position) -> {
+                throw new java.io.IOException("No space left on device");
+            };
+            spilling.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("u1")), 1,
+                    new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+            await(() -> spilling.stats(ClusterName.GREEN).lostKeys() == 1);
+            assertEquals(1, spillRegistry.get("switchyard.parked.keys.lost").tag("source", "GREEN").functionCounter().count());
+            assertEquals(0, spillRegistry.get("switchyard.parked.keys.lost").tag("source", "BLUE").functionCounter().count());
+        } finally {
+            spilling.close();
         }
     }
 }

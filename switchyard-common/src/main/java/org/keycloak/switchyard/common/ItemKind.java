@@ -27,6 +27,11 @@ public enum ItemKind {
             Map.entry(StoredEvent.TYPE, APPEND_ONLY),
             Map.entry(StoredAdminEvent.TYPE, APPEND_ONLY));
 
+    /** The item types this version knows. */
+    public static java.util.Set<String> types() {
+        return KINDS.keySet();
+    }
+
     /** The kind of an item type; a type this version does not know counts as a state snapshot, the side that is never forwarded late (D-229). */
     public static ItemKind of(String type) {
         return KINDS.getOrDefault(type, STATE_SNAPSHOT);
