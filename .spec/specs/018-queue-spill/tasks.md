@@ -1,6 +1,6 @@
 # 018 Queue spill: tasks
 
-Status: approved; in implementation.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the option that turns the spill off and the alert's threshold, then the common types and the extension, the proxy, the dashboards and the sandbox, the end-to-end test and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-230.
+All tasks are done, and the feature is accepted.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -106,7 +106,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-231.
   Done when: the plan's tests for `R-PRE-16` pass, the reference lists the check, and the full verify is green.
 
-- [ ] **T-230 Guides and closing.**
+- [x] **T-230 Guides and closing.**
   The operations and architecture guides, the reference, the threat model, the release notes, the README's `L-4`, the PRFAQ, the feedback page, `L-40` and `L-41` in the known limitations, the decisions in the log, the roadmap's 2i, the code map, and the review of the living documents against the feature's commits (`R-DOC-51` … `R-DOC-57`).
   Prerequisites: T-229, T-231, T-232.
   Done when: markdownlint, lychee and `CheckIds.java` pass, the extended tests are green, and the spec, plan and tasks are accepted with all tasks done.

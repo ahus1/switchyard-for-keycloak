@@ -1613,9 +1613,9 @@ Delivery and switching:
 - One user's changes are applied on the other cluster one at a time, in order, so a user that changes very often, or a slow target, makes that user's batches wait in the queue and arrive later. <!-- L-1 -->
   The total throughput is bounded by the [concurrent deliveries](reference.md#options-of-the-proxy) per target.
   Outside a switch, the proxy answers the extension once a batch is queued; while a switch drains, a batch that exceeds the forward timeout queues up and is delivered later, so the other cluster shows the change later.
-- The proxy runs as a single instance and keeps its queue in memory, so it is a single point of failure for public traffic during the migration window. <!-- L-4 -->
-  A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes.
-  A graceful stop logs each lost batch with the users and sessions to resync; a crash or a forced kill does not, so a sign-out or a revocation in a lost batch does not hold on the other cluster, and no log line names it.
+- The proxy runs as a single instance and keeps its queue in memory and its [spill](#memory-and-disk), so it is a single point of failure for public traffic during the migration window. <!-- L-4 -->
+  A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes, in memory and in the spill files, which the proxy deletes when it starts.
+  A graceful stop logs each lost batch in memory with the users and sessions to resync, and per cluster the number and `seqId` range of its spilled batches; a crash or a forced kill does not, so a sign-out or a revocation in a lost batch does not hold on the other cluster, and no log line names it.
   While `BLUE` is active, restore the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the crash, see [After a proxy restart](#after-a-proxy-restart).
   Several proxy instances run only while Switchyard sleeps, and you [replace the proxy](#replace-the-proxy) only then.
 - While two proxy instances run, for example during a rolling update of the proxy, each writes the whole state file, so one can drop the other's change of the mode or the capture state and its timeline entry. <!-- L-33 -->
