@@ -12,7 +12,6 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jboss.logging.Logger;
@@ -44,6 +43,7 @@ public class Ingestion {
     private final StateStore modes;
     private final Tracing tracing;
     private final ProxyMetrics metrics;
+    private final SpillDirectory spill;
     private final Object claimLock;
     private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
     private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
@@ -51,7 +51,7 @@ public class Ingestion {
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
             Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
-            ProxyMetrics metrics) {
+            ProxyMetrics metrics, SpillDirectory spill) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;
@@ -62,7 +62,18 @@ public class Ingestion {
         this.modes = modes;
         this.tracing = tracing;
         this.metrics = metrics;
+        this.spill = spill;
         this.claimLock = deliverer.claimLock();
+    }
+
+    /** The unserved cluster of a stable mode, the only one that may spill (R-PRX-68, D-223). */
+    private static boolean mayBeSpilled(Mode mode, ClusterName target) {
+        return mode == Mode.BLUE && target == ClusterName.GREEN || mode == Mode.GREEN && target == ClusterName.BLUE;
+    }
+
+    private SwitchyardEventStore.Limits limits(Mode mode, ClusterName target) {
+        return new SwitchyardEventStore.Limits(config.queue().memorySize().asLongValue(), config.queue().maxSize().asLongValue(),
+                spill.enabled() && mayBeSpilled(mode, target));
     }
 
     /**
@@ -95,7 +106,7 @@ public class Ingestion {
      * While draining, in the closing step and in an entry step toward the batch's target, it delivers the batch and answers with its outcome,
      * or with {@code QUEUED} once the forward timeout expires.
      * The future completes with the outcome known at that time and never fails for delivery reasons;
-     * it fails with {@link QueueFullException} when the target's queue already holds the configured maximum (R-DLV-10).
+     * it fails with {@link QueueFullException} when the target's queue is at its limit in force or its spill's writer is behind (R-DLV-10, R-PRX-86).
      *
      * @param size the size of the batch's JSON, which counts towards the queue's limit
      */
@@ -112,23 +123,31 @@ public class Ingestion {
         ClusterName target = batch.sourceCluster().peer();
         long seqId;
         Optional<QueuedBatch> claimed = Optional.empty();
-        boolean draining = modes.current().mode().draining();
+        Mode mode = modes.current().mode();
+        boolean draining = mode.draining();
         boolean beforeAnswer = draining || cutover.entering() == target;
+        SwitchyardEventStore.Limits limits = limits(mode, target);
         synchronized (claimLock) {
-            OptionalLong stored = store.store(batch, size, config.queue().maxSize().asLongValue(), draining, traced);
-            if (stored.isEmpty()) {
+            SwitchyardEventStore.Stored stored = store.store(batch, size, limits, draining, traced);
+            if (!stored.accepted()) {
+                String reason;
+                if (stored.rejection() == SwitchyardEventStore.Rejection.WRITER_BEHIND) {
+                    reason = "the spill's disk for " + target + " is behind: too many batches wait for its writer";
+                } else {
+                    reason = "the queue for " + target + " is full (switchyard.queue." + (limits.maySpill() ? "max-size" : "memory-size") + ")";
+                }
                 if (full.add(target)) {
-                    LOG.warnf("The queue for %s is full (switchyard.queue.max-size) and rejects batches; the SPI logs each with its resync body", target);
+                    LOG.warnf("%s, and the proxy rejects batches; the SPI logs each with its resync body", reason);
                 }
                 metrics.received(target, false);
                 tracing.endIngest(traced, "rejected");
-                return Future.failedFuture(new QueueFullException("the queue for " + target + " is full (switchyard.queue.max-size)"));
+                return Future.failedFuture(new QueueFullException(reason));
             }
             if (full.remove(target)) {
                 LOG.infof("The queue for %s accepts batches again", target);
             }
             metrics.received(target, true);
-            seqId = stored.getAsLong();
+            seqId = stored.seqId();
             tracing.setSeqId(traced, seqId);
             if (beforeAnswer) {
                 synchronous.put(seqId, target);

@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.batch;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Rejection;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Stored;
+
+/** The queue's spill in the store, with a memory size of a few batches of 100 bytes (R-PRX-68 … R-PRX-70, R-PRX-78, R-PRX-79, R-PRX-86, R-DLV-10, R-TST-7). */
+class SpillTest {
+
+    private static final ClusterName TARGET = ClusterName.GREEN;
+    private static final Limits THREE = new Limits(300, 100_000, true);
+
+    @TempDir
+    Path dir;
+
+    private InMemoryEventStore store;
+
+    @BeforeEach
+    void open() {
+        store = new InMemoryEventStore(new InMemorySequencer(), java.time.Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
+    }
+
+    @AfterEach
+    void close() {
+        store.close();
+    }
+
+    private Stored put(String user, Limits limits) {
+        return store.store(batch(ClusterName.BLUE, user), 100, limits, false);
+    }
+
+    private long putOk(String user, Limits limits) {
+        return put(user, limits).seqIdOrThrow();
+    }
+
+    private TargetStats stats() {
+        return store.stats(TARGET);
+    }
+
+    @FunctionalInterface
+    private interface Check {
+        boolean holds() throws Exception;
+    }
+
+    private static void await(String what, Check condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!condition.holds()) {
+            assertTrue(System.nanoTime() < deadline, "timed out waiting for " + what);
+            Thread.sleep(2);
+        }
+    }
+
+    private void complete(long seqId) {
+        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+    }
+
+    private List<String> files() throws IOException {
+        try (Stream<Path> list = Files.list(dir)) {
+            return list.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    private static boolean threadRuns(String name) {
+        return Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals(name) && t.isAlive());
+    }
+
+    @Test
+    void deliversInSeqIdOrderAcrossMemorySpillAndBackAndSwitchesBackToMemory() throws Exception {
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            stored.add(putOk("u" + i, THREE));
+        }
+
+        TargetStats spilled = stats();
+        assertEquals(300, spilled.memoryBytes());
+        assertEquals(700, spilled.spilledBytes());
+        assertEquals(7, spilled.spilledBatches());
+        assertEquals(10, spilled.pending(), "a spilled batch is queued");
+        assertEquals(1000, spilled.openBytes());
+        assertEquals(stored.getFirst(), spilled.oldestPendingSeqId().getAsLong());
+
+        List<Long> delivered = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (delivered.size() < 10) {
+            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered);
+            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
+                delivered.add(claimed.seqId());
+                complete(claimed.seqId());
+            }
+            Thread.sleep(1);
+        }
+
+        assertEquals(stored, delivered);
+        assertEquals(0, stats().spilledBatches());
+        assertEquals(List.of(), files(), "the segments are deleted once read back");
+        putOk("after", THREE);
+        assertEquals(100, stats().memoryBytes(), "the target queues in memory again");
+        assertEquals(0, stats().spilledBatches());
+    }
+
+    @Test
+    void readsBackOnlyOnceMemoryIsBelowHalfAndThenUpToTheMemorySize() throws Exception {
+        Limits four = new Limits(400, 100_000, true);
+        for (int i = 0; i < 8; i++) {
+            putOk("u" + i, four);
+        }
+        await("the writes", () -> bytesOnDisk() > 4 * 100);
+
+        complete(store.claimNext(TARGET, 1).getFirst().seqId());
+        complete(store.claimNext(TARGET, 1).getFirst().seqId());
+        Thread.sleep(150);
+        assertEquals(200, stats().memoryBytes());
+        assertEquals(4, stats().spilledBatches(), "half of the memory size is not below half");
+
+        complete(store.claimNext(TARGET, 1).getFirst().seqId());
+        await("the refill up to the memory size", () -> stats().memoryBytes() == 400);
+        assertEquals(1, stats().spilledBatches());
+        assertEquals(100, stats().spilledBytes());
+    }
+
+    private long bytesOnDisk() throws IOException {
+        long sum = 0;
+        for (String file : files()) {
+            sum += Files.size(dir.resolve(file));
+        }
+        return sum;
+    }
+
+    @Test
+    void aKeyClaimedInMemoryHoldsASpilledBatchOfTheSameKeyOnceItIsReadBack() throws Exception {
+        long a1 = putOk("a", THREE);
+        long f1 = putOk("f1", THREE);
+        long f2 = putOk("f2", THREE);
+        long a2 = putOk("a", THREE);
+        long f3 = putOk("f3", THREE);
+        assertEquals(List.of(a1, f1, f2), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
+
+        complete(f1);
+        complete(f2);
+        await("the read back", () -> stats().spilledBatches() == 0);
+
+        assertEquals(List.of(f3), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList(), "a2 waits for a1");
+        assertTrue(store.hasOpen(TARGET, java.util.Set.of("u:a")));
+        complete(a1);
+        assertEquals(List.of(a2), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
+    }
+
+    @Test
+    void theLimitInForceDependsOnWhetherTheTargetMaySpill() {
+        Limits noSpill = new Limits(300, 500, false);
+        for (int i = 0; i < 3; i++) {
+            putOk("u" + i, noSpill);
+        }
+        Stored full = put("x", noSpill);
+        assertEquals(Rejection.QUEUE_FULL, full.rejection(), "the memory size bounds a target that may not spill, the maximum is ignored");
+        assertEquals(1, stats().rejected());
+        assertEquals(0, stats().spilledBatches());
+        assertTrue(store.store(batch(ClusterName.GREEN, "y"), 100, noSpill, false).accepted(), "each target has its own limit");
+
+        Limits spill = new Limits(300, 700, true);
+        putOk("s1", spill);
+        assertEquals(1, stats().spilledBatches(), "the memory is full, so the batch spills");
+        // the call that says the target may not spill is bounded by the memory size, over all queued bytes
+        assertEquals(Rejection.QUEUE_FULL, put("s2", noSpill).rejection());
+        assertEquals(2, stats().rejected());
+        putOk("s3", spill);
+        putOk("s4", spill);
+        assertEquals(3, stats().spilledBatches());
+        assertEquals(600, stats().openBytes());
+        putOk("s5", spill);
+        assertEquals(Rejection.QUEUE_FULL, put("s6", spill).rejection(), "memory and spill together reach the maximum");
+        assertEquals(3, stats().rejected());
+    }
+
+    @Test
+    void answersAtTheHandOffWithoutWaitingForTheWriteAndRejectsBeyondTheBound() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch gate = new CountDownLatch(1);
+        store.channelWrite = (channel, buffer, position) -> {
+            entered.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+            return channel.write(buffer, position);
+        };
+        store.maxHandoffs = 3;
+
+        for (int i = 0; i < 3; i++) {
+            putOk("m" + i, THREE);
+        }
+        long first = putOk("h1", THREE);
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        long second = putOk("h2", THREE);
+        long third = putOk("h3", THREE);
+        assertTrue(first < second && second < third);
+        assertEquals(3, stats().spilledBatches(), "the batch is queued while its write is blocked");
+
+        Stored behind = put("h4", THREE);
+        assertEquals(Rejection.WRITER_BEHIND, behind.rejection());
+        assertEquals(1, stats().rejected());
+        assertEquals(300, stats().spilledBytes());
+        assertTrue(store.store(batch(ClusterName.GREEN, "other"), 100, THREE, false).accepted(), "the bound is per target");
+
+        gate.countDown();
+        await("the hand-offs written", () -> put("h5", THREE).accepted());
+    }
+
+    @Test
+    void aFailedWriteIsCountedAsFailedFreesItsAccountingAndReportsTheResyncBody() throws Exception {
+        AtomicInteger writes = new AtomicInteger();
+        CountDownLatch fail = new CountDownLatch(1);
+        store.channelWrite = (channel, buffer, position) -> {
+            if (writes.incrementAndGet() == 1) {
+                try {
+                    fail.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                throw new IOException("No space left on device");
+            }
+            return channel.write(buffer, position);
+        };
+        List<FailedBatch> reported = new CopyOnWriteArrayList<>();
+        store.onWriteFailed((target, failed) -> reported.add(failed));
+        Limits limits = new Limits(300, 500, true);
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            stored.add(putOk("u" + i, limits));
+        }
+        assertEquals(Rejection.QUEUE_FULL, put("full", limits).rejection());
+        fail.countDown();
+
+        await("the failure", () -> !reported.isEmpty());
+
+        FailedBatch failed = reported.getFirst();
+        assertEquals(stored.get(3), failed.seqId());
+        assertTrue(failed.reason().contains("No space left on device"), failed.reason());
+        assertNotNull(failed.resync());
+        assertEquals("realm", failed.realm());
+        TargetStats stats = stats();
+        assertEquals(1, stats.failed());
+        assertEquals(1, stats.spilledBatches());
+        assertEquals(100, stats.spilledBytes());
+        assertEquals(400, stats.openBytes());
+        assertTrue(stats.lastError().contains("No space left on device"));
+        assertEquals(List.of(failed), store.failed(TARGET));
+        assertTrue(put("fits", limits).accepted(), "the accounting of the failed batch is free");
+
+        List<Long> delivered = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (delivered.size() < 5) {
+            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered);
+            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
+                delivered.add(claimed.seqId());
+                complete(claimed.seqId());
+            }
+            Thread.sleep(1);
+        }
+        assertEquals(List.of(stored.get(0), stored.get(1), stored.get(2), stored.get(4)), delivered.subList(0, 4), "the rest keeps its order");
+    }
+
+    @Test
+    void anUnreadableRecordLosesTheUnreadBatchesDeletesTheFilesAndTheTargetSpillsAgain() throws Exception {
+        long writtenFirst = putOk("u0", THREE);
+        for (int i = 1; i < 6; i++) {
+            putOk("u" + i, THREE);
+        }
+        Path segment = dir.resolve("spill-GREEN-0.seg");
+        await("the records written", () -> files().contains(segment.getFileName().toString()) && Files.size(segment) > 3 * 100);
+        try (RandomAccessFile file = new RandomAccessFile(segment.toFile(), "rw")) {
+            file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
+            int b = file.read();
+            file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
+            file.write(b ^ 0xff);
+        }
+
+        List<QueuedBatch> inMemory = store.claimNext(TARGET, 10);
+        assertEquals(3, inMemory.size());
+        assertEquals(writtenFirst, inMemory.getFirst().seqId());
+        inMemory.forEach(q -> complete(q.seqId()));
+
+        await("the loss", () -> stats().lostBatches() == 3);
+        assertEquals(0, stats().spilledBatches());
+        assertEquals(0, stats().spilledBytes());
+        await("the files deleted", () -> files().isEmpty());
+        long again = putOk("u9", new Limits(100, 100_000, true));
+        long spilledAgain = putOk("u10", new Limits(100, 100_000, true));
+        assertEquals(List.of(again), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
+        complete(again);
+        await("the next episode reads back", () -> store.claimNext(TARGET, 10).stream().anyMatch(q -> q.seqId() == spilledAgain));
+    }
+
+    @Test
+    void theThreadsStartAtTheFirstSpillAndStopWhenTheStoreCloses() throws Exception {
+        assertFalse(threadRuns("switchyard-spill-writer-GREEN"));
+        for (int i = 0; i < 4; i++) {
+            putOk("u" + i, THREE);
+        }
+        assertTrue(threadRuns("switchyard-spill-writer-GREEN"));
+        assertTrue(threadRuns("switchyard-spill-reader-GREEN"));
+        assertFalse(threadRuns("switchyard-spill-writer-BLUE"), "only the target that spills has threads");
+
+        store.close();
+
+        assertFalse(threadRuns("switchyard-spill-writer-GREEN"));
+        assertFalse(threadRuns("switchyard-spill-reader-GREEN"));
+        assertEquals(List.of(), files());
+    }
+
+    @Test
+    void anEchoBehindASpillingOriginGoesThroughTheSpillAndNeverPassesAnOlderBatchOfItsKey() throws Exception {
+        CountDownLatch gate = new CountDownLatch(1);
+        store.channelWrite = (channel, buffer, position) -> {
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+            return channel.write(buffer, position);
+        };
+        Limits two = new Limits(200, 100_000, true);
+        List<Long> expected = new ArrayList<>();
+        for (String user : List.of("a", "b", "u")) {
+            expected.add(store.store(batch(ClusterName.GREEN, user), 100, two, false).seqIdOrThrow());
+        }
+        TargetStats origin = store.stats(ClusterName.BLUE);
+        assertEquals(1, origin.spilledBatches());
+
+        long original = store.store(InMemoryEventStoreTest.itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")), 100, THREE, true).seqIdOrThrow();
+        TargetStats afterEcho = store.stats(ClusterName.BLUE);
+        assertEquals(2, afterEcho.spilledBatches(), "the echo waits behind the spilled batch");
+        assertEquals(100, afterEcho.spilledBytes(), "an echo has no size, in memory or in the spill");
+        assertEquals(1, afterEcho.echoedLogouts());
+        assertEquals(List.of(expected.get(0), expected.get(1)), store.claimNext(ClusterName.BLUE, 10).stream().map(QueuedBatch::seqId).toList());
+
+        gate.countDown();
+        List<Long> delivered = new ArrayList<>(List.of(expected.get(0), expected.get(1)));
+        store.complete(expected.get(0), DeliveryOutcome.APPLIED, null);
+        store.complete(expected.get(1), DeliveryOutcome.APPLIED, null);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (delivered.size() < 4) {
+            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered);
+            for (QueuedBatch claimed : store.claimNext(ClusterName.BLUE, 10)) {
+                delivered.add(claimed.seqId());
+                store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
+            }
+            Thread.sleep(1);
+        }
+        assertEquals(expected.get(2), delivered.get(2));
+        assertTrue(delivered.get(3) > original, "the echo comes after the batch of its key");
+    }
+
+    @Test
+    void aNewEpisodeNumbersItsSegmentsAfterTheLastOneSoItNeverMeetsFilesNotYetDeleted() throws Exception {
+        for (int i = 0; i < 4; i++) {
+            putOk("u" + i, THREE);
+        }
+        for (int round = 0; round < 3 && stats().spilledBatches() > 0; round++) {
+            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
+                complete(claimed.seqId());
+            }
+            Thread.sleep(20);
+        }
+        await("the first episode is read back", () -> {
+            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
+                complete(claimed.seqId());
+            }
+            return stats().pending() == 0 && stats().spilledBatches() == 0;
+        });
+        await("its files are deleted", () -> files().isEmpty());
+        for (int i = 0; i < 4; i++) {
+            putOk("v" + i, THREE);
+        }
+        await("the second episode writes", () -> !files().isEmpty());
+        assertFalse(files().contains("spill-GREEN-0.seg"), files().toString());
+    }
+
+    @Test
+    void aWriteBlockedPastTheShutdownStillCleansItsFilesWhenItReturns() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch gate = new CountDownLatch(1);
+        store.channelWrite = (channel, buffer, position) -> {
+            entered.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+            return channel.write(buffer, position);
+        };
+        for (int i = 0; i < 4; i++) {
+            putOk("u" + i, THREE);
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+        long start = System.nanoTime();
+        store.close();
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(8), "the shutdown does not wait for the write");
+        assertTrue(threadRuns("switchyard-spill-writer-GREEN"));
+
+        gate.countDown();
+        await("the writer stops", () -> !threadRuns("switchyard-spill-writer-GREEN"));
+        await("its files are deleted", () -> files().isEmpty());
+    }
+}

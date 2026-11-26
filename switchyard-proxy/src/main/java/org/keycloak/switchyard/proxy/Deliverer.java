@@ -69,6 +69,7 @@ public class Deliverer {
         for (ClusterName name : ClusterName.values()) {
             slots.put(name, new AtomicInteger());
         }
+        store.onWriteFailed(this::writeFailed);
     }
 
     @PreDestroy
@@ -189,14 +190,23 @@ public class Deliverer {
         for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
             attempts.remove(batch.seqId());
             metrics.attempt(target, DeliveryOutcome.FAILED);
-            String resync;
-            try {
-                resync = mapper.writeValueAsString(batch.resync());
-            } catch (Exception e) {
-                resync = "{}";
-            }
             LOG.warnf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; to resync, send %s",
-                    batch.batchId(), batch.seqId(), target, batch.reason(), resync);
+                    batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
+        }
+    }
+
+    /** R-PRX-79: a batch whose write to the target's spill failed is counted as failed, as a batch given up is, and logged with its resync body. */
+    private void writeFailed(ClusterName target, FailedBatch batch) {
+        metrics.attempt(target, DeliveryOutcome.FAILED);
+        LOG.warnf("Gave up spilling batch %s (seqId %d) for cluster %s: %s; to resync, send %s",
+                batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
+    }
+
+    private String resyncJson(FailedBatch batch) {
+        try {
+            return mapper.writeValueAsString(batch.resync());
+        } catch (Exception e) {
+            return "{}";
         }
     }
 

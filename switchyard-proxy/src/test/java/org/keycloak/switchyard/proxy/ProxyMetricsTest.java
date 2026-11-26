@@ -134,9 +134,9 @@ class ProxyMetricsTest {
         assertEquals(1000, value("switchyard.queue.limit", "target", "GREEN"));
         assertEquals(5, value("switchyard.delivery.concurrency", "target", "BLUE"));
 
-        store.store(batch("a", "a1"), 120, 1000, false);
+        store.store(batch("a", "a1"), 120, SwitchyardEventStore.Limits.inMemory(1000), false);
         clock.advance(Duration.ofSeconds(5));
-        long second = store.store(batch("b", "b1"), 80, 1000, false).orElseThrow();
+        long second = store.store(batch("b", "b1"), 80, SwitchyardEventStore.Limits.inMemory(1000), false).seqIdOrThrow();
         store.claimNext(ClusterName.GREEN, 1);
         clock.advance(Duration.ofSeconds(2));
 
@@ -151,7 +151,7 @@ class ProxyMetricsTest {
     void droppedItemsFollowTheStore() {
         var dropped = registry.get("switchyard.queue.dropped.items").tag("target", "GREEN").functionCounter();
         assertEquals(0, dropped.count());
-        store.store(batch("a", "a1"), 10, 1000, false);
+        store.store(batch("a", "a1"), 10, SwitchyardEventStore.Limits.inMemory(1000), false);
         store.claimNext(ClusterName.GREEN, 1);
         assertEquals(store.stats(ClusterName.GREEN).droppedItems(), (long) dropped.count());
     }

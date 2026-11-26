@@ -39,6 +39,7 @@ public class DeliveryWorker {
     @PostConstruct
     public void start() {
         readiness.onReady(this::wake);
+        store.onReadBack(this::wake);
         deliverer.onFinished(this::wake);
         timerId = vertx.setPeriodic(Math.max(1, config.delivery().pollInterval().toMillis()), id -> {
             for (ClusterName target : ClusterName.values()) {

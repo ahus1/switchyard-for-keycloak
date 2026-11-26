@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -28,8 +30,12 @@ class StateBeans {
 
     @Produces
     @ApplicationScoped
-    SwitchyardEventStore eventStore(Sequencer sequencer, Clock clock) {
-        return new InMemoryEventStore(sequencer, clock);
+    SwitchyardEventStore eventStore(Sequencer sequencer, Clock clock, SpillDirectory spill, ObjectMapper mapper) {
+        return new InMemoryEventStore(sequencer, clock, spill.enabled() ? spill.directory() : null, mapper);
+    }
+
+    void closeEventStore(@Disposes SwitchyardEventStore store) {
+        store.close();
     }
 
     /** Created at startup, so a state directory or file the proxy cannot use stops it (R-PRX-30, R-PRX-34). */

@@ -60,17 +60,26 @@ public final class SegmentFiles {
     private final Cipher writerCipher;
     private final AtomicLong readBytes = new AtomicLong();
 
-    private volatile End published = new End(0, 0);
+    private volatile End published;
     private volatile long writtenBytes;
     ChannelWrite channelWrite = FileChannel::write;
 
-    // Writer thread only.
-    private long writeSegment;
+    private final long firstSegment;
+
+    // Writer thread only, but read by whoever ends the episode.
+    private volatile long writeSegment;
     private long writeOffset;
     private FileChannel writeChannel;
     private FileChannel aheadChannel;
 
     SegmentFiles(Path directory, LongFunction<String> naming, SpillCipher spillCipher, long segmentBytes) {
+        this(directory, naming, spillCipher, segmentBytes, 0);
+    }
+
+    SegmentFiles(Path directory, LongFunction<String> naming, SpillCipher spillCipher, long segmentBytes, long firstSegment) {
+        this.firstSegment = firstSegment;
+        this.writeSegment = firstSegment;
+        this.published = new End(firstSegment, 0);
         this.directory = directory;
         this.naming = naming;
         this.spillCipher = spillCipher;
@@ -80,7 +89,21 @@ public final class SegmentFiles {
 
     /** The segments {@code spill-<target>-<n>.seg} of 64 MiB. */
     public static SegmentFiles segments(Path directory, String target, SpillCipher cipher) {
-        return new SegmentFiles(directory, n -> "spill-" + target + "-" + n + ".seg", cipher, SEGMENT_BYTES);
+        return segments(directory, target, cipher, 0);
+    }
+
+    /** The segments, numbered from {@code firstSegment}, so that a later run of a target never meets the files of an earlier one that are not yet deleted. */
+    public static SegmentFiles segments(Path directory, String target, SpillCipher cipher, long firstSegment) {
+        return new SegmentFiles(directory, n -> "spill-" + target + "-" + n + ".seg", cipher, SEGMENT_BYTES, firstSegment);
+    }
+
+    /** The number after every segment this instance has used or opened ahead; the writer must be idle. */
+    long nextFreeSegment() {
+        long highest = writeSegment;
+        for (long segment : existing) {
+            highest = Math.max(highest, segment);
+        }
+        return highest + 1;
     }
 
     /** The single file {@code keys-<cluster>.dat}. */
@@ -212,7 +235,7 @@ public final class SegmentFiles {
     public final class Reader implements AutoCloseable {
 
         private final Cipher cipher = spillCipher.newCipher();
-        private long segment;
+        private long segment = firstSegment;
         private long offset;
         private long lastSeqId = Long.MIN_VALUE;
         private FileChannel channel;

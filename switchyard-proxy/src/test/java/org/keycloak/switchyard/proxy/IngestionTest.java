@@ -215,12 +215,17 @@ class IngestionTest {
         final AtomicInteger arrivals = new AtomicInteger();
         volatile Promise<Void> gate;
         final ReadinessMonitor readiness = new ReadinessMonitor();
-        final SwitchyardEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        final InMemoryEventStore own;
         final Deliverer deliverer;
         final DeliveryWorker worker;
         final Ingestion ingestion;
 
         Harness(Mode mode, String forwardTimeout) throws Exception {
+            this(mode, forwardTimeout, null);
+        }
+
+        Harness(Mode mode, String forwardTimeout, java.nio.file.Path spillDirectory) throws Exception {
+            own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), spillDirectory, mapper);
             server = vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
                 arrivals.incrementAndGet();
                 Promise<Void> held = gate;
@@ -236,6 +241,7 @@ class IngestionTest {
             properties.put("switchyard.clusters.green.url", "http://localhost:" + server.actualPort());
             properties.put("switchyard.forward-timeout", forwardTimeout);
             properties.put("switchyard.delivery.poll-interval", "1h");
+            properties.put("switchyard.queue.memory-size", "150");
             SwitchyardConfig config = ConfigTest.map(properties);
             readiness.update(ClusterName.BLUE, true);
             readiness.update(ClusterName.GREEN, true);
@@ -243,7 +249,8 @@ class IngestionTest {
             deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing, metrics);
             worker = new DeliveryWorker(vertx, config, own, readiness, deliverer);
             worker.start();
-            ingestion = new Ingestion(own, readiness, deliverer, worker, cutover, vertx, config, new InMemoryStateStore(mode, Clock.systemUTC()), tracing, metrics);
+            ingestion = new Ingestion(own, readiness, deliverer, worker, cutover, vertx, config, new InMemoryStateStore(mode, Clock.systemUTC()), tracing, metrics,
+                    spillDirectory == null ? new SpillDirectory("", 0, 1024) : new SpillDirectory(spillDirectory.toString(), 1L << 30, 1024));
         }
 
         IngestResponse ingest(ClusterName source) throws Exception {
@@ -256,6 +263,7 @@ class IngestionTest {
 
         @Override
         public void close() throws Exception {
+            own.close();
             worker.close();
             deliverer.close();
             server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -336,6 +344,34 @@ class IngestionTest {
                 cutover.endEntry();
             }
             assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome(), "back to answering after queueing once the entry step ends");
+        }
+    }
+
+    @Test
+    void answersAtTheHandOffNotAfterTheWriteAndRejectsWhenTheWriterIsBehind(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
+            var release = new java.util.concurrent.CountDownLatch(1);
+            harness.own.channelWrite = (channel, buffer, position) -> {
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return channel.write(buffer, position);
+            };
+            harness.own.maxHandoffs = 1;
+            harness.gate = Promise.promise();
+
+            assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome());
+            assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome(), "answered while the write is blocked");
+            var e = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class, () -> harness.ingest(ClusterName.BLUE));
+            assertTrue(e.getCause() instanceof Ingestion.QueueFullException);
+            assertTrue(e.getCause().getMessage().contains("spill's disk"), e.getCause().getMessage());
+            assertEquals(1, harness.own.stats(ClusterName.GREEN).rejected());
+
+            release.countDown();
+            harness.gate.complete();
+            await(() -> harness.delivered(ClusterName.GREEN) == 2);
         }
     }
 }

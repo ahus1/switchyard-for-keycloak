@@ -26,7 +26,7 @@ class AdviceTest {
 
     private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
         var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L), true, 5L, REFRESH);
-        var stats = new TargetStats(pending, 0, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), null);
+        var stats = new TargetStats(pending, 0, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, null);
         return new Advice.ClusterInput(ready, new CaptureMonitor.Observed(report, ready, null), stats, pending);
     }
 

@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-221.
+Next: T-223.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -46,7 +46,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   `SegmentFiles` with the record layout, AES-GCM with the nonce of `D-225`, the published end, the next segment opened ahead, the deletion of read segments, the truncation after a failed write, and owner-only modes (`R-PRX-68`, `R-PRX-71`, `R-PRX-76`, `R-PRX-77`, `R-PRX-79`).
   Done when: `SegmentFilesTest` covers the layout, a read stopping at the published end, segments of a small test size, a tampered and a swapped record refused, the truncation, and the file modes.
 
-- [ ] **T-221 The spill in the store.**
+- [x] **T-221 The spill in the store.**
   `Limits` and `Stored` in `store`, `memoryBytes` and `spilledBytes`, the writer and reader threads per target, the bound of 10,000 hand-offs, the refill below half, the switch back under the lock, the read-back batch as a regular entry, a failed write counted as failed with its resync body, and `Ingestion` answering at the hand-off (`R-PRX-69`, `R-PRX-70`, `R-PRX-78`, `R-PRX-79`, `R-PRX-86`, `R-DLV-10`, `R-DLV-17`, `D-222` … `D-224`).
   Prerequisites: T-219, T-220.
   Done when: `SpillTest` covers the order across memory, spill and back, the claims across them, the limits in force per target and mode, the answer at the hand-off, a failed write, the bound with a blocked writer, and the refill; `IngestionTest` and `DeliveryTest` cover the answer and the retry time of a read-back batch.

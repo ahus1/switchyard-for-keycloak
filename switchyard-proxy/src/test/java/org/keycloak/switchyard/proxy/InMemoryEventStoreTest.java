@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
 import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
@@ -87,7 +88,7 @@ class InMemoryEventStoreTest {
     @Test
     void aBatchIsFreshOnAnEmptyQueueAndCarriesItsAcceptanceAndTheDrainingFlag() {
         Instant accepted = clock.instant();
-        long a = store.store(batch(ClusterName.BLUE, "a"), 10, 100, true).orElseThrow();
+        long a = store.store(batch(ClusterName.BLUE, "a"), 10, Limits.inMemory(100), true).seqIdOrThrow();
         QueuedBatch claimed = store.claimNext(ClusterName.GREEN, 1).get(0);
 
         assertEquals(a, claimed.seqId());
@@ -189,23 +190,23 @@ class InMemoryEventStoreTest {
 
     @Test
     void rejectsBatchesOnceTheOpenBatchesReachTheLimitAndAcceptsAgainWhenOneCompletes() {
-        long first = store.store(batch(ClusterName.BLUE, "a"), 60, 100, false).orElseThrow();
-        store.store(batch(ClusterName.BLUE, "b"), 60, 100, false).orElseThrow();
-        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, 100, false).isEmpty());
-        assertTrue(store.store(batch(ClusterName.GREEN, "d"), 60, 100, false).isPresent(), "each target has its own limit");
+        long first = store.store(batch(ClusterName.BLUE, "a"), 60, Limits.inMemory(100), false).seqIdOrThrow();
+        store.store(batch(ClusterName.BLUE, "b"), 60, Limits.inMemory(100), false).seqIdOrThrow();
+        assertFalse(store.store(batch(ClusterName.BLUE, "c"), 60, Limits.inMemory(100), false).accepted());
+        assertTrue(store.store(batch(ClusterName.GREEN, "d"), 60, Limits.inMemory(100), false).accepted(), "each target has its own limit");
         assertEquals(1, store.stats(ClusterName.GREEN).rejected());
         assertEquals(2, store.stats(ClusterName.GREEN).pending());
 
         store.claim(ClusterName.GREEN, first).orElseThrow();
         store.complete(first, DeliveryOutcome.APPLIED, null);
-        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, 100, false).isPresent());
+        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, Limits.inMemory(100), false).accepted());
     }
 
     @Test
     void purgeRemovesThePendingBatchesAndLeavesThoseInDeliveryAlone() {
-        long inDelivery = store.store(batch(ClusterName.BLUE, "a"), 10, 100, false).orElseThrow();
-        long backedOff = store.store(batch(ClusterName.BLUE, "b"), 10, 100, false).orElseThrow();
-        long pending = store.store(batch(ClusterName.BLUE, "c"), 10, 100, false).orElseThrow();
+        long inDelivery = store.store(batch(ClusterName.BLUE, "a"), 10, Limits.inMemory(100), false).seqIdOrThrow();
+        long backedOff = store.store(batch(ClusterName.BLUE, "b"), 10, Limits.inMemory(100), false).seqIdOrThrow();
+        long pending = store.store(batch(ClusterName.BLUE, "c"), 10, Limits.inMemory(100), false).seqIdOrThrow();
         long other = store.store(batch(ClusterName.GREEN, "d"));
         store.claim(ClusterName.GREEN, inDelivery).orElseThrow();
         store.claim(ClusterName.GREEN, backedOff).orElseThrow();
@@ -220,7 +221,7 @@ class InMemoryEventStoreTest {
         assertTrue(store.pendingSeqIds(ClusterName.GREEN).isEmpty());
         assertEquals(List.of(other), ids(store.open(ClusterName.BLUE)), "the other target is untouched");
         store.complete(inDelivery, DeliveryOutcome.APPLIED, null);
-        assertTrue(store.store(batch(ClusterName.BLUE, "e"), 90, 100, false).isPresent(), "the purged bytes are free again");
+        assertTrue(store.store(batch(ClusterName.BLUE, "e"), 90, Limits.inMemory(100), false).accepted(), "the purged bytes are free again");
         assertEquals(new SwitchyardEventStore.Purged(1, other, other), store.purge(ClusterName.BLUE));
         assertEquals(new SwitchyardEventStore.Purged(0, null, null), store.purge(ClusterName.BLUE));
     }
@@ -371,7 +372,7 @@ class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), null),
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, null),
                 store.stats(ClusterName.GREEN));
     }
 
@@ -530,7 +531,7 @@ class InMemoryEventStoreTest {
     }
 
     long storeDraining(SwitchyardBatch batch) {
-        return store.store(batch, 0, Long.MAX_VALUE, true).orElseThrow();
+        return store.store(batch, 0, Limits.inMemory(Long.MAX_VALUE), true).seqIdOrThrow();
     }
 
     @Test

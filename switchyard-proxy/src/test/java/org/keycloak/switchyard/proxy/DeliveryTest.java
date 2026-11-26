@@ -45,6 +45,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
@@ -55,6 +56,7 @@ import org.keycloak.switchyard.common.SwitchyardItem;
 /** Delivery against in-process Vert.x stubs of each cluster's apply endpoint and capture endpoint (R-DLV-1 … R-DLV-8). */
 class DeliveryTest {
 
+    private static final SpillDirectory SPILL_OFF = new SpillDirectory("", 0, 1024);
     private static final long BACKOFF_MS = 30;
     private static final long MAX_BACKOFF_MS = 60;
 
@@ -145,7 +147,10 @@ class DeliveryTest {
 
     private Stub blueStub;
     private Stub greenStub;
-    private SwitchyardEventStore store;
+    @TempDir
+    java.nio.file.Path spillDirectory;
+
+    private InMemoryEventStore store;
     private ReadinessMonitor readiness;
     private CaptureMonitor captureMonitor;
     private Deliverer deliverer;
@@ -176,6 +181,7 @@ class DeliveryTest {
     }
 
     private void restart(Map<String, String> extra) {
+        store.close();
         worker.close();
         captureMonitor.close();
         deliverer.close();
@@ -196,7 +202,7 @@ class DeliveryTest {
         properties.putAll(extra);
         SwitchyardConfig config = ConfigTest.map(properties);
 
-        store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), spillDirectory, MAPPER);
         readiness = new ReadinessMonitor();
         captureMonitor = new CaptureMonitor(vertx, config, new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), readiness, MAPPER, new ClusterVersions());
         spans = InMemorySpanExporter.create();
@@ -206,7 +212,7 @@ class DeliveryTest {
         metrics = ProxyMetricsTest.create(registry, config, store);
         deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing, metrics);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
-        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics);
+        ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);
         captureMonitor.start();
         worker.start();
     }
@@ -214,6 +220,7 @@ class DeliveryTest {
     @AfterEach
     void tearDown() throws Exception {
         DELIVERER_LOGGER.removeHandler(LOG_HANDLER);
+        store.close();
         worker.close();
         captureMonitor.close();
         deliverer.close();
@@ -366,7 +373,7 @@ class DeliveryTest {
         // A store of its own, so the shared worker, which delivers through the traced deliverer, never claims this batch
         InMemoryEventStore own = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         Deliverer plain = new Deliverer(vertx, config, own, MAPPER, new ClusterVersions(), off, metrics);
-        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off, metrics);
+        Ingestion untraced = new Ingestion(own, readiness, plain, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), off, metrics, SPILL_OFF);
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
 
@@ -383,8 +390,8 @@ class DeliveryTest {
     @Test
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
-        properties.put("switchyard.queue.max-size", "150");
-        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing, metrics);
+        properties.put("switchyard.queue.memory-size", "150");
+        Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         limited.ingest(batch(ClusterName.BLUE, "user-2", "b"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -641,7 +648,7 @@ class DeliveryTest {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.clusters.green.url", "http://localhost:" + greenStub.port());
         Ingestion idle = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties),
-                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics);
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics, SPILL_OFF);
         assertEquals(DeliveryOutcome.QUEUED, get(idle.ingest(batch(ClusterName.BLUE, "b", "b1"), 100)).outcome());
         await("the queued batch", () -> lag("false").count() == 1);
         assertEquals(1, lag("true").count());
@@ -773,5 +780,58 @@ class DeliveryTest {
         assertEquals(1, timed.stats(ClusterName.GREEN).failed());
         assertEquals(0, timed.stats(ClusterName.GREEN).pending());
         assertTrue(timed.pendingSeqIds(ClusterName.GREEN).isEmpty());
+    }
+
+    @Test
+    void countsTheRetryTimeOfASpilledBatchFromItsFirstAttemptAfterItIsReadBack() throws Exception {
+        var clock = new InMemoryEventStoreTest.TestClock();
+        var limits = new SwitchyardEventStore.Limits(100, 10_000, true);
+        var limit = java.time.Duration.ofMinutes(5);
+        var timed = new InMemoryEventStore(new InMemorySequencer(), clock, java.nio.file.Files.createDirectory(spillDirectory.resolve("timed")), MAPPER);
+        try {
+            long first = timed.store(batch(ClusterName.BLUE, "a", "a1"), 100, limits, false).seqIdOrThrow();
+            long second = timed.store(batch(ClusterName.BLUE, "b", "b1"), 100, limits, false).seqIdOrThrow();
+            assertEquals(1, timed.stats(ClusterName.GREEN).spilledBatches());
+
+            clock.advance(java.time.Duration.ofHours(1));
+            assertTrue(timed.expire(ClusterName.GREEN, true, limit).isEmpty(), "no attempt yet, so nothing counts");
+            assertEquals(first, timed.claimNext(ClusterName.GREEN, 1).getFirst().seqId());
+            timed.complete(first, DeliveryOutcome.APPLIED, null);
+            List<QueuedBatch> claimed = List.of();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (claimed.isEmpty() && System.nanoTime() < deadline) {
+                claimed = timed.claimNext(ClusterName.GREEN, 1);
+                Thread.sleep(2);
+            }
+            assertEquals(second, claimed.getFirst().seqId());
+            timed.release(second, java.time.Duration.ofMillis(100), "HTTP 500");
+            clock.advance(java.time.Duration.ofMinutes(4));
+            assertTrue(timed.expire(ClusterName.GREEN, true, limit).isEmpty());
+            clock.advance(java.time.Duration.ofMinutes(2));
+            assertEquals(1, timed.expire(ClusterName.GREEN, true, limit).size());
+        } finally {
+            timed.close();
+        }
+    }
+
+    @Test
+    void answersAtTheHandOffAndLogsTheResyncBodyOfABatchWhoseWriteFails() throws Exception {
+        store.channelWrite = (channel, buffer, position) -> {
+            throw new java.io.IOException("No space left on device");
+        };
+        Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
+        properties.put("switchyard.queue.memory-size", "150");
+        Ingestion spilling = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties),
+                new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), tracing, metrics, new SpillDirectory(spillDirectory.toString(), 1L << 30, 1024));
+        greenStub.ready = false;
+
+        assertEquals(DeliveryOutcome.QUEUED, get(spilling.ingest(batch(ClusterName.BLUE, "a", "a1"), 100)).outcome());
+        assertEquals(DeliveryOutcome.QUEUED, get(spilling.ingest(batch(ClusterName.BLUE, "b", "b1"), 100)).outcome());
+
+        await("the failed write", () -> store.stats(ClusterName.GREEN).failed() == 1);
+        await("the line", () -> LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")
+                && l.contains("for cluster GREEN: the write to the spill failed: ") && l.contains("; to resync, send ") && l.contains("b1")));
+        assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"));
+        assertEquals(100, store.stats(ClusterName.GREEN).openBytes());
     }
 }
