@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-218.
+Next: T-219.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -31,7 +31,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   `ItemKind` with `of(String type)`, an unknown type a state snapshot, and `ParkedKey` with its JSON form, in `switchyard-common` (`D-221`, `D-229`).
   Done when: `ItemKindTest` maps every item type as the architecture guide's table does, and an unknown type to `STATE_SNAPSHOT`.
 
-- [ ] **T-218 The extension's endpoint for the proxy's resync.**
+- [x] **T-218 The extension's endpoint for the proxy's resync.**
   `POST /realms/{realm}/switchyard/resync` on `ApplyResource`, authorized with the shared secret, sharing the administrator's handling, and `400` `too_many` with the maximum (`R-RSY-8`, `D-228`).
   Done when: `ResyncIT` covers a resync through the new endpoint, a wrong secret, and a request over the maximum; `PublicBlockIT` shows the path refused on the public port.
 

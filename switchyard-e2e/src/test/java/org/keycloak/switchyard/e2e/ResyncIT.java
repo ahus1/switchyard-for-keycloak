@@ -17,6 +17,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -30,6 +31,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -207,6 +210,48 @@ class ResyncIT {
         int refused = E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.8.2") ? 401 : 403;
         try (HttpClient http = HttpClient.newHttpClient()) {
             assertEquals(refused, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+        }
+    }
+
+    // R-RSY-8, D-228: the proxy's endpoint for parked keys, next to apply and behind the shared secret
+    @Test
+    void theProxysEndpointResyncsWithTheSharedSecret() {
+        KeycloakNode blueNode = environment.blueNode();
+        KeycloakNode greenNode = environment.greenNode();
+        TestUser user = createUser(blueNode);
+        awaitDelivered();
+        String path = REALM_PATH + "/users/" + user.id();
+        apply(greenNode, environment.secrets().switchyardSecret(), Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null,
+                List.of(new UserUpsert(user.id(), null, null, null, "Stale", null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, null)), null, null));
+        assertEquals("Stale", greenNode.admin().get(path).get("firstName").asText());
+
+        String body = "{\"users\":[\"" + user.id() + "\"]}";
+        assertEquals(401, proxyResync(blueNode, "wrong-secret", body).statusCode());
+        HttpResponse<String> response = proxyResync(blueNode, environment.secrets().switchyardSecret(), body);
+        assertEquals(202, response.statusCode(), response.body());
+        awaitDelivered();
+        assertEquals("Test", greenNode.admin().get(path).get("firstName").asText());
+
+        String users = IntStream.range(0, 101).mapToObj(i -> "\"u" + i + "\"").collect(Collectors.joining(","));
+        HttpResponse<String> tooMany = proxyResync(blueNode, environment.secrets().switchyardSecret(), "{\"users\":[" + users + "]}");
+        assertEquals(400, tooMany.statusCode(), tooMany.body());
+        assertTrue(tooMany.body().contains("\"too_many\"") && tooMany.body().contains("\"maxEntries\":100"), tooMany.body());
+    }
+
+    private static HttpResponse<String> proxyResync(KeycloakNode node, String secret, String body) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/switchyard/resync"))
+                .header("Authorization", "Bearer " + secret)
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(30))
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
         }
     }
 

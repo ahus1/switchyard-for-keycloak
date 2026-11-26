@@ -21,7 +21,8 @@ import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Resync;
 
 /**
- * {@code POST /admin/realms/{realm}/switchyard/resync}: sends the current state of the named users and sessions (R-RSY-1 … R-RSY-4).
+ * {@code POST /admin/realms/{realm}/switchyard/resync}: sends the current state of the named users and sessions (R-RSY-1 … R-RSY-4);
+ * the proxy's resync of parked keys shares its handling through {@link #handle} (R-RSY-8).
  */
 public final class ResyncResource {
 
@@ -47,6 +48,14 @@ public final class ResyncResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response resync(byte[] body) {
         auth.users().requireManage();
+        return handle(session, realm, dispatcher, maxEntries, body, false);
+    }
+
+    /**
+     * Sends the current state that the body names, for the administrator's endpoint and for the proxy's (R-RSY-1, R-RSY-8).
+     * For the proxy, a request over the maximum answers {@code 400} with the code {@code too_many} and the maximum, so it can send smaller ones (D-228).
+     */
+    public static Response handle(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
         if (dispatcher.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
         }
@@ -59,6 +68,10 @@ public final class ResyncResource {
         } catch (IOException e) {
             return error(400, "invalid_request", "the request is not valid JSON for a resync");
         }
+        if (proxy && Resync.entries(request) > maxEntries) {
+            return json(400, Map.of("error", "too_many", "reason", "the request names " + Resync.entries(request) + " entries, more than the maximum of " + maxEntries,
+                    "maxEntries", maxEntries));
+        }
         String problem = Resync.validate(request, maxEntries);
         if (problem != null) {
             return error(400, "invalid_request", problem);
@@ -68,9 +81,12 @@ public final class ResyncResource {
     }
 
     private static Response error(int status, String error, String reason) {
+        return json(status, Map.of("error", error, "reason", reason));
+    }
+
+    private static Response json(int status, Map<String, Object> body) {
         try {
-            return Response.status(status).type(MediaType.APPLICATION_JSON)
-                    .entity(MAPPER.writeValueAsString(Map.of("error", error, "reason", reason))).build();
+            return Response.status(status).type(MediaType.APPLICATION_JSON).entity(MAPPER.writeValueAsString(body)).build();
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

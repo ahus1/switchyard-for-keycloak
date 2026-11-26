@@ -62,6 +62,15 @@ public final class Resync {
     /**
      * Returns why the request cannot be served, or {@code null} if it can (R-RSY-4).
      */
+    /** The number of users, sessions, revoked tokens and stored events that the request names. */
+    public static int entries(ResyncRequest request) {
+        if (request == null) {
+            return 0;
+        }
+        return (request.users() == null ? 0 : request.users().size()) + (request.sessions() == null ? 0 : request.sessions().size())
+                + tokens(request).size() + events(request).size() + adminEvents(request).size();
+    }
+
     public static String validate(ResyncRequest request, int maxEntries) {
         if (request == null) {
             return NOTHING;
@@ -71,7 +80,7 @@ public final class Resync {
         List<ResyncRequest.RevokedToken> tokens = tokens(request);
         List<StoredEventRef> events = events(request);
         List<StoredEventRef> adminEvents = adminEvents(request);
-        int entries = users.size() + sessions.size() + tokens.size() + events.size() + adminEvents.size();
+        int entries = entries(request);
         if (entries == 0) {
             return NOTHING;
         }
