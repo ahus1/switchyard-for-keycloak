@@ -1,6 +1,6 @@
 # 018 Queue spill: tasks
 
-Status: accepted.
+Status: approved; in implementation.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the option that turns the spill off and the alert's threshold, then the common types and the extension, the proxy, the dashboards and the sandbox, the end-to-end test and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -12,7 +12,8 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-216.
+Next: T-217.
+Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
 
@@ -20,7 +21,7 @@ Next: T-216.
   Whether SmallRye Config in Quarkus 3.40 tells `switchyard.queue.spill-directory` set to an empty value, in `application.properties`, a system property and the environment, from one that is not set, with `@WithDefault("spill")` (investigation 1).
   Done when: the plan's investigation notes give the result per source; if an empty value cannot turn the spill off, a proposed spec change for `R-PRX-75` and `R-CFG-16` is approved.
 
-- [ ] **T-216 The write time of a record.**
+- [x] **T-216 The write time of a record.**
   A single-file program in `dev/` that appends 30,000 encrypted records of 2 KB, 4 KB and 16 KB with one `FileChannel.write` each, with and without a concurrent reader, on the developer's machine and a CI runner (investigation 2, `A-77`).
   Done when: the plan's investigation notes give the mean, the 99th percentile and the maximum per size, and the threshold of the write-time alert.
 

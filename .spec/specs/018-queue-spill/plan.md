@@ -34,6 +34,18 @@ Investigation 1, an empty option value (T-215):
 - A plain `String` with a default fails at start with `SRCFG00040`, the empty string converted to null; the option is therefore `Optional<String>`.
 - No spec change.
 
+Investigation 2, the write time of a record (T-216):
+
+- `dev/SpillWriteBench.java` appends 30,000 or 150,000 AES-GCM records of 2, 4 and 16 KB with one `FileChannel.write` each, without `force`, with and without a reader that follows the writer, and reports the time of each write call.
+- On the developer's machine, a laptop with an NVMe SSD under btrfs and 58 GB of memory, both with 30,000 and with 150,000 records of 16 KB, 2.4 GB: a mean of 5 to 14 µs, a 99th percentile up to 23 µs, a maximum up to 0.6 ms, and 200 to 990 MB/s; the dirty pages never reach the kernel's limits there.
+- In a container with a memory limit, whose page cache counts against it, the same machine and 150,000 records, twice each:
+  - 512 MiB: a mean up to 31 µs and a 99th percentile up to 73 µs, but single writes of up to 215 ms, in most runs, while the kernel writes back the cache that hit the limit;
+  - 2 GiB: a maximum up to 27 ms.
+- So the disk keeps up by two orders of magnitude over the ingest of 011's sizing, a few MB/s, which holds `A-77`, and the 1,000 batches waiting for the writer are not reached even during a stall of 215 ms below 4,000 batches per second.
+- The spikes come from the container's memory limit, not the disk; they stay below the default dispatch timeout of 300 ms, but not by much, which confirms the advice of `R-DOC-51` to leave room in the limit for the cache.
+  The alert of `R-MET-26` warns at a maximum of 150 ms, half the default dispatch timeout, which a proxy with too little room for the cache reaches.
+- Open: the run on a CI runner, which needs a push to `main`; it is done when the maintainer agrees to the next push.
+
 ## switchyard-common
 
 - `ItemKind`, an enum of `STATE_SNAPSHOT`, `TERMINAL` and `APPEND_ONLY`, with `of(String type)` mapping each item type as the architecture guide's table does (`D-221`), so the proxy's rules name kinds and not lists of types; an unknown type maps to `STATE_SNAPSHOT`, which parks it, the safe side (`D-229`).
@@ -131,7 +143,7 @@ The names follow 011's scheme and are final in the task that adds them; the refe
 ## Dashboards and alerts
 
 - `examples/metrics/grafana/switchyard.json` gains a row "Spill" with the panels of `R-MET-25`, and the top row a stat whether the selected target spills; the estimate of the catch-up is the unread bytes divided by their rate of decrease over 5 minutes, shown only while that rate is positive.
-- `examples/metrics/prometheus/switchyard-rules.yaml` gains the alerts of `R-MET-26`; the write-time warning fires when the maximum passes 150 ms, half the default dispatch timeout, adjusted by investigation 2.
+- `examples/metrics/prometheus/switchyard-rules.yaml` gains the alerts of `R-MET-26`; the write-time warning fires when the maximum passes 150 ms, half the default dispatch timeout (investigation 2).
 - `MetricsIT` checks that each new query returns a series.
 
 ## Sandbox
