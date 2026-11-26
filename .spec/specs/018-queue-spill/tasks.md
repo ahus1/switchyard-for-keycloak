@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-227.
+Next: T-228.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -77,7 +77,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
 
 ## Phase D: dashboards and sandbox
 
-- [ ] **T-227 Dashboard and alerts.**
+- [x] **T-227 Dashboard and alerts.**
   The row "Spill" with the catch-up estimate, the top row's stat, and the alerts with the threshold of T-216 (`R-MET-25`, `R-MET-26`).
   Prerequisites: T-216, T-226.
   Done when: `promtool check rules` passes, the dashboard loads in Grafana, and `MetricsIT` finds a series for each new query.

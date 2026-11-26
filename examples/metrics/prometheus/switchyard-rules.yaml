@@ -37,7 +37,29 @@ groups:
           summary: "The proxy gave up delivering a batch to {{ $labels.target }}"
           description: "A batch failed for good, so the clusters may differ. Check the proxy's status and log for the batch, and the target cluster's log."
 
-      # The alert for a batch lost to an unreadable line comes with feature 018 (queue spill), with its metric.
+      - alert: SwitchyardSpillBatchLost
+        expr: increase(switchyard_spill_lost_batches_total[5m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "The proxy lost batches for {{ $labels.target }} to an unreadable spill"
+          description: "A record of the spill for {{ $labels.target }} could not be read, so the clusters differ and {{ $labels.target }} needs a new clone. Check the proxy's log for the record and the disk of the spill directory."
+
+      - alert: SwitchyardParkedResyncFailed
+        expr: increase(switchyard_parked_resync_total{outcome="failed"}[5m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "A resync of the parked keys of {{ $labels.source }} failed"
+          description: "The resync that the proxy asked {{ $labels.source }} for after its spill failed, so snapshots that the cluster wrote may be stale on the other cluster. Check the proxy's log and the cluster's readiness, then resync the keys by hand."
+
+      - alert: SwitchyardParkedKeyLost
+        expr: increase(switchyard_parked_keys_lost_total[5m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "The proxy lost parked keys of {{ $labels.source }}"
+          description: "The proxy could not keep the keys of snapshots that {{ $labels.source }} wrote while it was behind its spill, so they stay stale on the other cluster. Check the disk of the spill directory and the proxy's log, then resync the users and sessions it names."
 
   - name: switchyard-warning
     rules:
@@ -94,6 +116,31 @@ groups:
         annotations:
           summary: "{{ $labels.cluster }} is not ready, and the mode needs it"
           description: "The mode serves traffic from {{ $labels.cluster }}, or drains with both clusters, but the proxy sees it as not ready. Check its Keycloak nodes and the readiness probe."
+
+      - alert: SwitchyardItemsBehindSpill
+        expr: sum by (source) (increase(switchyard_behind_spill_items_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.source }} wrote while it was behind its spill"
+          description: "{{ $labels.source }} sent {{ $value }} items in 5 minutes while the proxy still held its changes in the spill. Look for a workflow or a client that calls {{ $labels.source }} directly while the other cluster is served."
+
+      - alert: SwitchyardUserDeleteBehindSpill
+        expr: sum by (source) (increase(switchyard_behind_spill_items_total{type="USER_DELETE", action="forwarded"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A user was deleted on {{ $labels.source }} while it was behind its spill"
+          description: "The proxy forwarded the deletion, which cannot be undone, though {{ $labels.source }} may rest on stale state. Check the proxy's log for the user and the workflow or client that deleted it."
+
+      - alert: SwitchyardSpillWriteSlow
+        expr: max by (target) (switchyard_spill_write_seconds_max) > 0.15
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Writes to the spill for {{ $labels.target }} take up to {{ $value | humanizeDuration }}"
+          description: "A write to the spill took more than 150 ms, which shows a disk that stalls, or a memory limit of the proxy with too little room for the cache of the files. Check the disk and the limit."
 
   - name: switchyard-info
     rules:

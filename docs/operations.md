@@ -1474,7 +1474,12 @@ Import [`examples/metrics/grafana/switchyard.json`](../examples/metrics/grafana/
   Switch it to `BLUE` for a rollback.
 
 The annotation **Draining** shades the time series while the proxy drains, so you see whether a peak in the lag, the held requests or the queue falls into a switch.
-The top row shows the mode, each cluster's readiness and the queue for the target cluster at a glance; it does not depend on the variable, except for the queue.
+The top row shows the mode, each cluster's readiness, the queue for the target cluster and whether that queue spills to disk at a glance; it does not depend on the variable, except for the queue and the spill.
+
+The row **Spill** shows, for the target cluster, the memory against its limit, the disk of the spill against its unread bytes, the mean and the maximum time of a write, and an estimate of the time until the spill is read back.
+The estimate divides the unread bytes by the rate at which they fell over the last 5 minutes, and it appears only while they fall.
+The row shows the lost batches, the parked keys, the resyncs of the parked keys by outcome and the items that the target cluster wrote while it was behind its spill, by type and action.
+The cluster behind its spill is the one whose queue spills, so these panels show the target cluster's own writes.
 
 ### The alerts
 
@@ -1486,11 +1491,17 @@ The top row shows the mode, each cluster's readiness and the queue for the targe
 | `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of `switchyard.queue.max-size`; when it is full, the proxy rejects batches. | Bring the target cluster back; a higher limit needs a restart of the proxy, which loses the queue, so size it before the upgrade. |
 | `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above, then [resync](#failed-dispatches-and-resync) from the nodes' logs. |
 | `SwitchyardDeliveryFailed` | `page` | The proxy gave up on a batch, so the clusters differ. | Find the batch in the status and the proxy's log, its reason in the target's log, and resync. |
+| `SwitchyardSpillBatchLost` | `page` | The proxy could not read a record of a spill, so it lost batches and the cluster needs a new clone. | Read the proxy's log for the record, check the disk of the spill directory, then clone the cluster again. |
+| `SwitchyardParkedResyncFailed` | `page` | A resync of the parked keys of a cluster failed, so snapshots that it wrote may be stale on the other cluster. | Check the proxy's log and the cluster's readiness, then resync the users and sessions by hand. |
+| `SwitchyardParkedKeyLost` | `page` | The proxy could not keep the key of a snapshot that a cluster wrote while it was behind its spill. | Check the disk of the spill directory and the proxy's log, then resync the users and sessions it names. |
 | `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends to the proxy time out, and those changes wait for a resync. | Check the proxy's load and the network; the extension's `dispatch-timeout` sets the limit. |
 | `SwitchyardAppliesRejected` | `warning` | A cluster's nodes refuse batches from the proxy. | Read the reason in the Keycloak log, such as a wrong secret, key or version. |
 | `SwitchyardDrainingTooLong` | `warning` | The proxy has drained for 15 minutes. | Check the status for the pending and in-flight batches and the target's readiness, or [finish the switch](#while-draining). |
 | `SwitchyardDeliverySaturated` | `warning` | All delivery slots are busy and the queue grows. | Check how fast the target applies, or raise `switchyard.delivery.concurrency`. |
 | `SwitchyardClusterNotReady` | `warning` | A cluster that the mode needs is not ready. | Check its nodes and the readiness probe. |
+| `SwitchyardItemsBehindSpill` | `warning` | A cluster wrote while the proxy still held its changes in a spill. | Look for a workflow or a client that calls that cluster directly while the other cluster is served. |
+| `SwitchyardUserDeleteBehindSpill` | `warning` | The proxy forwarded the deletion of a user that a cluster behind its spill sent; it cannot be undone. | Find the user in the proxy's log, and the workflow or client that deleted it. |
+| `SwitchyardSpillWriteSlow` | `warning` | A write to a spill took more than 150 ms, which shows a disk that stalls or too little room for the cache in the proxy's memory limit. | Check the disk and the memory limit of the proxy. |
 | `SwitchyardProxyRestarted` | `info` | The proxy restarted in the last 5 minutes, which loses the queue. | See [After a proxy restart](#after-a-proxy-restart). |
 | `SwitchyardMixedVersionsInCluster` | `info` | The nodes of a cluster have run different extension versions for 30 minutes. | Finish the rolling update, or find the node that did not restart. |
 | `SwitchyardWritesRefused` | `info` | The freeze refused writes. | Expected during a switch; otherwise find who sends them, see [What callers see](#what-callers-see). |
