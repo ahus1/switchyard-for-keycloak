@@ -21,6 +21,7 @@ In this order (`D-209`):
 - 2i, queue spill: a spill of each target's queue to local files once it passes a size in memory, as scratch space, not persistence (`D-131`, `D-206`, [018](specs/018-queue-spill/spec.md)).
 - 2j, login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - 2k, hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
+- 2l, queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs the same with tens of thousands of batches in memory ([019](specs/019-queue-complexity/spec.md)).
 
 ## Not scheduled
 
