@@ -1,6 +1,6 @@
 # 011 Metrics: technical plan
 
-Status: done, awaiting acceptance.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [013 plan](../013-completeness/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-215` and are in [decisions.md](../../decisions.md).

@@ -1,6 +1,6 @@
 # 011 Metrics: tasks
 
-Status: done, awaiting acceptance.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the extension's holder and the asleep path, then the extension, the proxy, the dashboards and the sandbox, the end-to-end checks and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -11,7 +11,7 @@ The investigations, the extension's tasks and the end-to-end tests run in the ma
 
 ## Handover
 
-Next: acceptance by the user.
+All tasks are done, and the feature is accepted.
 
 ## Phase A: investigations
 
