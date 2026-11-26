@@ -111,6 +111,9 @@ public class ManagementRoutes {
     @Inject
     WriteGate writeGate;
 
+    @Inject
+    ParkedKeyResync parkedKeyResync;
+
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
 
@@ -193,7 +196,7 @@ public class ManagementRoutes {
         }
         if (Boolean.TRUE.equals(batch.resync())) {
             Mode mode = modes.current().mode();
-            if (!mode.name().equals(batch.sourceCluster().name())) {
+            if (!mode.name().equals(batch.sourceCluster().name()) && !parkedKeyResync.running(batch.sourceCluster())) {
                 refuse(ctx, 409, StatusCode.RESYNC_WRONG_MODE, "a resync batch from " + batch.sourceCluster() + " is accepted only in mode " + batch.sourceCluster() + ", the mode is " + mode,
                         "resync again once the mode is " + batch.sourceCluster() + ", and not while draining; read the status for the mode");
                 return;

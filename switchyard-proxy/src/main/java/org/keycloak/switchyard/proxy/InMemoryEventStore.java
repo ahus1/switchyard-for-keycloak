@@ -165,6 +165,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         long lastSpilledSeqId = Long.MIN_VALUE;
         /** The key file of the cluster's parked keys, which its writer writes; created with the first key, retired once every key is answered. */
         Episode keyFile;
+        /** Changes whenever the key file is retired, so a reader tells the keys of a file that is gone. */
+        long keyGeneration;
         long keySeq;
         /** The keys handed off or written and not yet answered. */
         long parkedKeys;
@@ -574,14 +576,17 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
-    public List<ParkedKey> readParkedKeys(ClusterName cluster, int max) {
+    public ParkedKeys readParkedKeys(ClusterName cluster, int max) {
         Episode file;
+        long generation;
         synchronized (lock) {
-            file = queues.get(cluster).spill.keyFile;
+            Spill spill = queues.get(cluster).spill;
+            file = spill.keyFile;
+            generation = spill.keyGeneration;
         }
         List<ParkedKey> keys = new ArrayList<>();
         if (file == null) {
-            return keys;
+            return new ParkedKeys(generation, keys);
         }
         try {
             while (keys.size() < max) {
@@ -592,31 +597,35 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 keys.add(mapper.readValue(record.payload(), ParkedKey.class));
             }
         } catch (IOException | SpillCorruptException | RuntimeException e) {
-            loseKeys(cluster, file, e);
-            return List.of();
+            return new ParkedKeys(loseKeys(cluster, file, e, generation), List.of());
         }
-        return keys;
+        return new ParkedKeys(generation, keys);
     }
 
     /** The key file cannot be read: its keys count as lost, and the writer deletes the file. */
-    private void loseKeys(ClusterName cluster, Episode file, Exception cause) {
+    private long loseKeys(ClusterName cluster, Episode file, Exception cause, long generation) {
         long lost;
         synchronized (lock) {
             Spill spill = queues.get(cluster).spill;
             if (spill.keyFile != file) {
-                return;
+                return spill.keyGeneration;
             }
             lost = spill.parkedKeys;
             spill.lostKeys += lost;
             retireKeys(spill);
+            generation = spill.keyGeneration;
         }
         LOG.errorf("The key file of cluster %s cannot be read (%s); its %d parked keys are lost, and the cluster needs a resync from the Keycloak log", cluster, cause, lost);
+        return generation;
     }
 
     @Override
-    public void answeredParkedKeys(ClusterName cluster, int count) {
+    public void answeredParkedKeys(ClusterName cluster, long generation, int count) {
         synchronized (lock) {
             Spill spill = queues.get(cluster).spill;
+            if (generation != spill.keyGeneration) {
+                return;
+            }
             spill.parkedKeys = Math.max(0, spill.parkedKeys - count);
             if (spill.parkedKeys == 0 && spill.keyFile != null) {
                 retireKeys(spill);
@@ -630,6 +639,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         spill.handoffs.removeIf(work -> work instanceof KeyWork key && key.file() == file);
         spill.retired.add(spill.keyFile);
         spill.keyFile = null;
+        spill.keyGeneration++;
         spill.parkedKeys = 0;
         spill.keyBytes = 0;
         lock.notifyAll();

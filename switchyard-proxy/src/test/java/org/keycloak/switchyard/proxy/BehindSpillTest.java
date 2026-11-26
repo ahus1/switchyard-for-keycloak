@@ -135,10 +135,14 @@ class BehindSpillTest {
         return delivered;
     }
 
+    private long generation;
+
     private List<ParkedKey> readKeys(int count) throws Exception {
         List<ParkedKey> keys = new ArrayList<>();
         await(count + " parked keys written", () -> {
-            keys.addAll(store.readParkedKeys(BEHIND, count - keys.size()));
+            var read = store.readParkedKeys(BEHIND, count - keys.size());
+            generation = read.generation();
+            keys.addAll(read.keys());
             return keys.size() == count;
         });
         return keys;
@@ -281,9 +285,9 @@ class BehindSpillTest {
         assertEquals(parked.subList(10, 30), rest);
         assertEquals(List.of("keys-GREEN.dat"), files());
         assertTrue(store.stats(BEHIND).keyBytes() > 0);
-        store.answeredParkedKeys(BEHIND, 10);
+        store.answeredParkedKeys(BEHIND, generation, 10);
         assertEquals(List.of("keys-GREEN.dat"), files(), "keys remain");
-        store.answeredParkedKeys(BEHIND, 20);
+        store.answeredParkedKeys(BEHIND, generation, 20);
         await("the key file deleted", () -> files().isEmpty());
         assertEquals(0, store.stats(BEHIND).parkedKeys());
         assertEquals(0, store.stats(BEHIND).keyBytes());
@@ -316,7 +320,7 @@ class BehindSpillTest {
         assertTrue(stored.accepted(), "the answer does not wait for the keys");
         await("the key lost", () -> store.stats(BEHIND).lostKeys() == 1);
         assertEquals(0, store.stats(BEHIND).parkedKeys());
-        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10));
+        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10).keys());
     }
 
     @Test
@@ -340,7 +344,7 @@ class BehindSpillTest {
         assertEquals(1, store.stats(BEHIND).lostKeys());
         assertEquals(0, store.stats(BEHIND).parkedKeys());
         release.countDown();
-        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10));
+        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10).keys());
     }
 
     /** A write seam whose writes wait at a gate and fail on demand, set before any file is created. */
@@ -406,6 +410,29 @@ class BehindSpillTest {
     }
 
     @Test
+    void anAnswerForALostKeyFileDoesNotCountAgainstTheNewOne() throws Exception {
+        spillGreen();
+        fromBehind(green(upsert("u0")));
+        await("the first key written", () -> store.stats(BEHIND).keyBytes() > 0);
+        long old = store.readParkedKeys(BEHIND, 0).generation();
+        corrupt(dir.resolve("keys-GREEN.dat"));
+        fromBehind(green(upsert("u1")));
+        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10).keys());
+        long lost = store.readParkedKeys(BEHIND, 0).generation();
+        assertTrue(lost != old, "the lost file has its generation retired");
+        fromBehind(green(upsert("k1")));
+        fromBehind(green(upsert("k2")));
+        assertEquals(2, store.stats(BEHIND).parkedKeys());
+
+        store.answeredParkedKeys(BEHIND, old, 2);
+
+        assertEquals(2, store.stats(BEHIND).parkedKeys());
+        assertEquals(lost, store.readParkedKeys(BEHIND, 0).generation());
+        assertEquals(List.of(new ParkedKey("realm", "k1", null), new ParkedKey("realm", "k2", null)), readKeys(2));
+        assertEquals(lost, generation);
+    }
+
+    @Test
     void retiredKeyWritesDoNotRecreateTheFileAndNewKeysLandInAFreshOne() throws Exception {
         spillGreen();
         var gate = new Gate();
@@ -416,7 +443,7 @@ class BehindSpillTest {
         fromBehind(green(upsert("k1")));
         fromBehind(green(upsert("k2")));
 
-        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10));
+        assertEquals(List.of(), store.readParkedKeys(BEHIND, 10).keys());
         assertEquals(3, store.stats(BEHIND).lostKeys());
         fromBehind(green(upsert("k3")));
         gate.release.countDown();
@@ -460,7 +487,7 @@ class BehindSpillTest {
         gate.fail = true;
         fromBehind(green(upsert("k2")));
 
-        store.answeredParkedKeys(BEHIND, 1);
+        store.answeredParkedKeys(BEHIND, generation, 1);
         assertEquals(1, store.stats(BEHIND).parkedKeys());
         gate.release.countDown();
 

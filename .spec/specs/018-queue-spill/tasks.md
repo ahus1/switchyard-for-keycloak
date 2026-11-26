@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-224.
+Next: T-225.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -60,7 +60,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-217, T-221, T-222.
   Done when: `BehindSpillTest` covers each item type's handling, the echo behind spilled batches, a batch with only snapshots answered `204` and counted `parked`, the key file read back in order, a lost key, the end of behind its spill, and the rate limit of the lines.
 
-- [ ] **T-224 The resync of parked keys.**
+- [x] **T-224 The resync of parked keys.**
   `ParkedKeyResync`: per realm, in order, de-duplicated, one request at a time, adapting to `too_many`, retried while the cluster is ready, given up with its body logged, paused by a new spill, and the ingest's acceptance of its resync batches (`R-RSY-7`, `R-RSY-9`, `R-RSY-3`, `D-227`).
   Prerequisites: T-218, T-223.
   Done when: `ParkedKeyResyncTest` covers each case against `FakeCluster`, and a resync batch accepted only while its run lasts.

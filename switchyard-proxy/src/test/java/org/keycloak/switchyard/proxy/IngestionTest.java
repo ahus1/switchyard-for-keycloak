@@ -62,6 +62,9 @@ class IngestionTest {
     CutoverRun cutover;
 
     @Inject
+    ParkedKeyResync parkedKeyResync;
+
+    @Inject
     Tracing tracing;
 
     private final HttpClient http = HttpClient.newHttpClient();
@@ -207,6 +210,23 @@ class IngestionTest {
         } finally {
             modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
         }
+    }
+
+    @Test
+    void acceptsAResyncBatchOfTheClusterWhileItsParkedKeysResync() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        long before = pending(ClusterName.BLUE);
+        assertEquals(409, post(SECRET, envelope(ClusterName.GREEN, true)).statusCode());
+
+        parkedKeyResync.setRunning(ClusterName.GREEN, true);
+        try {
+            assertEquals(202, post(SECRET, envelope(ClusterName.GREEN, true)).statusCode(), "while the run lasts");
+        } finally {
+            parkedKeyResync.setRunning(ClusterName.GREEN, false);
+        }
+
+        assertEquals(409, post(SECRET, envelope(ClusterName.GREEN, true)).statusCode(), "not after it");
+        assertEquals(before + 1, pending(ClusterName.BLUE));
     }
 
     /** An ingestion of its own over one stub that serves the apply endpoint of both clusters, so that the answer per mode and step is observable (R-DLV-8). */

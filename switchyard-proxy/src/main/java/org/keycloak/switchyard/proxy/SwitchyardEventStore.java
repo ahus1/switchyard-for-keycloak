@@ -129,17 +129,25 @@ public interface SwitchyardEventStore {
         return false;
     }
 
+    /** Keys read from a key file and the generation of that file, which changes whenever a key file is retired or lost. */
+    record ParkedKeys(long generation, List<ParkedKey> keys) {
+    }
+
     /**
      * Reads the next up to {@code max} parked keys of the cluster from its key file, in the order they were parked, those the writer has written so far;
      * the one reader of the keys calls this, and a call continues where the previous one ended (R-PRX-85).
+     * The generation is that of the key file at the time of the read: a reader that holds keys of an older generation holds keys of a file that is gone.
      * A key file that cannot be read is lost with its keys, which count as lost, and the call returns no keys.
      */
-    default List<ParkedKey> readParkedKeys(ClusterName cluster, int max) {
-        return List.of();
+    default ParkedKeys readParkedKeys(ClusterName cluster, int max) {
+        return new ParkedKeys(0, List.of());
     }
 
-    /** Counts {@code count} keys read as answered or given up; the key file is deleted once no parked key is left (R-PRX-85). */
-    default void answeredParkedKeys(ClusterName cluster, int count) {
+    /**
+     * Counts {@code count} keys read from the key file of the {@code generation} as answered or given up; the key file is deleted once no parked key is left (R-PRX-85).
+     * An answer for an older generation is ignored, as its keys have been counted when that file was lost.
+     */
+    default void answeredParkedKeys(ClusterName cluster, long generation, int count) {
     }
 
     /** The cluster's lost spill is cleared, by a purge or a sleep, so the cluster is no longer behind it once its queue has caught up (R-PRX-80). */

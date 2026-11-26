@@ -4,6 +4,8 @@ package org.keycloak.switchyard.proxy;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
 import java.util.List;
+import java.util.function.Function;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import org.keycloak.switchyard.common.CaptureState;
@@ -20,6 +22,15 @@ final class FakeCluster {
     volatile boolean stored;
     volatile boolean acceptsCapture = true;
     final List<CaptureState> posts = new CopyOnWriteArrayList<>();
+    final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
+    volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
+
+    /** A request to the resync endpoint of the extension (R-RSY-8). */
+    record ResyncCall(String realm, String authorization, String body) {
+    }
+
+    record ResyncAnswer(int status, String body) {
+    }
 
     FakeCluster(Vertx vertx, ClusterName name, int port, CaptureState state, boolean stored) {
         this.vertx = vertx;
@@ -32,6 +43,20 @@ final class FakeCluster {
     void start() throws Exception {
         server = vertx.createHttpServer().requestHandler(request -> {
             request.body().onSuccess(body -> {
+                var resync = java.util.regex.Pattern.compile("/realms/([^/]+)/switchyard/resync").matcher(request.path());
+                if (request.method().name().equals("POST") && resync.matches()) {
+                    ResyncCall call = new ResyncCall(java.net.URLDecoder.decode(resync.group(1), java.nio.charset.StandardCharsets.UTF_8),
+                            request.getHeader("Authorization"), body.toString());
+                    resyncs.add(call);
+                    resyncAnswer.apply(call).whenComplete((answer, failure) -> {
+                        if (failure != null) {
+                            request.connection().close();
+                        } else {
+                            request.response().setStatusCode(answer.status()).end(answer.body());
+                        }
+                    });
+                    return;
+                }
                 if (!request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(404).end();
                     return;
@@ -50,6 +75,10 @@ final class FakeCluster {
                                 + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000}");
             });
         }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    int port() {
+        return server.actualPort();
     }
 
     void stop() throws Exception {
