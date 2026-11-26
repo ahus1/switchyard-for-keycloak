@@ -22,12 +22,16 @@ import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.common.UserUpsert;
 
 /**
  * Single-instance {@link SwitchyardEventStore} with per-user and per-session scheduling (D-8, D-25).
@@ -109,7 +113,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 return OptionalLong.empty();
             }
             Queue origin = queues.get(batch.sourceCluster());
-            List<SwitchyardItem> logouts = batch.items().stream().filter(InMemoryEventStore::isLogout).toList();
+            List<SwitchyardItem> logouts = batch.items().stream().filter(InMemoryEventStore::supersedes).toList();
             if (!logouts.isEmpty()) {
                 supersede(origin, logouts);
             }
@@ -168,6 +172,18 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return SessionLogout.TYPE.equals(item.type()) || UserLogout.TYPE.equals(item.type()) || GrantRevoke.TYPE.equals(item.type());
     }
 
+    // R-PRX-24: a user's deletion supersedes the user's snapshots as a logout supersedes sessions
+    private static boolean supersedes(SwitchyardItem item) {
+        return isLogout(item) || UserDelete.TYPE.equals(item.type());
+    }
+
+    private static boolean isUserSnapshot(SwitchyardItem item) {
+        return switch (item.type()) {
+            case UserUpsert.TYPE, FederatedUserUpsert.TYPE, UserSessions.TYPE, SessionSync.TYPE -> true;
+            default -> false;
+        };
+    }
+
     private static boolean offline(Boolean offline) {
         return Boolean.TRUE.equals(offline);
     }
@@ -178,6 +194,18 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     private static boolean isSync(SwitchyardItem item) {
         return SessionSync.TYPE.equals(item.type());
+    }
+
+    /**
+     * R-PRX-24, R-PRX-25: whether the logout or deletion removes the item; {@code incoming} for an item of a batch being ingested,
+     * which a pending deletion of its user also removes when the item is itself a deletion.
+     */
+    private static boolean removes(SwitchyardItem logout, SwitchyardItem item, boolean incoming) {
+        if (UserDelete.TYPE.equals(logout.type())) {
+            return Objects.equals(logout.userId(), item.userId())
+                    && (isUserSnapshot(item) || incoming && UserDelete.TYPE.equals(item.type()));
+        }
+        return isSync(item) && removes(logout, item);
     }
 
     // R-PRX-24: whether the logout removes the snapshot's session
@@ -193,8 +221,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         };
     }
 
-    private static List<SwitchyardItem> without(List<SwitchyardItem> items, List<SwitchyardItem> logouts) {
-        return items.stream().filter(i -> !isSync(i) || logouts.stream().noneMatch(l -> removes(l, i))).toList();
+    private static List<SwitchyardItem> without(List<SwitchyardItem> items, List<SwitchyardItem> logouts, boolean incoming) {
+        return items.stream().filter(i -> logouts.stream().noneMatch(l -> removes(l, i, incoming))).toList();
     }
 
     private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardItem> items) {
@@ -202,13 +230,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
     }
 
-    /** R-PRX-24: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts remove. */
+    /** R-PRX-24: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts and deletions remove. */
     private void supersede(Queue queue, List<SwitchyardItem> logouts) {
         for (Entry entry : queue.open.values()) {
             if (entry.claimed) {
                 continue;
             }
-            List<SwitchyardItem> kept = without(entry.batch.items(), logouts);
+            List<SwitchyardItem> kept = without(entry.batch.items(), logouts, false);
             if (kept.size() != entry.batch.items().size()) {
                 queue.droppedItems += entry.batch.items().size() - kept.size();
                 entry.batch = withItems(entry.batch, kept);
@@ -216,14 +244,14 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
-    /** R-PRX-25: drops the batch's snapshots that an open logout in the source cluster's queue removes, claimed ones included. */
+    /** R-PRX-25: drops the batch's snapshots, and deletions, that an open logout or deletion in the source cluster's queue removes, claimed ones included. */
     private SwitchyardBatch dropSuperseded(Queue origin, Queue target, SwitchyardBatch batch) {
-        if (batch.items().stream().noneMatch(InMemoryEventStore::isSync)) {
+        if (batch.items().stream().noneMatch(i -> isUserSnapshot(i) || UserDelete.TYPE.equals(i.type()))) {
             return batch;
         }
         List<SwitchyardItem> logouts = origin.open.values().stream().flatMap(e -> e.batch.items().stream())
-                .filter(InMemoryEventStore::isLogout).toList();
-        List<SwitchyardItem> kept = without(batch.items(), logouts);
+                .filter(InMemoryEventStore::supersedes).toList();
+        List<SwitchyardItem> kept = without(batch.items(), logouts, true);
         if (kept.size() == batch.items().size()) {
             return batch;
         }

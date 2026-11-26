@@ -51,7 +51,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-219, T-220.
   Done when: `SpillTest` covers the order across memory, spill and back, the claims across them, the limits in force per target and mode, the answer at the hand-off, a failed write, the bound with a blocked writer, and the refill; `IngestionTest` and `DeliveryTest` cover the answer and the retry time of a read-back batch.
 
-- [ ] **T-222 A user's deletion supersedes its snapshots.**
+- [x] **T-222 A user's deletion supersedes its snapshots.**
   `USER_DELETE` in `supersede` and `dropSuperseded`, removing the user's `USER_UPSERT`, `FEDERATED_USER_UPSERT`, `USER_SESSIONS` and `SESSION_SYNC` (`R-PRX-24`, `R-PRX-25`).
   Done when: `InMemoryEventStoreTest` covers both directions, and a claimed batch untouched.
 

@@ -29,6 +29,7 @@ import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -36,7 +37,10 @@ import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.common.UserUpsert;
 
 class InMemoryEventStoreTest {
 
@@ -599,6 +603,42 @@ class InMemoryEventStoreTest {
         assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
         assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
         assertEquals(1, itemsOf(ClusterName.BLUE, userLogout).size());
+    }
+
+    // R-PRX-24: a deletion drops every snapshot of the user from the other cluster's unclaimed batches
+    @Test
+    void userDeleteDropsTheUsersSnapshotsFromTheOtherClustersQueueButNotAClaimedBatch() {
+        SwitchyardPayload[] mine = {upsert("u"), federatedUpsert("u"), new UserSessions("u", List.of("s1"), List.of()), sync("s1", "u", false), sync("s2", "u", true)};
+        long claimed = store.store(itemBatch(ClusterName.GREEN, upsert("u")));
+        store.claim(ClusterName.BLUE, claimed).orElseThrow();
+        long queued = store.store(itemBatch(ClusterName.GREEN, mine[0], mine[1], mine[2], mine[3], mine[4], upsert("v"), sync("s3", "v", false)));
+
+        store.store(itemBatch(ClusterName.BLUE, new UserDelete("u")));
+
+        assertEquals(items(upsert("v"), sync("s3", "v", false)), itemsOf(ClusterName.BLUE, queued));
+        assertEquals(items(upsert("u")), itemsOf(ClusterName.BLUE, claimed));
+        assertEquals(5, store.stats(ClusterName.BLUE).droppedItems());
+    }
+
+    // R-PRX-25: a snapshot or deletion of the user read before the other cluster's deletion reached this one is dropped, the deletion claimed or not
+    @Test
+    void aSnapshotOrDeletionOfAUserThatAPendingDeletionOfTheOtherClusterSupersedesIsDropped() {
+        long delete = store.store(itemBatch(ClusterName.GREEN, new UserDelete("u")));
+        store.claim(ClusterName.BLUE, delete).orElseThrow();
+
+        long dropped = store.store(itemBatch(ClusterName.BLUE, upsert("u"), federatedUpsert("u"), new UserSessions("u", List.of(), List.of()),
+                sync("s1", "u", true), new UserDelete("u"), new UserLogout("u"), upsert("v")));
+
+        assertEquals(items(new UserLogout("u"), upsert("v")), itemsOf(ClusterName.GREEN, dropped));
+        assertEquals(5, store.stats(ClusterName.GREEN).droppedItems());
+    }
+
+    static UserUpsert upsert(String user) {
+        return new UserUpsert(user, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    static FederatedUserUpsert federatedUpsert(String user) {
+        return new FederatedUserUpsert(user, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
