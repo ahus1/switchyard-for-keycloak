@@ -80,10 +80,10 @@ class SwitchyardConfigTest {
 
     @Test
     void httpProxyUrlLogsWarning() {
-        SwitchyardConfig.read(options("proxy-url", "http://proxy:9000")::get).orElseThrow();
+        assertTrue(SwitchyardConfig.read(options("proxy-url", "http://proxy:9000")::get).isPresent());
         assertTrue(lines.stream().anyMatch(line -> line.startsWith("WARN The option --spi-events-listener--switchyard--proxy-url uses http")), lines.toString());
         lines.clear();
-        SwitchyardConfig.read(options()::get).orElseThrow();
+        assertTrue(SwitchyardConfig.read(options()::get).isPresent());
         assertTrue(lines.stream().noneMatch(line -> line.contains("uses http")), lines.toString());
     }
 

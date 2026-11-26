@@ -11,6 +11,7 @@ import java.net.URL;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -277,7 +278,7 @@ class RoutingTest {
         Seen request = seen.get(0);
         assertEquals("for=127.0.0.2;proto=http;host=\"localhost:" + publicUrl.getPort() + "\"", request.header("Forwarded"));
         assertEquals(1, request.headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase("Forwarded")).count());
-        assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+        assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase(Locale.ROOT).startsWith("x-forwarded-")));
     }
 
     @Test
@@ -286,7 +287,7 @@ class RoutingTest {
                 "X-Forwarded-For", "6.6.6.6", "X-Forwarded-Host", "evil.example");
         Seen request = seen.get(0);
         assertEquals("for=192.0.2.1;proto=https;host=idp.example.org", request.header("Forwarded"));
-        assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase().startsWith("x-forwarded-")));
+        assertTrue(request.headers.keySet().stream().noneMatch(name -> name.toLowerCase(Locale.ROOT).startsWith("x-forwarded-")));
     }
 
     @Test

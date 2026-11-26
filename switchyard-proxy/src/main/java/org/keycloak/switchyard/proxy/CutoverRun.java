@@ -224,7 +224,7 @@ public class CutoverRun {
         entering = null;
     }
 
-    /** How many of the batches with these {@code seqId}s are still pending or in flight toward {@code target}. */
+    /** How many of the batches in {@code seqIds} are still pending or in flight toward {@code target}. */
     long stillOpen(ClusterName target, Set<Long> seqIds) {
         return store.open(target).stream().filter(queued -> seqIds.contains(queued.seqId())).count();
     }

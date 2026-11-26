@@ -198,7 +198,7 @@ class InMemoryEventStoreTest {
         assertEquals(1, store.stats(ClusterName.GREEN).rejected());
         assertEquals(2, store.stats(ClusterName.GREEN).pending());
 
-        store.claim(ClusterName.GREEN, first).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, first).isPresent());
         store.complete(first, DeliveryOutcome.APPLIED, null);
         assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, Limits.inMemory(120), false).accepted());
     }
@@ -209,8 +209,8 @@ class InMemoryEventStoreTest {
         long backedOff = store.store(batch(ClusterName.BLUE, "b"), 10, Limits.inMemory(100), false).seqIdOrThrow();
         long pending = store.store(batch(ClusterName.BLUE, "c"), 10, Limits.inMemory(100), false).seqIdOrThrow();
         long other = store.store(batch(ClusterName.GREEN, "d"));
-        store.claim(ClusterName.GREEN, inDelivery).orElseThrow();
-        store.claim(ClusterName.GREEN, backedOff).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, inDelivery).isPresent());
+        assertTrue(store.claim(ClusterName.GREEN, backedOff).isPresent());
         store.release(backedOff, Duration.ofHours(1), "down");
 
         var purged = store.purge(ClusterName.GREEN);
@@ -581,7 +581,7 @@ class InMemoryEventStoreTest {
     void aClaimedBatchIsNotSupersededButTheLogoutDropsLaterSnapshots() {
         SessionSync snapshot = sync("s1", "u", false);
         long claimed = store.store(itemBatch(ClusterName.GREEN, snapshot));
-        store.claim(ClusterName.BLUE, claimed).orElseThrow();
+        assertTrue(store.claim(ClusterName.BLUE, claimed).isPresent());
 
         store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u")));
         assertEquals(items(snapshot), itemsOf(ClusterName.BLUE, claimed));
@@ -597,7 +597,7 @@ class InMemoryEventStoreTest {
         SessionSync other = sync("s2", "u", false);
         long logout = store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
         long userLogout = store.store(itemBatch(ClusterName.GREEN, new UserLogout("v")));
-        store.claim(ClusterName.BLUE, logout).orElseThrow();
+        assertTrue(store.claim(ClusterName.BLUE, logout).isPresent());
 
         long dropped = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false), other, sync("s9", "v", false), sync("s8", "v", true)));
 
@@ -612,7 +612,7 @@ class InMemoryEventStoreTest {
     void userDeleteDropsTheUsersSnapshotsFromTheOtherClustersQueueButNotAClaimedBatch() {
         SwitchyardPayload[] mine = {upsert("u"), federatedUpsert("u"), new UserSessions("u", List.of("s1"), List.of()), sync("s1", "u", false), sync("s2", "u", true)};
         long claimed = store.store(itemBatch(ClusterName.GREEN, upsert("u")));
-        store.claim(ClusterName.BLUE, claimed).orElseThrow();
+        assertTrue(store.claim(ClusterName.BLUE, claimed).isPresent());
         long queued = store.store(itemBatch(ClusterName.GREEN, mine[0], mine[1], mine[2], mine[3], mine[4], upsert("v"), sync("s3", "v", false)));
 
         store.store(itemBatch(ClusterName.BLUE, new UserDelete("u")));
@@ -626,7 +626,7 @@ class InMemoryEventStoreTest {
     @Test
     void aSnapshotOrDeletionOfAUserThatAPendingDeletionOfTheOtherClusterSupersedesIsDropped() {
         long delete = store.store(itemBatch(ClusterName.GREEN, new UserDelete("u")));
-        store.claim(ClusterName.BLUE, delete).orElseThrow();
+        assertTrue(store.claim(ClusterName.BLUE, delete).isPresent());
 
         long dropped = store.store(itemBatch(ClusterName.BLUE, upsert("u"), federatedUpsert("u"), new UserSessions("u", List.of(), List.of()),
                 sync("s1", "u", true), new UserDelete("u"), new UserLogout("u"), upsert("v")));

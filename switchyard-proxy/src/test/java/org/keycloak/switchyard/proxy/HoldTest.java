@@ -151,7 +151,7 @@ class HoldTest {
     }
 
     private void deliver(long seqId) {
-        store.claim(ClusterName.GREEN, seqId).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, seqId).isPresent());
         store.complete(seqId, DeliveryOutcome.APPLIED, null);
     }
 
@@ -246,7 +246,7 @@ class HoldTest {
     @Test
     void doesNotHoldOnAMalformedToken() throws Exception {
         long seqId = queue(user, session);
-        for (String malformed : List.of("not-a-jwt", "a.b.c", "a." + Base64.getUrlEncoder().encodeToString("[1".getBytes()) + ".c", jwt("[]"),
+        for (String malformed : List.of("not-a-jwt", "a.b.c", "a." + Base64.getUrlEncoder().encodeToString("[1".getBytes(StandardCharsets.UTF_8)) + ".c", jwt("[]"),
                 jwt("{\"sub\":1,\"sid\":null}"))) {
             assertEquals(204, post("/realms/r/protocol/openid-connect/token", "refresh_token", malformed).get(5, TimeUnit.SECONDS).statusCode());
             assertEquals(204, get("KEYCLOAK_IDENTITY=" + malformed).get(5, TimeUnit.SECONDS).statusCode());

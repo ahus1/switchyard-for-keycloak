@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -258,7 +259,7 @@ class StatusPageTest {
             String body = get("/").body();
             assertTrue(body.contains("<td><strong class=\"Problem\">Problem</strong>: its extension and the proxy come from different Switchyard releases;"
                     + " the status JSON names both</td>"), body);
-            assertFalse(body.toLowerCase().contains("0.0.1"), "the page names no release");
+            assertFalse(body.toLowerCase(Locale.ROOT).contains("0.0.1"), "the page names no release");
         } finally {
             versions.record(ClusterName.BLUE, Map.of("Switchyard-Version", proxyVersion)::get);
         }
@@ -266,7 +267,7 @@ class StatusPageTest {
 
     @Test
     void pageHasNoVersionErrorOrControls() throws Exception {
-        String body = get("/").body().toLowerCase();
+        String body = get("/").body().toLowerCase(Locale.ROOT);
         for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "version", "error"}) {
             assertFalse(body.contains(forbidden), forbidden);
         }
@@ -275,14 +276,14 @@ class StatusPageTest {
     @Test
     void pageShowsTheCountersPerClusterWithoutIdsReasonsOrVersions() throws Exception {
         long failed = queue("secret-realm-x", "secret-user-x", "secret-session-x");
-        store.claim(ClusterName.GREEN, failed).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, failed).isPresent());
         store.complete(failed, DeliveryOutcome.FAILED, "boom-reason-x");
         long delivered = queue("secret-realm-x", "secret-user-y", "secret-session-y");
-        store.claim(ClusterName.GREEN, delivered).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, delivered).isPresent());
         store.complete(delivered, DeliveryOutcome.APPLIED, null);
         queue("secret-realm-x", "secret-user-z", "secret-session-z");
         long retried = queue("secret-realm-x", "secret-user-w", "secret-session-w");
-        store.claim(ClusterName.GREEN, retried).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, retried).isPresent());
         store.release(retried, Duration.ofHours(1), "retry-reason-x");
         try {
             String body = get("/").body();

@@ -32,7 +32,6 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
-import io.vertx.core.http.HttpServer;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
@@ -447,11 +446,10 @@ class PreflightTest {
     // the refusals, against stub clusters
 
     private static final class Stub {
-        final HttpServer server;
         volatile String version = PROXY;
 
         Stub(Vertx vertx, ClusterName name, int port) throws Exception {
-            server = vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
+            vertx.createHttpServer().requestHandler(request -> request.body().onSuccess(body -> {
                 var response = request.response().putHeader("Switchyard-Version", version).putHeader("Content-Type", "application/json");
                 if (request.path().equals("/realms/master/switchyard/capture")) {
                     response.end("{\"cluster\":\"" + name + "\",\"record\":{\"state\":\"RECORDING\",\"storedAt\":1},\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");

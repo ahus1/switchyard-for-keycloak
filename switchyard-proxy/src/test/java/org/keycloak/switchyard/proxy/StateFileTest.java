@@ -24,7 +24,6 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
-import io.vertx.core.http.HttpServer;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
@@ -44,7 +43,6 @@ class StateFileTest {
     private static final int PORT = 19093;
     private static final Path DIRECTORY = Path.of("target", "state-file-test").toAbsolutePath();
     private static Vertx vertx;
-    private static HttpServer stub;
 
     public static class Profile implements QuarkusTestProfile {
         @Override
@@ -90,7 +88,7 @@ class StateFileTest {
     @BeforeAll
     static void startStub() throws Exception {
         vertx = Vertx.vertx();
-        stub = vertx.createHttpServer().requestHandler(r -> r.response().putHeader("Content-Type", "application/json").end(
+        vertx.createHttpServer().requestHandler(r -> r.response().putHeader("Content-Type", "application/json").end(
                 "{\"cluster\":\"GREEN\",\"record\":{\"state\":\"SLEEPING\",\"storedAt\":1},"
                         + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}"))
                 .listen(PORT).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);

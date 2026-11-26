@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -123,8 +124,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private boolean cloned;
     private ImageFromDockerfile proxyImage;
     private GenericContainer<?> jaeger;
-    private GenericContainer<?> prometheus;
-    private GenericContainer<?> grafana;
     private GenericContainer<?> ldap;
     private GenericContainer<?> cibaStub;
     private ProxyNode proxy;
@@ -317,8 +316,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             environment.cibaStub = cibaStub.join();
             environment.jaeger = jaeger.join();
             environment.ldap = ldap.join();
-            environment.prometheus = prometheus.join();
-            environment.grafana = grafana.join();
             environment.proxy = proxy.join();
             environment.publicUrl = environment.sandbox == null ? environment.proxy.publicUrl() : environment.sandbox.publicUrl();
             environment.blueDatabase = blueDatabase.join();
@@ -949,7 +946,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Future<String> keycloakImage(String cluster, String version, String extraFeatures, int rebuild) {
         String features = sandbox == null ? testFeatures(version, extraFeatures) : extraFeatures;
         String tag = E2eSettings.imageTag(version);
-        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase() + "-" + tag)
+        String name = (sandbox == null ? "switchyard-keycloak-e2e-" + tag : "switchyard-keycloak-sandbox-" + cluster.toLowerCase(Locale.ROOT) + "-" + tag)
                 + (features == null ? "" : "-" + features.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", ""))
                 + (rebuild == 0 ? "" : ":rebuild-" + rebuild);
         ImageFromDockerfile image = new ImageFromDockerfile(name, true)
@@ -1037,7 +1034,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_PROXY_HEADERS", "forwarded")
                 .withEnv("KC_HTTP_METRICS_HISTOGRAMS_ENABLED", "true")
                 .withEnv("KC_TRACING_ENDPOINT", OTLP_ENDPOINT)
-                .withEnv("KC_TRACING_SERVICE_NAME", "keycloak-" + cluster.toLowerCase())
+                .withEnv("KC_TRACING_SERVICE_NAME", "keycloak-" + cluster.toLowerCase(Locale.ROOT))
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PROXY_URL", proxyUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())

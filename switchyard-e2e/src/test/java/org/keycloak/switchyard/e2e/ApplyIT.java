@@ -767,7 +767,6 @@ class ApplyIT {
                 .toList();
     }
 
-
     private static String userId(KeycloakNode node, String username) {
         return node.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).get(0).get("id").asText();
     }

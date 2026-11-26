@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.user;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -231,7 +232,7 @@ public final class VerifiableCredentials {
     }
 
     /** An entity class with the setters the apply needs. */
-    private record Entity(Class<?> type, Map<String, Method> setters) {
+    private record Entity(Class<?> type, Constructor<?> constructor, Map<String, Method> setters) {
 
         static Entity of(ClassLoader loader, String name, String... setters) throws ReflectiveOperationException {
             Class<?> type = Class.forName(name, false, loader);
@@ -248,14 +249,13 @@ public final class VerifiableCredentials {
                 }
                 methods.put(setter, found);
             }
-            type.getConstructor();
-            return new Entity(type, methods);
+            return new Entity(type, type.getConstructor(), methods);
         }
 
         Object create(EntityManager em, RealmModel realm, String userId, String id, boolean federated) {
             Object row;
             try {
-                row = type.getConstructor().newInstance();
+                row = constructor.newInstance();
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }

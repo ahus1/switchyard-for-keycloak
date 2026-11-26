@@ -37,8 +37,8 @@ The [recipe for a new requirement or decision](docs/development/recipes/new-requ
 You need JDK 21 or later and, for the tests, a running Docker or Podman socket.
 The Maven wrapper brings its own Maven.
 CI builds with JDK 21; all modules compile for Java 21 with any later JDK.
-The compiler runs Error Prone, which fails the build on an unused import or on a checked exception that a method declares but cannot throw; `.mvn/jvm.config` opens the compiler's internals that Error Prone needs.
-`./mvnw verify` fails when imports are out of order: static imports first, then `java` and `javax`, then all others; `./mvnw spotless:apply` sorts them, and IntelliJ's Optimize Imports follows the same order from `.editorconfig`.
+The compiler runs Error Prone, which fails the build on its default errors and on a few more checks, such as unused imports, variables and methods, a checked exception that a method declares but cannot throw, a case change without a `Locale` and the platform's default charset; `.mvn/jvm.config` opens the compiler's internals that Error Prone needs.
+`./mvnw verify` fails when imports are out of order (static imports first, then `java` and `javax`, then all others), on trailing whitespace, a missing final newline or two blank lines in a row; `./mvnw spotless:apply` fixes them, and `.editorconfig` sets up editors the same way, with IntelliJ's Optimize Imports in the same order.
 
 ```shell
 ./mvnw -B package -DskipTests

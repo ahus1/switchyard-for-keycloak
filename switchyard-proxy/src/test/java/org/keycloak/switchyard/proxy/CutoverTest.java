@@ -33,7 +33,6 @@ import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
-import io.vertx.core.http.HttpServer;
 import jakarta.inject.Inject;
 import org.awaitility.Awaitility;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -72,7 +71,6 @@ class CutoverTest {
     }
 
     private static final class Stub {
-        final HttpServer server;
         final ClusterName name;
         volatile boolean ready;
         volatile Promise<Void> gate;
@@ -81,7 +79,7 @@ class CutoverTest {
 
         Stub(Vertx vertx, ClusterName name, int port) throws Exception {
             this.name = name;
-            server = vertx.createHttpServer().requestHandler(request -> {
+            vertx.createHttpServer().requestHandler(request -> {
                 if (!ready && request.path().equals("/realms/master/switchyard/capture")) {
                     request.response().setStatusCode(503).end();
                     return;

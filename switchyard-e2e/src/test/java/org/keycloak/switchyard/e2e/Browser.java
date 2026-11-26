@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -654,7 +655,7 @@ final class Browser {
             for (String header : response.headers().allValues("Set-Cookie")) {
                 String[] pair = header.split(";", 2)[0].split("=", 2);
                 String value = pair.length > 1 ? pair[1] : "";
-                if (value.isEmpty() || header.toLowerCase().contains("max-age=0")) {
+                if (value.isEmpty() || header.toLowerCase(Locale.ROOT).contains("max-age=0")) {
                     cookies.remove(pair[0].trim());
                 } else {
                     cookies.put(pair[0].trim(), value);

@@ -95,7 +95,9 @@ class SpillStartTest {
             assertEquals(spill.toAbsolutePath(), start.directory());
         });
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(spill)));
-        assertEquals(List.of(), Files.list(spill).toList());
+        try (var files = Files.list(spill)) {
+            assertEquals(List.of(), files.toList());
+        }
         assertTrue(lines.stream().anyMatch(l -> l.startsWith("INFO ") && l.contains(spill.toString())), lines.toString());
     }
 
@@ -119,7 +121,9 @@ class SpillStartTest {
 
         var lines = logOf(() -> new SpillDirectory(dir.toString(), 1024, 64 * MIB));
 
-        assertEquals(List.of("other.txt"), Files.list(dir).map(f -> f.getFileName().toString()).toList());
+        try (var files = Files.list(dir)) {
+            assertEquals(List.of("other.txt"), files.map(f -> f.getFileName().toString()).toList());
+        }
         var warns = lines.stream().filter(l -> l.startsWith("WARN ")).toList();
         assertEquals(1, warns.size(), lines.toString());
         assertTrue(warns.get(0).contains("4 parked keys"), warns.get(0));

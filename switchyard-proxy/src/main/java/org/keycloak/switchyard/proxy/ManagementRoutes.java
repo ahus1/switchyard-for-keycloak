@@ -749,7 +749,7 @@ public class ManagementRoutes {
             return false;
         }
         if (cutoverRun.hasTooOldBatch(target, requestedAt)) {
-            refuseEntry(ctx, refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queued.size(), "a batch queued for " + target
+            refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queued.size(), "a batch queued for " + target
                     + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + queued.size() + " batches are pending",
                     "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with force=true");
             return true;
@@ -769,7 +769,7 @@ public class ManagementRoutes {
                     if (gone) {
                         LOG.warnf("Cutover by %s to %s abandoned: the caller closed the connection during the entry step", caller, next);
                     } else if (remaining > 0) {
-                        refuseEntry(ctx, refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
+                        refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
                                 + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
                                 "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with force=true");
                     } else {
@@ -787,7 +787,7 @@ public class ManagementRoutes {
         return true;
     }
 
-    private void refuseEntry(RoutingContext ctx, Refusal refusal, String caller, Mode next, StatusCode code, long pending, String reason,
+    private void refuseEntry(Refusal refusal, String caller, Mode next, StatusCode code, long pending, String reason,
             String nextStep) {
         try {
             modes.recordRefusal(next, caller, pending);

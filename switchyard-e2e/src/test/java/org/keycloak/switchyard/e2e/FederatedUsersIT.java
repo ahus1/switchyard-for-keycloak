@@ -441,12 +441,4 @@ class FederatedUsersIT {
         SharedEnvironment.offerRecoveryCodes(List.of(environment.blueNode(), environment.greenNode()), enabled);
     }
 
-    private static void restoreBlue() {
-        ProxyNode proxy = environment.proxy();
-        awaitDelivered();
-        String mode = proxy.status().get("mode").asText();
-        if (!mode.equals("BLUE")) {
-            proxy.cutover("BLUE");
-        }
-    }
 }

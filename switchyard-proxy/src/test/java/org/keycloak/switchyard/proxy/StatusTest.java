@@ -87,7 +87,6 @@ class StatusTest {
                 "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), NONCE, BODY)), null, null));
     }
 
-
     /** Spills GREEN's queue and parks a key of a write on GREEN, as a cluster behind its spill does. */
     private void spillGreenWithAParkedKey() {
         store.purge(ClusterName.GREEN);
@@ -141,11 +140,11 @@ class StatusTest {
         long second = store("status-realm", "status-u2");
         long third = store("status-realm", "status-u3");
         long fourth = store("status-realm", "status-u4");
-        store.claim(ClusterName.GREEN, first).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, first).isPresent());
         store.complete(first, DeliveryOutcome.APPLIED, null);
-        store.claim(ClusterName.GREEN, second).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, second).isPresent());
         store.complete(second, DeliveryOutcome.FAILED, "unknown type");
-        store.claim(ClusterName.GREEN, third).orElseThrow();
+        assertTrue(store.claim(ClusterName.GREEN, third).isPresent());
         store.release(third, Duration.ofHours(1), "connection refused");
 
         JsonNode root = status();

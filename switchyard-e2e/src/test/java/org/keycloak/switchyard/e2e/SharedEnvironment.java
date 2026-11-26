@@ -285,7 +285,7 @@ final class SharedEnvironment {
 
     /** Ends a transaction of {@link #holdInDatabase} before its seconds pass, so a test that no longer needs the lock does not wait for it. */
     static void releaseInDatabase(UnaryOperator<String> database, String seconds, CompletableFuture<String> lock) {
-        database.apply("SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(" + seconds + ")%' AND pid <> pg_backend_pid()");
+        var unused = database.apply("SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(" + seconds + ")%' AND pid <> pg_backend_pid()");
         // the cancelled statement fails psql, which rolls the transaction back
         lock.exceptionally(error -> "").join();
     }

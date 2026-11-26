@@ -597,7 +597,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 LOG.warnf("USER_DELETE forwarded from cluster %s, which is behind its spill, and it cannot be undone: batch %s, realm %s, user %s%s",
                         batch.sourceCluster(), batch.batchId(), LogValues.quote(batch.realm(), 64), LogValues.quote(item.userId(), 64), trace);
             }
-            for (SwitchyardItem item : droppedPuts) {
+            for (int i = 0; i < droppedPuts.size(); i++) {
                 droppedPutLog.warnCounted(batch.sourceCluster().name(), count -> "SINGLE_USE_PUT dropped from cluster " + batch.sourceCluster()
                         + ", which is behind its spill: batch " + batch.batchId() + ", realm " + LogValues.quote(batch.realm(), 64) + trace
                         + (count > 1 ? "; " + (count - 1) + " more since the last line not logged" : ""));

@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -54,7 +55,7 @@ class BuiltInRulesTest {
                 String expected = parts[0];
                 String path = parts[2].replaceAll("\\{[^}]*}", "sample");
                 Optional<Rule> rule = classify(parts[1], path);
-                String actual = rule.map(r -> r.category().name().toLowerCase()).orElse("unknown");
+                String actual = rule.map(r -> r.category().name().toLowerCase(Locale.ROOT)).orElse("unknown");
                 if (!expected.equals(actual)) {
                     mismatches.add(line + " -> " + actual + rule.map(r -> " by " + r.name()).orElse(""));
                 }

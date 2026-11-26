@@ -154,8 +154,8 @@
                             <arg>--should-stop=ifError=FLOW</arg>
                             <!-- JDK 21 needs it for Error Prone; later JDKs ignore it -->
                             <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
-                            <!-- only the checks we chose, as errors (D-237) -->
-                            <arg>-Xplugin:ErrorProne -XepDisableAllChecks -Xep:CheckedExceptionNotThrown:ERROR -Xep:RemoveUnusedImports:ERROR</arg>
+                            <!-- the default errors and the checks we chose, as errors, without the default warnings (D-237) -->
+                            <arg>-Xplugin:ErrorProne -XepExcludedPaths:.*/src/stub/.* -XepDisableAllWarnings -Xep:CheckedExceptionNotThrown:ERROR -Xep:RemoveUnusedImports:ERROR -Xep:UnusedVariable:ERROR -Xep:UnusedMethod:ERROR -Xep:StringCaseLocaleUsage:ERROR -Xep:DefaultCharset:ERROR -Xep:StreamResourceLeak:ERROR -Xep:MissingOverride:ERROR -Xep:InvalidParam:ERROR -Xep:InvalidLink:ERROR</arg>
                         </compilerArgs>
                         <annotationProcessorPaths>
                             <path>
@@ -279,7 +279,7 @@
         </pluginManagement>
         <plugins>
             <plugin>
-                <!-- the order of imports; spotless:apply fixes it (D-238) -->
+                <!-- the order of imports and the whitespace; spotless:apply fixes them (D-238) -->
                 <groupId>com.diffplug.spotless</groupId>
                 <artifactId>spotless-maven-plugin</artifactId>
                 <version>${spotless-plugin.version}</version>
@@ -288,6 +288,13 @@
                         <importOrder>
                             <order>\#,java|javax,</order>
                         </importOrder>
+                        <trimTrailingWhitespace/>
+                        <endWithNewline/>
+                        <replaceRegex>
+                            <name>at most one blank line in a row</name>
+                            <searchRegex>(\n\n)\n+</searchRegex>
+                            <replacement>$1</replacement>
+                        </replaceRegex>
                     </java>
                 </configuration>
                 <executions>

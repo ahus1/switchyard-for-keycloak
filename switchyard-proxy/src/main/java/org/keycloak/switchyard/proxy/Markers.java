@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 import org.keycloak.switchyard.common.ClusterName;
 
@@ -20,7 +21,7 @@ final class Markers {
     }
 
     private static String suffix(ClusterName cluster) {
-        return "~sy-" + cluster.name().toLowerCase();
+        return "~sy-" + cluster.name().toLowerCase(Locale.ROOT);
     }
 
     /** Strips the markers of every {@code AUTH_SESSION_ID} cookie in a {@code Cookie} header; other cookies stay byte for byte. */
