@@ -126,6 +126,12 @@ While a switch drains, a browser often follows a login with a request that lands
 The queue remains the fallback when the peer is slow or down.
 <!-- R-DLV-8, D-67 -->
 
+**What happens while the new cluster is built for hours?**
+The proxy queues the changes for it, the first `64M` in memory and the rest in encrypted files on its disk, up to `switchyard.queue.max-size`, `2G` by default, which holds about 2 hours of 10 logins and 100 refreshes per second.
+Once the new cluster is ready, the proxy delivers the queue in order, and a switch waits until it has caught up.
+The files only save memory: a restart of the proxy still loses the queue.
+<!-- R-PRX-68, D-206 -->
+
 **What could make this fail?**
 Ignoring the operational preconditions, especially key rotation and structural edits.
 The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
@@ -133,7 +139,6 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue; from Milestone 3, a graceful stop delivers or saves it, and only a crash loses it.
 
 **What are we deliberately not doing yet?**
-A spill of the queue to files, so a long outage of one cluster costs disk instead of memory, comes in Milestone 2i.
 Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
 Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
 
@@ -153,5 +158,6 @@ Each milestone's spec lists its acceptance criteria, and every requirement has a
 - Milestone 2f: the proxy enforces the freeze on structural edits and UMA permissions while Switchyard records, with rules for custom endpoints ([015](../.spec/specs/015-security-gaps/spec.md)).
 - Milestone 2g: the proxy sends the forwarding headers of Keycloak's `--proxy-headers` type, `Forwarded` or `X-Forwarded-*`, and holds device and CIBA polls, requests with a bearer token, and admin and SCIM requests for a user while it drains ([013](../.spec/specs/013-completeness/spec.md)).
 - Milestone 2h: metrics of what each node sends, also while Switchyard sleeps, so operators size the queue before they wake it, and of the proxy's queue, delivery and replication lag, with a Grafana dashboard and example alerts ([011](../.spec/specs/011-metrics/spec.md)).
+- Milestone 2i: the queue for the cluster that serves no traffic spills to encrypted files on the proxy's disk, so it bridges a build of that cluster that takes hours ([018](../.spec/specs/018-queue-spill/spec.md)).
 - Hardening for first-time operators, on-call SREs and security reviewers: a preflight check, reports from each node, a timeline of every switch, a switch in one request with a forced form for emergencies, and SAML logouts that continue on the other cluster ([009](../.spec/specs/009-hardening/spec.md)).
 - Releases: CI on every supported upgrade path, a nightly build, and releases with checksums and SBOMs ([007](../.spec/specs/007-release/spec.md)).

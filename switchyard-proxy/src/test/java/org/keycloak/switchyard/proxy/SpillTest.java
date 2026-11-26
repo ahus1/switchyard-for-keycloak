@@ -8,12 +8,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.batch;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Context;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -105,7 +112,7 @@ class SpillTest {
         assertEquals(700, spilled.spilledBytes());
         assertEquals(7, spilled.spilledBatches());
         assertEquals(10, spilled.pending(), "a spilled batch is queued");
-        assertEquals(1000, spilled.openBytes());
+        assertEquals(1000 + 7 * SpillCipher.OVERHEAD, spilled.openBytes(), "a spilled batch counts with the bytes its record adds");
         assertEquals(stored.getFirst(), spilled.oldestPendingSeqId().getAsLong());
 
         List<Long> delivered = new ArrayList<>();
@@ -125,6 +132,37 @@ class SpillTest {
         putOk("after", THREE);
         assertEquals(100, stats().memoryBytes(), "the target queues in memory again");
         assertEquals(0, stats().spilledBatches());
+    }
+
+    // R-TRC-7
+    @Test
+    void aBatchReadBackKeepsTheTraceContextOfItsIngest() throws Exception {
+        SpanContext ingest = SpanContext.create("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", TraceFlags.getSampled(),
+                TraceState.builder().put("vendor", "value").build());
+        for (int i = 0; i < 3; i++) {
+            putOk("u" + i, THREE);
+        }
+        long traced = store.store(batch(ClusterName.BLUE, "traced"), 100, THREE, false, Context.root().with(Span.wrap(ingest))).seqIdOrThrow();
+        long untraced = putOk("untraced", THREE);
+        assertEquals(2, stats().spilledBatches());
+
+        Map<Long, Context> contexts = new HashMap<>();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (contexts.size() < 5) {
+            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + contexts.keySet());
+            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
+                contexts.put(claimed.seqId(), claimed.context());
+                complete(claimed.seqId());
+            }
+            Thread.sleep(1);
+        }
+
+        SpanContext readBack = Span.fromContext(contexts.get(traced)).getSpanContext();
+        assertEquals(ingest.getTraceId(), readBack.getTraceId());
+        assertEquals(ingest.getSpanId(), readBack.getSpanId());
+        assertEquals(ingest.getTraceFlags(), readBack.getTraceFlags());
+        assertEquals("value", readBack.getTraceState().get("vendor"));
+        assertFalse(Span.fromContext(contexts.get(untraced)).getSpanContext().isValid(), "a batch spilled without a trace is read back without one");
     }
 
     @Test
@@ -186,7 +224,7 @@ class SpillTest {
         assertEquals(0, stats().spilledBatches());
         assertTrue(store.store(batch(ClusterName.GREEN, "y"), 100, noSpill, false).accepted(), "each target has its own limit");
 
-        Limits spill = new Limits(300, 700, true);
+        Limits spill = new Limits(300, 700 + 4 * SpillCipher.OVERHEAD, true);
         putOk("s1", spill);
         assertEquals(1, stats().spilledBatches(), "the memory is full, so the batch spills");
         // the call that says the target may not spill is bounded by the memory size, over all queued bytes
@@ -195,9 +233,9 @@ class SpillTest {
         putOk("s3", spill);
         putOk("s4", spill);
         assertEquals(3, stats().spilledBatches());
-        assertEquals(600, stats().openBytes());
+        assertEquals(600 + 3 * SpillCipher.OVERHEAD, stats().openBytes());
         putOk("s5", spill);
-        assertEquals(Rejection.QUEUE_FULL, put("s6", spill).rejection(), "memory and spill together reach the maximum");
+        assertEquals(Rejection.QUEUE_FULL, put("s6", spill).rejection(), "memory and spill together would pass the maximum");
         assertEquals(3, stats().rejected());
     }
 
@@ -236,6 +274,26 @@ class SpillTest {
         await("the hand-offs written", () -> put("h5", THREE).accepted());
     }
 
+    // R-DLV-10: admission reserves the ingested size, but the writer bounds the files by what it writes
+    @Test
+    void theWriterWritesNoRecordThatWouldPassTheMaximumEvenWhenAdmissionReservedLess() throws Exception {
+        List<FailedBatch> reported = new CopyOnWriteArrayList<>();
+        store.onWriteFailed((target, failed) -> reported.add(failed));
+        Limits limits = new Limits(0, 100, true);
+        long seqId = store.store(batch(ClusterName.BLUE, "u"), 1, limits, false).seqIdOrThrow();
+
+        await("the failure", () -> !reported.isEmpty());
+        assertEquals(seqId, reported.getFirst().seqId());
+        assertTrue(reported.getFirst().reason().contains("switchyard.queue.max-size"), reported.getFirst().reason());
+        long onDisk = 0;
+        try (Stream<Path> list = Files.list(dir)) {
+            for (Path file : list.toList()) {
+                onDisk += Files.size(file);
+            }
+        }
+        assertEquals(0, onDisk);
+    }
+
     @Test
     void aFailedWriteIsCountedAsFailedFreesItsAccountingAndReportsTheResyncBody() throws Exception {
         AtomicInteger writes = new AtomicInteger();
@@ -253,12 +311,14 @@ class SpillTest {
         };
         List<FailedBatch> reported = new CopyOnWriteArrayList<>();
         store.onWriteFailed((target, failed) -> reported.add(failed));
-        Limits limits = new Limits(300, 500, true);
+        // the real records are larger than their nominal 100 bytes, so the writes get room, and admission is checked against a tight maximum
+        Limits limits = new Limits(300, 100_000, true);
+        Limits tight = new Limits(300, 500 + 2 * SpillCipher.OVERHEAD, true);
         List<Long> stored = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             stored.add(putOk("u" + i, limits));
         }
-        assertEquals(Rejection.QUEUE_FULL, put("full", limits).rejection());
+        assertEquals(Rejection.QUEUE_FULL, put("full", tight).rejection());
         fail.countDown();
 
         await("the failure", () -> !reported.isEmpty());
@@ -272,7 +332,7 @@ class SpillTest {
         assertEquals(1, stats.failed());
         assertEquals(1, stats.spilledBatches());
         assertEquals(100, stats.spilledBytes());
-        assertEquals(400, stats.openBytes());
+        assertEquals(400 + SpillCipher.OVERHEAD, stats.openBytes());
         assertTrue(stats.lastError().contains("No space left on device"));
         assertEquals(List.of(failed), store.failed(TARGET));
         assertTrue(put("fits", limits).accepted(), "the accounting of the failed batch is free");

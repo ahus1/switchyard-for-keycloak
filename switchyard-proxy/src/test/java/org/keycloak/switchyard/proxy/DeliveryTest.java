@@ -390,7 +390,7 @@ class DeliveryTest {
     @Test
     void rejectsABatchWhenTheTargetsQueueIsFull() throws Exception {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
-        properties.put("switchyard.queue.memory-size", "150");
+        properties.put("switchyard.queue.memory-size", "200");
         Ingestion limited = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, ConfigTest.map(properties), new InMemoryStateStore(Mode.BLUE, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);
 
         limited.ingest(batch(ClusterName.BLUE, "user-1", "a"), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);

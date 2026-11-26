@@ -74,8 +74,8 @@ These five matter most when you judge whether Switchyard fits your deployment; t
   Memberships in groups and organizations are user data and can change.
   The proxy refuses such edits through it while Switchyard records; keep the freeze yourself for traffic that bypasses it.
 - **One proxy, and a restart loses its queue.** <!-- L-4 -->
-  A single proxy orders all changes and switches the traffic, so it is the one place that keeps both clusters consistent; it runs as a single instance while Switchyard records.
-  A restart loses the changes queued for the other cluster until you resync them; the queue is enough for an upgrade when you [size it](docs/operations.md#size-the-queue) for the time it takes to clone the database and start the new cluster.
+  A single proxy orders all changes and switches the traffic; it runs as a single instance while Switchyard records.
+  A restart loses the changes queued for the other cluster until you [resync](docs/operations.md#failed-dispatches-and-resync) them or rebuild that cluster from a fresh clone, as in the [procedure](docs/operations.md#cutover).
 - **No user-managed access.** <!-- L-26 -->
   The resources of user-managed access (UMA) that users own and the permissions they share are not synchronized, so the proxy refuses changes to them while Switchyard records.
 - **No workflows.** <!-- L-28 -->

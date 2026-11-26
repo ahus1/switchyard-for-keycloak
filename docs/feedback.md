@@ -12,8 +12,8 @@ Switchyard's CI tests the [supported upgrade paths](operations.md#supported-vers
 ## Is a lost queue on a proxy restart acceptable?
 
 Today a restart of the proxy loses the changes queued for the other cluster until you resync them, and you [size the queue](operations.md#size-the-queue) for the time the clone and the start of the new cluster take (see the [known limitations](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-4 -->
-A spill of the queue to local files is planned, so a long outage costs disk instead of memory, but it does not survive a restart (roadmap: [queue spill](../.spec/roadmap.md#milestone-2-hardening-remaining-parts)).
-Tell us whether a queue that survives a restart matters for you, and how long your clone and the start of the new cluster take.
+The queue spills to local files beyond its memory, so a long build of the new cluster costs disk instead of memory, but the files do not survive a restart.
+Tell us whether a queue that survives a restart matters for you, how long your clone and the start of the new cluster take, and whether the defaults, `64M` in memory and `2G` in all, fit that time.
 
 ## Would you try a new version on part of the traffic first?
 

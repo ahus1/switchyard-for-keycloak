@@ -11,6 +11,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Milestone 2f, security gaps: the proxy enforces the freeze on structural edits and on UMA permissions while Switchyard records ([015](specs/015-security-gaps/spec.md)).
 - Milestone 2g, completeness: the proxy sends the forwarding headers of Keycloak's type, so it fits into existing setups and can be taken out again without reconfiguring Keycloak, and holds device and CIBA polls, bearer requests and requests to the admin APIs for a user ([013](specs/013-completeness/spec.md)).
 - Milestone 2h, metrics: the items each node sends per type and capture state, also while asleep, and the size of each batch, on Keycloak's metrics endpoint, and the proxy's queue, delivery and replication lag on its management interface, with a dashboard and example alerts ([011](specs/011-metrics/spec.md)).
+- Milestone 2i, queue spill: the queue of the cluster that serves no traffic spills to encrypted files beyond its memory, as scratch space, not persistence, and the writes of a cluster behind its spill are forwarded, parked for a resync or dropped by their kind ([018](specs/018-queue-spill/spec.md)).
 
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
@@ -18,7 +19,6 @@ The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 In this order (`D-209`):
 
-- 2i, queue spill: a spill of each target's queue to local files once it passes a size in memory, as scratch space, not persistence (`D-131`, `D-206`, [018](specs/018-queue-spill/spec.md)).
 - 2j, login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - 2k, hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 - 2l, queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs the same with tens of thousands of batches in memory ([019](specs/019-queue-complexity/spec.md)).
@@ -50,7 +50,7 @@ Ideas:
   Only one cluster serves at any time, so this would retire the drain's routing by markers, the protocol steps, signed markers (`D-132`), echoed sign-outs (`R-PRX-27`) and the holds of [013](specs/013-completeness/spec.md), and with them `L-16`, `L-34` and `L-37`.
   At the switch the proxy holds a new request only if it names a user, a session or an authentication session that a request in flight to the old cluster names, until that request has finished and its batches are applied, as the hold of [017](specs/017-in-flight-hold/spec.md) does, within the hold's timeout; other requests go on at once, so a long-running request delays only those for the same user or session, and neither cluster changes a user or session the other has just changed.
   The costs: a wrapped authentication session provider, which waits for the `unwrap` method of `KF-16`; a batch with a synchronous send for every step of every login; notes and authenticator state that may differ between Keycloak versions, so an unknown note restarts the flow; and replication that runs for a session's lifespan before a switch, as a login started before Switchyard woke has nothing replicated (user input).
-- Routing fields encrypted deterministically under the item key, so single-use records can be resynced and the proxy's log holds no clear IDs (`D-179`).
+- Routing fields encrypted deterministically under the item key, so single-use records can be resynced and the proxy's log holds no clear IDs (`D-179`); this also lets a cluster behind its spill park its changes of single-use records instead of dropping them (`L-40`).
 - An endpoint that marks a proxy instance not ready, so an operator narrows several instances to one at the load balancer before waking Switchyard (`D-180`).
 - Separate secrets for the extension and the proxy and for operators on the proxy's management interface, as they grant different capabilities (`D-181`).
 - Replication of the state of Keycloak's workflows (`WORKFLOW_STATE`), with due steps run only on the cluster that serves, so a step neither runs twice nor goes missing after a switch (`L-28`).

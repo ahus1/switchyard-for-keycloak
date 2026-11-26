@@ -52,9 +52,11 @@ Out of scope:
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The proxy | Shared secret as a bearer token |
+| Extension resync endpoint for the proxy (`/realms/{realm}/switchyard/resync`) | The proxy | Shared secret as a bearer token |
 | Extension resync endpoint (`/admin/realms/{realm}/switchyard/resync`) | Administrators, on the internal network only; the public listener answers `404` | Keycloak admin token with `manage-users` of the realm |
 | Clone of `BLUE`'s database | Operators | Database access |
 | The proxy's state directory | The proxy, operators | File system permissions |
+| The proxy's spill directory | The proxy | File system permissions; each record encrypted and authenticated under a key only in the proxy's memory |
 | Trace collector | The extension and the proxy export to it | As the collector is configured |
 
 ## Threats
@@ -109,10 +111,10 @@ The client can choose the old version, for example to use a vulnerability that t
 
 ### TM-6 Memory exhaustion of the proxy
 
-Public traffic creates batches with every login, refresh and logout; while the target is not ready, the proxy queues them in memory, up to `switchyard.queue.max-size` per target, `64M` by default.
-An attacker, or simply a long outage of the target, can fill the queue, and with a bound set too high the proxy's memory; a restart then loses the queue. <!-- L-4 -->
+Public traffic creates batches with every login, refresh and logout; while the target is not ready, the proxy queues them, in memory up to `switchyard.queue.memory-size` per target, `64M` by default, and for the cluster that serves no traffic beyond that in [spill files](#tm-24-the-spill-files) on disk, up to `switchyard.queue.max-size`, `2G` by default.
+An attacker, or simply a long outage of the target, can fill the queue; a restart then loses the queue. <!-- L-4 -->
 
-- Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB; <!-- R-PRX-16 --> the queue per target is limited by `switchyard.queue.max-size`, which the operator [sizes](operations.md#size-the-queue), and a full queue rejects further batches, which the extension logs with their resync requests; <!-- R-DLV-10, D-30 --> the status shows the pending and rejected batches.
+- Mitigation: the ingestion body is limited to 16 MiB and the buffered token request body to 64 KiB; <!-- R-PRX-16 --> the memory per target is limited by `switchyard.queue.memory-size`, so a flooded queue fills the spill's disk up to `switchyard.queue.max-size` instead of the heap, and the serving cluster's queue, which does not spill, up to `switchyard.queue.memory-size`; the operator [sizes](operations.md#size-the-queue) both, and a full queue rejects further batches, which the extension logs with their resync requests; <!-- R-DLV-10, D-30 --> the status shows the pending and rejected batches.
 - Mitigation: the proxy's metrics give the queued bytes against the limit and the rejected batches, and the example alerts page the operator when a queue passes 80% of its limit and when it rejects a batch, see [The alerts](operations.md#the-alerts). <!-- R-MET-22, R-DOC-50 -->
 - Residual: an attacker who fills the queue makes the proxy reject changes until it drains, and the operator resyncs them; the alerts tell the operator, but do not stop it.
 
@@ -134,6 +136,12 @@ An administrator overwrites a newer change on the target with the source's state
 - Mitigation: the endpoint needs `manage-users` of the realm, which already allows changing these users directly; <!-- R-RSY-1 --> the [runbook](operations.md#failed-dispatches-and-resync) says when to send one; a resync reads its snapshots under the guard and fails rather than sending them without it; <!-- R-RSY-2 --> resyncs are restricted to the cases where the target cannot have a newer change; <!-- R-RSY-3 --> a resync of revoked tokens sends only IDs that the source still contains, so it only adds denials on the target, and a short expiry time from the administrator leaves the target no weaker than without the resync. <!-- R-RSY-5 -->
 - Residual: accepted, as a known limitation of the resync. <!-- L-6 -->
 
+A holder of the shared secret calls the extension's endpoint for the proxy's resync, which the proxy uses for the [parked keys](architecture.md#behind-its-spill) of a cluster behind its spill.
+
+- Mitigation: the caller makes the cluster send the current state of named users and sessions to the proxy, which queues it for the other cluster; with the secret, it can already post batches that the other cluster applies (`TM-1`), <!-- C-8 --> and the bodies stay encrypted end to end, so the caller reads nothing of them. <!-- D-97 -->
+  The endpoint takes at most `resync-max-entries` entries per request, and the public listener answers `404` for it. <!-- R-RSY-8, R-PRX-8 -->
+- Residual: as for `TM-1`.
+
 ### TM-9 Security decisions that do not reach the other cluster
 
 During the window, a change that should restrict access happens on one cluster but not on the other, and holds no longer after a switch or a rollback: a revoked session or client session that lives on, a single-use record that can be used again, a user that a federation sync disabled, or an older snapshot that overwrites a password change or a disabled user.
@@ -141,6 +149,7 @@ During the window, a change that should restrict access happens on one cluster b
 - Mitigation: the extension replicates users, credentials, sessions and logouts, and captures every user change that Keycloak writes through its user provider, the user models it returns and its federated storage, with or without events and with or without the user cache, also for users of a user federation without import; <!-- R-SPI-56, R-SPI-58, R-SPI-61 --> the proxy delivers each user's and session's batches in `seqId` order. <!-- C-8 -->
 - Mitigation: the extension reads each batch's snapshots under a lock on the rows of its users, including the federated user rows of users without import, and of its sessions, so concurrent changes on several nodes arrive in commit order; <!-- C-3, R-SPI-28 --> it replicates client sessions that Keycloak detaches after a reused refresh token, and removes client sessions that a session's update no longer lists; <!-- R-SPI-33, R-APL-16 --> and it replicates single-use records and revoked tokens. <!-- R-SPI-34, R-SPI-41 -->
 - Residual: single-use records of a lost batch are not resynced, accepted; <!-- L-17 --> user changes that bypass Keycloak's user API, for example in the database, are not captured, which the preconditions rule out; <!-- D-214 --> structural and UMA edits, which Switchyard does not replicate, are covered by the freeze of `TM-23`; a batch whose lock wait timed out logs a `WARN` line with the resync request that heals it.
+- Residual: while a cluster is behind its spill, the proxy drops its changes of single-use records, so only approvals, such as of a device code, are lost, while their removals reach the other cluster; <!-- L-40 --> its other changes of users and sessions reach the serving cluster only with the resync after its catch-up, while its sign-outs, revokes and deleted users reach it at once. <!-- L-41 -->
 
 ### TM-10 Stale or missing changes at a switch
 
@@ -251,3 +260,13 @@ During the window, an administrator, a resource server or a client changes what 
 - Mitigation: the preconditions send all admin traffic through the proxy, have the operator make each write that their rules open on both clusters, call no extension's endpoint that changes data on a `GET`, and run no realm import at startup during the window; an urgent edit goes to both clusters, as the [operations guide](operations.md#preconditions) describes. <!-- D-213 -->
 - Residual: an operator who breaks these preconditions lets a change reach one cluster only; the proxy cannot see traffic that bypasses it.
   A UMA permission request at the token endpoint passes and is missing on the other cluster, <!-- L-26 --> and SSF's security event tokens pending on one cluster miss a polling receiver after a switch. <!-- L-36 -->
+
+### TM-24 The spill files
+
+The proxy writes the queue of the cluster that serves no traffic to files on its disk, so the replicated data rests on disk while that cluster is behind (`TM-6`).
+Someone who reads the proxy's disk or a copy of its volume, for example a backup or a snapshot of the node, reads the batches; someone who writes it alters, swaps or deletes them.
+
+- Mitigation: each item's body stays encrypted end to end with the encryption key, which the proxy never holds; <!-- D-97 --> each record, with the clear fields such as the user and session IDs, is encrypted and authenticated again with AES-GCM under a random key that the proxy generates at start and keeps only in its memory, with the record's `seqId` as the associated data, so the files are unreadable once the proxy stops and a record cannot be altered or swapped for another unnoticed. <!-- R-PRX-76, D-179 -->
+- Mitigation: the proxy creates the files readable and writable by its own user only, in a directory apart from the state file's, and deletes them when it starts and when it stops gracefully. <!-- R-PRX-72, R-PRX-77, R-PRX-81 -->
+- Mitigation: a record that cannot be read, decrypted or parsed fails the target's whole spill: the proxy deletes it, counts its batches as lost, logs an `ERROR` line and shows that the cluster needs a new clone, and the example alerts page the operator. <!-- R-PRX-80, R-MET-26 -->
+- Residual: someone who can read the proxy's memory reads the spill's key as well as the batches in memory, so the spill adds nothing for that attacker; someone who can write the spill directory makes the proxy lose a cluster's spill, so the operator clones that cluster again, which delays the upgrade but replicates nothing false.

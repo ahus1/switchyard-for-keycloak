@@ -175,7 +175,7 @@ The proxy needs no access to Keycloak's management port, `9000` by default; only
 The proxy queues the changes for `GREEN` from the moment you clone `BLUE`'s database until `GREEN` is ready and has caught up, so the queue must hold at least the changes made while you clone the database and start `GREEN`.
 A full queue rejects further changes, which you then resync (see [Failed dispatches and resync](#failed-dispatches-and-resync)).
 
-`switchyard.queue.max-size` counts the JSON size of the queued changes.
+`switchyard.queue.max-size` counts the JSON size of the queued changes, and on disk the bytes their files take.
 One MB of queue holds about:
 
 | Change | Size | Per MB |
@@ -190,13 +190,40 @@ Logins and refreshes carry only the session; a change to the user adds a batch w
 A login sends the session twice: once when the user has logged in, so that the other cluster knows the session before the browser follows the redirect, and once when the client exchanges the code for its tokens, which changes the session again.
 Attributes, more credentials, groups, client roles and sessions with several clients make the batches larger, so plan with a margin, for example half these numbers.
 
+One GB of queue so holds about 250,000 logins or 500,000 refreshes.
+Single-use records and revoked tokens add small batches, for example for a device authorization, a used action token or a revoked token.
+
 To estimate the time the queue can bridge, divide the limit by the rate of changes.
-For example, 10 logins and 100 refreshes per second need 10 × 4.0 KB + 100 × 2.0 KB = 240 KB per second, so the default `64M` lasts about 4 minutes, or 2 minutes with the margin.
-If your clone takes longer, raise the limit.
+For example, 10 logins and 100 refreshes per second need 10 × 4.0 KB + 100 × 2.0 KB = 240 KB per second, so the default `2G` lasts about 2 hours, or 1 hour with the margin.
+If your clone and the start of `GREEN` take longer, raise the limit.
 To size it from your own traffic, turn on the metrics some days before and read what the nodes would send, see [Size the queue from the metrics](#size-the-queue-from-the-metrics).
 
-Single-use records and revoked tokens add small batches, for example for a device authorization, a used action token or a revoked token.
-The proxy keeps the queued batches as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects, so give the proxy a heap well above the limit.
+#### Memory and disk
+
+The proxy keeps the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, which lasts about 4 minutes in the example.
+Beyond that, the queue of the cluster that serves no traffic spills to encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, and the proxy reads them back as that cluster takes its batches.
+The queue of the serving cluster never spills, so its limit is `switchyard.queue.memory-size`.
+A cutover waits until the spill is read back, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
+
+The files are scratch space, not persistence: the proxy deletes them when it starts, so a restart still loses the queue, see [After a proxy restart](#after-a-proxy-restart).
+The container image writes them to `/home/build/spill`.
+Give that directory a volume of its own, apart from the [state file's](#the-state-file), as the [Kubernetes notes](#kubernetes-notes) show; it needs no persistence, so a Kubernetes `emptyDir` with a size limit fits.
+Put it on a local SSD or a fast block volume.
+Avoid a network filesystem, whose writes can stall for seconds: the batches waiting to be written then reach their bound of 10,000, and the proxy rejects further batches, which you then resync.
+Avoid a volume in memory, such as an `emptyDir` with the medium `Memory`, which puts the spill back into the container's memory.
+Only one cluster spills at a time, and the proxy never lets the queue's memory and files together pass `switchyard.queue.max-size`, so a volume of that size suffices.
+The proxy logs a `WARN` line when it starts if the directory has less free space, and refuses to start if it cannot create, empty or write the directory.
+If a write fails, for example because the disk is full or the record would pass `switchyard.queue.max-size`, the proxy logs the batch's resync body and counts the batch as failed, as for a delivery that gives up.
+
+To run without a disk, set `switchyard.queue.spill-directory` to an empty value: the proxy then keeps the whole queue in memory, bounds it by `switchyard.queue.memory-size` and ignores `switchyard.queue.max-size`, so raise `switchyard.queue.memory-size` and the heap for the time your clone takes.
+
+#### The proxy's heap
+
+The proxy keeps the batches in memory as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects.
+Size its heap from `switchyard.queue.memory-size` per cluster, plus about 40 MB per cluster for the batches that wait to be written to the spill, plus what the proxy needs without a queue: with the defaults, (64 MB + 40 MB) × 2 is about 210 MB for the queues.
+The files don't count against the heap, but the operating system caches what the proxy writes, and in a container with a memory limit that cache counts against the limit.
+Leave room in the limit beyond the heap for it, for example 1 GB; with too little, single writes stall for a few hundred milliseconds while the cache is written back, which the alert `SwitchyardSpillWriteSlow` shows.
+Check the heap with the JVM's metrics while the queue is full in memory, for example `jvm_memory_used_bytes{area="heap"}` and `jvm_gc_pause_seconds`, see [Metrics](#metrics).
 
 ### Keep online sessions in the database
 
@@ -720,6 +747,26 @@ The procedure:
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.
 
+### While a cluster is behind its spill
+
+A cluster is behind its spill from the moment its queue spills until it has taken every batch from the spill, as the status shows in `targets.<cluster>.spill.behindSpill`.
+Until then, its database lacks changes that the serving cluster made, so the proxy treats what that cluster writes itself, for example through a workflow, an administrator or a client that calls it directly, with care:
+
+- Sign-outs, revoked grants, used single-use records and deleted users reach the serving cluster at once, and the cluster they came from gets them again after its spill, so a session it had not yet received ends there too.
+- Revoked tokens and stored events reach the serving cluster at once.
+- Other changes of users and sessions reach the serving cluster only once the cluster has caught up: the proxy keeps their keys, the parked keys, and then asks the cluster to resync the current state of these users and sessions.
+  A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, overwrites the cluster's own change, as the last write wins.
+- Changes of single-use records, such as the approval of a device code, never reach the serving cluster.
+
+The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
+The proxy refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `force=true` does not skip this check.
+If the resync gives up, the proxy logs a `WARN` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
+
+In a planned upgrade, nothing writes to the unserved cluster, so none of this happens.
+Before you clone the database, pause Keycloak's workflows on the cluster you build, and keep clients and scripts from calling it directly until the cutover.
+A workflow that deletes users it finds inactive, run on a cluster that is hours behind, deletes users who logged in meanwhile on the serving cluster too, and a deleted user cannot be restored.
+To find the cause of such writes, read `switchyard_behind_spill_items_total` by item type and action, and the alerts `SwitchyardItemsBehindSpill` and `SwitchyardUserDeleteBehindSpill`; the proxy logs a `WARN` line with the realm and the user for each deleted user it forwards.
+
 ### Force a cutover
 
 Add `force=true` when a batch queued for the new cluster blocks a switch that you need now, for example a rollback while the cluster you leave is failing and the batches it queued for the other cluster cannot be delivered:
@@ -818,7 +865,8 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"target":"BLUE"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
 ```
 
-The proxy removes every batch queued for that cluster that is not being delivered, logs a `WARN` line with their number and `seqId` range, and answers with the same.
+The proxy removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, logs an `INFO` line with the number of batches, their `seqId` range and the number of parked keys, and answers with the same.
+A purge also clears the status's note that the cluster lost spilled batches and needs a new clone.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The purge is also an escape hatch when the queue of a stopped cluster fills up before you clone its successor.
 The proxy cannot tell a cluster that is down for good from one that is starting or briefly not ready, so it cannot apply this rule for you.
@@ -1039,10 +1087,15 @@ spec:
             httpGet: {path: /q/health/live, port: 9000, scheme: HTTPS}
           volumeMounts:
             - {name: state, mountPath: /home/build/data}
+            - {name: spill, mountPath: /home/build/spill}
       volumes:
         - name: state
           persistentVolumeClaim: {claimName: switchyard-proxy-state}
+        - name: spill
+          emptyDir: {sizeLimit: 2Gi}
 ```
+
+The volume `spill` holds the [spill of the queue](#memory-and-disk); size it from `switchyard.queue.max-size`, and put it on the node's local disk, not in memory.
 
 Add the TLS settings of [TLS](#tls) as environment variables, with the certificates and the trust store from Secrets.
 The Secret `switchyard-proxy` holds only the shared secret, and `switchyard-keycloak` the shared secret and the encryption key, so the proxy never sees the key.
@@ -1090,9 +1143,10 @@ The proxy keeps these counters and its list of failed batches in memory, with it
 
 ### After a proxy restart
 
-The proxy keeps the mode in its [state file](#the-state-file) and the queue in memory.
-After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered. <!-- L-4 -->
-On a graceful stop, the proxy logs a `WARN` line for each of them, in the form of the extension's failed-dispatch line, so resync them as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+The proxy keeps the mode in its [state file](#the-state-file) and the queue in memory and its [spill](#memory-and-disk).
+After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the proxy deletes the spill files when it starts. <!-- L-4 -->
+On a graceful stop, the proxy logs a `WARN` line for each batch in memory, in the form of the extension's failed-dispatch line, so resync them as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+It does not read the spill files: for each cluster with a spill or parked keys, it logs one `WARN` line with the number of spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys; for these, clone the cluster's database again, or resync the users who changed since then.
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
 A crash or a forced kill logs nothing:
 
@@ -1488,7 +1542,7 @@ The cluster behind its spill is the one whose queue spills, so these panels show
 | Alert | Severity | Means | What to do |
 |---|---|---|---|
 | `SwitchyardOldestBatchTooOld` | `page` | Changes for a cluster have waited for more than a minute. | Check that the target cluster is ready and applies, and the status for failed batches. |
-| `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of `switchyard.queue.max-size`; when it is full, the proxy rejects batches. | Bring the target cluster back; a higher limit needs a restart of the proxy, which loses the queue, so size it before the upgrade. |
+| `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the proxy rejects batches. | Bring the target cluster back; a higher limit needs a restart of the proxy, which loses the queue, so size it before the upgrade. |
 | `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above, then [resync](#failed-dispatches-and-resync) from the nodes' logs. |
 | `SwitchyardDeliveryFailed` | `page` | The proxy gave up on a batch, so the clusters differ. | Find the batch in the status and the proxy's log, its reason in the target's log, and resync. |
 | `SwitchyardSpillBatchLost` | `page` | The proxy could not read a record of a spill, so it lost batches and the cluster needs a new clone. | Read the proxy's log for the record, check the disk of the spill directory, then clone the cluster again. |

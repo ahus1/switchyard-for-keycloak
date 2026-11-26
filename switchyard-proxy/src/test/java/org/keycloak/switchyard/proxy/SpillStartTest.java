@@ -131,11 +131,11 @@ class SpillStartTest {
 
     // R-PRX-74
     @Test
-    void warnsWhenTheFreeSpaceIsBelowTheMaximumPlusTwoSegments() {
+    void warnsWhenTheFreeSpaceIsBelowTheMaximum() {
         var lines = logOf(() -> new SpillDirectory(dir.toString(), Long.MAX_VALUE / 2, 64 * MIB));
         var warns = lines.stream().filter(l -> l.startsWith("WARN ")).toList();
         assertEquals(1, warns.size(), lines.toString());
-        assertTrue(warns.get(0).contains("free space") && warns.get(0).contains(String.valueOf(Long.MAX_VALUE / 2 + 128 * MIB)), warns.get(0));
+        assertTrue(warns.get(0).contains("free space") && warns.get(0).contains(String.valueOf(Long.MAX_VALUE / 2)), warns.get(0));
     }
 
     @Test

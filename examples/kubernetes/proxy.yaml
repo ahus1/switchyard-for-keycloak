@@ -109,4 +109,4 @@ spec:
         # the queue's spill of the unserved cluster; it holds the queue once, so size it from switchyard.queue.max-size
         - name: spill
           emptyDir:
-            sizeLimit: 3Gi
+            sizeLimit: 2Gi

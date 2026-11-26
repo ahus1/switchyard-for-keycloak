@@ -189,17 +189,17 @@ class InMemoryEventStoreTest {
     }
 
     @Test
-    void rejectsBatchesOnceTheOpenBatchesReachTheLimitAndAcceptsAgainWhenOneCompletes() {
-        long first = store.store(batch(ClusterName.BLUE, "a"), 60, Limits.inMemory(100), false).seqIdOrThrow();
-        store.store(batch(ClusterName.BLUE, "b"), 60, Limits.inMemory(100), false).seqIdOrThrow();
-        assertFalse(store.store(batch(ClusterName.BLUE, "c"), 60, Limits.inMemory(100), false).accepted());
-        assertTrue(store.store(batch(ClusterName.GREEN, "d"), 60, Limits.inMemory(100), false).accepted(), "each target has its own limit");
+    void rejectsABatchThatWouldPassTheLimitAndAcceptsAgainWhenOneCompletes() {
+        long first = store.store(batch(ClusterName.BLUE, "a"), 60, Limits.inMemory(120), false).seqIdOrThrow();
+        store.store(batch(ClusterName.BLUE, "b"), 60, Limits.inMemory(120), false).seqIdOrThrow();
+        assertFalse(store.store(batch(ClusterName.BLUE, "c"), 1, Limits.inMemory(120), false).accepted(), "even one byte would pass the limit");
+        assertTrue(store.store(batch(ClusterName.GREEN, "d"), 60, Limits.inMemory(120), false).accepted(), "each target has its own limit");
         assertEquals(1, store.stats(ClusterName.GREEN).rejected());
         assertEquals(2, store.stats(ClusterName.GREEN).pending());
 
         store.claim(ClusterName.GREEN, first).orElseThrow();
         store.complete(first, DeliveryOutcome.APPLIED, null);
-        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, Limits.inMemory(100), false).accepted());
+        assertTrue(store.store(batch(ClusterName.BLUE, "c"), 60, Limits.inMemory(120), false).accepted());
     }
 
     @Test

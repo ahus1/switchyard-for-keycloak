@@ -300,7 +300,51 @@ sequenceDiagram
 The proxy keeps its mode and the desired capture state in a state file in a directory of its own, which an operator mounts from a persistent volume.
 It writes a temporary file in that directory, syncs it to disk and renames it over the old file before it acts on a change, so a restarted proxy routes to the cluster the operator last chose.
 The queue and the `seqId` counter stay in memory, and a graceful stop logs the batches it discards.
-A planned spill of the queue to files only saves memory: the proxy empties the files when it starts, so a restart still loses the queue.
+The [spill](#the-spill-of-the-queue) only saves memory: the proxy empties its files when it starts, so a restart still loses the queue.
+
+## The spill of the queue
+
+The queue of the cluster that serves no traffic can grow for hours, for example while an operator builds that cluster from a clone, so beyond `switchyard.queue.memory-size` the proxy writes its batches to files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together.
+The serving cluster's queue never spills, and neither queue spills while draining, so at most one cluster spills, and a cutover waits until the spill is read back.
+The files are scratch space and not a store: the proxy deletes them when it starts, so they need no format that survives a version and no recovery.
+
+### Inside the store
+
+The spill is part of the store, as a source that refills memory, not a second store. <!-- D-222 -->
+The claims, the rules on sign-outs and the accounting work only on batches in memory, as before.
+Once a batch for a target goes to the spill, every later batch for that target follows it until the spill is read back, so memory holds the lowest `seqId`s and no batch passes another.
+The ingest decides per batch whether its target may spill, from the mode and the options, and the store assigns the `seqId` and hands the batch to the target's writer under its lock. <!-- D-223 -->
+The proxy answers the extension once the batch is handed over, without waiting for the write, so a slow disk stays out of the extension's request path; at most 10,000 batches wait for a writer, and the proxy rejects further ones as for a full queue.
+
+### Threads and files
+
+Each target has a writer thread and a reader thread of its own, `switchyard-spill-writer-<cluster>` and `switchyard-spill-reader-<cluster>`, apart from Vert.x's event loop and its worker pool, because a write to a file can block on the disk. <!-- D-224 -->
+The writer appends each batch as one record, in `seqId` order, without forcing it to disk; a failed write cuts the file back to its last complete record and fails that batch alone.
+It writes segments `spill-<cluster>-<n>.seg` of 64 MiB, and opens the next one before the current one is full, so no write waits for a file's creation.
+The limit counts what the spill takes on disk: each spilled batch as its record, the records read back from a segment not yet deleted, and the files not yet deleted of a spill that has ended.
+The writer checks the limit again with the record it has serialised, which can be larger than the batch the extension sent, and fails the write rather than pass it, so the files never take more than `switchyard.queue.max-size`. <!-- D-233 -->
+The reader refills memory, in `seqId` order, once memory falls below half `switchyard.queue.memory-size`, deletes each segment it has read to its end, and switches the target back to memory when it has read everything written.
+
+A record is the batch's `seqId` and the length of the rest, in clear, followed by a nonce, the batch's trace context and JSON encrypted with AES-256-GCM, and the tag, so it adds 44 bytes and the trace context to the JSON.
+The key is random, generated when the proxy starts and kept only in its memory; the nonce is a random prefix and a counter that both targets share, so no nonce repeats under the key. <!-- D-225 -->
+The `seqId` is the associated data, so a record cannot be swapped for another.
+The items' bodies are encrypted end to end already; the second encryption covers the fields in clear, such as the user and session IDs.
+A record that cannot be read, decrypted or parsed loses the target's unread batches: the proxy deletes its spill and shows that the cluster needs a new clone.
+
+### Behind its spill
+
+A cluster is behind its spill from its first spilled batch until it has taken the last one, which the store tells from the last spilled `seqId` and the first one still open. <!-- D-226 -->
+Until then, the cluster's database lacks changes of the serving cluster, so a snapshot that it sends, read from that database, may undo a newer change waiting in its spill.
+The proxy therefore splits what a cluster behind its spill sends, by the [kind of each item](#kinds-of-items): <!-- D-221 -->
+
+- terminal and append-only items go to the serving cluster as usual;
+- sign-outs, revoked grants, used single-use records and deleted users also go back to the cluster that sent them, behind its spill, as while draining;
+- state snapshots go nowhere: the proxy parks their keys, the realm with the user ID or the session ID, in an encrypted key file `keys-<cluster>.dat` in the spill directory;
+- changed single-use records are dropped, as their keys reach the proxy only hashed and cannot be resynced.
+
+Once the cluster has caught up, the proxy reads the parked keys in order and asks the cluster's extension to resync them, per realm, one request of at most 100 keys at a time, through the extension's endpoint for the proxy's resync, with the shared secret. <!-- D-227 D-228 -->
+The extension reads the current state under the race guard, as for an administrator's resync, and sends it as ordinary batches for the other cluster.
+A cutover waits until no cluster spills, has parked keys or runs their resync.
 
 ## Routing
 
@@ -397,6 +441,7 @@ flowchart LR
 
 The extension uses Keycloak's `TracingProvider`, so it follows Keycloak's `tracing-enabled` option and sampler: the dispatch span is a child of the request that committed the change, and the apply span a child of the span that Keycloak's HTTP server continued from the delivery.
 The proxy uses Quarkus' OpenTelemetry extension, keeps the ingest span's context with the queued batch, and starts each delivery attempt as a child of it, so a batch delivered minutes later still joins its trace.
+A batch read back from the [spill](#the-spill-of-the-queue) takes that context from its record, so its delivery attempts join the trace of its ingest, even hours later. <!-- R-TRC-7 D-232 -->
 The spans name the batch, never the users, sessions or single-use keys in it.
 
 ## Metrics

@@ -325,11 +325,14 @@ class BehindSpillTest {
         spillGreen();
         fromBehind(green(upsert("u1")));
         await("the key written", () -> store.stats(BEHIND).keyBytes() > 0);
-        long keyBytes = store.stats(BEHIND).keyBytes();
+        TargetStats stats = store.stats(BEHIND);
+        long counted = stats.openBytes();
+        assertEquals(stats.memoryBytes() + stats.spilledBytes() + stats.spilledBatches() * SpillCipher.OVERHEAD + stats.keyBytes(), counted);
+        long needed = counted + 100 + SpillCipher.OVERHEAD;
 
         assertEquals(SwitchyardEventStore.Rejection.QUEUE_FULL,
-                store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, 500 + keyBytes, true), false).rejection());
-        assertTrue(store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, 600 + keyBytes + 1, true), false).accepted());
+                store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, needed - 1, true), false).rejection());
+        assertTrue(store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, needed, true), false).accepted());
     }
 
     @Test

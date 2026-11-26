@@ -76,7 +76,8 @@ Every rule of the queue, the claims and the accounting stay in the store and see
 
 - `store` takes a `Limits` record of the memory size, the maximum and whether the target may spill, which `Ingestion` computes per batch: the target may spill while the mode is `BLUE` or `GREEN`, the target is the unserved cluster and the spill is on (`D-223`).
 - `store` returns a `Stored` result: the `seqId`, or a rejection with its reason, a full queue or a writer that is behind (`R-PRX-86`); `Ingestion` answers at once, as for a batch in memory.
-- Per target, the store keeps `memoryBytes`, the second running sum next to `openBytes`, and `spilledBytes`, the bytes of records written and not yet read back; the limit in force (`R-DLV-10`) compares `openBytes + spilledBytes` with the maximum for a target that may spill, and `memoryBytes` with the memory size otherwise.
+- Per target, the store keeps `memoryBytes`, the second running sum next to `openBytes`, and `spilledBytes`, the ingested bytes of the batches handed to the writer or written and not yet read back; the limit in force (`R-DLV-10`) compares the bytes that the queue takes, the batches in memory, each spilled batch as its record with the 44 bytes it adds, the records read back from segments not yet deleted, the files of ended episodes not yet deleted and the key file, plus the incoming batch, with the maximum for a target that may spill, and the bytes in memory plus the batch with the memory size otherwise; `openBytes` reports the same sum.
+- The writer, after serialising a record and before writing it, checks the queue's memory, the files of its spill and the record against the maximum, and fails the write when they would pass it (`D-233`).
 - A batch goes to the spill when the target may spill and either it already spills, or `memoryBytes` plus the batch's size passes the memory size; once a target spills, every new batch for it goes to the spill until the reader has read every record back, so memory always holds the lowest `seqId`s and no batch passes another (`R-PRX-78`).
 - The `seqId` is taken, and the batch handed to the writer, under the store's lock; the writer's queue holds at most 10,000 hand-offs, batch records and parked keys together, counted under the lock (`R-PRX-86`).
 
@@ -89,7 +90,7 @@ Every rule of the queue, the claims and the accounting stay in the store and see
 - The reader is woken under the lock when `memoryBytes` falls below half the memory size while the target spills; it reads records from the current offset up to the published end, decrypts and parses each, and adds them to memory under the lock until `memoryBytes` reaches the memory size (`R-PRX-70`).
   It deletes a segment once it has read past its end.
 - When the reader reaches the published end and no hand-off waits, it switches the target back to memory under the lock, which a new hand-off cannot pass, and deletes the last segment.
-- A spilled batch read back is a regular entry: its retry time counts from its first attempt (`R-DLV-17`); its trace context is the root context (`R-PRX-68`).
+- A spilled batch read back is a regular entry: its retry time counts from its first attempt (`R-DLV-17`); its trace context comes from its record, which keeps the `traceparent` and `tracestate` of its ingest span ahead of the batch's JSON inside the encrypted part, each with a length of two bytes, empty when tracing is off (`R-TRC-7`, `D-232`).
 
 ### Records and encryption
 
@@ -126,7 +127,7 @@ Every rule of the queue, the claims and the accounting stay in the store and see
 - `CutoverCheck` adds `BACKLOG_SPILLED`, a refusal, when a cutover starts while a target spills, has parked keys or a resync of them runs, with the target, its spilled batches and its keys (`R-PRX-12`); `Advice` and the reference page name the code.
 - `TargetStats` gains `spilling`, `spilledBatches`, `spilledBytes`, `diskBytes`, `memoryBytes`, `behindSpill`, `parkedKeys`, `resyncRunning` and `lostBatches`; the status JSON and the status page show them per target (`R-STA-23`).
 - The purge removes the spill and the key file of its target under the lock, and stops a resync of its keys (`R-PRX-37`).
-- At start, before the HTTP server opens, the proxy creates the directory or refuses to start (`R-PRX-73`), counts the key file's records by their length fields without decrypting, deletes every file in it and logs the `WARN` line (`R-PRX-81`), and checks the free space with `FileStore.getUsableSpace` (`R-PRX-74`).
+- At start, before the HTTP server opens, the proxy creates the directory or refuses to start (`R-PRX-73`), counts the key file's records by their length fields without decrypting, deletes every file in it and logs the `WARN` line (`R-PRX-81`), and checks the free space against `switchyard.queue.max-size` with `FileStore.getUsableSpace` (`R-PRX-74`).
 - `ShutdownReport` writes one `WARN` line per target with a spill or parked keys, then deletes the files (`R-DLV-9`).
 
 ### Metrics
@@ -149,7 +150,7 @@ The names follow 011's scheme and are final in the task that adds them; the refe
 ## Sandbox
 
 - `dev/sandbox.sh` and `SandboxMain` start the proxy with `switchyard.queue.memory-size=256K` and print it with the other settings (`R-SBX-26`); `docs/sandbox.md` says how to see a spill: stop the unserved cluster, sign in a few dozen times, watch the dashboard, start it again.
-- The compose example keeps the image's directory; the Kubernetes example mounts an `emptyDir` with a `sizeLimit` of `3Gi` at `/home/build/spill` (`R-DOC-51`).
+- The compose example keeps the image's directory; the Kubernetes example mounts an `emptyDir` with a `sizeLimit` of `2Gi`, the default `switchyard.queue.max-size`, at `/home/build/spill` (`R-DOC-51`).
 
 ## switchyard-e2e
 
@@ -190,6 +191,12 @@ In the task that changes the behaviour, or the feature's last task for the livin
 - `D-228` An extension asked for more entries than its maximum answers `400` with the code `too_many` and its maximum, on the proxy's endpoint only; the administrator's endpoint keeps its answer.
 - `D-229` An item type that `ItemKind` does not know counts as a state snapshot, so a cluster behind its spill parks it rather than forwarding it.
   Why: a new type of a later version that the proxy does not know could grant access when forwarded late.
+- `D-232` A batch read back from the spill is delivered as a child of its ingest span, from the trace context its record keeps, not with a link to it.
+  Why: its trace then reads as that of a batch in memory, from the change on one cluster to its apply on the other; the trace may last hours, which Jaeger shows.
+  Rejected: a link from a trace of its own, which splits the path in two; the root context, which loses it (user input).
+- `D-233` `switchyard.queue.max-size` bounds the bytes of the queue's memory and of its spill files: admission counts each spilled batch as its record and the bytes on disk not yet freed, and the writer refuses a record that would pass the maximum, as the record it serialises can be larger than the ingested batch and an echo or a parked key takes no reservation.
+  Why: operators size the volume from the option alone, and the proxy never writes more than it; a batch rejected early or a write refused is a resync, as at a full queue (user input).
+  Rejected: counting the ingested bytes only, which needed a margin of two segments and about 2% on the volume.
 
 ## Requirement → verification mapping
 
@@ -197,13 +204,14 @@ In the task that changes the behaviour, or the feature's last task for the livin
 |---|---|
 | `R-PRX-68`, `R-PRX-70`, `R-PRX-71`, `R-PRX-76`, `R-PRX-77`, `R-PRX-79`, `R-PRX-80`, `R-TST-7` | `SegmentFilesTest` (record layout, segments of a small size, read up to the published end, delete after read, next segment created ahead, truncate after a failed write, tampered and swapped records, file modes), `SpillTest` (store with a memory size of a few batches) |
 | `R-PRX-69`, `R-PRX-86` | `SpillTest` (the writer's thread, the answer at the hand-off, a failed write counted as failed with its resync body, the 10,000 bound with a blocked writer), `IngestionTest` (the answer at the hand-off) |
-| `R-PRX-78`, `R-DLV-17`, `R-DLV-10` | `SpillTest` (order across memory, spill and back; claims; limits in force per target), `DeliveryTest` (retry time of a read-back batch) |
+| `R-PRX-78`, `R-DLV-17`, `R-DLV-10` | `SpillTest` (order across memory, spill and back; claims; limits in force per target; the writer's bound on the files), `InMemoryEventStoreTest` (a batch that would pass the limit), `DeliveryTest` (retry time of a read-back batch) |
 | `R-PRX-72` … `R-PRX-75`, `R-PRX-81`, `R-CFG-16` | `ConfigTest`, `SpillStartTest` (Quarkus tests: unwritable directory refuses start, leftover files deleted with the line, free-space warning, spill off), investigation 1 |
 | `R-PRX-82` … `R-PRX-85`, `R-LOG-9`, `R-PRX-24`, `R-PRX-25` | `BehindSpillTest` (split by kind, parking, dropping, echo into the spill, empty batch answered, key file and lost keys, log lines), `InMemoryEventStoreTest` (`USER_DELETE` rules), `ItemKindTest` |
 | `R-RSY-7` … `R-RSY-9`, `R-RSY-3` | `ParkedKeyResyncTest` (proxy, against `FakeCluster`: grouping, order, `too_many`, retry, give-up, pause on a new spill), `ResyncIT` (the extension's endpoint and its secret) |
 | `R-PRX-12`, `R-STA-23`, `R-PRX-37`, `R-DLV-9` | `CutoverTest`, `StatusTest`, `StatusPageTest`, `PurgeTest`, `ShutdownReportTest` |
 | `R-MET-23` … `R-MET-26`, `R-MET-10` | `ProxyMetricsTest`, `MetricsIT`, review in the sandbox |
 | `R-SBX-26` | `SandboxIT` |
+| `R-TRC-7` | `SpillTest` (the trace context of a batch read back), `SegmentFilesTest` unchanged, as the context is part of the payload |
 | `R-TST-8`, `A-76` | `SpillIT` |
 | `A-77` | investigation 2 |
 | `R-DOC-51` … `R-DOC-57` | review, markdownlint, lychee, CheckIds |

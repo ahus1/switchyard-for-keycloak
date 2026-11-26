@@ -96,7 +96,12 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
 
 ## Phase F: documentation and closing
 
+- [x] **T-231 The bound of the spill files and their trace context.**
+  `switchyard.queue.max-size` bounds what the queue takes in memory and on disk, with the writer's refusal of a record that would pass it and the free-space check against the option alone (`R-DLV-10`, `R-PRX-74`, `D-233`); the record keeps the batch's trace context (`R-TRC-7`, `D-232`).
+  Prerequisites: T-229.
+  Done when: the plan's tests for these requirements pass, the guides size the volume from `switchyard.queue.max-size` alone, and the full verify is green.
+
 - [ ] **T-230 Guides and closing.**
   The operations and architecture guides, the reference, the threat model, the release notes, the README's `L-4`, the PRFAQ, the feedback page, `L-40` and `L-41` in the known limitations, the decisions in the log, the roadmap's 2i, the code map, and the review of the living documents against the feature's commits (`R-DOC-51` … `R-DOC-57`).
-  Prerequisites: T-229.
+  Prerequisites: T-229, T-231.
   Done when: markdownlint, lychee and `CheckIds.java` pass, the extended tests are green, and the spec, plan and tasks are accepted with all tasks done.

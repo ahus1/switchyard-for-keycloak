@@ -28,7 +28,6 @@ public class SpillDirectory {
     private static final Logger LOG = Logger.getLogger(SpillDirectory.class);
 
     static final long MIN_MEMORY_SIZE = 1024;
-    static final long SEGMENT_SIZE = SegmentFiles.SEGMENT_BYTES;
 
     private static final Pattern LEFTOVER = Pattern.compile("spill-(BLUE|GREEN)-\\d+\\.seg|keys-(BLUE|GREEN)\\.dat");
     private static final Pattern KEY_FILE = Pattern.compile("keys-(BLUE|GREEN)\\.dat");
@@ -92,11 +91,10 @@ public class SpillDirectory {
 
         deleteLeftovers();
 
-        long needed = saturatedAdd(maxSize, 2 * SEGMENT_SIZE);
         long usable = Files.getFileStore(directory).getUsableSpace();
-        if (usable < needed) {
-            LOG.warnf("The spill directory %s has %d bytes of free space, below the %d bytes needed for switchyard.queue.max-size and two segments of %d bytes; "
-                    + "the proxy starts, and a full disk fails the writes of the spill", directory, usable, needed, SEGMENT_SIZE);
+        if (usable < maxSize) {
+            LOG.warnf("The spill directory %s has %d bytes of free space, below switchyard.queue.max-size of %d bytes; "
+                    + "the proxy starts, and a full disk fails the writes of the spill", directory, usable, maxSize);
         }
     }
 
@@ -142,10 +140,5 @@ public class SpillDirectory {
             // a truncated record ends the count
         }
         return count;
-    }
-
-    private static long saturatedAdd(long a, long b) {
-        long sum = a + b;
-        return sum < 0 ? Long.MAX_VALUE : sum;
     }
 }

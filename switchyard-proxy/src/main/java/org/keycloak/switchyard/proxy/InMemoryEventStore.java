@@ -136,7 +136,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private record KeyWork(long keySeq, ParkedKey key, Episode file) implements Work {
     }
 
-    private record BatchWork(long seqId, SwitchyardBatch batch, long size, Episode episode) implements Work {
+    private record BatchWork(long seqId, SwitchyardBatch batch, long size, Episode episode, Map<String, String> trace) implements Work {
     }
 
     /** One run of spilling of a target: from the first spilled batch until the reader has read every batch back, or the spill is lost. */
@@ -157,6 +157,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final LinkedHashMap<Long, Spilled> spilled = new LinkedHashMap<>();
         long spilledBytes;
         long memorySize;
+        /** The last {@code switchyard.queue.max-size} that let the target spill; the writer writes no record that would take the queue beyond it. */
+        long maxSize = Long.MAX_VALUE;
         long unread;
         boolean refilling;
         /** The spill was lost (R-PRX-80): the cluster stays behind it, whatever its queue holds, until a purge or a sleep clears it. */
@@ -240,7 +242,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             return Stored.parkedAll();
         }
         // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
-        if (queue.memoryBytes + spill.spilledBytes + spill.keyBytes >= (maySpill ? limits.maxSize() : limits.memorySize())) {
+        if (countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD : 0) > (maySpill ? limits.maxSize() : limits.memorySize())) {
             queue.rejected++;
             return Stored.rejected(Rejection.QUEUE_FULL);
         }
@@ -265,10 +267,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         Set<String> keys = keys(incoming);
         if (toSpill) {
             spill.memorySize = limits.memorySize();
+            spill.maxSize = limits.maxSize();
             if (spill.episode == null) {
                 startEpisode(target, spill);
             }
-            handOff(spill, seqId, stored, size, holdKeys(stored, keys));
+            handOff(spill, seqId, stored, size, holdKeys(stored, keys), context);
         } else {
             Entry entry = new Entry(seqId, stored, size, keys, context, clock.instant());
             entry.fresh = !anyWaiting(queue);
@@ -289,11 +292,29 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return Stored.accepted(seqId);
     }
 
-    private void handOff(Spill spill, long seqId, SwitchyardBatch batch, long size, Set<String> holdKeys) {
+    /**
+     * The bytes that count against the queue's limit (R-DLV-10), so memory and disk together stay within it: the batches in memory; each spilled batch as
+     * its record, with the bytes the record adds, written yet or not; the records already read back from segments not yet deleted, which counts a batch
+     * read back into memory twice until the reader deletes its segment; the files of ended episodes not yet deleted; and the key file.
+     */
+    private static long countedBytes(Queue queue) {
+        Spill spill = queue.spill;
+        long bytes = queue.memoryBytes + spill.spilledBytes + spill.spilled.size() * (long) SpillCipher.OVERHEAD + spill.keyBytes;
+        if (spill.episode != null) {
+            SegmentFiles files = spill.episode.files();
+            bytes += Math.max(0, files.diskBytes() - files.unreadBytes());
+        }
+        for (Episode retired : spill.retired) {
+            bytes += retired.files().diskBytes();
+        }
+        return bytes;
+    }
+
+    private void handOff(Spill spill, long seqId, SwitchyardBatch batch, long size, Set<String> holdKeys, Context context) {
         spill.spilled.put(seqId, new Spilled(size, clock.instant(), holdKeys));
         spill.spilledBytes += size;
         spill.lastSpilledSeqId = seqId;
-        spill.handoffs.add(new BatchWork(seqId, batch, size, spill.episode));
+        spill.handoffs.add(new BatchWork(seqId, batch, size, spill.episode, SpillPayload.headers(context)));
         lock.notifyAll();
     }
 
@@ -470,7 +491,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         Spill spill = origin.spill;
         if (spill.episode != null) {
             // behind the batches of the origin that spill, never ahead of them; the store has checked the writer's bound for it
-            handOff(spill, seqId, echo, 0, holdKeys(echo, keys(echo)));
+            handOff(spill, seqId, echo, 0, holdKeys(echo, keys(echo)), Context.root());
             return echoed;
         }
         origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root(), clock.instant()));
@@ -911,7 +932,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 oldestAccepted = Optional.of(spill.spilled.values().iterator().next().acceptedAt());
             }
             return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failed.size(), queue.rejected,
-                    queue.droppedItems, queue.echoedLogouts, queue.memoryBytes + spill.spilledBytes, oldest, oldestAccepted,
+                    queue.droppedItems, queue.echoedLogouts, countedBytes(queue), oldest, oldestAccepted,
                     queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
         }
@@ -1018,7 +1039,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (closed) {
                     break;
                 }
-                retired = spill.retired.poll();
+                // stays in the deque, and counted, until its files are deleted
+                retired = spill.retired.peek();
                 work = retired == null ? spill.handoffs.peek() : null;
                 if (work instanceof KeyWork key && key.file() != spill.keyFile) {
                     // its file was retired, and its key counted as lost
@@ -1028,16 +1050,24 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             if (retired != null) {
                 dispose(retired);
+                synchronized (lock) {
+                    spill.retired.remove(retired);
+                }
                 continue;
             }
             Exception failure = null;
             long written = 0;
             long started = System.nanoTime();
             try {
+                byte[] payload = switch (work) {
+                    case BatchWork batch -> SpillPayload.encode(batch.trace(), mapper.writeValueAsBytes(batch.batch()));
+                    case KeyWork key -> mapper.writeValueAsBytes(key.key());
+                };
+                checkRoom(queue, payload.length + (long) SpillCipher.OVERHEAD);
                 switch (work) {
                     // the one write of a batch; its duration is the seam of the write-time metric (R-MET-23)
-                    case BatchWork batch -> batch.episode().files().append(batch.seqId(), mapper.writeValueAsBytes(batch.batch()));
-                    case KeyWork key -> written = key.file().files().append(key.keySeq(), mapper.writeValueAsBytes(key.key()));
+                    case BatchWork batch -> batch.episode().files().append(batch.seqId(), payload);
+                    case KeyWork key -> written = key.file().files().append(key.keySeq(), payload);
                 }
             } catch (IOException | RuntimeException e) {
                 failure = e;
@@ -1092,6 +1122,30 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         finish(spill);
     }
 
+    /**
+     * The hard bound of the spill (R-DLV-10): a record that would take the queue's memory and the files of its spill on disk beyond the maximum fails as a
+     * write to a full disk would, whatever admission reserved for it, as its record can be larger than the ingested batch and echoes take no reservation.
+     */
+    private void checkRoom(Queue queue, long recordBytes) throws IOException {
+        synchronized (lock) {
+            Spill spill = queue.spill;
+            long bytes = queue.memoryBytes + recordBytes;
+            if (spill.episode != null) {
+                bytes += spill.episode.files().diskBytes();
+            }
+            if (spill.keyFile != null) {
+                bytes += spill.keyFile.files().diskBytes();
+            }
+            for (Episode retired : spill.retired) {
+                bytes += retired.files().diskBytes();
+            }
+            if (bytes > spill.maxSize) {
+                throw new IOException("the record of " + recordBytes + " bytes would take the queue to " + bytes + " bytes, beyond switchyard.queue.max-size of "
+                        + spill.maxSize + " bytes");
+            }
+        }
+    }
+
     /** The writer owns its target's files: whenever it stops, even late after a write that was blocked at the shutdown, it closes and deletes them. */
     private void finish(Spill spill) {
         List<Episode> episodes = new ArrayList<>();
@@ -1142,13 +1196,16 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             SegmentFiles.Record record = null;
             SwitchyardBatch batch = null;
+            Context context = Context.root();
             Exception failure = null;
             try {
                 record = episode.reader().next();
                 if (record == null) {
                     throw new IllegalStateException("the spill ends before a record that was written");
                 }
-                batch = mapper.readValue(record.payload(), SwitchyardBatch.class);
+                SpillPayload.Decoded decoded = SpillPayload.decode(record.payload());
+                context = decoded.context();
+                batch = mapper.readValue(record.payload(), decoded.jsonOffset(), record.payload().length - decoded.jsonOffset(), SwitchyardBatch.class);
             } catch (Exception e) {
                 failure = e;
             }
@@ -1166,7 +1223,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 }
                 spill.unread--;
                 spill.spilledBytes -= spilled.size();
-                queue.open.put(record.seqId(), new Entry(record.seqId(), batch, spilled.size(), keys(batch), Context.root(), spilled.acceptedAt()));
+                queue.open.put(record.seqId(), new Entry(record.seqId(), batch, spilled.size(), keys(batch), context, spilled.acceptedAt()));
                 queue.memoryBytes += spilled.size();
                 if (queue.memoryBytes >= spill.memorySize) {
                     spill.refilling = false;
