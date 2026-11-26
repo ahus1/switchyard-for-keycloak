@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-217.
+Next: T-218.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -27,7 +27,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
 
 ## Phase B: common and extension
 
-- [ ] **T-217 Kinds of items and parked keys.**
+- [x] **T-217 Kinds of items and parked keys.**
   `ItemKind` with `of(String type)`, an unknown type a state snapshot, and `ParkedKey` with its JSON form, in `switchyard-common` (`D-221`, `D-229`).
   Done when: `ItemKindTest` maps every item type as the architecture guide's table does, and an unknown type to `STATE_SNAPSHOT`.
 
