@@ -87,13 +87,19 @@ class StatusTest {
 
 
     /** Spills GREEN's queue and parks a key of a write on GREEN, as a cluster behind its spill does. */
-    private void spillGreenWithAParkedKey() {
+    private void spillGreenWithAParkedKey() throws InterruptedException {
         store.purge(ClusterName.GREEN);
         for (int i = 0; i < 4; i++) {
             store.store(batch(ClusterName.BLUE, "spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 100_000, true), false);
         }
         store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("parked-u")), 1,
                 new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+        // the writer thread writes the spilled batch to disk after the store returns
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (store.stats(ClusterName.GREEN).diskBytes() == 0) {
+            assertTrue(System.nanoTime() < deadline, "the spilled batch never reached the disk");
+            Thread.sleep(2);
+        }
     }
 
     // R-STA-23
