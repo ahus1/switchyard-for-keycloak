@@ -77,6 +77,22 @@ Writes posts, gives talks with a live demo and answers "how do I upgrade Keycloa
 - Reads: `README.md`, `docs/prfaq.md`, `docs/sandbox.md`.
 - Specified in: [007](specs/007-release/spec.md) (ownership, feedback channel, changelog), [008](specs/008-adoption/spec.md) (short list of limitations, sandbox passwords and version, logo note), [010](specs/010-public/spec.md) (demo kit, comparison, roadmap).
 
+## Decision maker
+
+Architects together with a CIO, CTO or VP who approve how the organization upgrades Keycloak; they meet Switchyard in a talk and decide from it.
+
+- Needs: the problem Switchyard solves, how it solves it, whether it applies to their deployment, and the risk and the effort it brings, compared with today's upgrade: a scheduled downtime with its paperwork and announcements, and no fallback other than a restore that loses the data written since the backup.
+- Reads: the slides; afterwards maybe `README.md` or `docs/prfaq.md`, but a talk cannot assume they read anything before.
+- Specified in: [020](specs/020-slides/spec.md) (the decision makers' deck).
+
+## Conference audience
+
+Keycloak users and developers at a meetup or a conference, a mixed technical audience who has not heard of Switchyard.
+
+- Needs: the idea in a few minutes, a live demo that shows a user staying logged in across the switch and the rollback, and where to start.
+- Reads: the slides; afterwards maybe `README.md` and `docs/sandbox.md`, but a talk cannot assume they read anything before.
+- Specified in: [020](specs/020-slides/spec.md) (the elevator pitch, the conference talk).
+
 ## Migration consultant
 
 Upgrades Keycloak for many customers, one after the other, each with a different deployment: virtual machines or the Keycloak Operator, PostgreSQL, MySQL, Oracle or SQL Server, LDAP or Active Directory, custom extensions; a repeat, expert user.

@@ -23,6 +23,11 @@ In this order, named by their specs rather than letters, so a change of order re
 - Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - Hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 
+## Alongside
+
+- Slides as code for developer relations: a 3-minute elevator pitch, a deck for decision makers and a conference talk, in the logo's style, with an exploration of the tool first ([020](specs/020-slides/spec.md)).
+  It changes no code of Switchyard, so it does not wait for Milestone 2.
+
 ## Not scheduled
 
 Milestones:
