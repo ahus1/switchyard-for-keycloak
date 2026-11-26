@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-223.
+Next: T-224.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -55,7 +55,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   `USER_DELETE` in `supersede` and `dropSuperseded`, removing the user's `USER_UPSERT`, `FEDERATED_USER_UPSERT`, `USER_SESSIONS` and `SESSION_SYNC` (`R-PRX-24`, `R-PRX-25`).
   Done when: `InMemoryEventStoreTest` covers both directions, and a claimed batch untouched.
 
-- [ ] **T-223 A cluster behind its spill.**
+- [x] **T-223 A cluster behind its spill.**
   The state of behind its spill, the split of its batches by kind, the parked keys in the key file through the writer, the dropped `SINGLE_USE_PUT`s, the echo of terminal items into its spill, the empty batch answered without a `seqId`, the lost keys, and the log lines (`R-PRX-82` … `R-PRX-85`, `R-LOG-9`, `R-MET-10`, `D-226`).
   Prerequisites: T-217, T-221, T-222.
   Done when: `BehindSpillTest` covers each item type's handling, the echo behind spilled batches, a batch with only snapshots answered `204` and counted `parked`, the key file read back in order, a lost key, the end of behind its spill, and the rate limit of the lines.

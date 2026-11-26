@@ -210,6 +210,10 @@ public class ManagementRoutes {
             return;
         }
         ingestion.ingest(batch, ctx.body().length(), tracing.extract(ctx.request()::getHeader)).onSuccess(response -> {
+            if (response == null) {
+                ctx.response().setStatusCode(204).end();
+                return;
+            }
             try {
                 ctx.response().setStatusCode(202)
                         .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")

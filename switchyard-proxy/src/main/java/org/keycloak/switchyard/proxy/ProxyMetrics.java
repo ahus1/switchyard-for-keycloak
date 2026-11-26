@@ -57,6 +57,7 @@ public class ProxyMetrics {
     private final Map<ClusterName, Map<Boolean, Counter>> holds = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, Counter> parked = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> slotSeconds = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Map<DeliveryOutcome, Counter>> attempts = new EnumMap<>(ClusterName.class);
 
@@ -78,6 +79,11 @@ public class ProxyMetrics {
     /** Counts a batch the queue accepted or refused because it was full. */
     void received(ClusterName target, boolean accepted) {
         (accepted ? this.accepted : rejected).get(target).increment();
+    }
+
+    /** Counts a batch from a cluster behind its spill whose items the queue parked or dropped all, so that it took no {@code seqId} (R-PRX-84, R-MET-10). */
+    void receivedParked(ClusterName target) {
+        parked.get(target).increment();
     }
 
     /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
@@ -132,6 +138,7 @@ public class ProxyMetrics {
                     .description("The queue's limit, switchyard.queue.max-size").register(registry);
             accepted.put(target, receivedCounter(registry, tag, "accepted"));
             rejected.put(target, receivedCounter(registry, tag, "rejected"));
+            parked.put(target, receivedCounter(registry, tag, "parked"));
             FunctionCounter.builder(QUEUE_DROPPED, store, s -> s.stats(target).droppedItems()).tag("target", tag)
                     .description("Items dropped because a logout overtook them").register(registry);
             Map<DeliveryOutcome, Counter> perOutcome = new EnumMap<>(DeliveryOutcome.class);

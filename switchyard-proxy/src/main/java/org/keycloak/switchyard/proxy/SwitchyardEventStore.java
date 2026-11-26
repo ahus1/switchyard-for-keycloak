@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import io.opentelemetry.context.Context;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -41,6 +42,11 @@ public interface SwitchyardEventStore {
      * The batch's logouts drop the sessions they supersede from queued batches, and a stored session snapshot that
      * an open logout supersedes is dropped (R-PRX-24, R-PRX-25); the dropped items are counted per target (R-PRX-26).
      * If {@code draining}, each logout (session, user or grant revoke) is also queued for the source cluster (R-PRX-27, D-55).
+     * If {@code limits.sourceUnserved()} and the source cluster is behind its spill, the check and the split of the batch are one step under the queue's lock:
+     * its snapshots are parked and its single-use puts dropped, its terminal and append-only items are queued, and its logouts, single-use removes and deletions
+     * are also queued for the source cluster (R-PRX-82, R-PRX-83); a batch with items left is stored under its {@code seqId} and answered {@code 202} as any batch, and one left without items returns
+     * {@link Stored#parkedAll()}, answered {@code 204} without a {@code seqId} (R-PRX-84).
+     * A batch that needs an echo into a spilling source cluster whose writer is at its bound is refused with {@code WRITER_BEHIND}.
      * The {@code context} is kept with the batch for its delivery spans (R-TRC-2).
      */
     Stored store(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context);
@@ -51,12 +57,18 @@ public interface SwitchyardEventStore {
      * @param memorySize the bytes of batches in memory per target; the limit in force of a target that may not spill
      * @param maxSize    the bytes of all queued batches, memory and spill, that a target that may spill takes
      * @param maySpill   whether the target may spill: the mode is stable, the target is the unserved cluster and the spill is on
+     * @param sourceUnserved whether the batch's source cluster is the unserved cluster of a stable mode with the spill on, so that the store splits its batch
+     *                   if that cluster is behind its spill (R-PRX-82)
      */
-    record Limits(long memorySize, long maxSize, boolean maySpill) {
+    record Limits(long memorySize, long maxSize, boolean maySpill, boolean sourceUnserved) {
+
+        public Limits(long memorySize, long maxSize, boolean maySpill) {
+            this(memorySize, maxSize, maySpill, false);
+        }
 
         /** The limits of a target that does not spill: {@code bytes} in memory. */
         public static Limits inMemory(long bytes) {
-            return new Limits(bytes, bytes, false);
+            return new Limits(bytes, bytes, false, false);
         }
     }
 
@@ -68,27 +80,70 @@ public interface SwitchyardEventStore {
         WRITER_BEHIND
     }
 
-    /** The result of {@link #store}: the {@code seqId} of the stored batch, or the reason it was refused. */
-    record Stored(long seqId, Rejection rejection) {
+    /**
+     * The result of {@link #store}: the {@code seqId} of the stored batch, the reason it was refused, or {@code parked} for a batch from a cluster behind its
+     * spill whose items the store parked or dropped all, which takes no {@code seqId} and no delivery (R-PRX-84).
+     */
+    record Stored(long seqId, Rejection rejection, boolean parked) {
 
         public static Stored accepted(long seqId) {
-            return new Stored(seqId, null);
+            return new Stored(seqId, null, false);
         }
 
         public static Stored rejected(Rejection rejection) {
-            return new Stored(0, Objects.requireNonNull(rejection));
+            return new Stored(0, Objects.requireNonNull(rejection), false);
         }
 
+        public static Stored parkedAll() {
+            return new Stored(0, null, true);
+        }
+
+        /** Whether the batch is queued, under a {@code seqId}. */
         public boolean accepted() {
-            return rejection == null;
+            return rejection == null && !parked;
         }
 
         public long seqIdOrThrow() {
-            if (rejection != null) {
-                throw new IllegalStateException("The batch was rejected: " + rejection);
+            if (rejection != null || parked) {
+                throw new IllegalStateException("The batch was not queued: " + (parked ? "parked" : rejection));
             }
             return seqId;
         }
+    }
+
+    /** What the proxy did with an item of a cluster behind its spill (R-MET-24). */
+    enum BehindAction {
+        PARKED, DROPPED, FORWARDED, ECHOED
+    }
+
+    /** The key of a state snapshot that a cluster behind its spill wrote, parked for the resync after its catch-up (R-PRX-82, R-PRX-85); {@code sessionId} is null except for a session. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record ParkedKey(String realm, String userId, String sessionId) {
+    }
+
+    /**
+     * Whether the cluster is behind its spill: its queue spills, or its first batch in memory is one that it read back from the spill, or its spill was lost and not yet cleared (D-226).
+     * It ends when the last batch read back is delivered; whoever waits for the end polls this.
+     */
+    default boolean behindSpill(ClusterName cluster) {
+        return false;
+    }
+
+    /**
+     * Reads the next up to {@code max} parked keys of the cluster from its key file, in the order they were parked, those the writer has written so far;
+     * the one reader of the keys calls this, and a call continues where the previous one ended (R-PRX-85).
+     * A key file that cannot be read is lost with its keys, which count as lost, and the call returns no keys.
+     */
+    default List<ParkedKey> readParkedKeys(ClusterName cluster, int max) {
+        return List.of();
+    }
+
+    /** Counts {@code count} keys read as answered or given up; the key file is deleted once no parked key is left (R-PRX-85). */
+    default void answeredParkedKeys(ClusterName cluster, int count) {
+    }
+
+    /** The cluster's lost spill is cleared, by a purge or a sleep, so the cluster is no longer behind it once its queue has caught up (R-PRX-80). */
+    default void clearLostSpill(ClusterName cluster) {
     }
 
     /** Called with the target after the spill's reader has added a batch to its memory, so its delivery picks the batch up; not under the queue's lock. */

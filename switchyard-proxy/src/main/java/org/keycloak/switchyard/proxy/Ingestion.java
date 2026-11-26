@@ -71,9 +71,10 @@ public class Ingestion {
         return mode == Mode.BLUE && target == ClusterName.GREEN || mode == Mode.GREEN && target == ClusterName.BLUE;
     }
 
-    private SwitchyardEventStore.Limits limits(Mode mode, ClusterName target) {
+    private SwitchyardEventStore.Limits limits(Mode mode, ClusterName source) {
+        ClusterName target = source.peer();
         return new SwitchyardEventStore.Limits(config.queue().memorySize().asLongValue(), config.queue().maxSize().asLongValue(),
-                spill.enabled() && mayBeSpilled(mode, target));
+                spill.enabled() && mayBeSpilled(mode, target), spill.enabled() && mayBeSpilled(mode, source));
     }
 
     /**
@@ -107,6 +108,8 @@ public class Ingestion {
      * or with {@code QUEUED} once the forward timeout expires.
      * The future completes with the outcome known at that time and never fails for delivery reasons;
      * it fails with {@link QueueFullException} when the target's queue is at its limit in force or its spill's writer is behind (R-DLV-10, R-PRX-86).
+     * It completes with {@code null}, to be answered with {@code 204} and no {@code seqId}, for a batch of a cluster behind its spill whose items the store parked or
+     * dropped all (R-PRX-84), while a batch with items left is answered with its {@code seqId} as any batch; the split itself happens in the store, under its lock (R-PRX-82).
      *
      * @param size the size of the batch's JSON, which counts towards the queue's limit
      */
@@ -126,9 +129,14 @@ public class Ingestion {
         Mode mode = modes.current().mode();
         boolean draining = mode.draining();
         boolean beforeAnswer = draining || cutover.entering() == target;
-        SwitchyardEventStore.Limits limits = limits(mode, target);
+        SwitchyardEventStore.Limits limits = limits(mode, batch.sourceCluster());
         synchronized (claimLock) {
             SwitchyardEventStore.Stored stored = store.store(batch, size, limits, draining, traced);
+            if (stored.parked()) {
+                metrics.receivedParked(target);
+                tracing.endIngest(traced, "parked");
+                return Future.succeededFuture();
+            }
             if (!stored.accepted()) {
                 String reason;
                 if (stored.rejection() == SwitchyardEventStore.Rejection.WRITER_BEHIND) {

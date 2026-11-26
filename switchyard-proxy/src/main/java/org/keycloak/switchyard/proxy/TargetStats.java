@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 
@@ -20,6 +21,11 @@ import java.util.OptionalLong;
  * @param spilledBytes      the JSON size of the batches handed to the spill's writer or written and not yet read back (R-PRX-70)
  * @param spilledBatches    their number; the pending count includes them
  * @param lostBatches       the batches lost to a spill that could not be read (R-PRX-80)
+ * @param behindSpill       whether the cluster is behind its spill (D-226)
+ * @param parkedKeys        the keys of state snapshots that the cluster wrote while behind its spill and that are not yet answered, in its key file or on their way to it (R-PRX-85)
+ * @param lostKeys          the keys that could not be written (R-PRX-85)
+ * @param keyBytes          the bytes of the key file the writer has written, which count towards the queue's maximum
+ * @param behindSpillItems  the items of the cluster, as a source, that arrived while it was behind its spill, by type and action (R-MET-24)
  * @param lastError         the most recent error text given to {@code release} or a failed {@code complete}, or null
  */
 public record TargetStats(
@@ -37,5 +43,14 @@ public record TargetStats(
         long spilledBytes,
         long spilledBatches,
         long lostBatches,
+        boolean behindSpill,
+        long parkedKeys,
+        long lostKeys,
+        long keyBytes,
+        Map<ItemAction, Long> behindSpillItems,
         String lastError) {
+
+    /** The tags of the counter of the items of a cluster behind its spill. */
+    public record ItemAction(String type, SwitchyardEventStore.BehindAction action) {
+    }
 }

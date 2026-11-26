@@ -372,7 +372,7 @@ class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, null),
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, false, 0, 0, 0, java.util.Map.of(), null),
                 store.stats(ClusterName.GREEN));
     }
 

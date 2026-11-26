@@ -216,6 +216,7 @@ class IngestionTest {
         volatile Promise<Void> gate;
         final ReadinessMonitor readiness = new ReadinessMonitor();
         final InMemoryEventStore own;
+        final io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
         final Deliverer deliverer;
         final DeliveryWorker worker;
         final Ingestion ingestion;
@@ -245,7 +246,7 @@ class IngestionTest {
             SwitchyardConfig config = ConfigTest.map(properties);
             readiness.update(ClusterName.BLUE, true);
             readiness.update(ClusterName.GREEN, true);
-            ProxyMetrics metrics = ProxyMetricsTest.create(new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), config, own);
+            ProxyMetrics metrics = ProxyMetricsTest.create(registry, config, own);
             deliverer = new Deliverer(vertx, config, own, mapper, new ClusterVersions(), tracing, metrics);
             worker = new DeliveryWorker(vertx, config, own, readiness, deliverer);
             worker.start();
@@ -255,6 +256,10 @@ class IngestionTest {
 
         IngestResponse ingest(ClusterName source) throws Exception {
             return ingestion.ingest(mapper.readValue(envelope(source), SwitchyardBatch.class), 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+
+        IngestResponse ingest(SwitchyardBatch batch) throws Exception {
+            return ingestion.ingest(batch, 100).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         }
 
         long delivered(ClusterName target) {
@@ -372,6 +377,27 @@ class IngestionTest {
             release.countDown();
             harness.gate.complete();
             await(() -> harness.delivered(ClusterName.GREEN) == 2);
+        }
+    }
+
+    @Test
+    void answersWithoutASeqIdAndCountsParkedForABatchWhoseItemsAreAllParkedOrDropped(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
+            harness.gate = Promise.promise();
+            for (int i = 0; i < 3; i++) {
+                assertEquals(DeliveryOutcome.QUEUED, harness.ingest(ClusterName.BLUE).outcome());
+            }
+            assertTrue(harness.own.behindSpill(ClusterName.GREEN));
+            SwitchyardBatch snapshots = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef",
+                    "master", 1L, List.of("u1"), List.of(), null, InMemoryEventStoreTest.items(InMemoryEventStoreTest.upsert("u1")), null, null);
+
+            assertEquals(null, harness.ingest(snapshots), "the answer without a seqId, which the route sends as 204");
+
+            assertEquals(1, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "parked").counter().count());
+            assertEquals(0, harness.registry.get("switchyard.queue.received").tags("target", "BLUE", "outcome", "accepted").counter().count());
+            assertEquals(0, harness.own.stats(ClusterName.BLUE).pending());
+            assertEquals(1, harness.own.stats(ClusterName.GREEN).parkedKeys());
+            harness.gate.complete();
         }
     }
 }
