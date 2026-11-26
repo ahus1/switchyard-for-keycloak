@@ -621,7 +621,9 @@ class ApplyIT {
             HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(node.managementUrl() + "/metrics")).build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, response.statusCode());
+            // a sample may end with an exemplar, " # {span_id=...} ...", whose braces are not the labels
             return response.body().lines().filter(line -> line.startsWith(prefix))
+                    .map(line -> line.contains(" # ") ? line.substring(0, line.indexOf(" # ")) : line)
                     .map(line -> line.contains("}") ? line.substring(line.indexOf('}') + 1) : line.substring(prefix.length()))
                     .mapToDouble(value -> Double.parseDouble(value.trim().split(" ")[0])).sum();
         } catch (IOException e) {
