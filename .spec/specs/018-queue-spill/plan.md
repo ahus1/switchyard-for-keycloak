@@ -133,9 +133,9 @@ Every rule of the queue, the claims and the accounting stay in the store and see
 
 `ProxyMetrics` adds, per target (`R-MET-23`, `R-MET-24`):
 
-- gauges `switchyard_proxy_queue_memory_bytes`, `switchyard_proxy_queue_memory_limit_bytes`, `switchyard_proxy_spill_disk_bytes`, `switchyard_proxy_spill_unread_bytes` and `switchyard_proxy_parked_keys`;
-- a timer `switchyard_proxy_spill_write_seconds`, without buckets as 011's timers;
-- counters `switchyard_proxy_spill_lost_batches_total`, `switchyard_proxy_behind_spill_items_total` with `source`, `type` and `action`, `switchyard_proxy_parked_resync_total` with `outcome`, and `switchyard_proxy_parked_keys_lost_total`;
+- gauges `switchyard_queue_memory_bytes`, `switchyard_queue_memory_limit_bytes`, `switchyard_spill_disk_bytes`, `switchyard_spill_unread_bytes` and `switchyard_parked_keys`;
+- a timer `switchyard_spill_write_seconds`, without buckets as 011's timers;
+- counters `switchyard_spill_lost_batches_total`, `switchyard_behind_spill_items_total` with `source`, `type` and `action`, `switchyard_parked_resync_total` with `outcome`, and `switchyard_parked_keys_lost_total`;
 - the `outcome` `parked` on the received counter (`R-MET-10`).
 
 The names follow 011's scheme and are final in the task that adds them; the reference lists them.
