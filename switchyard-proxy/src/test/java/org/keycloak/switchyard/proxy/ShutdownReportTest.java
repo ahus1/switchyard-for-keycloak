@@ -48,6 +48,32 @@ class ShutdownReportTest {
 
     // R-DLV-9
     @Test
+    void reportsOneLinePerTargetWithASpillOrParkedKeysWithoutReadingTheFiles(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        var store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
+        try {
+            var report = new ShutdownReport(store, new ObjectMapper(), states());
+            assertEquals(List.of(), report.spillLines());
+            var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+            for (int i = 0; i < 5; i++) {
+                store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "u" + i), 100, limits, false);
+            }
+            store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("parked-u")), 1,
+                    new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+
+            List<String> lines = report.spillLines();
+
+            assertEquals(1, lines.size());
+            assertTrue(lines.getFirst().startsWith("Shutdown discards the spill of GREEN: 2 spilled batches of 200 bytes, seqId 4 to 5, the oldest queued at "), lines.getFirst());
+            assertTrue(lines.getFirst().contains("and 1 parked keys; they are lost with the spill, so clone the database of the other cluster again "
+                    + "or resync the users who changed since then (L-4)"), lines.getFirst());
+            assertEquals(3, report.lines().size(), "the batches in memory keep their lines");
+        } finally {
+            store.close();
+        }
+    }
+
+    // R-DLV-9
+    @Test
     void reportsEveryOpenBatchWithItsResyncRequest() {
         InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
         UUID first = UUID.randomUUID();

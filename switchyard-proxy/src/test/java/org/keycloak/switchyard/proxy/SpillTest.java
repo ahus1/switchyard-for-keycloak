@@ -40,9 +40,12 @@ class SpillTest {
     Path dir;
 
     private InMemoryEventStore store;
+    /** The spill threads of other stores in this JVM, such as the application's of a Quarkus test, which no test here starts or stops. */
+    private java.util.Set<Thread> foreign;
 
     @BeforeEach
     void open() {
+        foreign = Thread.getAllStackTraces().keySet().stream().filter(t -> t.getName().startsWith("switchyard-spill-")).collect(java.util.stream.Collectors.toSet());
         store = new InMemoryEventStore(new InMemorySequencer(), java.time.Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
     }
 
@@ -86,8 +89,8 @@ class SpillTest {
         }
     }
 
-    private static boolean threadRuns(String name) {
-        return Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals(name) && t.isAlive());
+    private boolean threadRuns(String name) {
+        return Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals(name) && t.isAlive() && !foreign.contains(t));
     }
 
     @Test
@@ -316,6 +319,106 @@ class SpillTest {
         assertEquals(List.of(again), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
         complete(again);
         await("the next episode reads back", () -> store.claimNext(TARGET, 10).stream().anyMatch(q -> q.seqId() == spilledAgain));
+    }
+
+    /** Spills five of six batches' worth, corrupts the first record and delivers the batches in memory, so the reader loses the spill. */
+    private void loseTheSpill() throws Exception {
+        for (int i = 0; i < 6; i++) {
+            putOk("u" + i, THREE);
+        }
+        Path segment = dir.resolve("spill-GREEN-0.seg");
+        await("the records written", () -> files().contains(segment.getFileName().toString()) && Files.size(segment) > 3 * 100);
+        try (RandomAccessFile file = new RandomAccessFile(segment.toFile(), "rw")) {
+            file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
+            int b = file.read();
+            file.seek(SpillCipher.HEADER_BYTES + SpillCipher.NONCE_BYTES + 3);
+            file.write(b ^ 0xff);
+        }
+        store.claimNext(TARGET, 10).forEach(q -> complete(q.seqId()));
+        await("the loss", () -> stats().lostBatches() == 3);
+    }
+
+    // R-PRX-80
+    @Test
+    void aLostSpillKeepsTheClusterBehindItAndNeedingAnewCloneUntilASleepClearsIt() throws Exception {
+        loseTheSpill();
+
+        TargetStats lost = stats();
+        assertTrue(lost.spillLost());
+        assertTrue(lost.behindSpill(), "whatever the queue holds");
+        assertFalse(lost.spilling());
+        assertEquals(0, lost.spilledBatches());
+
+        store.clearLostSpill(TARGET);
+
+        assertFalse(stats().spillLost());
+        assertFalse(stats().behindSpill());
+        assertEquals(3, stats().lostBatches(), "the count stays");
+    }
+
+    // R-PRX-37, R-PRX-80
+    @Test
+    void aPurgeRemovesTheSpilledBatchesAndDeletesTheFiles() throws Exception {
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            stored.add(putOk("u" + i, THREE));
+        }
+        await("the writes", () -> files().size() == 1);
+        long inFlight = store.claimNext(TARGET, 1).getFirst().seqId();
+        assertTrue(stats().spilling());
+        await("the segment bytes", () -> stats().diskBytes() > 0);
+
+        var purged = store.purge(TARGET);
+
+        assertEquals(7, purged.count(), "two in memory and five spilled");
+        assertEquals(stored.get(1), purged.fromSeqId());
+        assertEquals(stored.getLast(), purged.toSeqId());
+        TargetStats after = stats();
+        assertEquals(0, after.spilledBatches());
+        assertEquals(0, after.spilledBytes());
+        assertFalse(after.spilling());
+        assertEquals(0, after.diskBytes());
+        assertEquals(100, after.memoryBytes(), "the batch in flight stays");
+        assertEquals(1, after.pending() + after.inFlight());
+        await("the files deleted by the writer", () -> files().isEmpty());
+        complete(inFlight);
+        assertFalse(stats().behindSpill());
+        long next = putOk("after", THREE);
+        assertEquals(List.of(next), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
+        assertEquals(0, stats().spilledBatches());
+    }
+
+    // R-PRX-80, R-PRX-37
+    @Test
+    void aPurgeClearsALostSpill() throws Exception {
+        loseTheSpill();
+        assertTrue(stats().spillLost());
+
+        var purged = store.purge(TARGET);
+
+        assertEquals(0, purged.count());
+        assertFalse(stats().spillLost());
+        assertFalse(stats().behindSpill());
+    }
+
+    // R-DLV-9
+    @Test
+    void theSpillReportCountsTheSpilledBatchesWithoutReadingTheFiles() throws Exception {
+        assertTrue(store.spillReport(TARGET).isEmpty());
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            stored.add(putOk("u" + i, THREE));
+        }
+
+        var report = store.spillReport(TARGET).orElseThrow();
+
+        assertEquals(2, report.batches());
+        assertEquals(200, report.bytes());
+        assertEquals(stored.get(3), report.fromSeqId());
+        assertEquals(stored.get(4), report.toSeqId());
+        assertNotNull(report.oldestQueuedAt());
+        assertEquals(0, report.parkedKeys());
+        assertTrue(store.spillReport(ClusterName.BLUE).isEmpty());
     }
 
     @Test

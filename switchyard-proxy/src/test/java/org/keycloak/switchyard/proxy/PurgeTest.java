@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -139,6 +140,37 @@ class PurgeTest {
         assertEquals(0, none.get("purged").asLong());
         assertTrue(none.get("fromSeqId").isNull());
         store.complete(claimed, org.keycloak.switchyard.common.DeliveryOutcome.APPLIED, null);
+    }
+
+    // R-PRX-37
+    @Test
+    void purgesTheSpilledBatchesAndTheParkedKeysAndAnswersWithTheirNumber() throws Exception {
+        setMode(Mode.BLUE);
+        store.purge(ClusterName.GREEN);
+        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        long first = 0;
+        long last = 0;
+        for (int i = 0; i < 4; i++) {
+            last = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "purge-realm", 1L,
+                    List.of("purge-s" + i), List.of(), null, List.of(), null, null), 100, limits, false).seqIdOrThrow();
+            first = i == 0 ? last : first;
+        }
+        store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("purge-parked")), 1,
+                new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+        assertEquals(1, store.stats(ClusterName.GREEN).spilledBatches());
+        assertEquals(1, store.stats(ClusterName.GREEN).parkedKeys());
+
+        JsonNode body = mapper.readTree(purge("GREEN").body());
+
+        assertEquals(4, body.get("purged").asLong(), "three in memory and one spilled");
+        assertEquals(first, body.get("fromSeqId").asLong());
+        assertEquals(last, body.get("toSeqId").asLong());
+        assertEquals(1, body.get("parkedKeys").asLong());
+        var stats = store.stats(ClusterName.GREEN);
+        assertEquals(0, stats.spilledBatches());
+        assertEquals(0, stats.parkedKeys());
+        assertFalse(stats.behindSpill());
+        assertEquals(0, mapper.readTree(purge("GREEN").body()).get("parkedKeys").asLong());
     }
 
     @Test

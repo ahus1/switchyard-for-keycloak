@@ -313,6 +313,28 @@ class CutoverTest {
         assertEquals(Mode.BLUE, modes.current().mode());
     }
 
+    // R-PRX-12
+    @Test
+    void refusesADrainWhileTheTargetHasSpilledBatchesNamingTheTargetItsBatchesAndItsKeys() throws Exception {
+        setReady(true, false);
+        setMode(Mode.BLUE);
+        store.purge(ClusterName.GREEN);
+        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        for (int i = 0; i < 4; i++) {
+            store.store(batchFrom(ClusterName.BLUE), 100, limits, false);
+        }
+        try {
+            var response = cutover(Mode.GREEN);
+            Refusals.assertRefusal(response, 409, StatusCode.BACKLOG_SPILLED, "cluster GREEN has 1 spilled batches and 0 parked keys", "wait until the status shows no spill");
+            assertEquals(Mode.BLUE, modes.current().mode());
+            var blockers = status().get("advice").findParents("blockedBy");
+            assertTrue(blockers.stream().anyMatch(step -> step.get("blockedBy").toString().contains("BACKLOG_SPILLED")), blockers.toString());
+        } finally {
+            store.purge(ClusterName.GREEN);
+        }
+        Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLUSTER_NOT_READY, "cluster GREEN is not ready", "start cluster GREEN");
+    }
+
     @Test
     void rejectsARequestForTheCurrentStableModeAndKeepsTheMode() throws Exception {
         setReady(true, true);

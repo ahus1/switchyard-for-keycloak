@@ -43,6 +43,8 @@ public enum StatusCode {
     BACKLOG(Kind.REFUSAL),
     /** A batch queued for the target cluster was accepted more than 10 seconds before the request. */
     BACKLOG_TOO_OLD(Kind.REFUSAL),
+    /** A target has spilled batches, parked keys or a resync of them in progress, so a switch would lose or reorder changes. */
+    BACKLOG_SPILLED(Kind.REFUSAL),
     /** The entry step of another cutover request is running. */
     ENTRY_STEP_RUNNING(Kind.REFUSAL),
     /** Another request changed the mode first. */

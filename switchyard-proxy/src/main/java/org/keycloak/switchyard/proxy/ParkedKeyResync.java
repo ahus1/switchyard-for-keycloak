@@ -225,6 +225,11 @@ public class ParkedKeyResync {
                     pause(config.delivery().pollInterval().toMillis());
                     continue;
                 }
+                if (store.parkedKeysGeneration(cluster) != generation) {
+                    // a purge dropped the keys: the buffer holds keys that are no longer owed
+                    buffer.clear();
+                    return;
+                }
                 Request request = request();
                 if (request == null) {
                     return;

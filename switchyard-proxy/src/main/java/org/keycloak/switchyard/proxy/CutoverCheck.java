@@ -29,16 +29,33 @@ final class CutoverCheck {
     private CutoverCheck() {
     }
 
-    /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
+    /** As below, for a proxy whose targets do not spill. */
     static List<Advice.Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, CaptureMonitor.Observed> captures,
             Function<ClusterName, List<CacheClusterSummary>> nodes) {
+        return refusals(current, requested, ready, captures, nodes, c -> false);
+    }
+
+    /** Whether the target has spilled batches, parked keys or a resync of them in progress, which a cutover into draining waits for (R-PRX-12). */
+    static boolean backlogSpilled(TargetStats stats, boolean resyncRunning) {
+        return stats.spilledBatches() > 0 || stats.parkedKeys() > 0 || resyncRunning;
+    }
+
+    /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
+    static List<Advice.Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
+            Function<ClusterName, CaptureMonitor.Observed> captures,
+            Function<ClusterName, List<CacheClusterSummary>> nodes, Predicate<ClusterName> backlogSpilled) {
         var refusals = new ArrayList<Advice.Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
             return List.of(new Advice.Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
         }
         boolean starts = !current.draining();
         if (starts) {
+            for (ClusterName cluster : ClusterName.values()) {
+                if (backlogSpilled.test(cluster)) {
+                    refusals.add(new Advice.Blocker(StatusCode.BACKLOG_SPILLED, cluster));
+                }
+            }
             for (ClusterName cluster : ClusterName.values()) {
                 CaptureMonitor.Observed observed = captures.apply(cluster);
                 if (!observed.reachable()) {

@@ -253,6 +253,30 @@ class BehindSpillTest {
         assertEquals(3, readKeys(3).size());
     }
 
+    // R-PRX-37
+    @Test
+    void aPurgeDropsTheParkedKeysAndDeletesTheKeyFile() throws Exception {
+        spillGreen();
+        fromBehind(green(upsert("u1"), sync("s1", "u1", false)));
+        await("the key file", () -> store.stats(BEHIND).keyBytes() > 0);
+        long generation = store.parkedKeysGeneration(BEHIND);
+        assertEquals(2, store.spillReport(BEHIND).orElseThrow().parkedKeys());
+
+        var purged = store.purge(BEHIND);
+
+        assertEquals(2, purged.parkedKeys());
+        assertEquals(0, store.stats(BEHIND).parkedKeys());
+        assertEquals(0, store.stats(BEHIND).keyBytes());
+        assertTrue(store.parkedKeysGeneration(BEHIND) > generation, "a reader of the old keys sees that they are gone");
+        assertTrue(store.readParkedKeys(BEHIND, 10).keys().isEmpty());
+        await("the files deleted", () -> {
+            try (var list = java.nio.file.Files.list(dir)) {
+                return list.findAny().isEmpty();
+            }
+        });
+        assertTrue(store.spillReport(BEHIND).isEmpty());
+    }
+
     @Test
     void anEmptyBatchIsQueuedAsBefore() {
         spillGreen();

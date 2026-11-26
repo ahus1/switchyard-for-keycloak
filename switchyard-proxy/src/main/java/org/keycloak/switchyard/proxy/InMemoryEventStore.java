@@ -576,6 +576,34 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
+    public long parkedKeysGeneration(ClusterName cluster) {
+        synchronized (lock) {
+            return queues.get(cluster).spill.keyGeneration;
+        }
+    }
+
+    @Override
+    public Optional<SpillReport> spillReport(ClusterName target) {
+        synchronized (lock) {
+            Spill spill = queues.get(target).spill;
+            if (spill.spilled.isEmpty() && spill.parkedKeys == 0) {
+                return Optional.empty();
+            }
+            Long from = null;
+            Long to = null;
+            Instant oldest = null;
+            for (var entry : spill.spilled.entrySet()) {
+                from = from == null ? entry.getKey() : Math.min(from, entry.getKey());
+                to = to == null ? entry.getKey() : Math.max(to, entry.getKey());
+                if (oldest == null || entry.getValue().acceptedAt().isBefore(oldest)) {
+                    oldest = entry.getValue().acceptedAt();
+                }
+            }
+            return Optional.of(new SpillReport(spill.spilled.size(), spill.spilledBytes, from, to, oldest, spill.parkedKeys));
+        }
+    }
+
+    @Override
     public ParkedKeys readParkedKeys(ClusterName cluster, int max) {
         Episode file;
         long generation;
@@ -819,7 +847,25 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 from = from == null ? entry.seqId : from;
                 to = entry.seqId;
             }
-            return new Purged(count, from, to);
+            Spill spill = queue.spill;
+            for (Long seqId : spill.spilled.keySet()) {
+                count++;
+                from = from == null ? seqId : Math.min(from, seqId);
+                to = to == null ? seqId : Math.max(to, seqId);
+            }
+            spill.spilled.clear();
+            spill.spilledBytes = 0;
+            spill.unread = 0;
+            spill.handoffs.removeIf(work -> work instanceof BatchWork);
+            if (spill.episode != null) {
+                retire(spill);
+            }
+            spill.lost = false;
+            long keys = spill.parkedKeys;
+            if (spill.keyFile != null) {
+                retireKeys(spill);
+            }
+            return new Purged(count, from, to, keys);
         }
     }
 
@@ -837,7 +883,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failed.size(), queue.rejected,
                     queue.droppedItems, queue.echoedLogouts, queue.memoryBytes + spill.spilledBytes, oldest, oldestAccepted,
-                    queue.memoryBytes, spill.spilledBytes, spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.parkedKeys, spill.lostKeys,
+                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
         }
     }

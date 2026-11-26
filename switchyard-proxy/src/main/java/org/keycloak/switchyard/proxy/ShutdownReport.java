@@ -42,7 +42,26 @@ public class ShutdownReport {
         if (!lines.isEmpty()) {
             LOG.warnf("Shutdown discarded %d batches; resync them through the cluster that sent them", lines.size());
         }
+        spillLines().forEach(LOG::warn);
         recordingLine().ifPresent(LOG::warn);
+    }
+
+    /**
+     * One line per target with spilled batches or parked keys, without reading the files, which the store's writers delete as it closes (R-DLV-9, R-PRX-81).
+     * Neither the files nor the key file survive the proxy, as the key that encrypts them is only in memory.
+     */
+    List<String> spillLines() {
+        List<String> lines = new ArrayList<>();
+        for (ClusterName target : ClusterName.values()) {
+            store.spillReport(target).ifPresent(report -> lines.add(
+                    ("Shutdown discards the spill of %s: %d spilled batches of %d bytes, seqId %s, the oldest queued at %s, and %d parked keys; "
+                            + "they are lost with the spill, so clone the database of the other cluster again or resync the users who changed since then (L-4)").formatted(
+                    target, report.batches(), report.bytes(),
+                    report.fromSeqId() == null ? "none" : report.fromSeqId() + " to " + report.toSeqId(),
+                    report.oldestQueuedAt() == null ? "never" : report.oldestQueuedAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
+                    report.parkedKeys())));
+        }
+        return lines;
     }
 
     /** The warning for a shutdown while the clusters record: what they capture until a proxy runs again does not reach the peer. */

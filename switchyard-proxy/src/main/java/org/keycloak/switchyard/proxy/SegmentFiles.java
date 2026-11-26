@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -57,6 +58,7 @@ public final class SegmentFiles {
     private final SpillCipher spillCipher;
     private final long segmentBytes;
     private final Set<Long> existing = ConcurrentHashMap.newKeySet();
+    private final Map<Long, Long> sizes = new ConcurrentHashMap<>();
     private final Cipher writerCipher;
     private final AtomicLong readBytes = new AtomicLong();
 
@@ -141,6 +143,7 @@ public final class SegmentFiles {
         }
         writeOffset += size;
         writtenBytes += size;
+        sizes.merge(writeSegment, (long) size, Long::sum);
         published = new End(writeSegment, writeOffset);
         if (aheadChannel == null && writeOffset > segmentBytes / 2) {
             try {
@@ -176,15 +179,11 @@ public final class SegmentFiles {
         return new Reader();
     }
 
-    /** The bytes of the existing segments on disk. */
+    /** The bytes of the existing segments on disk, from counters, so it reads no file and may be called under a lock. */
     public long diskBytes() {
         long sum = 0;
-        for (long segment : existing) {
-            try {
-                sum += Files.size(path(segment));
-            } catch (IOException e) {
-                // deleted meanwhile
-            }
+        for (long size : sizes.values()) {
+            sum += size;
         }
         return sum;
     }
@@ -219,6 +218,7 @@ public final class SegmentFiles {
             return;
         }
         existing.remove(segment);
+        sizes.remove(segment);
     }
 
     private static void closeQuietly(FileChannel channel) {

@@ -252,7 +252,9 @@ public class ManagementRoutes {
                             .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().cacheCluster(),
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
                             .toList(),
-                    nodeReports.summary(cluster)));
+                    nodeReports.summary(cluster),
+                    new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(), stats.behindSpill(),
+                            stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.lostBatches(), stats.spillLost())));
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -277,7 +279,7 @@ public class ManagementRoutes {
         var mismatched = preflight.versionMismatches().stream().map(Preflight.Check::cluster).collect(Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
-                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster)));
+                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster)));
         }
         return Advice.of(state, clusters, now);
     }
@@ -324,6 +326,8 @@ public class ManagementRoutes {
                 .append("</strong></p>\n");
         var rows = new StringBuilder();
         var counters = new StringBuilder();
+        var spillRows = new StringBuilder();
+        var spillNotes = new StringBuilder();
         Verdict overall = new Verdict(Level.OK);
         for (ClusterName cluster : ClusterName.values()) {
             CaptureMonitor.Observed observed = captures.observed(cluster);
@@ -343,6 +347,20 @@ public class ManagementRoutes {
                     .append("</td><td>").append(stats.oldestPendingAcceptedAt()
                             .map(at -> Math.max(0, Duration.between(at, Instant.now()).toSeconds()) + " s").orElse("none"))
                     .append("</td></tr>\n");
+            boolean resyncing = parkedKeyResync.running(cluster);
+            spillRows.append("<tr><td>").append(escape(cluster.name()))
+                    .append("</td><td>").append(stats.spilling() ? "yes" : "no")
+                    .append("</td><td>").append(stats.spilledBatches())
+                    .append("</td><td>").append(stats.spilledBytes())
+                    .append("</td><td>").append(stats.diskBytes())
+                    .append("</td><td>").append(stats.behindSpill() ? "yes" : "no")
+                    .append("</td><td>").append(stats.parkedKeys())
+                    .append("</td><td>").append(resyncing ? "yes" : "no")
+                    .append("</td><td>").append(stats.lostBatches())
+                    .append("</td></tr>\n");
+            if (stats.spillLost()) {
+                spillNotes.append("<p><strong class=\"Problem\">").append(escape(cluster.name())).append("</strong> lost its spilled batches: clone the database of the other cluster again, then purge its queue or put Switchyard to sleep.</p>\n");
+            }
             if (verdict.level().compareTo(overall.level()) > 0) {
                 overall = verdict;
             }
@@ -374,6 +392,11 @@ public class ManagementRoutes {
                 + "<th>Held requests</th><th>Hold timeouts</th><th>Oldest pending batch, accepted</th></tr>\n");
         page.append(counters);
         page.append("</table>\n");
+        page.append("<table><tr><th>Cluster</th><th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"
+                + "<th>Resync of keys running</th><th>Lost batches</th></tr>\n");
+        page.append(spillRows);
+        page.append("</table>\n");
+        page.append(spillNotes);
         long refusedWrites = writeStats.refused().values().stream().mapToLong(Long::longValue).sum();
         long unknownWrites = writeStats.unknown().values().stream().mapToLong(Long::longValue).sum();
         page.append("<p>Writes to the admin API and the realm endpoints: ").append(refusedWrites).append(" refused since Switchyard last woke, ")
@@ -621,7 +644,8 @@ public class ManagementRoutes {
         Mode current = modes.current().mode();
         boolean starts = !current.draining();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
-        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary);
+        var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
+                c -> CutoverCheck.backlogSpilled(store.stats(c), parkedKeyResync.running(c)));
         boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
         if (starts && allowed && refuseVersionMismatch(refusal, preflight.run())) {
             return;
@@ -637,6 +661,12 @@ public class ManagementRoutes {
                 case CLUSTER_NOT_RECORDING -> refusal.conflict(StatusCode.CLUSTER_NOT_RECORDING, "cluster " + cluster + " reports the capture state "
                         + captures.observed(cluster).report().record().state() + ", not RECORDING",
                         "wake Switchyard on cluster " + cluster + " and wait one capture refresh interval, then request again");
+                case BACKLOG_SPILLED -> {
+                    TargetStats spilled = store.stats(cluster);
+                    refusal.conflict(StatusCode.BACKLOG_SPILLED, "cluster " + cluster + " has " + spilled.spilledBatches() + " spilled batches and " + spilled.parkedKeys()
+                            + " parked keys" + (parkedKeyResync.running(cluster) ? ", and a resync of them is in progress" : ""),
+                            "wait until the status shows no spill, no parked keys and no resync running for " + cluster + ", then request again");
+                }
                 case NODE_NOT_RECORDING -> refusal.conflict(StatusCode.NODE_NOT_RECORDING, "cluster " + cluster
                         + " has nodes that do not record or do not report: "
                         + String.join(", ", nodeReports.summary(cluster).stream().flatMap(s -> s.nodesNotRecording().stream()).sorted().distinct().toList()),
@@ -828,6 +858,11 @@ public class ManagementRoutes {
             return;
         }
         LOG.infof("Capture change by %s: %s -> %s", caller, previous, next);
+        if (next == CaptureState.SLEEPING) {
+            for (ClusterName cluster : ClusterName.values()) {
+                store.clearLostSpill(cluster);
+            }
+        }
         try {
             captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
@@ -937,17 +972,17 @@ public class ManagementRoutes {
             return;
         }
         SwitchyardEventStore.Purged purged = store.purge(target);
-        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s", caller, target, purged.count(),
-                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId());
+        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s, %d parked keys dropped", caller, target, purged.count(),
+                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId(), purged.parkedKeys());
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId())));
+                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId(), purged.parkedKeys())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
     }
 
-    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId) {
+    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId, long parkedKeys) {
     }
 
     /** Answers 409 and logs the refusal with the caller and what it asked for, at WARN. */

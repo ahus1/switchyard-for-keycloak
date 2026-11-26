@@ -12,7 +12,7 @@ The investigations, the extension's task and the end-to-end test run in the main
 
 ## Handover
 
-Next: T-225.
+Next: T-226.
 Open: T-216's run on a CI runner, at the next push that the maintainer agrees to.
 
 ## Phase A: investigations
@@ -65,7 +65,7 @@ Open: T-216's run on a CI runner, at the next push that the maintainer agrees to
   Prerequisites: T-218, T-223.
   Done when: `ParkedKeyResyncTest` covers each case against `FakeCluster`, and a resync batch accepted only while its run lasts.
 
-- [ ] **T-225 Cutover, status, purge, shutdown and a lost spill.**
+- [x] **T-225 Cutover, status, purge, shutdown and a lost spill.**
   `BACKLOG_SPILLED`, the status JSON and page, the purge of the spill and the keys, the shutdown line per target, and the handling of a record that cannot be read (`R-PRX-12`, `R-STA-23`, `R-PRX-37`, `R-DLV-9`, `R-PRX-80`).
   Prerequisites: T-224.
   Done when: `CutoverTest`, `StatusTest`, `StatusPageTest`, `PurgeTest`, `ShutdownReportTest` and `SpillTest` cover each, and the reference page test lists the new code.

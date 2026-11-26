@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.batch;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -82,6 +83,47 @@ class StatusTest {
     private long store(String realm, String user) {
         return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4",
                 "0123456789abcdef", realm, 1L, List.of(user), List.of("secret-session-id"), null, List.of(SwitchyardItem.of(new SessionLogout("secret-session-id", user), NONCE, BODY)), null, null));
+    }
+
+
+    /** Spills GREEN's queue and parks a key of a write on GREEN, as a cluster behind its spill does. */
+    private void spillGreenWithAParkedKey() {
+        store.purge(ClusterName.GREEN);
+        for (int i = 0; i < 4; i++) {
+            store.store(batch(ClusterName.BLUE, "spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 100_000, true), false);
+        }
+        store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("parked-u")), 1,
+                new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+    }
+
+    // R-STA-23
+    @Test
+    void reportsPerTargetTheSpillTheParkedKeysAndTheResync() throws Exception {
+        try {
+            spillGreenWithAParkedKey();
+
+            JsonNode spill = status().get("targets").get("GREEN").get("spill");
+            assertTrue(spill.get("spilling").asBoolean());
+            assertEquals(1, spill.get("spilledBatches").asLong());
+            assertEquals(100, spill.get("spilledBytes").asLong());
+            assertTrue(spill.get("diskBytes").asLong() > 0, spill.toString());
+            assertEquals(300, spill.get("memoryBytes").asLong());
+            assertTrue(spill.get("behindSpill").asBoolean());
+            assertEquals(1, spill.get("parkedKeys").asLong());
+            assertFalse(spill.get("resyncRunning").asBoolean());
+            assertEquals(0, spill.get("lostBatches").asLong());
+            assertFalse(spill.get("needsClone").asBoolean());
+            assertEquals(4, status().get("targets").get("GREEN").get("pending").asLong(), "a spilled batch counts as pending");
+            JsonNode blue = status().get("targets").get("BLUE").get("spill");
+            assertFalse(blue.get("spilling").asBoolean());
+            assertEquals(0, blue.get("spilledBatches").asLong());
+        } finally {
+            store.purge(ClusterName.GREEN);
+        }
+        JsonNode after = status().get("targets").get("GREEN").get("spill");
+        assertFalse(after.get("spilling").asBoolean());
+        assertEquals(0, after.get("parkedKeys").asLong());
+        assertFalse(after.get("behindSpill").asBoolean());
     }
 
     @Test

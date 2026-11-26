@@ -164,6 +164,27 @@ class StatusPageTest {
         }
     }
 
+    // R-STA-23
+    @Test
+    void pageShowsPerClusterWhetherItSpillsItsSpilledBatchesAndBytesItsParkedKeysAndTheResync() throws Exception {
+        store.purge(ClusterName.GREEN);
+        for (int i = 0; i < 4; i++) {
+            store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "page-spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 100_000, true), false);
+        }
+        store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("page-parked-u")), 1,
+                new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
+        try {
+            String page = get("/").body();
+            assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"), page);
+            assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>1</td><td>no</td><td>0</td>"), row(page, "<th>Spills</th>", "GREEN"));
+            assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>0</td><td>no</td><td>0</td>", row(page, "<th>Spills</th>", "BLUE"));
+            assertFalse(page.contains("lost its spilled batches"), page);
+        } finally {
+            store.purge(ClusterName.GREEN);
+        }
+        assertTrue(row(get("/").body(), "<th>Spills</th>", "GREEN").startsWith("<tr><td>GREEN</td><td>no</td><td>0</td>"));
+    }
+
     @Test
     void pageShowsTheAdviceWithTheCommand() throws Exception {
         String body = get("/").body();

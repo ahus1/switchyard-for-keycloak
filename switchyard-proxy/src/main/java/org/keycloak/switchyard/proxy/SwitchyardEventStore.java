@@ -150,6 +150,23 @@ public interface SwitchyardEventStore {
     default void answeredParkedKeys(ClusterName cluster, long generation, int count) {
     }
 
+    /** The generation of the cluster's key file, as {@link ParkedKeys#generation()} gives it: a reader that holds keys of an older one holds keys of a file that is gone. */
+    default long parkedKeysGeneration(ClusterName cluster) {
+        return 0;
+    }
+
+    /**
+     * What the target's spill and key file hold, for the line of a shutdown (R-DLV-9); empty when it has no spilled batch and no parked key.
+     * It reads no file.
+     */
+    default Optional<SpillReport> spillReport(ClusterName target) {
+        return Optional.empty();
+    }
+
+    /** The spilled batches of a target, their {@code seqId} range (null without any), the time the oldest was queued, and its parked keys. */
+    record SpillReport(long batches, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt, long parkedKeys) {
+    }
+
     /** The cluster's lost spill is cleared, by a purge or a sleep, so the cluster is no longer behind it once its queue has caught up (R-PRX-80). */
     default void clearLostSpill(ClusterName cluster) {
     }
@@ -208,13 +225,19 @@ public interface SwitchyardEventStore {
     boolean hasOpen(ClusterName target, Set<String> keys);
 
     /**
-     * Removes the target's pending batches, backed-off ones included, and leaves those in flight alone (R-PRX-37).
-     * Returns how many it removed and their {@code seqId} range.
+     * Removes the target's pending batches, backed-off ones included, those in its spill too, and leaves those in flight alone (R-PRX-37).
+     * It also drops the parked keys of the target's cluster and its key file, resets the spill's accounting and clears its loss; the target's writer deletes the files,
+     * outside the queue's lock.
+     * Returns how many batches it removed, their {@code seqId} range, and how many parked keys it dropped.
      */
     Purged purge(ClusterName target);
 
-    /** The outcome of {@link #purge}; the range is null when nothing was removed. */
-    record Purged(long count, Long fromSeqId, Long toSeqId) {
+    /** The outcome of {@link #purge}; the range is null when no batch was removed. */
+    record Purged(long count, Long fromSeqId, Long toSeqId, long parkedKeys) {
+
+        public Purged(long count, Long fromSeqId, Long toSeqId) {
+            this(count, fromSeqId, toSeqId, 0);
+        }
     }
 
     TargetStats stats(ClusterName target);
