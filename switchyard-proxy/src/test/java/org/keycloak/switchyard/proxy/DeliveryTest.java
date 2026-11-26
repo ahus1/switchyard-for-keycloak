@@ -28,18 +28,20 @@ import io.vertx.core.http.HttpServer;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -251,14 +253,8 @@ class DeliveryTest {
         return ingestion.ingest(batch(ClusterName.GREEN, user, label), 100);
     }
 
-    private static void await(String what, BooleanSupplier condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!condition.getAsBoolean()) {
-            if (System.nanoTime() > deadline) {
-                throw new AssertionError("Timed out waiting for " + what);
-            }
-            Thread.sleep(2);
-        }
+    private static void await(String what, Callable<Boolean> condition) {
+        Awaitility.await(what).pollInterval(Duration.ofMillis(2)).until(condition);
     }
 
     private static IngestResponse get(Future<IngestResponse> future) throws Exception {
@@ -274,7 +270,7 @@ class DeliveryTest {
     }
 
     /** Waits for the span, because a span may end just after the future that the test awaits completes. */
-    private SpanData span(String name) throws Exception {
+    private SpanData span(String name) {
         await("the span " + name, () -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getName().equals(name)));
         return spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals(name)).findFirst().orElseThrow();
     }
@@ -442,7 +438,7 @@ class DeliveryTest {
     }
 
     @Test
-    void deliversOneUsersBatchesInOrderAndOtherUsersConcurrently() throws Exception {
+    void deliversOneUsersBatchesInOrderAndOtherUsersConcurrently() {
         greenStub.ready = true;
         greenStub.auto = null;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
@@ -474,7 +470,7 @@ class DeliveryTest {
     }
 
     @Test
-    void deliversBatchesThatShareOnlyASessionInOrder() throws Exception {
+    void deliversBatchesThatShareOnlyASessionInOrder() {
         greenStub.ready = true;
         greenStub.auto = null;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
@@ -494,7 +490,7 @@ class DeliveryTest {
     }
 
     @Test
-    void deliversBatchesThatShareOnlyASingleUseKeyInOrder() throws Exception {
+    void deliversBatchesThatShareOnlyASingleUseKeyInOrder() {
         greenStub.ready = true;
         greenStub.auto = null;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
@@ -530,7 +526,7 @@ class DeliveryTest {
     }
 
     @Test
-    void keepsAsManyDeliveriesInFlightAsTheConcurrencyAllows() throws Exception {
+    void keepsAsManyDeliveriesInFlightAsTheConcurrencyAllows() {
         restart(Map.of("switchyard.delivery.concurrency", "8"));
         greenStub.ready = true;
         greenStub.auto = null;
@@ -541,8 +537,7 @@ class DeliveryTest {
         }
 
         await("eight deliveries in flight", () -> greenStub.arrivals.size() == 8);
-        Thread.sleep(100);
-        assertEquals(8, greenStub.arrivals.size(), "the ninth waits for a free slot");
+        Awaitility.await("the ninth waits for a free slot").during(Duration.ofMillis(100)).until(() -> greenStub.arrivals.size() == 8);
         await("all delivered", () -> {
             greenStub.gates.values().forEach(g -> g.tryComplete(204));
             return store.stats(ClusterName.GREEN).delivered() == 9;
@@ -564,7 +559,7 @@ class DeliveryTest {
     }
 
     @Test
-    void logsAFailedDeliveryOncePerClusterAndStatusPerMinute() throws Exception {
+    void logsAFailedDeliveryOncePerClusterAndStatusPerMinute() {
         greenStub.ready = true;
         await("readiness", () -> readiness.isReady(ClusterName.GREEN));
         greenStub.auto = label -> 500;
@@ -797,12 +792,8 @@ class DeliveryTest {
             assertTrue(timed.expire(ClusterName.GREEN, true, limit).isEmpty(), "no attempt yet, so nothing counts");
             assertEquals(first, timed.claimNext(ClusterName.GREEN, 1).getFirst().seqId());
             timed.complete(first, DeliveryOutcome.APPLIED, null);
-            List<QueuedBatch> claimed = List.of();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (claimed.isEmpty() && System.nanoTime() < deadline) {
-                claimed = timed.claimNext(ClusterName.GREEN, 1);
-                Thread.sleep(2);
-            }
+            List<QueuedBatch> claimed = Awaitility.await("the spilled batch read back").pollInSameThread().pollInterval(Duration.ofMillis(2))
+                    .until(() -> timed.claimNext(ClusterName.GREEN, 1), c -> !c.isEmpty());
             assertEquals(second, claimed.getFirst().seqId());
             timed.release(second, java.time.Duration.ofMillis(100), "HTTP 500");
             clock.advance(java.time.Duration.ofMinutes(4));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -521,12 +522,9 @@ class PreflightTest {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private void awaitReady() throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (!(readiness.isReady(ClusterName.BLUE) && readiness.isReady(ClusterName.GREEN))) {
-            assertTrue(System.nanoTime() < deadline, "clusters not ready in time");
-            Thread.sleep(5);
-        }
+    private void awaitReady() {
+        await("the clusters to be ready").pollInterval(Duration.ofMillis(5))
+                .until(() -> readiness.isReady(ClusterName.BLUE) && readiness.isReady(ClusterName.GREEN));
     }
 
     private void greenNodeRuns(String version) {

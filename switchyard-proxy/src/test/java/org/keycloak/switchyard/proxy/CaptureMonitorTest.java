@@ -3,7 +3,6 @@ package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,8 +18,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
+import org.awaitility.Awaitility;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -83,12 +83,8 @@ class CaptureMonitorTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    private static void await(BooleanSupplier condition) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < deadline, "condition not met in time");
-            Thread.sleep(5);
-        }
+    private static void await(Callable<Boolean> condition) {
+        Awaitility.await().pollInterval(Duration.ofMillis(5)).until(condition);
     }
 
     @Inject
@@ -117,9 +113,8 @@ class CaptureMonitorTest {
         blue.start();
         await(() -> monitor.observed(ClusterName.BLUE).reachable());
         assertEquals(CaptureState.SLEEPING, monitor.observed(ClusterName.BLUE).report().record().state());
-        Thread.sleep(300);
-        assertNull(states.current().capture(), "a sleeping cluster alone does not decide while the other one is silent");
-        assertTrue(blue.posts.isEmpty());
+        // a sleeping cluster alone does not decide while the other one is silent
+        Awaitility.await("no decision").during(Duration.ofMillis(300)).until(() -> states.current().capture() == null && blue.posts.isEmpty());
 
         green.start();
         await(() -> states.current().capture() != null);
@@ -136,7 +131,7 @@ class CaptureMonitorTest {
 
     @Test
     @Order(2)
-    void pushesTheDesiredStateToAClusterThatReportsAnother() throws Exception {
+    void pushesTheDesiredStateToAClusterThatReportsAnother() {
         green.state = CaptureState.SLEEPING;
         await(() -> green.state == CaptureState.RECORDING);
         assertEquals(java.util.List.of(CaptureState.RECORDING), green.posts);
@@ -144,7 +139,7 @@ class CaptureMonitorTest {
 
     @Test
     @Order(3)
-    void retriesWithBackoffUntilTheClusterStoresTheState() throws Exception {
+    void retriesWithBackoffUntilTheClusterStoresTheState() {
         green.acceptsCapture = false;
         green.state = CaptureState.SLEEPING;
         green.posts.clear();
@@ -152,8 +147,7 @@ class CaptureMonitorTest {
         green.acceptsCapture = true;
         await(() -> green.state == CaptureState.RECORDING);
         int total = green.posts.size();
-        Thread.sleep(300);
-        assertEquals(total, green.posts.size(), "no more pushes once the cluster reports the desired state");
+        Awaitility.await("no more pushes once the cluster reports the desired state").during(Duration.ofMillis(300)).until(() -> green.posts.size() == total);
     }
 
     @Test

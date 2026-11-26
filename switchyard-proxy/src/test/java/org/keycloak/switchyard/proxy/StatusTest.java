@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.batch;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -87,7 +88,7 @@ class StatusTest {
 
 
     /** Spills GREEN's queue and parks a key of a write on GREEN, as a cluster behind its spill does. */
-    private void spillGreenWithAParkedKey() throws InterruptedException {
+    private void spillGreenWithAParkedKey() {
         store.purge(ClusterName.GREEN);
         for (int i = 0; i < 4; i++) {
             store.store(batch(ClusterName.BLUE, "spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 100_000, true), false);
@@ -95,11 +96,7 @@ class StatusTest {
         store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("parked-u")), 1,
                 new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
         // the writer thread writes the spilled batch to disk after the store returns
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (store.stats(ClusterName.GREEN).diskBytes() == 0) {
-            assertTrue(System.nanoTime() < deadline, "the spilled batch never reached the disk");
-            Thread.sleep(2);
-        }
+        await("the spilled batch on the disk").pollInterval(Duration.ofMillis(2)).until(() -> store.stats(ClusterName.GREEN).diskBytes() != 0);
     }
 
     // R-STA-23
@@ -189,14 +186,9 @@ class StatusTest {
     }
 
     @Test
-    void showsTheCapturReportsAndTheDesiredState() throws Exception {
-        JsonNode root = null;
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (root == null || !root.get("targets").get("BLUE").get("capture").has("state")) {
-            assertTrue(System.nanoTime() < deadline, "no capture report in time");
-            Thread.sleep(20);
-            root = status();
-        }
+    void showsTheCapturReportsAndTheDesiredState() {
+        JsonNode root = await("a capture report").pollInterval(Duration.ofMillis(20))
+                .until(() -> status(), r -> r != null && r.get("targets").get("BLUE").get("capture").has("state"));
         JsonNode capture = root.get("targets").get("BLUE").get("capture");
         assertTrue(capture.get("reachable").asBoolean());
         assertEquals("SLEEPING", capture.get("state").asText());
@@ -212,11 +204,7 @@ class StatusTest {
 
     @Test
     void givesEachClusterAVerdictWithCodesAndTheSchemaVersion() throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (!status().get("targets").get("BLUE").get("ready").asBoolean()) {
-            assertTrue(System.nanoTime() < deadline, "BLUE not ready in time");
-            Thread.sleep(20);
-        }
+        await("BLUE to be ready").pollInterval(Duration.ofMillis(20)).until(() -> status().get("targets").get("BLUE").get("ready").asBoolean());
         Mode previousMode = modes.current().mode();
         try {
             assertTrue(modes.compareAndSet(previousMode, Mode.GREEN, "test"));

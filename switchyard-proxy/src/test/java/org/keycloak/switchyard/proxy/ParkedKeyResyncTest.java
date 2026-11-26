@@ -14,10 +14,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.vertx.core.Vertx;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +27,7 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.SimpleFormatter;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -119,14 +122,8 @@ class ParkedKeyResyncTest {
         resync.start();
     }
 
-    private static void await(String what, java.util.function.BooleanSupplier condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean()) {
-            if (System.nanoTime() > deadline) {
-                throw new AssertionError("Timed out waiting for " + what);
-            }
-            Thread.sleep(2);
-        }
+    private static void await(String what, Callable<Boolean> condition) {
+        Awaitility.await(what).pollInterval(Duration.ofMillis(2)).until(condition);
     }
 
     /** GREEN spills: five batches from BLUE, of which three fit in memory. */
@@ -137,7 +134,7 @@ class ParkedKeyResyncTest {
         assertTrue(store.behindSpill(GREEN));
     }
 
-    private void catchUp() throws Exception {
+    private void catchUp() {
         await("GREEN's catch-up", () -> {
             for (QueuedBatch claimed : store.claimNext(GREEN, 10)) {
                 store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
@@ -251,7 +248,7 @@ class ParkedKeyResyncTest {
     }
 
     /** Parks {@code count} users of GREEN while it is behind its spill. */
-    private void parkSpilling(int count) throws Exception {
+    private void parkSpilling(int count) {
         spillGreen();
         parkUsers("r1", count);
         await("the keys written", () -> store.stats(GREEN).parkedKeys() == count && store.stats(GREEN).keyBytes() > 0);
@@ -276,7 +273,7 @@ class ParkedKeyResyncTest {
     }
 
     @Test
-    void retriesAnErrorAndANetworkFailureAndKeepsTheKeysUntilAccepted() throws Exception {
+    void retriesAnErrorAndANetworkFailureAndKeepsTheKeysUntilAccepted() {
         parkSpilling(3);
         List<Integer> statuses = new CopyOnWriteArrayList<>(List.of(503, -1, 500));
         green.resyncAnswer = call -> {
@@ -378,7 +375,7 @@ class ParkedKeyResyncTest {
     }
 
     @Test
-    void aRunLastsFromTheFirstRequestToTheLastAnswerAndOnlyForItsCluster() throws Exception {
+    void aRunLastsFromTheFirstRequestToTheLastAnswerAndOnlyForItsCluster() {
         parkSpilling(1);
         CompletableFuture<ResyncAnswer> gate = new CompletableFuture<>();
         green.resyncAnswer = call -> gate;

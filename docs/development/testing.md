@@ -23,6 +23,7 @@ So each test:
 
 The test package of `switchyard-e2e` has helpers for what most tests need: the shared environment and its diagnostics, creating a user with credentials, a browser that logs in through the proxy, waiting until the proxy delivered every batch, reading a user's sessions on a cluster, posting a batch to an apply endpoint, and holding a row lock in the database to provoke a race.
 Use them before writing your own, and add a helper there when two tests need the same steps.
+The proxy's tests wait for a condition with Awaitility, `await("what").until(...)` with its default timeout of 10 seconds, and `await("what").during(...).until(...)` to show that something does not happen, not with loops or sleeps of their own, so a timeout names what it waited for; the end-to-end tests wait with their `Await` helper, which the environment's code shares.
 The proxy's tests share a fake cluster and helpers for refusals in their package.
 
 ## Extended profile

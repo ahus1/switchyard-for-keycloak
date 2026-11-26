@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -58,14 +58,9 @@ class CaptureAdoptionTest {
     }
 
     @Test
-    void adoptsSleepingWhenNoClusterRecords() throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (states.current().capture() == null) {
-            assertTrue(System.nanoTime() < deadline, "no adoption in time");
-            Thread.sleep(5);
-        }
+    void adoptsSleepingWhenNoClusterRecords() {
+        await("an adoption").pollInterval(Duration.ofMillis(5)).until(() -> states.current().capture() != null);
         assertEquals(CaptureState.SLEEPING, states.current().capture());
-        Thread.sleep(200);
-        assertTrue(blue.posts.isEmpty() && green.posts.isEmpty());
+        await("no pushes").during(Duration.ofMillis(200)).until(() -> blue.posts.isEmpty() && green.posts.isEmpty());
     }
 }

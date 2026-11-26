@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -17,6 +18,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -142,13 +144,10 @@ class ManagementLogTest {
         return post("/q/switchyard/cutover?mode=" + mode, "", SECRET);
     }
 
-    private void awaitReady(boolean green) throws Exception {
+    private void awaitReady(boolean green) {
         greenReady = green;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (readiness.isReady(ClusterName.GREEN) != green || !readiness.isReady(ClusterName.BLUE)) {
-            assertTrue(System.nanoTime() < deadline, "readiness did not settle");
-            Thread.sleep(10);
-        }
+        await("the readiness to settle").pollInterval(Duration.ofMillis(10))
+                .until(() -> readiness.isReady(ClusterName.GREEN) == green && readiness.isReady(ClusterName.BLUE));
     }
 
     private List<String> matching(String text) {
@@ -169,11 +168,7 @@ class ManagementLogTest {
         assertSingle(refused, "WARN Cutover by 127.0.0.1 refused: BLUE -> BLUE: transition BLUE -> BLUE is not allowed");
 
         lines.clear();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (cutover("GREEN").statusCode() != 200) {
-            assertTrue(System.nanoTime() < deadline, "the cutover never succeeded");
-            Thread.sleep(50);
-        }
+        await("the cutover to succeed").pollInterval(Duration.ofMillis(50)).until(() -> cutover("GREEN").statusCode() == 200);
         assertEquals(200, cutover("BLUE").statusCode());
         var done = matching("INFO Cutover by");
         assertEquals(2, done.size(), lines.toString());
@@ -217,13 +212,9 @@ class ManagementLogTest {
         assertTrue(matching("Purge by").get(0).contains(" batches dropped"));
     }
 
-    private void awaitReadyKeepingBlue() throws Exception {
+    private void awaitReadyKeepingBlue() {
         greenReady = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (readiness.isReady(ClusterName.GREEN)) {
-            assertTrue(System.nanoTime() < deadline, "GREEN stayed ready");
-            Thread.sleep(10);
-        }
+        await("GREEN to stop being ready").pollInterval(Duration.ofMillis(10)).until(() -> !readiness.isReady(ClusterName.GREEN));
     }
 
     @Test

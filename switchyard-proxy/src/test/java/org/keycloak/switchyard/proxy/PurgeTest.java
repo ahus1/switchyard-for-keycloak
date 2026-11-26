@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,6 +17,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -71,13 +73,10 @@ class PurgeTest {
     @Inject
     ReadinessMonitor readiness;
 
-    private void awaitGreenReady(boolean expected) throws Exception {
+    private void awaitGreenReady(boolean expected) {
         greenReady = expected;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (readiness.isReady(ClusterName.GREEN) != expected) {
-            assertTrue(System.nanoTime() < deadline, "GREEN readiness did not become " + expected);
-            Thread.sleep(10);
-        }
+        await("GREEN readiness to become " + expected).pollInterval(Duration.ofMillis(10))
+                .until(() -> readiness.isReady(ClusterName.GREEN) == expected);
     }
 
     @ConfigProperty(name = "quarkus.management.port")

@@ -31,9 +31,10 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
+import org.awaitility.Awaitility;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -167,7 +168,7 @@ class CutoverTest {
         return cutover("?mode=" + mode, "Bearer test-secret-at-least-32-bytes-long");
     }
 
-    private void setReady(boolean blueReady, boolean greenReady) throws Exception {
+    private void setReady(boolean blueReady, boolean greenReady) {
         STUBS.get(ClusterName.BLUE).ready = blueReady;
         STUBS.get(ClusterName.GREEN).ready = greenReady;
         await(() -> readiness.isReady(ClusterName.BLUE) == blueReady && readiness.isReady(ClusterName.GREEN) == greenReady
@@ -175,7 +176,7 @@ class CutoverTest {
                 && (!greenReady || captures.observed(ClusterName.GREEN).recording()));
     }
 
-    private void setCaptureReports(CaptureState blue, CaptureState green) throws Exception {
+    private void setCaptureReports(CaptureState blue, CaptureState green) {
         STUBS.get(ClusterName.BLUE).capture = blue;
         STUBS.get(ClusterName.GREEN).capture = green;
         await(() -> reported(ClusterName.BLUE) == blue && reported(ClusterName.GREEN) == green);
@@ -197,12 +198,8 @@ class CutoverTest {
         assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
     }
 
-    private static void await(BooleanSupplier condition) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < deadline, "condition not met in time");
-            Thread.sleep(5);
-        }
+    private static void await(Callable<Boolean> condition) {
+        Awaitility.await().pollInterval(Duration.ofMillis(5)).until(condition);
     }
 
     private static SwitchyardBatch batchFrom(ClusterName source) {
@@ -351,8 +348,7 @@ class CutoverTest {
         try {
             assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
             await(() -> modes.current().closing(Instant.now()) && kinds().contains(Timeline.Kind.CLOSING));
-            Thread.sleep(300);
-            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            Awaitility.await("the drain held").during(Duration.ofMillis(300)).until(() -> modes.current().mode() == Mode.DRAINING_TO_GREEN);
             var cutover = status().get("cutover");
             assertEquals("CLOSING", cutover.get("step").asText());
             assertEquals(1, cutover.get("requestsInFlight").asInt());
@@ -377,8 +373,7 @@ class CutoverTest {
             await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
             assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
             await(() -> kinds().contains(Timeline.Kind.CLOSING));
-            Thread.sleep(300);
-            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            Awaitility.await("the drain held").during(Duration.ofMillis(300)).until(() -> modes.current().mode() == Mode.DRAINING_TO_GREEN);
             assertTrue(status().get("cutover").get("codes").toString().contains("PENDING_BATCHES"));
         } finally {
             STUBS.get(ClusterName.GREEN).gate = null;
@@ -448,7 +443,7 @@ class CutoverTest {
     }
 
     /** Queues a batch for GREEN that the stub holds, claimed at once by the worker that the ingestion wakes. */
-    private void queueHeldBatch() throws Exception {
+    private void queueHeldBatch() {
         ingestion.ingest(batchFrom(ClusterName.BLUE), 100);
         await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);
     }
@@ -601,8 +596,7 @@ class CutoverTest {
             assertEquals(200, forced(Mode.GREEN, "0s").statusCode());
             assertTrue(modes.current().forced());
             await(() -> kinds().contains(Timeline.Kind.CLOSING));
-            Thread.sleep(300);
-            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+            Awaitility.await("the drain held").during(Duration.ofMillis(300)).until(() -> modes.current().mode() == Mode.DRAINING_TO_GREEN);
             assertEquals("[CLOSING,REQUESTS_IN_FLIGHT]", status().get("cutover").get("codes").toString().replace("\"", ""));
         } finally {
             held.release();

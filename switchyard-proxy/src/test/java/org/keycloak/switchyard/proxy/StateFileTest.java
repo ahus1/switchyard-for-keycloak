@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,6 +21,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -119,11 +121,7 @@ class StateFileTest {
     void keepsTheModeOfTheEarlierStartAndPersistsEachCutover() throws Exception {
         assertEquals(Mode.DRAINING_TO_GREEN, state.current().mode());
         assertNotNull(state.current().drainDeadline(), "a drain from an earlier start without a deadline gets one");
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!readiness.isReady(ClusterName.GREEN)) {
-            assertTrue(System.nanoTime() < deadline, "green not ready");
-            Thread.sleep(5);
-        }
+        await("green to be ready").pollInterval(Duration.ofMillis(5)).until(() -> readiness.isReady(ClusterName.GREEN));
 
         assumeTrue(DIRECTORY.toFile().setWritable(false) && !Files.isWritable(DIRECTORY));
         try {
@@ -136,11 +134,7 @@ class StateFileTest {
         assertEquals(Mode.DRAINING_TO_GREEN, modeInFile());
 
         assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
-        long switched = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (state.current().mode() != Mode.GREEN) {
-            assertTrue(System.nanoTime() < switched, "the closing step did not switch");
-            Thread.sleep(5);
-        }
+        await("the closing step to switch").pollInterval(Duration.ofMillis(5)).until(() -> state.current().mode() == Mode.GREEN);
         assertEquals(Mode.GREEN, modeInFile());
         assertEquals("cutover", state.current().changedBy());
     }

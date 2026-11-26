@@ -9,15 +9,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -87,16 +89,12 @@ class ReadinessTest {
         return monitor.observed(cluster).problem();
     }
 
-    private static void await(String what, BooleanSupplier condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < deadline, what);
-            Thread.sleep(5);
-        }
+    private static void await(String what, Callable<Boolean> condition) {
+        Awaitility.await(what).pollInterval(Duration.ofMillis(5)).until(condition);
     }
 
     @Test
-    void isReadyOnlyWhileTheCaptureReportAnswers200() throws Exception {
+    void isReadyOnlyWhileTheCaptureReportAnswers200() {
         assertFalse(readiness.isReady(ClusterName.GREEN));
         List<ClusterName> turnedReady = new CopyOnWriteArrayList<>();
         readiness.onReady(turnedReady::add);

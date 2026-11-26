@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +35,7 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.SimpleFormatter;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,17 +87,8 @@ class BehindSpillTest {
         store.close();
     }
 
-    @FunctionalInterface
-    private interface Check {
-        boolean holds() throws Exception;
-    }
-
-    private static void await(String what, Check condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.holds()) {
-            assertTrue(System.nanoTime() < deadline, "timed out waiting for " + what);
-            Thread.sleep(2);
-        }
+    private static void await(String what, Callable<Boolean> condition) {
+        Awaitility.await(what).pollInterval(Duration.ofMillis(2)).until(condition);
     }
 
     /** Five batches from BLUE for GREEN: three stay in memory and two spill, so GREEN is behind its spill until they are delivered. */
@@ -121,23 +114,21 @@ class BehindSpillTest {
     }
 
     /** Delivers everything queued for GREEN in order and returns it. */
-    private List<QueuedBatch> deliverGreen(int expected) throws Exception {
+    private List<QueuedBatch> deliverGreen(int expected) {
         List<QueuedBatch> delivered = new ArrayList<>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (delivered.size() < expected) {
-            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered.stream().map(QueuedBatch::seqId).toList());
+        Awaitility.await().pollInSameThread().pollInterval(Duration.ofMillis(1)).untilAsserted(() -> {
             for (QueuedBatch claimed : store.claimNext(BEHIND, expected - delivered.size())) {
                 delivered.add(claimed);
                 store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
             }
-            Thread.sleep(1);
-        }
+            assertTrue(delivered.size() >= expected, () -> "delivered " + delivered.stream().map(QueuedBatch::seqId).toList());
+        });
         return delivered;
     }
 
     private long generation;
 
-    private List<ParkedKey> readKeys(int count) throws Exception {
+    private List<ParkedKey> readKeys(int count) {
         List<ParkedKey> keys = new ArrayList<>();
         await(count + " parked keys written", () -> {
             var read = store.readParkedKeys(BEHIND, count - keys.size());
@@ -159,7 +150,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void parksSnapshotsDropsSingleUsePutsForwardsTheRestAndEchoesTheTerminalItems() throws Exception {
+    void parksSnapshotsDropsSingleUsePutsForwardsTheRestAndEchoesTheTerminalItems() {
         spillGreen();
         SwitchyardBatch incoming = green(upsert("u1"), federatedUpsert("u2"), new UserSessions("u3", List.of("s3"), List.of()), sync("s4", "u4", false),
                 new SingleUsePut("k1", 10L, null), new SessionLogout("s5", "u5"), new UserLogout("u6"), new GrantRevoke("u7", "c", true), new TokenRevoke("t", 10L),
@@ -223,7 +214,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void theEchoIsQueuedBehindTheSpilledBatchesOfItsSourceCluster() throws Exception {
+    void theEchoIsQueuedBehindTheSpilledBatchesOfItsSourceCluster() {
         List<Long> spilled = spillGreen();
 
         fromBehind(green(new SessionLogout("s1", "u1")));
@@ -236,7 +227,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void aBatchWithOnlySnapshotsOrSingleUsePutsIsParkedAndTakesNoSeqId() throws Exception {
+    void aBatchWithOnlySnapshotsOrSingleUsePutsIsParkedAndTakesNoSeqId() {
         List<Long> spilled = spillGreen();
 
         Stored parked = fromBehind(green(upsert("u1"), sync("s1", "u1", false)));
@@ -255,7 +246,7 @@ class BehindSpillTest {
 
     // R-PRX-37
     @Test
-    void aPurgeDropsTheParkedKeysAndDeletesTheKeyFile() throws Exception {
+    void aPurgeDropsTheParkedKeysAndDeletesTheKeyFile() {
         spillGreen();
         fromBehind(green(upsert("u1"), sync("s1", "u1", false)));
         await("the key file", () -> store.stats(BEHIND).keyBytes() > 0);
@@ -321,7 +312,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void theKeyFileCountsTowardsTheMaximumTogetherWithTheSpill() throws Exception {
+    void theKeyFileCountsTowardsTheMaximumTogetherWithTheSpill() {
         spillGreen();
         fromBehind(green(upsert("u1")));
         await("the key written", () -> store.stats(BEHIND).keyBytes() > 0);
@@ -336,7 +327,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void aKeyWhoseWriteFailsIsLostAndTheBatchIsStillAnswered() throws Exception {
+    void aKeyWhoseWriteFailsIsLostAndTheBatchIsStillAnswered() {
         spillGreen();
         store.channelWrite = (channel, buffer, position) -> {
             throw new IOException("No space left on device");
@@ -351,7 +342,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void aKeyThatFindsTheWritersQueueFullIsLost() throws Exception {
+    void aKeyThatFindsTheWritersQueueFullIsLost() {
         var release = new CountDownLatch(1);
         store.channelWrite = (channel, buffer, position) -> {
             try {
@@ -408,7 +399,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void anEchoIntoASpillingSourceWhoseWriterIsAtItsBoundRefusesTheBatchWithoutChangingAnything() throws Exception {
+    void anEchoIntoASpillingSourceWhoseWriterIsAtItsBoundRefusesTheBatchWithoutChangingAnything() {
         var gate = new Gate();
         gate.release = new CountDownLatch(1);
         store.maxHandoffs = 2;
@@ -505,7 +496,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void aFailedLastKeyWriteRetiresTheKeyFileAfterEarlierKeysAreAnswered() throws Exception {
+    void aFailedLastKeyWriteRetiresTheKeyFileAfterEarlierKeysAreAnswered() {
         spillGreen();
         var gate = new Gate();
         fromBehind(green(upsert("k1")));
@@ -525,7 +516,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void theClusterIsBehindItsSpillUntilTheLastBatchReadBackIsDelivered() throws Exception {
+    void theClusterIsBehindItsSpillUntilTheLastBatchReadBackIsDelivered() {
         List<Long> seqIds = spillGreen();
 
         List<QueuedBatch> first = deliverGreen(4);
@@ -542,7 +533,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void aBatchReadBackKeepsTheClusterBehindWhileItWaitsInMemory() throws Exception {
+    void aBatchReadBackKeepsTheClusterBehindWhileItWaitsInMemory() {
         spillGreen();
         for (QueuedBatch claimed : store.claimNext(BEHIND, 10)) {
             store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);

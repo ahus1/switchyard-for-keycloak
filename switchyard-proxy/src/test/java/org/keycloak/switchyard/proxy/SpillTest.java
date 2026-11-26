@@ -17,15 +17,18 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,21 +76,25 @@ class SpillTest {
         return store.stats(TARGET);
     }
 
-    @FunctionalInterface
-    private interface Check {
-        boolean holds() throws Exception;
-    }
-
-    private static void await(String what, Check condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.holds()) {
-            assertTrue(System.nanoTime() < deadline, "timed out waiting for " + what);
-            Thread.sleep(2);
-        }
+    private static void await(String what, Callable<Boolean> condition) {
+        Awaitility.await(what).pollInterval(Duration.ofMillis(2)).until(condition);
     }
 
     private void complete(long seqId) {
         store.complete(seqId, DeliveryOutcome.APPLIED, null);
+    }
+
+    /** Claims and completes the target's batches until at least {@code expected} are delivered, and returns them in order. */
+    private List<QueuedBatch> deliver(ClusterName target, int expected) {
+        List<QueuedBatch> delivered = new ArrayList<>();
+        Awaitility.await().pollInSameThread().pollInterval(Duration.ofMillis(1)).untilAsserted(() -> {
+            for (QueuedBatch claimed : store.claimNext(target, 10)) {
+                delivered.add(claimed);
+                complete(claimed.seqId());
+            }
+            assertTrue(delivered.size() >= expected, () -> "delivered " + delivered.stream().map(QueuedBatch::seqId).toList());
+        });
+        return delivered;
     }
 
     private List<String> files() throws IOException {
@@ -115,16 +122,7 @@ class SpillTest {
         assertEquals(1000 + 7 * SpillCipher.OVERHEAD, spilled.openBytes(), "a spilled batch counts with the bytes its record adds");
         assertEquals(stored.getFirst(), spilled.oldestPendingSeqId().getAsLong());
 
-        List<Long> delivered = new ArrayList<>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (delivered.size() < 10) {
-            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered);
-            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
-                delivered.add(claimed.seqId());
-                complete(claimed.seqId());
-            }
-            Thread.sleep(1);
-        }
+        List<Long> delivered = deliver(TARGET, 10).stream().map(QueuedBatch::seqId).toList();
 
         assertEquals(stored, delivered);
         assertEquals(0, stats().spilledBatches());
@@ -136,7 +134,7 @@ class SpillTest {
 
     // R-TRC-7
     @Test
-    void aBatchReadBackKeepsTheTraceContextOfItsIngest() throws Exception {
+    void aBatchReadBackKeepsTheTraceContextOfItsIngest() {
         SpanContext ingest = SpanContext.create("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", TraceFlags.getSampled(),
                 TraceState.builder().put("vendor", "value").build());
         for (int i = 0; i < 3; i++) {
@@ -147,15 +145,7 @@ class SpillTest {
         assertEquals(2, stats().spilledBatches());
 
         Map<Long, Context> contexts = new HashMap<>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (contexts.size() < 5) {
-            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + contexts.keySet());
-            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
-                contexts.put(claimed.seqId(), claimed.context());
-                complete(claimed.seqId());
-            }
-            Thread.sleep(1);
-        }
+        deliver(TARGET, 5).forEach(claimed -> contexts.put(claimed.seqId(), claimed.context()));
 
         SpanContext readBack = Span.fromContext(contexts.get(traced)).getSpanContext();
         assertEquals(ingest.getTraceId(), readBack.getTraceId());
@@ -166,7 +156,7 @@ class SpillTest {
     }
 
     @Test
-    void readsBackOnlyOnceMemoryIsBelowHalfAndThenUpToTheMemorySize() throws Exception {
+    void readsBackOnlyOnceMemoryIsBelowHalfAndThenUpToTheMemorySize() {
         Limits four = new Limits(400, 100_000, true);
         for (int i = 0; i < 8; i++) {
             putOk("u" + i, four);
@@ -175,9 +165,8 @@ class SpillTest {
 
         complete(store.claimNext(TARGET, 1).getFirst().seqId());
         complete(store.claimNext(TARGET, 1).getFirst().seqId());
-        Thread.sleep(150);
-        assertEquals(200, stats().memoryBytes());
-        assertEquals(4, stats().spilledBatches(), "half of the memory size is not below half");
+        Awaitility.await("half of the memory size is not below half").during(Duration.ofMillis(150))
+                .until(() -> stats().memoryBytes() == 200 && stats().spilledBatches() == 4);
 
         complete(store.claimNext(TARGET, 1).getFirst().seqId());
         await("the refill up to the memory size", () -> stats().memoryBytes() == 400);
@@ -194,7 +183,7 @@ class SpillTest {
     }
 
     @Test
-    void aKeyClaimedInMemoryHoldsASpilledBatchOfTheSameKeyOnceItIsReadBack() throws Exception {
+    void aKeyClaimedInMemoryHoldsASpilledBatchOfTheSameKeyOnceItIsReadBack() {
         long a1 = putOk("a", THREE);
         long f1 = putOk("f1", THREE);
         long f2 = putOk("f2", THREE);
@@ -295,7 +284,7 @@ class SpillTest {
     }
 
     @Test
-    void aFailedWriteIsCountedAsFailedFreesItsAccountingAndReportsTheResyncBody() throws Exception {
+    void aFailedWriteIsCountedAsFailedFreesItsAccountingAndReportsTheResyncBody() {
         AtomicInteger writes = new AtomicInteger();
         CountDownLatch fail = new CountDownLatch(1);
         store.channelWrite = (channel, buffer, position) -> {
@@ -337,16 +326,7 @@ class SpillTest {
         assertEquals(List.of(failed), store.failed(TARGET));
         assertTrue(put("fits", limits).accepted(), "the accounting of the failed batch is free");
 
-        List<Long> delivered = new ArrayList<>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (delivered.size() < 5) {
-            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered);
-            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
-                delivered.add(claimed.seqId());
-                complete(claimed.seqId());
-            }
-            Thread.sleep(1);
-        }
+        List<Long> delivered = deliver(TARGET, 5).stream().map(QueuedBatch::seqId).toList();
         assertEquals(List.of(stored.get(0), stored.get(1), stored.get(2), stored.get(4)), delivered.subList(0, 4), "the rest keeps its order");
     }
 
@@ -418,7 +398,7 @@ class SpillTest {
 
     // R-PRX-37, R-PRX-80
     @Test
-    void aPurgeRemovesTheSpilledBatchesAndDeletesTheFiles() throws Exception {
+    void aPurgeRemovesTheSpilledBatchesAndDeletesTheFiles() {
         List<Long> stored = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
             stored.add(putOk("u" + i, THREE));
@@ -463,7 +443,7 @@ class SpillTest {
 
     // R-DLV-9
     @Test
-    void theSpillReportCountsTheSpilledBatchesWithoutReadingTheFiles() throws Exception {
+    void theSpillReportCountsTheSpilledBatchesWithoutReadingTheFiles() {
         assertTrue(store.spillReport(TARGET).isEmpty());
         List<Long> stored = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
@@ -499,7 +479,7 @@ class SpillTest {
     }
 
     @Test
-    void anEchoBehindASpillingOriginGoesThroughTheSpillAndNeverPassesAnOlderBatchOfItsKey() throws Exception {
+    void anEchoBehindASpillingOriginGoesThroughTheSpillAndNeverPassesAnOlderBatchOfItsKey() {
         CountDownLatch gate = new CountDownLatch(1);
         store.channelWrite = (channel, buffer, position) -> {
             try {
@@ -528,15 +508,7 @@ class SpillTest {
         List<Long> delivered = new ArrayList<>(List.of(expected.get(0), expected.get(1)));
         store.complete(expected.get(0), DeliveryOutcome.APPLIED, null);
         store.complete(expected.get(1), DeliveryOutcome.APPLIED, null);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (delivered.size() < 4) {
-            assertTrue(System.nanoTime() < deadline, "timed out, delivered " + delivered);
-            for (QueuedBatch claimed : store.claimNext(ClusterName.BLUE, 10)) {
-                delivered.add(claimed.seqId());
-                store.complete(claimed.seqId(), DeliveryOutcome.APPLIED, null);
-            }
-            Thread.sleep(1);
-        }
+        deliver(ClusterName.BLUE, 2).forEach(claimed -> delivered.add(claimed.seqId()));
         assertEquals(expected.get(2), delivered.get(2));
         assertTrue(delivered.get(3) > original, "the echo comes after the batch of its key");
     }
@@ -545,12 +517,6 @@ class SpillTest {
     void aNewEpisodeNumbersItsSegmentsAfterTheLastOneSoItNeverMeetsFilesNotYetDeleted() throws Exception {
         for (int i = 0; i < 4; i++) {
             putOk("u" + i, THREE);
-        }
-        for (int round = 0; round < 3 && stats().spilledBatches() > 0; round++) {
-            for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {
-                complete(claimed.seqId());
-            }
-            Thread.sleep(20);
         }
         await("the first episode is read back", () -> {
             for (QueuedBatch claimed : store.claimNext(TARGET, 10)) {

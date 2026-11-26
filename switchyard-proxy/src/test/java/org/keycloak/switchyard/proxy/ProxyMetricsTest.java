@@ -13,6 +13,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -223,12 +225,8 @@ class ProxyMetricsTest {
     @TempDir
     Path dir;
 
-    private static void await(java.util.function.BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < deadline, "timed out");
-            Thread.sleep(2);
-        }
+    private static void await(Callable<Boolean> condition) {
+        Awaitility.await().pollInterval(Duration.ofMillis(2)).until(condition);
     }
 
     @Test
@@ -315,7 +313,7 @@ class ProxyMetricsTest {
     }
 
     @Test
-    void lostKeysAreCountedPerSourceCluster() throws Exception {
+    void lostKeysAreCountedPerSourceCluster() {
         var spilling = new InMemoryEventStore(new InMemorySequencer(), clock, dir, new ObjectMapper().findAndRegisterModules());
         var spillRegistry = new SimpleMeterRegistry();
         var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
