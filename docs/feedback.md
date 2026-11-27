@@ -33,7 +33,7 @@ Tell us:
 
 ## Do the dashboard and the alerts fit how you run an upgrade?
 
-The combined dashboard has the data source and the target as variables, and the example alerts have thresholds that are starting points, such as 60 seconds for the oldest queued batch and 1% of the sends timing out (roadmap: [metrics](../.spec/roadmap.md#milestone-2-hardening-remaining-parts), [011](../.spec/specs/011-metrics/spec.md)).
+The combined dashboard has the data source and the target as variables, and the example alerts have thresholds that are starting points, such as 60 seconds for the oldest queued batch and 1% of the sends timing out (roadmap: [metrics](../.spec/roadmap.md#done), [011](../.spec/specs/011-metrics/spec.md)).
 Tell us:
 
 - which variables or panels you would add, for example a selector for the proxy when you run more than one, or the realm;
