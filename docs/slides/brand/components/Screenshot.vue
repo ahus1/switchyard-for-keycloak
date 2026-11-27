@@ -3,8 +3,9 @@ import { useDarkMode } from '@slidev/client'
 import { computed } from 'vue'
 
 // src names the image without its mode: screenshots/replication-lag.webp shows
-// screenshots/replication-lag-light.webp or screenshots/replication-lag-dark.webp, as the deck's mode is
-const props = defineProps<{ src: string, alt: string }>()
+// screenshots/replication-lag-light.webp or screenshots/replication-lag-dark.webp, as the deck's mode is;
+// bare leaves out the theme's frame for an image that brings its own, such as a Grafana panel
+const props = defineProps<{ src: string, alt: string, bare?: boolean }>()
 const { isDark } = useDarkMode()
 const url = computed(() => {
   const dot = props.src.lastIndexOf('.')
@@ -13,5 +14,5 @@ const url = computed(() => {
 </script>
 
 <template>
-  <img class="sy-screenshot" :src="url" :alt="alt" />
+  <img class="sy-screenshot" :class="{ 'sy-bare': bare }" :src="url" :alt="alt" />
 </template>

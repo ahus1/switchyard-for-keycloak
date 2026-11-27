@@ -344,7 +344,7 @@ section: Demo
 
 <div class="sy-shot-note">
 
-<Screenshot src="screenshots/example-mode.svg" alt="Placeholder: the account console after the switch, its logo showing GREEN" />
+<Screenshot src="screenshots/account-green.webp" alt="The account console after the switch, still logged in, its badge showing GREEN 26.8.2" />
 
 <div class="sy-note">
 
@@ -355,7 +355,7 @@ The same session, served by the new version.
 
 <!--
 About 30 seconds, only if the live demo failed; skip it otherwise.
-Placeholder: the account console after the switch, from the slides-media run, 05-account-green.
+The account console after the switch, from the slides-media run, step 05-account-green.
 -->
 
 ---
@@ -364,16 +364,17 @@ section: Demo
 
 <div class="sy-shot">
 
-<Screenshot src="screenshots/example-lag.svg" alt="Placeholder: replication lag over the cycle, low on BLUE, rising while GREEN starts, low again after the drain" />
+<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag over the cycle: up to a second while GREEN starts, then a few milliseconds through both switches" />
+
+Replication lag stays at about 25 ms, except while GREEN starts
 
 </div>
 
-Replication lag stays below a second, except while GREEN starts
-
 <!--
 About 1 minute.
-Placeholder: the panel Replication lag from the slides-media run, for the target GREEN.
+The panel Replication lag from the slides-media run, for the target GREEN.
 The queue holds what GREEN misses while it starts; once it is ready, the proxy delivers the backlog, and the lag falls back.
+From then on, even the 99th percentile stays at about 25 ms, through both switches.
 -->
 
 ---

@@ -67,7 +67,7 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.
 Find the names on [icones.js.org](https://icones.js.org/collection/noto); the build bundles only those a deck uses.
 
-A screenshot is one panel, not a dashboard, in `public/screenshots/` as two files, `NAME-light.webp` and `NAME-dark.webp`; `Screenshot` takes `NAME.webp` and shows the file of the deck's mode.
+A screenshot is one panel, not a dashboard, in `public/screenshots/` as two files, `NAME-light.webp` and `NAME-dark.webp`; `Screenshot` takes `NAME.webp` and shows the file of the deck's mode, framed like the tiles; `bare` leaves the frame out for an image that has its own, such as a Grafana panel.
 The alt text says what the panel shows, for a screen reader.
 
 ## Write a slide

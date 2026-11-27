@@ -432,7 +432,7 @@ section: Screenshot
 
 <div class="sy-shot">
 
-<Screenshot src="screenshots/example-lag.svg" alt="Replication lag over twelve minutes: low, rising to 18 seconds while GREEN builds, low again after the drain" />
+<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag over the cycle: up to a second while GREEN starts, then a few milliseconds through both switches" />
 
 The backlog drains within seconds once GREEN reports ready.
 
@@ -452,7 +452,7 @@ section: Screenshot
 
 <div class="sy-shot-note">
 
-<Screenshot src="screenshots/example-mode.svg" alt="The mode panel showing GREEN" />
+<Screenshot bare src="screenshots/mode.webp" alt="The mode panel over the cycle: BLUE, draining to GREEN, GREEN, draining to BLUE, BLUE again" />
 
 <div class="sy-note">
 
