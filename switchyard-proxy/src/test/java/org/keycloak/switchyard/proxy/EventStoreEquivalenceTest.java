@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.itemBatch;
+import static org.keycloak.switchyard.proxy.InMemoryEventStoreTest.sync;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.GrantRevoke;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.proxy.InMemoryEventStoreTest.TestClock;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
+
+/**
+ * R-TST-9, D-261: the same seeded random sequence of ingests, logouts, claims, completions, failed attempts, expiries and purges runs on
+ * {@link InMemoryEventStoreReference}, the store before 019, and on {@link InMemoryEventStore}; after each step both return the same values
+ * and show the same open queues, stats and failed batches.
+ * <p>
+ * The places where a difference is accepted, and the only ones:
+ * <ol>
+ * <li>The {@code batchId} of an echo is drawn at random by each store, so {@link #withoutId} blanks it in what is compared.
+ * <li>R-PRX-90 and R-PRX-94: a batch that loses its last item stays queued and empty in the reference and is delivered, and the store ends it at once;
+ * {@link #acceptedDifferences} would leave such batches out of a claim and of the queue's view, and the counts that follow from them.
+ * <li>D-263: {@code fresh} of a claimed batch (R-MET-11) is defined by the ready set and the backoff map, and the reference counts a batch that waits
+ * behind one in delivery as well; {@link #fresh} is the one place where the comparison would accept it.
+ * </ol>
+ * Today the store is unchanged and nothing differs, so both are the identity.
+ * The default run takes {@value #DEFAULT_SEQUENCES} sequences; {@code -Dswitchyard.equivalence.sequences=N} runs more, as the extended runs do.
+ */
+class EventStoreEquivalenceTest {
+
+    static final int DEFAULT_SEQUENCES = 60;
+    static final int STEPS = 400;
+
+    static final String[] USERS = {"u0", "u1", "u2", "u3", "u4"};
+    static final String[] SESSIONS = {"s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"};
+    static final String[] KEYS = {"k0", "k1", "k2", "k3"};
+
+    record Claimed(long seqId, SwitchyardBatch batch, java.time.Instant acceptedAt, boolean fresh, boolean draining) {
+    }
+
+    /** The queued batches as they are compared; the one place that leaves out what the accepted differences of the list above allow. */
+    static List<Claimed> acceptedDifferences(List<QueuedBatch> batches) {
+        return batches.stream().map(q -> new Claimed(q.seqId(), withoutId(q.batch()), q.acceptedAt(), fresh(q), q.draining())).toList();
+    }
+
+    static SwitchyardBatch withoutId(SwitchyardBatch b) {
+        return new SwitchyardBatch(b.schemaVersion(), null, b.sourceCluster(), b.sourceVersion(), b.keyId(), b.realm(), b.createdAt(), b.userIds(), b.sessionIds(),
+                b.singleUseKeys(), b.items(), b.resync(), b.unguarded());
+    }
+
+    static List<FailedBatch> withoutId(List<FailedBatch> failed) {
+        return failed.stream().map(f -> new FailedBatch(f.seqId(), null, f.realm(), f.sourceCluster(), f.reason(), f.resync())).toList();
+    }
+
+    static boolean fresh(QueuedBatch batch) {
+        return batch.fresh();
+    }
+
+    TestClock clock;
+    InMemoryEventStoreReference reference;
+    InMemoryEventStore store;
+    Random random;
+
+    @Test
+    void bothStoresDoTheSame() {
+        int sequences = Integer.getInteger("switchyard.equivalence.sequences", DEFAULT_SEQUENCES);
+        for (long seed = 1; seed <= sequences; seed++) {
+            runSequence(seed);
+        }
+    }
+
+    void runSequence(long seed) {
+        random = new Random(seed);
+        clock = new TestClock();
+        reference = new InMemoryEventStoreReference(new InMemorySequencer(), clock);
+        store = new InMemoryEventStore(new InMemorySequencer(), clock);
+        for (int step = 0; step < STEPS; step++) {
+            step("seed " + seed + " step " + step);
+        }
+    }
+
+    void step(String where) {
+        ClusterName target = random.nextBoolean() ? ClusterName.BLUE : ClusterName.GREEN;
+        int op = random.nextInt(100);
+        String what = where + " op " + op;
+        if (op < 40) {
+            ingest(what);
+        } else if (op < 55) {
+            int limit = 1 + random.nextInt(4);
+            assertEquals(acceptedDifferences(reference.claimNext(target, limit)), acceptedDifferences(store.claimNext(target, limit)), what + " claimNext");
+        } else if (op < 60) {
+            Long seqId = pick(reference.pendingSeqIds(target));
+            if (seqId != null) {
+                assertEquals(claimed(reference.claim(target, seqId)), claimed(store.claim(target, seqId)), what + " claim");
+            }
+        } else if (op < 72) {
+            Long seqId = pick(reference.inFlightSeqIds(target));
+            if (seqId != null) {
+                DeliveryOutcome outcome = random.nextInt(4) == 0 ? DeliveryOutcome.FAILED : DeliveryOutcome.APPLIED;
+                reference.complete(seqId, outcome, "reason");
+                store.complete(seqId, outcome, "reason");
+            }
+        } else if (op < 82) {
+            Long seqId = pick(reference.inFlightSeqIds(target));
+            if (seqId != null) {
+                Duration backoff = Duration.ofSeconds(random.nextInt(20));
+                reference.release(seqId, backoff, "error");
+                store.release(seqId, backoff, "error");
+            }
+        } else if (op < 90) {
+            boolean ready = random.nextInt(3) != 0;
+            Duration max = Duration.ofSeconds(5 + random.nextInt(60));
+            assertEquals(withoutId(reference.expire(target, ready, max)), withoutId(store.expire(target, ready, max)), what + " expire");
+        } else if (op < 92) {
+            assertEquals(reference.purge(target), store.purge(target), what + " purge");
+        } else {
+            Duration advance = Duration.ofSeconds(random.nextInt(30));
+            clock.advance(advance);
+        }
+        compare(what);
+    }
+
+    void ingest(String what) {
+        ClusterName source = random.nextBoolean() ? ClusterName.BLUE : ClusterName.GREEN;
+        SwitchyardBatch batch = randomBatch(source);
+        long size = 1 + random.nextInt(50);
+        Limits limits = Limits.inMemory(random.nextInt(10) == 0 ? 200 : Long.MAX_VALUE);
+        boolean draining = random.nextBoolean();
+        assertEquals(reference.store(batch, size, limits, draining), store.store(batch, size, limits, draining), what + " store");
+    }
+
+    SwitchyardBatch randomBatch(ClusterName source) {
+        List<SwitchyardPayload> payloads = new ArrayList<>();
+        int count = 1 + random.nextInt(3);
+        for (int i = 0; i < count; i++) {
+            String user = USERS[random.nextInt(USERS.length)];
+            String session = SESSIONS[random.nextInt(SESSIONS.length)];
+            payloads.add(switch (random.nextInt(11)) {
+                case 0, 1, 2 -> sync(session, user, random.nextBoolean());
+                case 3 -> new UserSessions(user, List.of(session), List.of());
+                case 4, 5 -> new SessionLogout(session, user, random.nextBoolean() ? null : random.nextBoolean());
+                case 6 -> new UserLogout(user);
+                case 7 -> new UserDelete(user);
+                case 8 -> new GrantRevoke(user, "client", null);
+                case 9 -> new SingleUsePut(KEYS[random.nextInt(KEYS.length)], null, null);
+                default -> new SingleUseRemove(KEYS[random.nextInt(KEYS.length)]);
+            });
+        }
+        SwitchyardBatch batch = itemBatch(source, payloads.toArray(SwitchyardPayload[]::new));
+        if (random.nextInt(4) == 0) {
+            List<String> keys = List.of(KEYS[random.nextInt(KEYS.length)]);
+            return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(),
+                    batch.createdAt(), batch.userIds(), batch.sessionIds(), keys, batch.items(), batch.resync(), batch.unguarded());
+        }
+        return batch;
+    }
+
+    Long pick(Set<Long> ids) {
+        if (ids.isEmpty()) {
+            return null;
+        }
+        return new ArrayList<>(new TreeSet<>(ids)).get(random.nextInt(ids.size()));
+    }
+
+    static Optional<Claimed> claimed(Optional<QueuedBatch> batch) {
+        return batch.map(q -> acceptedDifferences(List.of(q)).get(0));
+    }
+
+    void compare(String what) {
+        for (ClusterName target : ClusterName.values()) {
+            assertEquals(acceptedDifferences(reference.open(target)), acceptedDifferences(store.open(target)), what + " open " + target);
+            assertEquals(reference.pendingSeqIds(target), store.pendingSeqIds(target), what + " pending " + target);
+            assertEquals(reference.inFlightSeqIds(target), store.inFlightSeqIds(target), what + " in flight " + target);
+            assertEquals(withoutId(reference.failed(target)), withoutId(store.failed(target)), what + " failed " + target);
+            assertEquals(reference.stats(target), store.stats(target), what + " stats " + target);
+            Set<String> keys = new TreeSet<>();
+            for (int i = 0; i < 3; i++) {
+                keys.add(random.nextBoolean() ? USERS[random.nextInt(USERS.length)] : random.nextBoolean() ? SESSIONS[random.nextInt(SESSIONS.length)] : KEYS[random.nextInt(KEYS.length)]);
+            }
+            assertEquals(reference.hasOpen(target, keys), store.hasOpen(target, keys), what + " hasOpen " + target + " " + keys);
+        }
+    }
+}

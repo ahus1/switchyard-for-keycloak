@@ -12,7 +12,8 @@ A change that users or operators notice adds its line to the release notes in th
 
 ## Handover
 
-Next: T-249; T-248 is done, and its three results in the plan change nothing.
+Next: T-250.
+T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, as the proxy module has no extended profile; the default is 60 sequences of 400 steps.
 
 ## Phase A: investigations
 
@@ -22,7 +23,7 @@ Next: T-249; T-248 is done, and its three results in the plan change nothing.
 
 ## Phase B: guards
 
-- [ ] **T-249 The reference and the equivalence test.**
+- [x] **T-249 The reference and the equivalence test.**
   A copy of `InMemoryEventStore` in the test sources, unchanged, and `EventStoreEquivalenceTest`, which applies the same seeded random sequence to the reference and to the store, and compares the claims in order, the drops, the ends and the holds that release (`R-TST-9`, `D-261`).
   The sequences mix ingests with users, sessions and single-use keys, logouts, claims with a limit, completions, failed attempts with a backoff, expiries with the target ready and not, purges and the spill's reads, on a fake clock; the extended profile runs more sequences.
   Prerequisites: T-248.

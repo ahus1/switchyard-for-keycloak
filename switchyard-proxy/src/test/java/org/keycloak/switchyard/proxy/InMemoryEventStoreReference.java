@@ -1,0 +1,1291 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.context.Context;
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.ClearFields;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.GrantRevoke;
+import org.keycloak.switchyard.common.ItemKind;
+import org.keycloak.switchyard.common.LogValues;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.proxy.SwitchyardEventStore.BehindAction;
+
+/**
+ * The unindexed store of before 019, kept as the oracle of {@link EventStoreEquivalenceTest} (D-261); main code does not use it.
+ * <p>
+ * Single-instance {@link SwitchyardEventStore} with per-user and per-session scheduling (D-8, D-25).
+ * All state changes happen under one lock, so scheduling decisions are consistent; the work under it is linear in the queue length.
+ * <p>
+ * With a spill directory, a target that may spill (see {@link Limits}) moves the batches that pass {@code memory-size} to encrypted segment files and reads
+ * them back in {@code seqId} order, as a source that refills memory; every rule below sees only the batches in memory (R-PRX-68 … R-PRX-70, D-222).
+ * Per target one writer thread and one reader thread, started at the first spill (D-224), share this lock with the callers:
+ * <ul>
+ * <li>A spilled batch gets its {@code seqId} and is handed to the writer under the lock, so the order of the files is the {@code seqId} order (R-PRX-78);
+ * it is counted in {@code spilledBytes} from then until it is read back, and in {@code pending} of the stats.
+ * <li>A target spills from the first batch that passes the memory size until the reader has read every batch back: it switches back to memory under the lock,
+ * in the same section in which it adds the last batch, when no batch is handed off, written or unread, so no batch passes another (R-PRX-70).
+ * <li>Each episode of spilling has its own {@link SegmentFiles}, deleted under the lock at its end, before a new episode may create files of the same names.
+ * </ul>
+ */
+public final class InMemoryEventStoreReference implements SwitchyardEventStore {
+
+    private static final class Entry {
+        final long seqId;
+        SwitchyardBatch batch;
+        final long size;
+        final Set<String> keys;
+        final Set<String> holdKeys;
+        boolean claimed;
+        final Context context;
+        Instant notBefore = Instant.MIN;
+        final Instant acceptedAt;
+        Instant countedUntil;
+        Duration failedFor = Duration.ZERO;
+        boolean fresh;
+        boolean draining;
+
+        Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context, Instant acceptedAt) {
+            this.acceptedAt = acceptedAt;
+            this.context = context;
+            this.seqId = seqId;
+            this.batch = batch;
+            this.size = size;
+            this.keys = keys;
+            this.holdKeys = holdKeys(batch, keys);
+        }
+
+        boolean holds(Set<String> others) {
+            return holdKeys.stream().anyMatch(others::contains);
+        }
+
+        boolean sharesKey(Set<String> others) {
+            return keys.stream().anyMatch(others::contains);
+        }
+
+        QueuedBatch view() {
+            return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining);
+        }
+    }
+
+    private static final class Queue {
+        final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
+        final ConcurrentSkipListMap<Long, FailedBatch> failed = new ConcurrentSkipListMap<>();
+        long delivered;
+        long memoryBytes;
+        long lostBatches;
+        final Spill spill = new Spill();
+        long rejected;
+        long droppedItems;
+        long echoedLogouts;
+        /** The items of this cluster, as a source, that came while it was behind its spill (R-MET-24). */
+        final Map<TargetStats.ItemAction, Long> behindItems = new HashMap<>();
+        String lastError;
+        Instant lastCheck;
+        boolean lastReady;
+    }
+
+    private static final Logger LOG = Logger.getLogger(InMemoryEventStoreReference.class);
+
+    /** R-PRX-86: the batches that may wait for a target's writer. */
+    static final int MAX_HANDOFFS = 10_000;
+
+    /** What a target's writer takes in order: the spilled batches of the target, and the keys that the cluster parks while it is behind its spill (D-226). */
+    private sealed interface Work permits BatchWork, KeyWork {
+    }
+
+    private record KeyWork(long keySeq, ParkedKey key, Episode file) implements Work {
+    }
+
+    private record BatchWork(long seqId, SwitchyardBatch batch, long size, Episode episode, Map<String, String> trace) implements Work {
+    }
+
+    /** One run of spilling of a target: from the first spilled batch until the reader has read every batch back, or the spill is lost. */
+    private record Episode(SegmentFiles files, SegmentFiles.Reader reader) {
+    }
+
+    /** A batch in the spill that is not yet read back; the spill keeps what a regular entry needs besides the batch. */
+    private record Spilled(long size, Instant acceptedAt, Set<String> holdKeys) {
+    }
+
+    /** The spill state of one target, guarded by the store's lock. */
+    private static final class Spill {
+        Episode episode;
+        /** Episodes that ended or were lost, whose files the writer closes and deletes outside the lock. */
+        final ArrayDeque<Episode> retired = new ArrayDeque<>();
+        long nextSegment;
+        final ArrayDeque<Work> handoffs = new ArrayDeque<>();
+        final LinkedHashMap<Long, Spilled> spilled = new LinkedHashMap<>();
+        long spilledBytes;
+        long memorySize;
+        /** The last {@code switchyard.queue.max-size} that let the target spill; the writer writes no record that would take the queue beyond it. */
+        long maxSize = Long.MAX_VALUE;
+        long unread;
+        boolean refilling;
+        /** The spill was lost (R-PRX-80): the cluster stays behind it, whatever its queue holds, until a purge or a sleep clears it. */
+        boolean lost;
+        /** The seqId of the last batch handed to the spill, echoes included; the cluster is behind its spill while a batch up to it waits in memory (D-226). */
+        long lastSpilledSeqId = Long.MIN_VALUE;
+        /** The key file of the cluster's parked keys, which its writer writes; created with the first key, retired once every key is answered. */
+        Episode keyFile;
+        /** Changes whenever the key file is retired, so a reader tells the keys of a file that is gone. */
+        long keyGeneration;
+        long keySeq;
+        /** The keys handed off or written and not yet answered. */
+        long parkedKeys;
+        long keyBytes;
+        long lostKeys;
+        Thread writer;
+        Thread reader;
+    }
+
+    private final Object lock = new Object();
+    private final Sequencer sequencer;
+    private final Clock clock;
+    private final Map<ClusterName, Queue> queues = new EnumMap<>(ClusterName.class);
+    private final Path spillDirectory;
+    private final ObjectMapper mapper;
+    private final List<BiConsumer<ClusterName, FailedBatch>> writeFailedListeners = new CopyOnWriteArrayList<>();
+    private final RateLimitedLog droppedPutLog;
+    private final List<BiConsumer<ClusterName, TargetStats.ItemAction>> behindItemListeners = new CopyOnWriteArrayList<>();
+    private final List<BiConsumer<ClusterName, Long>> writeTimeListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<ClusterName>> readBackListeners = new CopyOnWriteArrayList<>();
+    private SpillCipher cipher;
+    private boolean closed;
+
+    // Seams for the tests: the bound of the hand-offs and the write of a buffer.
+    int maxHandoffs = MAX_HANDOFFS;
+    volatile SegmentFiles.ChannelWrite channelWrite;
+
+    /** A store without a spill: every target is bounded by the memory size. */
+    public InMemoryEventStoreReference(Sequencer sequencer, Clock clock) {
+        this(sequencer, clock, null, null);
+    }
+
+    /**
+     * @param spillDirectory the prepared spill directory, or null when the spill is off
+     * @param mapper         serialises the batches to the spill and parses them back, as the delivery serialises them (R-PRX-68)
+     */
+    public InMemoryEventStoreReference(Sequencer sequencer, Clock clock, Path spillDirectory, ObjectMapper mapper) {
+        this.sequencer = Objects.requireNonNull(sequencer);
+        this.clock = Objects.requireNonNull(clock);
+        this.spillDirectory = spillDirectory;
+        this.mapper = mapper;
+        this.droppedPutLog = new RateLimitedLog(LOG, clock, Duration.ofSeconds(20));
+        for (ClusterName name : ClusterName.values()) {
+            queues.put(name, new Queue());
+        }
+    }
+
+    @Override
+    public Stored store(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context) {
+        Objects.requireNonNull(batch);
+        Logged logged = new Logged();
+        Stored stored;
+        synchronized (lock) {
+            stored = storeLocked(batch, size, limits, draining, context, logged);
+        }
+        logged.emit(batch, context);
+        return stored;
+    }
+
+    private Stored storeLocked(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context, Logged logged) {
+        ClusterName target = batch.sourceCluster().peer();
+        Queue queue = queues.get(target);
+        Spill spill = queue.spill;
+        Queue origin = queues.get(batch.sourceCluster());
+        boolean maySpill = limits.maySpill() && spillDirectory != null;
+        // R-PRX-82: the check and the split are one step with the store, so the state cannot change between them
+        BehindSplit split = limits.sourceUnserved() && behindSpill(origin) ? split(batch) : null;
+        SwitchyardBatch incoming = split == null ? batch : split.rest();
+        if (split != null && split.changed() && incoming.items().isEmpty()) {
+            applySplit(origin, batch, split, logged);
+            return Stored.parkedAll();
+        }
+        // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
+        if (countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD : 0) > (maySpill ? limits.maxSize() : limits.memorySize())) {
+            queue.rejected++;
+            return Stored.rejected(Rejection.QUEUE_FULL);
+        }
+        // routing: a target that spills keeps spilling until the spill is read back, whatever the limits say now, so no batch passes another
+        boolean toSpill = spill.episode != null || maySpill && queue.memoryBytes + size > limits.memorySize();
+        if (toSpill && spill.handoffs.size() >= maxHandoffs) {
+            queue.rejected++;
+            return Stored.rejected(Rejection.WRITER_BEHIND);
+        }
+        // an echo into a spilling origin takes a hand-off too, so a stalled writer of the origin refuses the batch before anything changes
+        Predicate<SwitchyardItem> echoed = split != null ? InMemoryEventStoreReference::echoedBehindSpill : draining ? InMemoryEventStoreReference::isLogout : null;
+        if (echoed != null && origin.spill.episode != null && origin.spill.handoffs.size() >= maxHandoffs && incoming.items().stream().anyMatch(echoed)) {
+            queue.rejected++;
+            return Stored.rejected(Rejection.WRITER_BEHIND);
+        }
+        List<SwitchyardItem> logouts = incoming.items().stream().filter(InMemoryEventStoreReference::supersedes).toList();
+        if (!logouts.isEmpty()) {
+            supersede(origin, logouts);
+        }
+        SwitchyardBatch stored = dropSuperseded(origin, queue, incoming);
+        long seqId = sequencer.next();
+        Set<String> keys = keys(incoming);
+        if (toSpill) {
+            spill.memorySize = limits.memorySize();
+            spill.maxSize = limits.maxSize();
+            if (spill.episode == null) {
+                startEpisode(target, spill);
+            }
+            handOff(spill, seqId, stored, size, holdKeys(stored, keys), context);
+        } else {
+            Entry entry = new Entry(seqId, stored, size, keys, context, clock.instant());
+            entry.fresh = !anyWaiting(queue);
+            entry.draining = draining;
+            queue.open.put(seqId, entry);
+            queue.memoryBytes += size;
+        }
+        if (split != null) {
+            // the echo comes before the keys, which find the writer's queue full rather than the echo
+            List<SwitchyardItem> echoedItems = echo(origin, stored, InMemoryEventStoreReference::echoedBehindSpill);
+            applySplit(origin, batch, split, logged);
+            countBehind(origin, stored.items(), BehindAction.FORWARDED, logged);
+            countBehind(origin, echoedItems, BehindAction.ECHOED, logged);
+            stored.items().stream().filter(i -> UserDelete.TYPE.equals(i.type())).forEach(logged.deletes::add);
+        } else if (draining) {
+            echo(origin, stored, InMemoryEventStoreReference::isLogout);
+        }
+        return Stored.accepted(seqId);
+    }
+
+    /**
+     * The bytes that count against the queue's limit (R-DLV-10), so memory and disk together stay within it: the batches in memory; each spilled batch as
+     * its record, with the bytes the record adds, written yet or not; the records already read back from segments not yet deleted, which counts a batch
+     * read back into memory twice until the reader deletes its segment; the files of ended episodes not yet deleted; and the key file.
+     */
+    private static long countedBytes(Queue queue) {
+        Spill spill = queue.spill;
+        long bytes = queue.memoryBytes + spill.spilledBytes + spill.spilled.size() * (long) SpillCipher.OVERHEAD + spill.keyBytes;
+        if (spill.episode != null) {
+            SegmentFiles files = spill.episode.files();
+            bytes += Math.max(0, files.diskBytes() - files.unreadBytes());
+        }
+        for (Episode retired : spill.retired) {
+            bytes += retired.files().diskBytes();
+        }
+        return bytes;
+    }
+
+    private void handOff(Spill spill, long seqId, SwitchyardBatch batch, long size, Set<String> holdKeys, Context context) {
+        spill.spilled.put(seqId, new Spilled(size, clock.instant(), holdKeys));
+        spill.spilledBytes += size;
+        spill.lastSpilledSeqId = seqId;
+        spill.handoffs.add(new BatchWork(seqId, batch, size, spill.episode, SpillPayload.headers(context)));
+        lock.notifyAll();
+    }
+
+    /**
+     * Whether a batch of the queue waits for delivery: it is open, not claimed, and does not share a key with a claimed one, which holds it back only
+     * while that one is in delivery (R-MET-11, D-217); a batch in backoff after a failed attempt is not claimed, so it waits.
+     */
+    private static boolean anyWaiting(Queue queue) {
+        Set<String> claimedKeys = new HashSet<>();
+        for (Entry entry : queue.open.values()) {
+            if (entry.claimed) {
+                claimedKeys.addAll(entry.keys);
+            }
+        }
+        return queue.open.values().stream().anyMatch(entry -> !entry.claimed && !entry.sharesKey(claimedKeys));
+    }
+
+    /** The keys that hold a request: the ordering keys, and {@code r:<realm>} for a batch with single-use keys, which a CIBA request awaits. */
+    private static Set<String> holdKeys(SwitchyardBatch batch, Set<String> keys) {
+        if (batch.singleUseKeys() == null || batch.singleUseKeys().isEmpty()) {
+            return keys;
+        }
+        Set<String> hold = new HashSet<>(keys);
+        hold.add("r:" + batch.realm());
+        return Set.copyOf(hold);
+    }
+
+    // D-25: the prefixes keep user IDs, session IDs and single-use key hashes apart
+    private static Set<String> keys(SwitchyardBatch batch) {
+        Set<String> keys = new HashSet<>();
+        batch.userIds().forEach(id -> keys.add("u:" + id));
+        if (batch.sessionIds() != null) {
+            batch.sessionIds().forEach(id -> keys.add("s:" + id));
+        }
+        if (batch.singleUseKeys() != null) {
+            batch.singleUseKeys().forEach(hash -> keys.add("k:" + hash));
+        }
+        return Set.copyOf(keys);
+    }
+
+    private static boolean isLogout(SwitchyardItem item) {
+        return isLogout(item.type());
+    }
+
+    private static boolean isLogout(String type) {
+        return SessionLogout.TYPE.equals(type) || UserLogout.TYPE.equals(type) || GrantRevoke.TYPE.equals(type);
+    }
+
+    // R-PRX-24: a user's deletion supersedes the user's snapshots as a logout supersedes sessions
+    private static boolean supersedes(SwitchyardItem item) {
+        return isLogout(item) || UserDelete.TYPE.equals(item.type());
+    }
+
+    private static boolean isUserSnapshot(SwitchyardItem item) {
+        return switch (item.type()) {
+            case UserUpsert.TYPE, FederatedUserUpsert.TYPE, UserSessions.TYPE, SessionSync.TYPE -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean offline(Boolean offline) {
+        return Boolean.TRUE.equals(offline);
+    }
+
+    private static ClearFields clear(SwitchyardItem item) {
+        return item.clear() == null ? ClearFields.NONE : item.clear();
+    }
+
+    private static boolean isSync(SwitchyardItem item) {
+        return SessionSync.TYPE.equals(item.type());
+    }
+
+    /**
+     * R-PRX-24, R-PRX-25: whether the logout or deletion removes the item; {@code incoming} for an item of a batch being ingested,
+     * which a pending deletion of its user also removes when the item is itself a deletion.
+     */
+    private static boolean removes(SwitchyardItem logout, SwitchyardItem item, boolean incoming) {
+        if (UserDelete.TYPE.equals(logout.type())) {
+            return Objects.equals(logout.userId(), item.userId())
+                    && (isUserSnapshot(item) || incoming && UserDelete.TYPE.equals(item.type()));
+        }
+        return isSync(item) && removes(logout, item);
+    }
+
+    // R-PRX-24: whether the logout removes the snapshot's session
+    private static boolean removes(SwitchyardItem logout, SwitchyardItem sync) {
+        ClearFields l = clear(logout);
+        ClearFields s = clear(sync);
+        return switch (logout.type()) {
+            case SessionLogout.TYPE -> Objects.equals(l.sessionId(), s.sessionId()) && offline(l.offline()) == offline(s.offline());
+            case UserLogout.TYPE -> !offline(s.offline()) && Objects.equals(l.userId(), s.userId());
+            case GrantRevoke.TYPE -> offline(s.offline()) && Objects.equals(l.userId(), s.userId())
+                    && s.clientIds() != null && s.clientIds().stream().anyMatch(c -> Objects.equals(c, l.clientId()));
+            default -> false;
+        };
+    }
+
+    private static List<SwitchyardItem> without(List<SwitchyardItem> items, List<SwitchyardItem> logouts, boolean incoming) {
+        return items.stream().filter(i -> logouts.stream().noneMatch(l -> removes(l, i, incoming))).toList();
+    }
+
+    private static SwitchyardBatch withItems(SwitchyardBatch batch, List<SwitchyardItem> items) {
+        return new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(), batch.realm(), batch.createdAt(),
+                batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
+    }
+
+    /** R-PRX-24: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts and deletions remove. */
+    private void supersede(Queue queue, List<SwitchyardItem> logouts) {
+        for (Entry entry : queue.open.values()) {
+            if (entry.claimed) {
+                continue;
+            }
+            List<SwitchyardItem> kept = without(entry.batch.items(), logouts, false);
+            if (kept.size() != entry.batch.items().size()) {
+                queue.droppedItems += entry.batch.items().size() - kept.size();
+                entry.batch = withItems(entry.batch, kept);
+            }
+        }
+    }
+
+    /** R-PRX-25: drops the batch's snapshots, and deletions, that an open logout or deletion in the source cluster's queue removes, claimed ones included. */
+    private SwitchyardBatch dropSuperseded(Queue origin, Queue target, SwitchyardBatch batch) {
+        if (batch.items().stream().noneMatch(i -> isUserSnapshot(i) || UserDelete.TYPE.equals(i.type()))) {
+            return batch;
+        }
+        List<SwitchyardItem> logouts = origin.open.values().stream().flatMap(e -> e.batch.items().stream())
+                .filter(InMemoryEventStoreReference::supersedes).toList();
+        List<SwitchyardItem> kept = without(batch.items(), logouts, true);
+        if (kept.size() == batch.items().size()) {
+            return batch;
+        }
+        target.droppedItems += batch.items().size() - kept.size();
+        return withItems(batch, kept);
+    }
+
+    /** R-PRX-83: the terminal items that a cluster behind its spill also gets back, so that the state it catches up on ends too. */
+    private static boolean echoedBehindSpill(SwitchyardItem item) {
+        return echoedBehindSpill(item.type());
+    }
+
+    private static boolean echoedBehindSpill(String type) {
+        return isLogout(type) || SingleUseRemove.TYPE.equals(type) || UserDelete.TYPE.equals(type);
+    }
+
+    /** What the queue does with an item of the type that a cluster behind its spill wrote: the one source of the split (R-PRX-82, R-PRX-83) and of the series of the counter (R-MET-24). */
+    static List<BehindAction> behindActions(String type) {
+        if (SingleUsePut.TYPE.equals(type)) {
+            return List.of(BehindAction.DROPPED);
+        }
+        if (ItemKind.of(type) == ItemKind.STATE_SNAPSHOT) {
+            return List.of(BehindAction.PARKED);
+        }
+        return echoedBehindSpill(type) ? List.of(BehindAction.FORWARDED, BehindAction.ECHOED) : List.of(BehindAction.FORWARDED);
+    }
+
+    /**
+     * R-PRX-27, D-55, R-PRX-83: queues the batch's items that {@code wanted} selects for the cluster they came from, after every batch already queued there,
+     * in memory or in its spill; returns them.
+     */
+    private List<SwitchyardItem> echo(Queue origin, SwitchyardBatch batch, Predicate<SwitchyardItem> wanted) {
+        List<SwitchyardItem> echoed = batch.items().stream().filter(wanted).toList();
+        if (echoed.isEmpty()) {
+            return echoed;
+        }
+        List<String> userIds = echoed.stream().map(SwitchyardItem::userId).filter(Objects::nonNull).distinct().toList();
+        List<String> sessionIds = echoed.stream().filter(l -> SessionLogout.TYPE.equals(l.type()))
+                .map(l -> clear(l).sessionId()).distinct().toList();
+        List<String> singleUseKeys = echoed.stream().filter(l -> SingleUseRemove.TYPE.equals(l.type()))
+                .map(l -> clear(l).keyHash()).filter(Objects::nonNull).distinct().toList();
+        SwitchyardBatch echo = new SwitchyardBatch(batch.schemaVersion(), UUID.randomUUID(), batch.sourceCluster().peer(), batch.sourceVersion(),
+                batch.keyId(), batch.realm(), clock.millis(), userIds, sessionIds, singleUseKeys.isEmpty() ? null : singleUseKeys, echoed, null, null);
+        long seqId = sequencer.next();
+        origin.echoedLogouts += echoed.size();
+        Spill spill = origin.spill;
+        if (spill.episode != null) {
+            // behind the batches of the origin that spill, never ahead of them; the store has checked the writer's bound for it
+            handOff(spill, seqId, echo, 0, holdKeys(echo, keys(echo)), Context.root());
+            return echoed;
+        }
+        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root(), clock.instant()));
+        return echoed;
+    }
+
+    /** The items of a batch, split for a cluster behind its spill; {@code rest} keeps the terminal and append-only items. */
+    private record BehindSplit(SwitchyardBatch rest, List<SwitchyardItem> parkedItems, List<ParkedKey> parked, List<SwitchyardItem> dropped) {
+
+        boolean changed() {
+            return !parkedItems.isEmpty() || !dropped.isEmpty();
+        }
+    }
+
+    /** R-PRX-82: a snapshot of a user or session is parked by its key, a single-use put is dropped, and everything else stays in the batch. */
+    private static BehindSplit split(SwitchyardBatch batch) {
+        List<SwitchyardItem> kept = new ArrayList<>();
+        List<SwitchyardItem> parkedItems = new ArrayList<>();
+        Set<ParkedKey> parked = new LinkedHashSet<>();
+        List<SwitchyardItem> dropped = new ArrayList<>();
+        for (SwitchyardItem item : batch.items()) {
+            List<BehindAction> actions = behindActions(item.type());
+            if (actions.contains(BehindAction.DROPPED)) {
+                dropped.add(item);
+            } else if (actions.contains(BehindAction.PARKED)) {
+                parkedItems.add(item);
+                parked.add(new ParkedKey(batch.realm(), item.userId(), isSync(item) ? clear(item).sessionId() : null));
+            } else {
+                kept.add(item);
+            }
+        }
+        if (parkedItems.isEmpty() && dropped.isEmpty()) {
+            return new BehindSplit(batch, parkedItems, List.of(), dropped);
+        }
+        SwitchyardBatch rest = withItems(batch, kept);
+        if (batch.singleUseKeys() != null) {
+            Set<String> removed = kept.stream().filter(i -> SingleUseRemove.TYPE.equals(i.type())).map(i -> clear(i).keyHash()).collect(Collectors.toSet());
+            rest = new SwitchyardBatch(rest.schemaVersion(), rest.batchId(), rest.sourceCluster(), rest.sourceVersion(), rest.keyId(), rest.realm(),
+                    rest.createdAt(), rest.userIds(), rest.sessionIds(), batch.singleUseKeys().stream().filter(removed::contains).toList(), kept,
+                    rest.resync(), rest.unguarded());
+        }
+        return new BehindSplit(rest, parkedItems, List.copyOf(parked), dropped);
+    }
+
+    private void applySplit(Queue origin, SwitchyardBatch batch, BehindSplit split, Logged logged) {
+        countBehind(origin, split.parkedItems(), BehindAction.PARKED, logged);
+        countBehind(origin, split.dropped(), BehindAction.DROPPED, logged);
+        logged.droppedPuts.addAll(split.dropped());
+        for (ParkedKey key : split.parked()) {
+            park(batch.sourceCluster(), origin, key);
+        }
+    }
+
+    private static void countBehind(Queue origin, List<SwitchyardItem> items, BehindAction action, Logged logged) {
+        for (SwitchyardItem item : items) {
+            TargetStats.ItemAction key = new TargetStats.ItemAction(item.type(), action);
+            origin.behindItems.merge(key, 1L, Long::sum);
+            logged.behindItems.add(key);
+        }
+    }
+
+    /** R-PRX-85: hands the key to the cluster's writer; a key that finds its queue full is lost, as one whose write fails will be. */
+    private void park(ClusterName cluster, Queue origin, ParkedKey key) {
+        Spill spill = origin.spill;
+        if (spill.handoffs.size() >= maxHandoffs) {
+            spill.lostKeys++;
+            return;
+        }
+        if (spill.keyFile == null) {
+            if (cipher == null) {
+                cipher = new SpillCipher();
+            }
+            SegmentFiles files = SegmentFiles.keyFile(spillDirectory, cluster.name(), cipher);
+            if (channelWrite != null) {
+                files.channelWrite = channelWrite;
+            }
+            spill.keyFile = new Episode(files, files.reader());
+            spill.keySeq = 0;
+        }
+        spill.parkedKeys++;
+        spill.handoffs.add(new KeyWork(++spill.keySeq, key, spill.keyFile));
+        lock.notifyAll();
+    }
+
+    /** What to log once the store's lock is released (R-LOG-9). */
+    private final class Logged {
+        final List<SwitchyardItem> deletes = new ArrayList<>();
+        final List<SwitchyardItem> droppedPuts = new ArrayList<>();
+        /** The type and action of each item counted behind the spill, for the listeners that register their meters outside the lock. */
+        final Set<TargetStats.ItemAction> behindItems = new HashSet<>();
+
+        void emit(SwitchyardBatch batch, Context context) {
+            for (TargetStats.ItemAction item : behindItems) {
+                behindItemListeners.forEach(listener -> listener.accept(batch.sourceCluster(), item));
+            }
+            if (deletes.isEmpty() && droppedPuts.isEmpty()) {
+                return;
+            }
+            SpanContext span = Span.fromContext(context).getSpanContext();
+            String trace = span.isValid() ? ", trace " + span.getTraceId() : "";
+            for (SwitchyardItem item : deletes) {
+                LOG.warnf("USER_DELETE forwarded from cluster %s, which is behind its spill, and it cannot be undone: batch %s, realm %s, user %s%s",
+                        batch.sourceCluster(), batch.batchId(), LogValues.quote(batch.realm(), 64), LogValues.quote(item.userId(), 64), trace);
+            }
+            for (int i = 0; i < droppedPuts.size(); i++) {
+                droppedPutLog.warnCounted(batch.sourceCluster().name(), count -> "SINGLE_USE_PUT dropped from cluster " + batch.sourceCluster()
+                        + ", which is behind its spill: batch " + batch.batchId() + ", realm " + LogValues.quote(batch.realm(), 64) + trace
+                        + (count > 1 ? "; " + (count - 1) + " more since the last line not logged" : ""));
+            }
+        }
+    }
+
+    @Override
+    public boolean behindSpill(ClusterName cluster) {
+        synchronized (lock) {
+            return behindSpill(queues.get(cluster));
+        }
+    }
+
+    /** D-226: the queue spills, or its first batch in memory is one handed to the spill or a later echo of it; constant time. */
+    private static boolean behindSpill(Queue queue) {
+        Spill spill = queue.spill;
+        return spill.lost || spill.episode != null || !spill.spilled.isEmpty()
+                || !queue.open.isEmpty() && queue.open.firstKey() <= spill.lastSpilledSeqId;
+    }
+
+    @Override
+    public void clearLostSpill(ClusterName cluster) {
+        synchronized (lock) {
+            queues.get(cluster).spill.lost = false;
+        }
+    }
+
+    @Override
+    public long parkedKeysGeneration(ClusterName cluster) {
+        synchronized (lock) {
+            return queues.get(cluster).spill.keyGeneration;
+        }
+    }
+
+    @Override
+    public Optional<SpillReport> spillReport(ClusterName target) {
+        synchronized (lock) {
+            Spill spill = queues.get(target).spill;
+            if (spill.spilled.isEmpty() && spill.parkedKeys == 0) {
+                return Optional.empty();
+            }
+            Long from = null;
+            Long to = null;
+            Instant oldest = null;
+            for (var entry : spill.spilled.entrySet()) {
+                from = from == null ? entry.getKey() : Math.min(from, entry.getKey());
+                to = to == null ? entry.getKey() : Math.max(to, entry.getKey());
+                if (oldest == null || entry.getValue().acceptedAt().isBefore(oldest)) {
+                    oldest = entry.getValue().acceptedAt();
+                }
+            }
+            return Optional.of(new SpillReport(spill.spilled.size(), spill.spilledBytes, from, to, oldest, spill.parkedKeys));
+        }
+    }
+
+    @Override
+    public ParkedKeys readParkedKeys(ClusterName cluster, int max) {
+        Episode file;
+        long generation;
+        synchronized (lock) {
+            Spill spill = queues.get(cluster).spill;
+            file = spill.keyFile;
+            generation = spill.keyGeneration;
+        }
+        List<ParkedKey> keys = new ArrayList<>();
+        if (file == null) {
+            return new ParkedKeys(generation, keys);
+        }
+        try {
+            while (keys.size() < max) {
+                SegmentFiles.Record record = file.reader().next();
+                if (record == null) {
+                    break;
+                }
+                keys.add(mapper.readValue(record.payload(), ParkedKey.class));
+            }
+        } catch (IOException | SpillCorruptException | RuntimeException e) {
+            return new ParkedKeys(loseKeys(cluster, file, e, generation), List.of());
+        }
+        return new ParkedKeys(generation, keys);
+    }
+
+    /** The key file cannot be read: its keys count as lost, and the writer deletes the file. */
+    private long loseKeys(ClusterName cluster, Episode file, Exception cause, long generation) {
+        long lost;
+        synchronized (lock) {
+            Spill spill = queues.get(cluster).spill;
+            if (spill.keyFile != file) {
+                return spill.keyGeneration;
+            }
+            lost = spill.parkedKeys;
+            spill.lostKeys += lost;
+            retireKeys(spill);
+            generation = spill.keyGeneration;
+        }
+        LOG.errorf("The key file of cluster %s cannot be read (%s); its %d parked keys are lost, and the cluster needs a resync from the Keycloak log", cluster, cause, lost);
+        return generation;
+    }
+
+    @Override
+    public void answeredParkedKeys(ClusterName cluster, long generation, int count) {
+        synchronized (lock) {
+            Spill spill = queues.get(cluster).spill;
+            if (generation != spill.keyGeneration) {
+                return;
+            }
+            spill.parkedKeys = Math.max(0, spill.parkedKeys - count);
+            if (spill.parkedKeys == 0 && spill.keyFile != null) {
+                retireKeys(spill);
+            }
+        }
+    }
+
+    /** Hands the key file to the writer to close and delete, before it writes to a new one of the same name. */
+    private void retireKeys(Spill spill) {
+        Episode file = spill.keyFile;
+        spill.handoffs.removeIf(work -> work instanceof KeyWork key && key.file() == file);
+        spill.retired.add(spill.keyFile);
+        spill.keyFile = null;
+        spill.keyGeneration++;
+        spill.parkedKeys = 0;
+        spill.keyBytes = 0;
+        lock.notifyAll();
+    }
+
+    @Override
+    public List<QueuedBatch> claimNext(ClusterName target, int limit) {
+        List<QueuedBatch> claimed = new ArrayList<>();
+        synchronized (lock) {
+            Instant now = clock.instant();
+            Set<String> blocked = new HashSet<>();
+            for (Entry entry : queues.get(target).open.values()) {
+                if (entry.claimed) {
+                    blocked.addAll(entry.keys);
+                }
+            }
+            for (Entry entry : queues.get(target).open.values()) {
+                if (claimed.size() >= limit) {
+                    break;
+                }
+                if (entry.claimed) {
+                    continue;
+                }
+                if (!entry.notBefore.isAfter(now) && !entry.sharesKey(blocked)) {
+                    entry.claimed = true;
+                    claimed.add(entry.view());
+                }
+                blocked.addAll(entry.keys);
+            }
+        }
+        return claimed;
+    }
+
+    @Override
+    public Optional<QueuedBatch> claim(ClusterName target, long seqId) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Entry wanted = queue.open.get(seqId);
+            if (wanted == null || wanted.claimed || wanted.notBefore.isAfter(clock.instant())) {
+                return Optional.empty();
+            }
+            for (Entry other : queue.open.headMap(seqId, true).values()) {
+                if (other != wanted && other.sharesKey(wanted.keys)) {
+                    return Optional.empty();
+                }
+            }
+            for (Entry other : queue.open.tailMap(seqId, false).values()) {
+                if (other.claimed && other.sharesKey(wanted.keys)) {
+                    return Optional.empty();
+                }
+            }
+            wanted.claimed = true;
+            return Optional.of(wanted.view());
+        }
+    }
+
+    @Override
+    public void complete(long seqId, DeliveryOutcome outcome, String reason) {
+        if (outcome != DeliveryOutcome.APPLIED && outcome != DeliveryOutcome.FAILED) {
+            throw new IllegalArgumentException("Cannot complete with outcome " + outcome);
+        }
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            Entry entry = queue.open.remove(seqId);
+            freed(queue, entry.size);
+            if (outcome == DeliveryOutcome.APPLIED) {
+                queue.delivered++;
+            } else {
+                queue.failed.put(seqId, new FailedBatch(
+                        seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
+                        BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync()));
+                queue.lastError = reason;
+            }
+        }
+    }
+
+    @Override
+    public void release(long seqId, Duration backoff, String error) {
+        synchronized (lock) {
+            Queue queue = queueOfClaimed(seqId);
+            Entry entry = queue.open.get(seqId);
+            entry.claimed = false;
+            Instant now = clock.instant();
+            entry.notBefore = now.plus(backoff);
+            if (entry.countedUntil == null) {
+                entry.countedUntil = now;
+            }
+            queue.lastError = error;
+        }
+    }
+
+    @Override
+    public List<FailedBatch> expire(ClusterName target, boolean ready, Duration maxRetryTime) {
+        List<FailedBatch> expired = new ArrayList<>();
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Instant now = clock.instant();
+            boolean counts = ready && queue.lastReady && queue.lastCheck != null;
+            for (Entry entry : List.copyOf(queue.open.values())) {
+                if (entry.countedUntil == null) {
+                    continue;
+                }
+                if (counts) {
+                    Instant from = entry.countedUntil.isAfter(queue.lastCheck) ? entry.countedUntil : queue.lastCheck;
+                    if (now.isAfter(from)) {
+                        entry.failedFor = entry.failedFor.plus(Duration.between(from, now));
+                    }
+                }
+                entry.countedUntil = now;
+                if (!entry.claimed && entry.failedFor.compareTo(maxRetryTime) > 0) {
+                    queue.open.remove(entry.seqId);
+                    freed(queue, entry.size);
+                    String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
+                    FailedBatch failed = new FailedBatch(entry.seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
+                            BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync());
+                    queue.failed.put(entry.seqId, failed);
+                    expired.add(failed);
+                }
+            }
+            queue.lastCheck = now;
+            queue.lastReady = ready;
+        }
+        return expired;
+    }
+
+    @Override
+    public Set<Long> pendingSeqIds(ClusterName target) {
+        return seqIds(target, false);
+    }
+
+    @Override
+    public Set<Long> inFlightSeqIds(ClusterName target) {
+        return seqIds(target, true);
+    }
+
+    private Set<Long> seqIds(ClusterName target, boolean claimed) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Set<Long> ids = queue.open.values().stream().filter(e -> e.claimed == claimed).map(e -> e.seqId).collect(Collectors.toCollection(HashSet::new));
+            if (!claimed) {
+                ids.addAll(queue.spill.spilled.keySet());
+            }
+            return Set.copyOf(ids);
+        }
+    }
+
+    @Override
+    public List<QueuedBatch> open(ClusterName target) {
+        synchronized (lock) {
+            return queues.get(target).open.values().stream().map(Entry::view).toList();
+        }
+    }
+
+    @Override
+    public boolean hasOpen(ClusterName target, Set<String> keys) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            return queue.open.values().stream().anyMatch(e -> e.holds(keys))
+                    || queue.spill.spilled.values().stream().anyMatch(spilled -> spilled.holdKeys().stream().anyMatch(keys::contains));
+        }
+    }
+
+    @Override
+    public Purged purge(ClusterName target) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            long count = 0;
+            Long from = null;
+            Long to = null;
+            for (Entry entry : List.copyOf(queue.open.values())) {
+                if (entry.claimed) {
+                    continue;
+                }
+                queue.open.remove(entry.seqId);
+                freed(queue, entry.size);
+                count++;
+                from = from == null ? entry.seqId : from;
+                to = entry.seqId;
+            }
+            Spill spill = queue.spill;
+            for (Long seqId : spill.spilled.keySet()) {
+                count++;
+                from = from == null ? seqId : Math.min(from, seqId);
+                to = to == null ? seqId : Math.max(to, seqId);
+            }
+            spill.spilled.clear();
+            spill.spilledBytes = 0;
+            spill.unread = 0;
+            spill.handoffs.removeIf(work -> work instanceof BatchWork);
+            if (spill.episode != null) {
+                retire(spill);
+            }
+            spill.lost = false;
+            long keys = spill.parkedKeys;
+            if (spill.keyFile != null) {
+                retireKeys(spill);
+            }
+            return new Purged(count, from, to, keys);
+        }
+    }
+
+    @Override
+    public TargetStats stats(ClusterName target) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Spill spill = queue.spill;
+            long inFlight = queue.open.values().stream().filter(e -> e.claimed).count();
+            OptionalLong oldest = !queue.open.isEmpty() ? OptionalLong.of(queue.open.firstKey())
+                    : spill.spilled.isEmpty() ? OptionalLong.empty() : OptionalLong.of(spill.spilled.keySet().iterator().next());
+            Optional<Instant> oldestAccepted = queue.open.values().stream().map(e -> e.acceptedAt).min(Comparator.naturalOrder());
+            if (oldestAccepted.isEmpty() && !spill.spilled.isEmpty()) {
+                oldestAccepted = Optional.of(spill.spilled.values().iterator().next().acceptedAt());
+            }
+            return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failed.size(), queue.rejected,
+                    queue.droppedItems, queue.echoedLogouts, countedBytes(queue), oldest, oldestAccepted,
+                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
+                    spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
+        }
+    }
+
+    @Override
+    public List<FailedBatch> failed(ClusterName target) {
+        synchronized (lock) {
+            return List.copyOf(queues.get(target).failed.values());
+        }
+    }
+
+    /** Frees a batch's bytes in memory, and asks the reader for more once memory is below half the memory size while the target spills (R-PRX-70). */
+    private void freed(Queue queue, long size) {
+        queue.memoryBytes -= size;
+        wakeReader(queue.spill, queue);
+    }
+
+    private void wakeReader(Spill spill, Queue queue) {
+        if (spill.episode != null && !spill.refilling && queue.memoryBytes < spill.memorySize / 2) {
+            spill.refilling = true;
+            lock.notifyAll();
+        }
+    }
+
+    @Override
+    public void onReadBack(Consumer<ClusterName> listener) {
+        readBackListeners.add(listener);
+    }
+
+    @Override
+    public void onWriteFailed(BiConsumer<ClusterName, FailedBatch> listener) {
+        writeFailedListeners.add(listener);
+    }
+
+    @Override
+    public void onBehindItem(BiConsumer<ClusterName, TargetStats.ItemAction> listener) {
+        behindItemListeners.add(listener);
+    }
+
+    @Override
+    public void onSpillWrite(BiConsumer<ClusterName, Long> listener) {
+        writeTimeListeners.add(listener);
+    }
+
+    private void startEpisode(ClusterName target, Spill spill) {
+        if (cipher == null) {
+            cipher = new SpillCipher();
+        }
+        SegmentFiles files = SegmentFiles.segments(spillDirectory, target.name(), cipher, spill.nextSegment);
+        if (channelWrite != null) {
+            files.channelWrite = channelWrite;
+        }
+        spill.episode = new Episode(files, files.reader());
+        if (spill.writer == null) {
+            Queue queue = queues.get(target);
+            spill.writer = thread("writer", target, () -> writeLoop(target, queue));
+            spill.reader = thread("reader", target, () -> readLoop(target, queue));
+        }
+    }
+
+    private static Thread thread(String role, ClusterName target, Runnable body) {
+        Thread thread = Thread.ofPlatform().name("switchyard-spill-" + role + "-" + target.name()).daemon().unstarted(body);
+        thread.start();
+        return thread;
+    }
+
+    /** Ends the episode once no batch is handed off, written or unread; the writer deletes its files outside the lock. */
+    private void endIfDrained(Spill spill) {
+        if (spill.episode != null && spill.spilled.isEmpty()) {
+            retire(spill);
+        }
+    }
+
+    /** A new episode numbers its segments after the last one of the retired, so it cannot meet files that are not yet deleted. */
+    private void retire(Spill spill) {
+        spill.nextSegment = Math.max(spill.nextSegment, spill.episode.files().nextFreeSegment());
+        spill.retired.add(spill.episode);
+        spill.episode = null;
+        spill.refilling = false;
+        spill.unread = 0;
+        lock.notifyAll();
+    }
+
+    private static void dispose(Episode episode) {
+        episode.reader().close();
+        episode.files().deleteAll();
+    }
+
+    private void writeLoop(ClusterName target, Queue queue) {
+        Spill spill = queue.spill;
+        while (true) {
+            Work work;
+            Episode retired;
+            synchronized (lock) {
+                try {
+                    while (!closed && spill.handoffs.isEmpty() && spill.retired.isEmpty()) {
+                        lock.wait();
+                    }
+                } catch (InterruptedException e) {
+                    finish(spill);
+                    return;
+                }
+                if (closed) {
+                    break;
+                }
+                // stays in the deque, and counted, until its files are deleted
+                retired = spill.retired.peek();
+                work = retired == null ? spill.handoffs.peek() : null;
+                if (work instanceof KeyWork key && key.file() != spill.keyFile) {
+                    // its file was retired, and its key counted as lost
+                    spill.handoffs.poll();
+                    continue;
+                }
+            }
+            if (retired != null) {
+                dispose(retired);
+                synchronized (lock) {
+                    spill.retired.remove(retired);
+                }
+                continue;
+            }
+            Exception failure = null;
+            long written = 0;
+            long started = System.nanoTime();
+            try {
+                byte[] payload = switch (work) {
+                    case BatchWork batch -> SpillPayload.encode(batch.trace(), mapper.writeValueAsBytes(batch.batch()));
+                    case KeyWork key -> mapper.writeValueAsBytes(key.key());
+                };
+                checkRoom(queue, payload.length + (long) SpillCipher.OVERHEAD);
+                switch (work) {
+                    // the one write of a batch; its duration is the seam of the write-time metric (R-MET-23)
+                    case BatchWork batch -> batch.episode().files().append(batch.seqId(), payload);
+                    case KeyWork key -> written = key.file().files().append(key.keySeq(), payload);
+                }
+            } catch (IOException | RuntimeException e) {
+                failure = e;
+            }
+            if (work instanceof BatchWork) {
+                long nanos = System.nanoTime() - started;
+                writeTimeListeners.forEach(listener -> listener.accept(target, nanos));
+            }
+            FailedBatch failed = null;
+            synchronized (lock) {
+                if (closed) {
+                    break;
+                }
+                switch (work) {
+                    case BatchWork batch -> {
+                        // a lost spill has dropped the hand-offs and counted the batch lost already
+                        if (batch.episode() == spill.episode) {
+                            spill.handoffs.poll();
+                            if (failure == null) {
+                                spill.unread++;
+                                wakeReader(spill, queue);
+                                lock.notifyAll();
+                            } else {
+                                failed = writeFailed(queue, spill, batch, failure);
+                            }
+                        }
+                    }
+                    case KeyWork key -> {
+                        if (spill.handoffs.peek() == key) {
+                            spill.handoffs.poll();
+                        }
+                        // a key file that was retired meanwhile has counted its keys already
+                        if (key.file() == spill.keyFile) {
+                            if (failure == null) {
+                                spill.keyBytes += written;
+                            } else {
+                                spill.lostKeys++;
+                                if (--spill.parkedKeys == 0) {
+                                    retireKeys(spill);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (failed != null) {
+                for (BiConsumer<ClusterName, FailedBatch> listener : writeFailedListeners) {
+                    listener.accept(target, failed);
+                }
+            }
+        }
+        finish(spill);
+    }
+
+    /**
+     * The hard bound of the spill (R-DLV-10): a record that would take the queue's memory and the files of its spill on disk beyond the maximum fails as a
+     * write to a full disk would, whatever admission reserved for it, as its record can be larger than the ingested batch and echoes take no reservation.
+     */
+    private void checkRoom(Queue queue, long recordBytes) throws IOException {
+        synchronized (lock) {
+            Spill spill = queue.spill;
+            long bytes = queue.memoryBytes + recordBytes;
+            if (spill.episode != null) {
+                bytes += spill.episode.files().diskBytes();
+            }
+            if (spill.keyFile != null) {
+                bytes += spill.keyFile.files().diskBytes();
+            }
+            for (Episode retired : spill.retired) {
+                bytes += retired.files().diskBytes();
+            }
+            if (bytes > spill.maxSize) {
+                throw new IOException("the record of " + recordBytes + " bytes would take the queue to " + bytes + " bytes, beyond switchyard.queue.max-size of "
+                        + spill.maxSize + " bytes");
+            }
+        }
+    }
+
+    /** The writer owns its target's files: whenever it stops, even late after a write that was blocked at the shutdown, it closes and deletes them. */
+    private void finish(Spill spill) {
+        List<Episode> episodes = new ArrayList<>();
+        synchronized (lock) {
+            episodes.addAll(spill.retired);
+            spill.retired.clear();
+            if (spill.keyFile != null) {
+                episodes.add(spill.keyFile);
+                spill.keyFile = null;
+            }
+            if (spill.episode != null) {
+                episodes.add(spill.episode);
+                spill.episode = null;
+            }
+        }
+        episodes.forEach(InMemoryEventStoreReference::dispose);
+    }
+
+    /** R-PRX-79: frees the batch's accounting and counts it as failed, as a delivery that gives up is. */
+    private FailedBatch writeFailed(Queue queue, Spill spill, BatchWork work, Exception cause) {
+        spill.spilled.remove(work.seqId());
+        spill.spilledBytes -= work.size();
+        String reason = "the write to the spill failed: " + cause;
+        FailedBatch failed = new FailedBatch(work.seqId(), work.batch().batchId(), work.batch().realm(), work.batch().sourceCluster(), reason,
+                BatchSummary.of(work.batch().batchId(), work.batch().realm(), work.batch().items()).resync());
+        queue.failed.put(work.seqId(), failed);
+        queue.lastError = reason;
+        endIfDrained(spill);
+        return failed;
+    }
+
+    private void readLoop(ClusterName target, Queue queue) {
+        Spill spill = queue.spill;
+        while (true) {
+            Episode episode;
+            synchronized (lock) {
+                try {
+                    while (!closed && !(spill.episode != null && spill.refilling && spill.unread > 0)) {
+                        lock.wait();
+                    }
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (closed) {
+                    return;
+                }
+                episode = spill.episode;
+            }
+            SegmentFiles.Record record = null;
+            SwitchyardBatch batch = null;
+            Context context = Context.root();
+            Exception failure = null;
+            try {
+                record = episode.reader().next();
+                if (record == null) {
+                    throw new IllegalStateException("the spill ends before a record that was written");
+                }
+                SpillPayload.Decoded decoded = SpillPayload.decode(record.payload());
+                context = decoded.context();
+                batch = mapper.readValue(record.payload(), decoded.jsonOffset(), record.payload().length - decoded.jsonOffset(), SwitchyardBatch.class);
+            } catch (Exception e) {
+                failure = e;
+            }
+            synchronized (lock) {
+                if (closed) {
+                    return;
+                }
+                if (spill.episode != episode) {
+                    continue;
+                }
+                Spilled spilled = failure == null ? spill.spilled.remove(record.seqId()) : null;
+                if (spilled == null) {
+                    lose(target, queue, failure != null ? failure : new IllegalStateException("record " + record.seqId() + " is not a batch handed off"));
+                    continue;
+                }
+                spill.unread--;
+                spill.spilledBytes -= spilled.size();
+                queue.open.put(record.seqId(), new Entry(record.seqId(), batch, spilled.size(), keys(batch), context, spilled.acceptedAt()));
+                queue.memoryBytes += spilled.size();
+                if (queue.memoryBytes >= spill.memorySize) {
+                    spill.refilling = false;
+                }
+                endIfDrained(spill);
+            }
+            readBackListeners.forEach(listener -> listener.accept(target));
+        }
+    }
+
+    /**
+     * R-PRX-80: a record that cannot be read, decrypted or parsed fails the target's spill: its unread batches are lost and counted, and its files are deleted by
+     * the writer, outside the lock, once it has finished its current write, so the status of a later task shows the target as needing a new clone until a purge or a sleep clears it.
+     */
+    private void lose(ClusterName target, Queue queue, Exception cause) {
+        Spill spill = queue.spill;
+        long lost = spill.spilled.size();
+        queue.lostBatches += lost;
+        spill.spilled.clear();
+        spill.spilledBytes = 0;
+        spill.lost = true;
+        // the parked keys of the cluster stay with the writer
+        spill.handoffs.removeIf(work -> work instanceof BatchWork);
+        retire(spill);
+        LOG.errorf("The spill of cluster %s cannot be read (%s); its %d unread batches are lost, and the cluster needs a new clone", target, cause, lost);
+    }
+
+    @Override
+    public void close() {
+        List<Thread> threads = new ArrayList<>();
+        synchronized (lock) {
+            closed = true;
+            lock.notifyAll();
+            for (Queue queue : queues.values()) {
+                threads.add(queue.spill.writer);
+                threads.add(queue.spill.reader);
+            }
+        }
+        for (Thread thread : threads) {
+            if (thread != null) {
+                try {
+                    thread.join(2000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private Queue queueOfClaimed(long seqId) {
+        for (Queue queue : queues.values()) {
+            Entry entry = queue.open.get(seqId);
+            if (entry != null) {
+                if (!entry.claimed) {
+                    throw new IllegalStateException("Batch " + seqId + " is not claimed");
+                }
+                return queue;
+            }
+        }
+        throw new IllegalStateException("Batch " + seqId + " is not open");
+    }
+}
