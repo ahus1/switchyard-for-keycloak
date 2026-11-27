@@ -93,7 +93,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -s -a -m "Release $VERSION"
-          git tag -a "v$VERSION" -m "Switchyard $VERSION"
+          git tag -a "v$VERSION" -m "Switchyard for Keycloak $VERSION"
           gh auth setup-git
           git push origin "release/$VERSION" "v$VERSION"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -110,7 +110,7 @@ jobs:
           LATEST: ${{ steps.tag.outputs.latest }}
         run: |
           .github/scripts/release-notes.sh "$VERSION" "docs/release-notes/$VERSION.md" > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --title "Switchyard $VERSION" \
+          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --title "Switchyard for Keycloak $VERSION" \
             --latest="$LATEST" --notes-file "$RUNNER_TEMP/notes.md" switchyard-dist/target/release/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
