@@ -9,6 +9,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * Fails when an ID such as {@code R-CI-15}, {@code D-147} or {@code L-24} is defined twice, and when the default
@@ -18,6 +19,13 @@ import java.util.stream.Stream;
  * {@code README.md}, {@code SECURITY.md} or a file in {@code docs/} names an ID outside an HTML comment (R-DOC-15).
  * The spikes ({@code docs/spike-*.md}) and the release notes are exempt, and {@code docs/threat-model.md} keeps its
  * {@code TM-*} IDs.
+ * <p>
+ * It checks the Markdown under {@code docs/slides/}, apart from {@code node_modules/} and the build output, for an ID
+ * anywhere in the file, speaker notes included (R-SLD-4, D-243).
+ * In the decks ({@code docs/slides/*.md} and {@code docs/slides/shared/*.md}, not the README) it fails on a
+ * {@code style=} attribute and on a {@code class=} of an HTML element with a class that does not start with
+ * {@code sy-}, a Vue component's included (R-SLD-14, D-244).
+ * It fails on an emoji in {@code docs/slides/decision-makers.md} (R-SLD-14, D-245).
  * <p>
  * The decision log repeats the plans' decisions, the registers repeat the limitations and follow-ups the specs
  * introduce, and the operations guide repeats the limitations, so an ID may be defined once in each group: the
@@ -71,6 +79,7 @@ public class CheckIds {
         });
         checkDefaultPath(errors);
         checkUserDocs(errors);
+        checkSlides(errors);
         checkTasks(errors);
         checkAgentsSize(errors);
 
@@ -80,7 +89,7 @@ public class CheckIds {
         }
         printFeatures();
         printNextIds();
-        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path, the IDs in the user docs and the size of AGENTS.md.");
+        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path, the IDs in the user docs, the decks and the size of AGENTS.md.");
     }
 
     /** AGENTS.md is read in every session, so a rule that does not apply to every session goes to the developer guide (R-DEV-21). */
@@ -207,11 +216,73 @@ public class CheckIds {
         }
     }
 
+    private static final Path SLIDES = Path.of("docs", "slides");
+
+    private static boolean generated(Path file) {
+        return file.startsWith(SLIDES) && (file.startsWith(SLIDES.resolve("dist")) || file.startsWith(SLIDES.resolve(".slidev"))
+                || StreamSupport.stream(file.spliterator(), false).anyMatch(part -> part.toString().equals("node_modules")));
+    }
+
+    /** Slidev's speaker notes are HTML comments, so unlike a user doc a deck is checked as a whole (D-243). */
+    private static void checkSlides(List<String> errors) throws IOException {
+        if (!Files.isDirectory(SLIDES)) {
+            return;
+        }
+        Pattern id = Pattern.compile("(?<![\\w-])" + ID + "(?![\\w-])");
+        Pattern tag = Pattern.compile("<([A-Za-z][\\w.-]*)\\b[^<>]*>");
+        Pattern style = Pattern.compile("\\bstyle\\s*=");
+        Pattern classes = Pattern.compile("\\bclass\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+        Path decisionMakers = SLIDES.resolve("decision-makers.md");
+        for (Path file : markdown(SLIDES)) {
+            List<String> lines = Files.readAllLines(file);
+            boolean deck = !file.getFileName().toString().equals("README.md") && !file.getFileName().toString().equals("LICENSE.md");
+            boolean fenced = false;
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                String where = file + ":" + (i + 1) + ": ";
+                Matcher matcher = id.matcher(line);
+                while (matcher.find()) {
+                    errors.add(where + matcher.group(1) + " in a slide or its speaker notes; name it in words (R-SLD-4, D-243)");
+                }
+                if (line.stripLeading().startsWith("```")) {
+                    fenced = !fenced;
+                }
+                if (deck && !fenced) {
+                    Matcher element = tag.matcher(line);
+                    while (element.find()) {
+                        String attributes = element.group();
+                        if (style.matcher(attributes).find()) {
+                            errors.add(where + "a style attribute in " + element.group(1) + "; use a sy- class of the theme (R-SLD-14, D-244)");
+                        }
+                        Matcher cls = classes.matcher(attributes);
+                        while (cls.find()) {
+                            String value = cls.group(1) != null ? cls.group(1) : cls.group(2);
+                            for (String name : value.trim().split("\\s+")) {
+                                if (!name.startsWith("sy-")) {
+                                    errors.add(where + "the class '" + name + "' on " + element.group(1) + " does not start with sy-; use a class of the theme (R-SLD-14, D-244)");
+                                }
+                            }
+                        }
+                    }
+                }
+                if (file.equals(decisionMakers)) {
+                    line.codePoints().filter(CheckIds::emoji).findFirst().ifPresent(cp -> errors.add(where + "the emoji "
+                            + new String(Character.toChars(cp)) + " (U+" + Integer.toHexString(cp).toUpperCase()
+                            + ") in the decision makers' deck, which has none (R-SLD-14, D-245)"));
+                }
+            }
+        }
+    }
+
+    private static boolean emoji(int cp) {
+        return Character.isEmojiPresentation(cp) || cp == 0xFE0F || cp == 0x20E3 || cp >= 0x2300 && Character.isExtendedPictographic(cp);
+    }
+
     private static List<Path> markdown(Path... roots) throws IOException {
         List<Path> files = new ArrayList<>();
         for (Path root : roots) {
             try (Stream<Path> walk = Files.walk(root)) {
-                walk.filter(p -> p.toString().endsWith(".md")).sorted().forEach(files::add);
+                walk.filter(p -> p.toString().endsWith(".md") && !generated(p)).sorted().forEach(files::add);
             }
         }
         return files;

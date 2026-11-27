@@ -15,7 +15,7 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 ## Handover
 
 The tasks are approved.
-Next: T-233.
+Next: T-234; T-233, T-235 and T-236 are done.
 
 ## Phase A: tooling and checks
 
@@ -28,7 +28,7 @@ Next: T-233.
   Prerequisites: T-233.
   Done when: `dev/ci.sh slides` builds the pitch's web page and exports its PDF in both modes, and fails on a deck with a missing shared slide, tried locally and not committed; `changes.sh` sets `slides` for a change in each of the three paths and not for a change elsewhere in `docs/`; `dev/ci.sh lint` passes.
 
-- [ ] **T-235 The checks of the decks.**
+- [x] **T-235 The checks of the decks.**
   `CheckIds.java` checks `docs/slides/**/*.md`, apart from `node_modules/`, for spec IDs in the whole file, the speaker notes included, and fails on a `style=` attribute, a `class=` with a class that does not start with `sy-`, and an emoji in `decision-makers.md` (`R-SLD-4`, `R-SLD-14`, `D-243`, `D-244`).
   Done when: `CheckIds.java` passes on the pitch and fails on each of an ID in a note, a `style=`, a foreign class and an emoji in `decision-makers.md`, tried locally and not committed.
 

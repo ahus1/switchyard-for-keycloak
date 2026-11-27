@@ -16,7 +16,7 @@ layout: cover
 deck: Switchyard in three minutes
 ---
 
-<SwitchyardLogo class="w-270" />
+<SwitchyardLogo class="sy-logo-cover" />
 
 Upgrade and roll back Keycloak, while your users stay logged in
 
@@ -120,7 +120,7 @@ The freeze also covers identity providers, groups, organizations and flows; Swit
 layout: cover
 ---
 
-<SwitchyardLogo class="w-200" />
+<SwitchyardLogo class="sy-logo-end" />
 
 # Try it in the sandbox
 

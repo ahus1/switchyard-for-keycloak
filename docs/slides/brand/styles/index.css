@@ -60,6 +60,8 @@ html.dark {
 .slidev-layout.cover p { font-size: 2.4rem; color: var(--sy-text); opacity: 1; }
 .slidev-layout.cover p + p { font-size: 1.8rem; color: var(--sy-muted); }
 .slidev-layout.cover div + p + p { margin-top: 1.2rem; }
+.sy-logo-cover { width: 67.5rem; }
+.sy-logo-end { width: 50rem; }
 
 .sy-header { position: absolute; z-index: 10; top: 0; left: 4rem; right: 4rem; height: 4rem; display: flex;
   justify-content: space-between; align-items: center; border-bottom: 1px solid var(--sy-rule); }
