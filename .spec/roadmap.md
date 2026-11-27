@@ -13,6 +13,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Milestone 2h, metrics: the items each node sends per type and capture state, also while asleep, and the size of each batch, on Keycloak's metrics endpoint, and the proxy's queue, delivery and replication lag on its management interface, with a dashboard and example alerts ([011](specs/011-metrics/spec.md)).
 - Milestone 2i, queue spill: the queue of the cluster that serves no traffic spills to encrypted files beyond its memory, as scratch space, not persistence, and the writes of a cluster behind its spill are forwarded, parked for a resync or dropped by their kind ([018](specs/018-queue-spill/spec.md)).
 
+- Slides as code for developer relations: a 3-minute elevator pitch, a 12-minute deck for decision makers and a 26-minute conference talk with a live demo, in the logo's style, built and exported in CI ([020](specs/020-slides/spec.md)).
 - The cutover takes its values in a JSON body, as the capture and purge calls do; release 1.0 removes the query parameters, which log a warning until then (`R-PRX-89`, [022](specs/022-cutover-body/spec.md)).
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
@@ -23,11 +24,6 @@ In this order, named by their specs rather than letters, so a change of order re
 - Queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs O(1) or O(log n) with tens of thousands of batches in memory, and a span per hold that links to the batches it waits for ([019](specs/019-queue-complexity/spec.md)).
 - Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - Hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
-
-## Alongside
-
-- Slides as code for developer relations: a 3-minute elevator pitch, a deck for decision makers and a conference talk, in the logo's style, with an exploration of the tool first ([020](specs/020-slides/spec.md)).
-  It changes no code of Switchyard, so it does not wait for Milestone 2.
 
 ## Not scheduled
 

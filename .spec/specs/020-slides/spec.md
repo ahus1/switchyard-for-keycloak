@@ -109,46 +109,9 @@ The elevator pitch reached its shape through rounds of review from several persp
 A deck is reviewed from each of them before it is accepted, on slides rendered in both modes, as the live preview can be stale, and the export too after a change of the theme until Vite's cache in `node_modules/.vite` is cleared.
 A review names its anchor for each finding, ranks the findings by the difference they make, and changes only those that make one, so the deck does not churn (user input).
 Each deck's wording follows Plain Language (ISO 24495), as the user docs do, and the perspectives check against semantic anchors of the same catalog: the Curse of Knowledge for the facts, the Premortem for the caveats, and the Gestalt Principles, Tufte Style, the Bento Grid and WCAG 2.2 AA for the design (user input).
-The questions below are what the pitch's reviews asked; each review that finds a gap they miss adds its question.
+The questions started with what the pitch's reviews asked; each review that finds a gap they miss adds its question.
 
-- **Message**, as marketing reviews it:
-  - Does the title slide name the audience, and does the problem's headline state the pain rather than describe today's process, with the cause after it and quieter?
-  - Is the claim exact about its scope, such as minor and major upgrades, as patch releases already update without downtime?
-  - Does the deck show the full value, such as everything Switchyard syncs, rather than the first item that comes to mind?
-  - Is each claim backed by what the docs and the CI show, such as the tested upgrade paths and the call that switches?
-  - Are the caveats, such as the freeze, visible but quieter than the benefits?
-  - Does the deck answer the question the audience asks next, such as how long an upgrade takes, and where the decisions and the point of no return are?
-  - Does it end with one call to action and an invitation for feedback?
-  - Does it state the project's status, such as a preview, so the audience does not assume it is ready for production (Premortem)?
-  - Does each slide carry one idea, with a caveat stated once, on the slide where it is quietest, rather than as a card beside the benefits?
-- **Facts**, as the maintainer reviews them:
-  - Does each fact, duration and step match the user docs, such as the timeline's phases and their durations?
-  - Does each term name what it refers to, such as what the freeze covers, even when an earlier slide said it?
-  - Do the speaker notes explain each term the slide uses, such as the extension and the clone, for an audience that has read nothing before?
-  - Does the slide use the audience's words rather than the project's, such as "tested end-to-end" rather than "tested in CI" (Curse of Knowledge)?
-  - Does a range name every version it covers, so a listener on a version in between sees it included, such as "26.6, 26.7 and 26.8" rather than "26.6 to 26.8"?
-  - Does a diagram show every flow a claim relies on, such as the changes going back to `BLUE` after the switch, which make the rollback keep them?
-  - Does each word keep one meaning across the deck, such as one decision called go or no-go, and is each sentence unambiguous, such as users who change their profiles rather than users who "can be updated" (Plain Language)?
-- **Design**:
-  - Do the header, title, text and footer share one left and one right edge, does the first line start at the same height on every slide, and is the font size the same on all slides?
-  - Does each short line fit on one line, with the text shortened rather than wrapped, and an explicit break where a wrap is needed, such as in a diagram's label?
-  - Do the diagram, the logos and the cards fill their space and stay balanced, with the last slide mirroring the first?
-  - Do both modes keep the contrast, the logos and the diagram's colors?
-  - Do list-like elements, such as the timeline, put their markers and text where the bullets of the other slides do, measured on the rendered slides rather than judged by eye?
-  - Does each note fit above the footer in both modes?
-  - Does each slide's type fit its idea, and do consecutive slides vary their type rather than repeat bullet lists?
-  - Does a bento grid's largest tile hold the most important item, with one idea per tile and not too much on one screen (Bento Grid)?
-  - Does each emoji stand next to the word it illustrates, does the slide read the same without it, and does the deck's audience allow it?
-  - Does a chart's range and scale show the value its caption cites, rather than letting an earlier peak flatten it?
-- **Presenter**:
-  - Does the last time mark in the speaker notes match the deck's length, and do the title, the footer, this spec and the README state the same length?
-  - Can a presenter who has not followed the history give the deck from the notes alone?
-  - Do the notes answer the objections a premortem predicts, such as Keycloak's rolling updates, the proxy as a single point of failure, and whether a rollback is a downgrade?
-  - Does each step the demo slide promises have its fallback screenshot, such as the change on GREEN that the rollback keeps?
-- **Source**:
-  - Is the Markdown free of theme settings, with the look in `docs/slides/brand/`, and do the docs job's lint and link check pass?
-
-These questions move into the slides' README once the spec is accepted and stay a living document there, kept current like the developer guide; this spec keeps why they exist.
+The questions live in the [slides' README](../../../docs/slides/README.md#review-a-deck), kept current like the developer guide; this section keeps why they exist.
 
 ## Exploration
 

@@ -37,6 +37,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 | An option | [New option](docs/development/recipes/new-option.md) |
 | A Keycloak version added or dropped | [New Keycloak minor](docs/development/recipes/new-keycloak-minor.md) |
 | A requirement, decision or other ID | [New requirement](docs/development/recipes/new-requirement.md) |
+| A slide deck | [Slides' README](docs/slides/README.md) |
 
 ## Ignore
 

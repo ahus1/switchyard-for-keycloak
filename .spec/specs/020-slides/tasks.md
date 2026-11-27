@@ -1,6 +1,6 @@
 # 020 Slides: tasks
 
-Status: approved; in implementation.
+Status: accepted.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the tooling and checks first, so each deck is built, exported and checked from its first commit, then the theme, the two decks and the closing.
 A task is done when its "Done when" items hold and `dev/ci.sh docs lint` passes, and `dev/ci.sh slides` too once T-234 is done, with the runtime reported; no task changes Switchyard's modules, so the Maven verify is not needed.
@@ -17,7 +17,8 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 The tasks are approved.
 T-240's demo ran from its notes in a fresh sandbox, and the maintainer approved the talk.
 T-242 added profiles to the pitch's list of what stays in sync, and two review questions to the spec.
-Next: T-241, the closing.
+T-241 moved the review questions into the slides' README.
+All tasks are done, and the feature is accepted.
 
 ## Phase A: tooling and checks
 
@@ -72,7 +73,7 @@ Next: T-241, the closing.
 
 ## Phase D: closing
 
-- [ ] **T-241 The living documents and closing.**
+- [x] **T-241 The living documents and closing.**
   The review questions of the spec's Review section move into the slides' README as a living list, with the questions the reviews of T-239, T-240 and T-242 added; the roadmap moves 020 to Done; the review of the living documents against the feature's commits, such as the developer guide's testing page for `dev/ci.sh slides` and `AGENTS.md`.
   Prerequisites: T-233 … T-240, T-242, T-243.
   Done when: `dev/ci.sh docs lint slides` passes, and the spec, plan and tasks are accepted with all tasks done.
