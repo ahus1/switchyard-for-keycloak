@@ -1,6 +1,6 @@
 # 023 Findings of the code review
 
-Status: draft, not reviewed.
+Status: accepted.
 
 ## Goal
 
@@ -63,11 +63,12 @@ Out of scope:
 - **R-DLV-18** WHEN a delivery times out, THE system SHALL ensure that the timed-out apply does not commit on the target after a later batch of the same user, session or single-use key, so the batches of a key still apply in `seqId` order (`R-DLV-2`).
   The plan picks between a fence in the apply, such as rejecting a batch older than the last one applied for its keys, and bounding the apply's transaction below the delivery's timeout; if neither holds, it adds a limitation and its operator guidance instead.
 - **R-PRX-102** THE proxy SHALL compute the status page's advice from the running counts of `R-PRX-92`, without copying the queue.
-- **R-PRX-105** THE proxy SHALL count a spilled batch toward the memory limit only once its bytes left the disk count, and keep a segment's bytes in the disk count until its file is deleted, so the queue's bytes stay within the limits of `R-PRX-78`.
+- **R-PRX-105** THE proxy SHALL keep a target's queue in memory and its spill files together within `switchyard.queue.max-size` also while it reads the spill back, and keep a segment's bytes in the count until its file is deleted, retrying a delete that failed.
 
 ### Traffic and cutover
 
-- **R-PRX-100** WHEN the proxy starts without a state file, THE proxy SHALL refuse the writes that the freeze refuses until it has adopted the clusters' capture state (`R-PRX-29`), and report itself not ready until then.
+- **R-PRX-100** WHEN the proxy starts without a state file, THE proxy SHALL refuse the writes that the freeze refuses, and report itself not ready, until each cluster has answered its first capture report or failed it, and then follow the capture state it adopted (`R-PRX-29`).
+  Why not until the adoption: before `GREEN` exists, a sleeping `BLUE` is never adopted, as the adoption waits for every cluster's answer, and the proxy would never become ready (plan).
 - **R-PRX-101** WHILE a cutover request waits in its entry step, THE proxy SHALL refuse every other cutover request, forced or not, with `ENTRY_STEP_RUNNING`; WHEN a request leaves its entry step and the mode changed meanwhile, THE proxy SHALL refuse it with `MODE_CHANGED_CONCURRENTLY`.
 - **R-DLV-19** THE proxy SHALL keep delivering each new batch before it answers until the mode has changed to the draining mode, also while the switch's preflight runs after the entry step (`R-DLV-12`).
 - **R-PRX-103** WHEN a token request, or while draining a revocation, introspection, logout or SAML request, has a form body without `Content-Length`, THE proxy SHALL read the form up to the size limit of the token body, as it does for a form with a length, and stream the body untouched only once the limit is passed.
