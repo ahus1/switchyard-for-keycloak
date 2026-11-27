@@ -498,13 +498,13 @@ The gap in the middle is the time GREEN serves: then the changes go to BLUE, not
 layout: section
 agenda: true
 section: The way back
-question: How do I roll back?
-answer: Switch back, and keep every change
+question: Why not restore a backup?
+answer: Switching back keeps every change
 ---
 
-# How do I roll back?
+# Why not restore a backup?
 
-Switch back, and keep every change
+Switching back keeps every change
 
 <!--
 
