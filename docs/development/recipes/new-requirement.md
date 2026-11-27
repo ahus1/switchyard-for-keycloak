@@ -10,7 +10,9 @@ Read this page before you add, restate or withdraw a requirement, a decision, an
    - a deviation from an approved plan (`DV-*`) and a constitution amendment (`CA-*`) into the decision log;
    - a limitation (`L-*`) into [`.spec/known-limitations.md`](../../../.spec/known-limitations.md), a needed change in Keycloak (`KF-*`) into [`.spec/keycloak-follow-ups.md`](../../../.spec/keycloak-follow-ups.md), and a threat (`TM-*`) into the [threat model](../../threat-model.md).
 3. **Restating or withdrawing** a requirement of an accepted spec: leave the accepted spec as it is, and list the requirement in the new spec's section "Restated and withdrawn from earlier specs", with `(restated)` and its new text, or `(withdrawn)` and the reason.
-4. **Superseding** a decision: add the new decision, and append "Superseded by" with its ID to the old one, which stays.
+4. **Superseding** a decision: add the new decision, append "Superseded by" with its ID to the old one, and move the old one to the section Superseded, where it stays.
+   A decision that only schedules or orders work moves there too once the work is delivered, with a note naming the spec that delivered it.
+   A constitution amendment stays where it is once the constitution states its rule, as it records why the rule changed.
 5. **Tests**: the plan maps each requirement to the test that verifies it.
 6. **Tasks**: a feature's `tasks.md` ends with the task that reviews the living documents against the feature's commits; the coordinator keeps its handover current.
 7. **Checks**: `CheckIds.java` fails on an ID defined twice in one group, on an ID in the rendered text of a user doc, and on a task list whose status does not match its boxes.
