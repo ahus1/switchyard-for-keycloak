@@ -121,17 +121,20 @@ async function cutover(mode, drain) {
 
 // The demo's browser: the account console of the realm, through the proxy, as the audience sees it.
 const browser = await chromium.launch()
+// The account console on a small screen, so its text stays readable in a crop on a slide.
+const accountView = { viewport: { width: 1024, height: 640 }, deviceScaleFactor: 2 }
+const statusView = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 }
 const context = await browser.newContext({
-  viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2,
-  recordVideo: { dir: join(out, 'video'), size: { width: 1280, height: 800 } }
+  ...accountView,
+  recordVideo: { dir: join(out, 'video'), size: accountView.viewport }
 })
 const page = await context.newPage()
 
 // The video shows the account console in light mode only: each dark screenshot comes from a context of its own with the same cookies, that records nothing.
-async function shoot(target, name, ready) {
+async function shoot(target, name, ready, view) {
   await target.screenshot({ path: join(out, 'demo', `${name}-light.png`) })
   const dark = await browser.newContext({
-    viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: 'dark',
+    ...view, colorScheme: 'dark',
     storageState: await target.context().storageState()
   })
   try {
@@ -161,17 +164,17 @@ async function statusShown(target = page) {
 async function account(name) {
   await page.goto(env.ACCOUNT_URL)
   await accountShown()
-  await shoot(page, name, accountShown)
+  await shoot(page, name, accountShown, accountView)
 }
 
 // The status page in a context that records no video, as the video is of the account console only.
 async function status(name) {
-  const plain = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+  const plain = await browser.newContext(statusView)
   try {
     const tab = await plain.newPage()
     await tab.goto(env.MANAGEMENT_URL)
     await statusShown(tab)
-    await shoot(tab, name, statusShown)
+    await shoot(tab, name, statusShown, statusView)
   } finally {
     await plain.close()
   }
@@ -185,14 +188,14 @@ try {
   step('blue')
   await page.goto(env.ACCOUNT_URL)
   await loginShown()
-  await shoot(page, '01-login', loginShown)
+  await shoot(page, '01-login', loginShown, accountView)
   await page.fill('#username', env.TEST_USERNAME)
   await page.click('#kc-login')
   await page.waitForSelector('#password')
   await page.fill('#password', env.TEST_PASSWORD)
   await page.click('#kc-login')
   await accountShown()
-  await shoot(page, '02-account-blue', accountShown)
+  await shoot(page, '02-account-blue', accountShown, accountView)
   await status('03-status-blue')
   await sleep(phaseSeconds * 1000)
 
