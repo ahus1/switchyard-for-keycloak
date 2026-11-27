@@ -98,6 +98,9 @@ html.dark {
 /* the screenshot takes two thirds, so its text stays readable, and the note the rest */
 .sy-shot-note { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .sy-shot-note .sy-screenshot { width: auto; max-width: 100%; max-height: 29rem; }
+/* two screenshots above each other, such as before and after the switch */
+.sy-shot-pair { display: grid; gap: 1rem; }
+.sy-shot-pair .sy-screenshot { width: 100%; max-height: none; }
 /* a screenshot framed like the tiles; a wide one spans the slide with its caption below */
 .slidev-layout .sy-screenshot { display: block; max-width: 100%; border: var(--sy-frame); border-radius: var(--sy-frame-radius); }
 .slidev-layout .sy-screenshot.sy-bare { border: none; border-radius: 0; }

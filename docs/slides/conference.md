@@ -308,7 +308,7 @@ section: Demo
 
 1. Log in to the account console on BLUE
 2. Start GREEN on a clone, on the new version
-3. Switch to GREEN, and reload
+3. Run the preflight check, switch to GREEN, and reload
 4. Change the profile on GREEN
 5. Roll back to BLUE, and find the change
 
@@ -316,7 +316,7 @@ section: Demo
 Before the talk: start the sandbox with dev/sandbox.sh, and open the account console and Grafana in two tabs.
 1. Open http://localhost:8080/realms/switchyard/account/ and log in as alice with password; the logo shows BLUE and its version.
 2. Type rebuild-green in the sandbox console; while it starts, show the queue in Grafana; wait for "GREEN is running."
-3. Run dev/cutover.sh GREEN 5s, then reload the account console: still logged in, the logo shows GREEN.
+3. Run dev/preflight.sh: all checks pass; run dev/cutover.sh GREEN 5s, then reload the account console: still logged in, the logo shows GREEN.
 4. Change the last name and save.
 5. Run dev/cutover.sh BLUE 0s, then reload: still logged in on BLUE, with the new last name.
 If the demo fails, the next slides show each step.
@@ -329,22 +329,111 @@ If the demo fails, the next slides show each step.
 section: Demo
 ---
 
-# Still logged in, now on GREEN
+# Preparation: the preflight check before the switch
 
 <div class="sy-shot-note">
 
-<Screenshot src="screenshots/account-green.webp" alt="The account console after the switch, still logged in, its badge showing GREEN 26.8.2" />
+<div class="sy-shot-pair">
 
+<Screenshot src="screenshots/status-preparation.webp" alt="The status page's preflight check while GREEN catches up: one warning, GREEN not ready, with its next step; BLUE OK, GREEN with 1930 pending batches" />
+
+<Screenshot src="screenshots/status-preflight-passed.webp" alt="The preflight check before the switch: all checks passed; BLUE and GREEN both ready, recording on every node, with no pending batches" />
+
+</div>
 <div class="sy-note">
 
-The same session, served by the new version.
+The proxy checks both clusters before every switch.
+
+While GREEN catches up, the check says what is missing and what to do; once it passes, the switch can go.
 
 </div>
 </div>
 
 <!--
 Only if the live demo failed; skip it otherwise.
-The account console after the switch, from the slides-media run, step 05-account-green.
+The preflight check on the status page while GREEN catches up, from the slides-media run, step 04-status-green-running: GREEN was not ready at its last run, and 1930 batches still wait for it.
+Each finding names its next step; here: wait until GREEN answers, then run the check again.
+Below, the run the proxy made when the switch was requested, step 06-status-green: all checks passed.
+It reads what both clusters and their databases report, and lists what could surprise you during the upgrade.
+It refuses a wake or a switch only for a node on another Switchyard release or, for a switch, a node that does not record; every other finding is a warning that blocks nothing.
+-->
+
+---
+section: Demo
+---
+
+# Logged in on BLUE, still logged in on GREEN
+
+<div class="sy-shot-note">
+<div class="sy-shot-pair">
+
+<Screenshot src="screenshots/account-blue-top.webp" alt="The account console before the switch, logged in as Alice, its badge showing BLUE 26.6.4" />
+
+<Screenshot src="screenshots/account-green-top.webp" alt="The account console after the switch, still logged in as Alice, its badge showing GREEN 26.8.2" />
+
+</div>
+<div class="sy-note">
+
+Before the switch, BLUE serves Alice.
+
+After it, GREEN serves the same session, on the new version, without a new login.
+
+</div>
+</div>
+
+<!--
+Only if the live demo failed; skip it otherwise.
+The account console before and after the switch, from the slides-media run, steps 02-account-blue and 05-account-green.
+The badge in the corner names the cluster and its version; the reload after the switch reached GREEN with the same cookie.
+-->
+
+---
+section: Demo
+---
+
+# The status page after the switch
+
+<div class="sy-shot-note">
+
+<Screenshot src="screenshots/status-green.webp" alt="The proxy's status page: mode GREEN, overall OK, and the advice that BLUE is ready with no pending batches, so the switch back is possible" />
+
+<div class="sy-note">
+
+GREEN serves, all is OK.
+
+The advice names the next step: BLUE is ready, so the way back is one call.
+
+</div>
+</div>
+
+<!--
+Only if the live demo failed; skip it otherwise.
+The proxy's status page after the switch, from the slides-media run, step 06-status-green.
+The advice names the next step with its command; the switch back to BLUE needs no new clone, since GREEN's changes reached BLUE all along.
+-->
+
+---
+section: Demo
+---
+
+# Rolled back: BLUE serves again
+
+<div class="sy-shot-note">
+
+<Screenshot src="screenshots/status-blue.webp" alt="The proxy's status page after the rollback: mode BLUE, overall OK, and the advice that GREEN is ready to switch to again" />
+
+<div class="sy-note">
+
+The same switch, the other way.
+
+GREEN stays ready, so the upgrade can be tried again.
+
+</div>
+</div>
+
+<!--
+Only if the live demo failed; skip it otherwise.
+The proxy's status page after the rollback, from the slides-media run, step 08-status-blue-again; the account console looks as it did before the switch, still logged in.
 -->
 
 ---

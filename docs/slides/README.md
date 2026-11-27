@@ -61,6 +61,7 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Annotated code | Code that needs a why | `sy-code-note` with a code block whose lines `{1,2}` are highlighted and a `sy-note` | Tufte style |
 | Wide screenshot | A time series that needs the slide's width | `sy-shot` with `<Screenshot src="screenshots/NAME.webp" alt="…" />` and one line below | Tufte style |
 | Screenshot with notes | A square panel that needs a why | `sy-shot-note` with a `Screenshot` and a `sy-note` | Tufte style |
+| Two screenshots with notes | A before and an after, such as the account console on BLUE and on GREEN | `sy-shot-note` with a `sy-shot-pair` of two `Screenshot`s above each other, and a `sy-note` | Tufte style |
 | Overview | Which cluster is active and which way the changes flow, with a click for the switch | `<HowItWorks />` on the shared slide, with `clicks: 1`; an exception to Mermaid | — |
 | Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
 | Cycle of the switch | BLUE to GREEN and back, step by step | `<SwitchCycle />` with `clicks: 4` in the slide's front matter; each click moves one step; an exception to Mermaid | — |
