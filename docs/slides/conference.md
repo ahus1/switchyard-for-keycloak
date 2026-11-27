@@ -481,7 +481,7 @@ section: Demo
 
 <div class="sy-shot">
 
-<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag from just before the switch to GREEN until after the rollback: a few milliseconds throughout" />
+<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag to GREEN from just before the switch until after the rollback: the 99th percentile at about 25 ms during both switches, and no data while GREEN serves" />
 
 Replication lag stays at about 25 ms, through the switch and back
 
@@ -491,6 +491,7 @@ Replication lag stays at about 25 ms, through the switch and back
 The panel Replication lag from the slides-media run, for the target GREEN, from 30 seconds before the switch.
 While GREEN starts, the queue holds what it misses, and the lag rises to a second; the range leaves that out, so the scale shows the switches.
 Even the 99th percentile stays at about 25 ms, through both switches.
+The gap in the middle is the time GREEN serves: then the changes go to BLUE, not to GREEN.
 -->
 
 ---

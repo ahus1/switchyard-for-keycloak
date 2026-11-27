@@ -432,9 +432,9 @@ section: Screenshot
 
 <div class="sy-shot">
 
-<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag over the cycle: up to a second while GREEN starts, then a few milliseconds through both switches" />
+<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag to GREEN from just before the switch until after the rollback: the 99th percentile at about 25 ms during both switches, and no data while GREEN serves" />
 
-The backlog drains within seconds once GREEN reports ready.
+The 99th percentile stays at about 25 ms through both switches.
 
 </div>
 
