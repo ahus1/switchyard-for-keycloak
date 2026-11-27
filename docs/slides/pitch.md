@@ -65,6 +65,7 @@ section: The switch
 
 - Sessions and refresh tokens survive the switch
 - Profiles, credentials, consents and memberships stay in sync
+- Realm settings, clients, roles and groups stay frozen during the upgrade
 - Applications need no changes
 - Upgrades between Keycloak 26.6, 26.7 and 26.8, each tested end-to-end
 
@@ -76,7 +77,7 @@ curl -X POST -d '{"mode":"BLUE"}'  "$PROXY/q/switchyard/cutover"   # and back
 <!--
 Rollback uses the same mechanism as the forward switch.
 The calls are shortened: they go to the proxy's management port, with a token.
-Switchyard keeps users and sessions in sync, not the configuration; the next slide says what stays frozen, and the proxy refuses those edits, so nobody has to police the freeze.
+Switchyard keeps users and sessions in sync, not the configuration, so the configuration stays frozen: the proxy refuses edits to realm settings, clients, roles, groups, identity providers, organizations and flows, so nobody has to police the freeze.
 Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases.
 A rollback is not a downgrade: it switches back to BLUE, which still runs the old version on its own database.
 
