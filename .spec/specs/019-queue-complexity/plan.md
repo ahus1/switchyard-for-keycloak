@@ -157,3 +157,12 @@ A review by another model family (`gpt-6.2-sol`) of the whole diff found seven p
 - Not fixed: concurrent `flush` calls may complete another operation's futures; the waiters only schedule work on a context and never block, so no progress depends on which thread completes them.
 - Not fixed: a retry promoted from `backoff` is not checked again against a clock that moves backwards; retries use the wall clock, as before.
 - To check in T-255: the logout prune finds snapshots by the envelope's keys, and the reference by the items' fields; the equivalence test's sequences use envelopes that name every key.
+
+## Results of the scaling test and the lock
+
+`EventStoreScalingTest` makes 200 calls of each operation on a queue of 3,000 and then of 30,000 batches, and allows 5 times the small queue's cost per call plus 2 µs.
+The new store's ratios are 0.45 to 1.0; the reference store's are 6.7 to 13.9 for every operation but `complete` (1.14), so the test fails against it.
+Four threads mixing the operations on both targets make 700,000 calls per second at 3,000 batches and 1.26 million at 30,000, in under 0.1 s; the reference needs 2.6 s for the smaller queue.
+The test takes 0.6 s.
+Decision `D-264` stands: one lock, as no measurement shows a cost.
+The run does not include the spill's writer and reader threads, which wait for the store's lock only briefly; a cost with them would show in the soak tests, and `D-264` is revisited then.
