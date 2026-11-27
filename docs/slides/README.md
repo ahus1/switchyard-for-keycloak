@@ -76,5 +76,6 @@ The alt text says what the panel shows, for a screen reader.
 
 - One sentence per line, as in the other docs.
 - Keep the font size the same on every slide; shorten the text instead.
-- Put what the speaker says in the notes, an HTML comment at the end of the slide, with a target time.
+- Put what the speaker says in the notes, an HTML comment at the end of the slide.
+- End the notes of each section's first slide with a rule (`***`) and the time by which the speaker should reach it, such as `**By 4:30**`; the last slide adds the end time.
 - Run `dev/ci.sh docs` before you commit; it checks the decks' Markdown and links like the other docs.

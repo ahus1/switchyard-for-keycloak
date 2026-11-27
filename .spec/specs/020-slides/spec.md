@@ -140,7 +140,7 @@ The questions below are what the pitch's reviews asked; each review that finds a
   - Does a bento grid's largest tile hold the most important item, with one idea per tile and not too much on one screen (Bento Grid)?
   - Does each emoji stand next to the word it illustrates, does the slide read the same without it, and does the deck's audience allow it?
 - **Presenter**:
-  - Do the target times in the speaker notes add up to the deck's length, and do the title, the footer, this spec and the README state the same length?
+  - Does the last time mark in the speaker notes match the deck's length, and do the title, the footer, this spec and the README state the same length?
   - Can a presenter who has not followed the history give the deck from the notes alone?
   - Do the notes answer the objections a premortem predicts, such as Keycloak's rolling updates, the proxy as a single point of failure, and whether a rollback is a downgrade?
 - **Source**:

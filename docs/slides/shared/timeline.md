@@ -23,7 +23,6 @@ A no-go at any step means: back to BLUE, start over.
 </div>
 
 <!--
-About 45 seconds.
 Wake Switchyard before the clone, so GREEN catches up from the queue with what the copy misses.
 The queue bridges a clone and an upgrade that take minutes to hours: by default about 2 hours at 10 logins and 100 refreshes per second, spilling to encrypted files on the proxy's disk.
 A no-go stops GREEN, and users never notice; try again with the next clone.

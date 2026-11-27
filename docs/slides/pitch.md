@@ -25,7 +25,6 @@ For teams whose Keycloak must not go down
 <!--
 Introduce yourself.
 Switchyard is a community project for Keycloak.
-About 15 seconds.
 Target time for this deck: 3 minutes.
 -->
 
@@ -47,9 +46,11 @@ So old and new versions cannot run side by side.
 </div>
 
 <!--
-About 30 seconds.
 Ask the audience who has scheduled a maintenance window for a Keycloak upgrade.
 If asked about rolling updates: between patch releases, Keycloak's own rolling update may be enough; minor and major versions migrate the schema, so they need a second cluster.
+
+***
+**By 0:15**
 -->
 
 ---
@@ -73,12 +74,14 @@ curl -X POST "$PROXY/q/switchyard/cutover?mode=BLUE"    # and back
 ```
 
 <!--
-About 30 seconds.
 Rollback uses the same mechanism as the forward switch.
 The calls are shortened: they go to the proxy's management port, with a token.
 Switchyard keeps users and sessions in sync, not the configuration; the next slide says what stays frozen, and the proxy refuses those edits, so nobody has to police the freeze.
 Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases.
 A rollback is not a downgrade: it switches back to BLUE, which still runs the old version on its own database.
+
+***
+**By 1:30**
 -->
 
 ---
@@ -100,8 +103,10 @@ One script starts both clusters and the proxy: [github.com/ahus1/switchyard](htt
 In preview: try it in your test environment and [tell us what breaks](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
 
 <!--
-About 15 seconds.
 Point to the sandbox guide; if a demo slot follows, switch to the terminal now.
 Ask for feedback: what would you need to try Switchyard in your setup?
 If asked whether the proxy is a single point of failure: yes, during the upgrade, by design; it runs as one instance, and afterwards you take it out of the traffic path.
+
+***
+**By 2:45**, end by 3:00
 -->

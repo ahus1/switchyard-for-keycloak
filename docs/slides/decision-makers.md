@@ -25,7 +25,6 @@ For those who approve Keycloak upgrades and their risks
 <!--
 Introduce yourself.
 Switchyard is a community project for Keycloak, the open source identity and access management server that your applications use for logins.
-About 30 seconds.
 Target time for this deck: 12 minutes; it fits a slot of 10 to 20 minutes, with the rest for questions.
 -->
 
@@ -39,10 +38,12 @@ layout: statement
 No maintenance window, and rollback keeps users and sessions
 
 <!--
-About 1 minute.
 This is the answer; the rest of the deck gives the three reasons for it.
 Today, a minor or major Keycloak upgrade needs a maintenance window, and a rollback restores a backup and loses everything since.
 With Switchyard, the upgrade is a switch of traffic between two clusters, and the rollback is the same switch back.
+
+***
+**By 0:30**
 -->
 
 ---
@@ -53,10 +54,12 @@ section: Agenda
 # Three areas to assess
 
 <!--
-About 30 seconds.
 Risk: is an upgrade with Switchyard safer than today's?
 Effort: what does it take, and who decides when?
 Fit: does it fit your deployment, and what does it not do?
+
+***
+**By 1:30**
 -->
 
 ---
@@ -92,12 +95,14 @@ answer: No downtime, and rollback keeps users and sessions
 </div>
 
 <!--
-About 2 minutes.
 Today: a minor or major Keycloak version migrates the database schema, so the old and the new version cannot run side by side, and the upgrade needs downtime.
 If the new version misbehaves, the way back is a restore of the backup: logins, password changes and new users since then are gone.
 With Switchyard, the old version keeps running on its own database until you decide it is no longer needed, and the changes made on the new version flow back to it.
 A rollback is not a downgrade: it switches the traffic back to the old cluster, which still runs the old version.
 If asked about Keycloak's rolling updates: between patch releases, they may be enough; minor and major versions migrate the schema, so they need a second cluster.
+
+***
+**By 2:00**
 -->
 
 ---
@@ -159,7 +164,6 @@ Not synced: user-managed access and workflows.
 </div>
 
 <!--
-About 2.5 minutes.
 Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases.
 Version upgrades: minor and major Keycloak versions; the same switch moves Keycloak to a new database version, another database host or another platform.
 A database each: each cluster runs on its own database; the new one starts on a clone of the old one.
@@ -170,6 +174,9 @@ The proxy is a single point of failure during the upgrade, by design; it runs as
 Switchyard is not multi-region: each change reaches the other cluster before the request completes, so the latency between regions would slow every login.
 It is not permanent: it runs for an upgrade, as the freeze is too restrictive for longer; and it is not active-active, as each user and session is served by one cluster at a time.
 The README's Limitations section lists these; the operations guide lists all of them.
+
+***
+**By 5:30**
 -->
 
 ---
@@ -213,13 +220,15 @@ Apache 2.0
 </div>
 
 <!--
-About 2 minutes.
 Every night, the CI tests each path from the version the old cluster runs to the version the new one runs; the exact versions are 26.6.4, 26.7.5, 26.8.0 and 26.8.2, and the release notes list them for each release.
 Users include those of a user federation, such as LDAP, with their credentials, roles, groups, organizations, consents and identity provider links; sessions include offline sessions and logouts.
 Single-use records, such as used action tokens, are kept in sync too, so a token used on one cluster cannot be replayed on the other.
 Status: Switchyard is under active development, and its first releases go to preview users; it is not yet meant for production.
 Open source: the code is under the Apache License 2.0; Switchyard is a separate project from Keycloak, and the Keycloak project does not ship it.
 Between upgrades it sleeps: install it once; it costs nothing until you wake it for the next upgrade.
+
+***
+**By 8:00**
 -->
 
 ---
@@ -231,12 +240,14 @@ recap: true
 # Switchyard makes a Keycloak upgrade less risky
 
 <!--
-About 30 seconds.
 Back to the answer from the start, with the three arguments that carry it.
 Risk: no maintenance window, and a rollback keeps what users changed on the new version.
 Effort: the team prepares while users keep working; the switch is instant, and the rollback stays open for days.
 Fit: Keycloak 26.6, 26.7 and 26.8, with a freeze on the configuration while both clusters run.
 And each upgrade path is tested every night.
+
+***
+**By 10:00**
 -->
 
 ---
@@ -254,8 +265,10 @@ Start with the sandbox: [github.com/ahus1/switchyard](https://github.com/ahus1/s
 In preview: tell us what breaks and [what you need](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
 
 <!--
-About 1 minute.
 The ask: let your team rehearse one upgrade with Switchyard in a test environment, with your own realms and upgrade path.
 The sandbox runs both clusters and the proxy on one machine; the operations guide has the checklist for a test environment.
 The feedback page lists the questions where your experience decides what Switchyard does next.
+
+***
+**By 10:30**, end by 11:30
 -->

@@ -172,3 +172,5 @@ html.dark {
 .slidev-layout .sy-icon { width: 0.9em; height: 0.9em; vertical-align: -0.1em; margin-right: 0.3em; }
 /* centred over the bullets below, with the caption starting where their text does */
 .slidev-layout .sy-cats .sy-icon { width: 1.8rem; height: 1.8rem; vertical-align: -0.5rem; margin-left: -0.35rem; margin-right: 0.75rem; }
+/* the rule before a section's time mark in the speaker notes, closer than the default */
+.slidev-note hr, .slidev-note.prose hr { margin: 0.5em 0; }
