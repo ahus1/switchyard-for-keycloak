@@ -98,7 +98,7 @@ Playwright, which `docs/slides/` pins, then:
 - captures the chosen panels from Grafana's single-panel URL, `d-solo`, with the cycle's absolute `from` and `to`, once with `theme=light` and once with `theme=dark`;
 - records the demo's browser as a video, without sound, the fallback when the live demo fails.
 
-A `slides-media` workflow runs it on GitHub on demand, `workflow_dispatch` only, as its runtime costs minutes while the repository is private (`D-153`), and uploads the screenshots and the video as artifacts for 14 days; `dev/ci.sh slides-media` runs the same script locally.
+A `slides-media` workflow runs it on GitHub on demand, `workflow_dispatch` only, as its runtime costs minutes while the repository is private (`D-153`), and uploads the screenshots and the video as artifacts for 7 days; `dev/ci.sh slides-media` runs the same script locally.
 The maintainer commits the screenshots a deck uses as WebP to `docs/slides/public/screenshots/`, cropped to the panel, so the decks build offline and in the `slides` job without the sandbox; the video stays an artifact, downloaded before a talk (`D-248`).
 A slide shows one panel, not a dashboard, which a projector makes unreadable: a square panel in `sy-shot-note` with its notes beside it, a wide one in `sy-shot` across the slide with one line below it, each through the component `Screenshot`, which chooses the light or the dark image by the deck's mode, after Tufte style.
 

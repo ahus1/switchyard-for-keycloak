@@ -33,4 +33,4 @@ jobs:
           path: |
             dev/.generated/slides-media
             !dev/.generated/slides-media/console
-          retention-days: 14
+          retention-days: 7
