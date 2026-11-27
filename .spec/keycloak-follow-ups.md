@@ -48,7 +48,7 @@ The limitations they would remove are in the [known limitations](known-limitatio
 ## Model events
 
 - **KF-8** Keycloak publishes model events for group, role, identity provider link and organization membership changes and for user removal, but none for user creation, profile and attribute changes, required actions, credentials and consents.
-  - Workaround: the wrapped user provider, its user models and the wrapped federated storage capture every write through them (`D-98`, `D-100`); writes that bypass them are `L-21`.
+  - Workaround: the wrapped user provider, its user models and the wrapped federated storage capture every write through them (`D-98`, `D-100`); a precondition rules out writes that bypass them (`D-214`), and a user changed another way is resynced (`R-RSY-1`).
   - Proposal: model events for these changes, so a listener sees every change to a user regardless of the path that made it.
   - Status: open, not filed upstream.
 - **KF-9** No model event is published when a user session is removed.

@@ -69,7 +69,7 @@ Open an issue with what you tried and what you saw.
 
 These five matter most when you judge whether Switchyard fits your deployment; the operations guide lists [all known limitations](docs/operations.md#what-users-and-operators-may-notice).
 
-- **A freeze on structural changes.** <!-- L-27 -->
+- **A freeze on structural changes.** <!-- D-213 -->
   During an upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, because Switchyard does not synchronize them.
   Memberships in groups and organizations are user data and can change.
   The proxy refuses such edits through it while Switchyard records; keep the freeze yourself for traffic that bypasses it.
@@ -80,7 +80,7 @@ These five matter most when you judge whether Switchyard fits your deployment; t
   The resources of user-managed access (UMA) that users own and the permissions they share are not synchronized, so the proxy refuses changes to them while Switchyard records.
 - **No workflows.** <!-- L-28 -->
   Switchyard does not replicate the state of Keycloak's workflows, and their scheduled steps run on both clusters.
-- **Only changes through Keycloak's user API.** <!-- L-21 -->
+- **Only changes through Keycloak's user API.** <!-- D-214 -->
   Changes to users made directly in the database reach the other cluster only with a resync, and the tables of custom extensions not at all.
 
 ## What Switchyard is not

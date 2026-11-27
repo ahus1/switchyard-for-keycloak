@@ -753,8 +753,8 @@ Until then, its database lacks changes that the serving cluster made, so the pro
 - Sign-outs, revoked grants, used single-use records and deleted users reach the serving cluster at once, and the cluster they came from gets them again after its spill, so a session it had not yet received ends there too.
 - Revoked tokens and stored events reach the serving cluster at once.
 - Other changes of users and sessions reach the serving cluster only once the cluster has caught up: the proxy keeps their keys, the parked keys, and then asks the cluster to resync the current state of these users and sessions.
-  A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, overwrites the cluster's own change, as the last write wins.
-- Changes of single-use records, such as the approval of a device code, never reach the serving cluster.
+  A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, overwrites the cluster's own change, as the last write wins. <!-- L-41 -->
+- Changes of single-use records, such as the approval of a device code, never reach the serving cluster. <!-- L-40 -->
 
 The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
 The proxy refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
@@ -1627,7 +1627,7 @@ Delivery and switching:
 - One shared secret guards all Switchyard endpoints in both directions: the extension's deliveries, the applies on the other cluster, the capture state, the status, the cutover and the purge. <!-- L-15 -->
   The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes, but whoever holds the secret can post a recorded change again, switch the traffic, put Switchyard to sleep and purge a queue.
   Changing the secret needs a restart of the proxy and of every Keycloak node.
-- While draining, a device poll or a CIBA poll is [held](#the-hold) until the change it depends on reaches the new cluster, but only for the hold timeout.
+- While draining, a device poll or a CIBA poll is [held](#the-hold) until the change it depends on reaches the new cluster, but only for the hold timeout. <!-- R-PRX-64, R-PRX-65 -->
   When the hold times out during a long backlog, a poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
   A CIBA poll also waits, up to the hold timeout, while other logins of its realm are queued for the new cluster, as the proxy cannot tell which of their records it reads.

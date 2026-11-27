@@ -197,7 +197,7 @@ A client sends a `KEYCLOAK_IDENTITY` cookie, a token or a bearer token whose unv
 A client that sends a token request with the CIBA grant is held while any batch with a single-use record of the realm it names is queued, without naming anything secret. <!-- R-PRX-65, D-210 -->
 
 - Mitigation: the hold is active only while draining, and only delays: it never changes where a request goes or what it carries, and it waits only for the delivery of batches that are already queued; <!-- R-PRX-19, R-PRX-20 --> it reads only bodies within the token body limit, and a bearer header only up to its length limit; <!-- R-PRX-16, R-PRX-67 --> each hold ends after the hold timeout; the number of held requests is bounded, and beyond it requests are forwarded at once; <!-- R-PRX-21 --> the status counts holds and timeouts. <!-- R-PRX-22 -->
-- Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail like any request whose hold timed out <!-- L-2 -->; accepted, user decision.
+- Residual: during a backlog, an attacker can make other users' requests skip their hold by filling the held requests, which fail like any request whose hold timed out <!-- R-PRX-19 -->; accepted, user decision.
 
 ### TM-16 A tampered or stale state file
 
