@@ -602,8 +602,7 @@
                   "color": "transparent"
                 },
                 "1": {
-                  "text": "active",
-                  "color": "blue"
+                  "text": "active"
                 }
               }
             }
@@ -617,22 +616,20 @@
             },
             "properties": [
               {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "",
-                        "color": "transparent"
-                      },
-                      "1": {
-                        "text": "active",
-                        "color": "blue"
-                      }
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "blue",
+                      "value": 1
                     }
-                  }
-                ]
+                  ]
+                }
               }
             ]
           },
@@ -643,22 +640,20 @@
             },
             "properties": [
               {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "",
-                        "color": "transparent"
-                      },
-                      "1": {
-                        "text": "active",
-                        "color": "green"
-                      }
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
                     }
-                  }
-                ]
+                  ]
+                }
               }
             ]
           },
@@ -669,22 +664,20 @@
             },
             "properties": [
               {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "",
-                        "color": "transparent"
-                      },
-                      "1": {
-                        "text": "active",
-                        "color": "orange"
-                      }
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
                     }
-                  }
-                ]
+                  ]
+                }
               }
             ]
           },
@@ -695,22 +688,20 @@
             },
             "properties": [
               {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "",
-                        "color": "transparent"
-                      },
-                      "1": {
-                        "text": "active",
-                        "color": "orange"
-                      }
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
                     }
-                  }
-                ]
+                  ]
+                }
               }
             ]
           }
@@ -723,7 +714,8 @@
         "rowHeight": 0.8,
         "legend": {
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "showLegend": false
         }
       }
     },
