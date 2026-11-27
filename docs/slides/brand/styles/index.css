@@ -53,6 +53,7 @@ html.dark {
   font-size: 3.4rem;
   line-height: 1.15;
   margin-bottom: 1.5rem;
+  text-wrap: balance;
 }
 .slidev-layout ul, .slidev-layout ol { padding-left: 1.1em; }
 .slidev-layout li { margin: 0.4rem 0; line-height: 1.35; }

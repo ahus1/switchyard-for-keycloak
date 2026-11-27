@@ -33,7 +33,7 @@ section: The answer
 layout: statement
 ---
 
-# Switchyard makes a Keycloak upgrade less risky
+# Switchyard makes a Keycloak&nbsp;upgrade less risky
 
 No maintenance window, and rollback keeps users and sessions
 
@@ -237,7 +237,7 @@ section: Summary
 recap: true
 ---
 
-# Switchyard makes a Keycloak upgrade less risky
+# Switchyard makes a Keycloak&nbsp;upgrade less risky
 
 <!--
 Back to the answer from the start, with the three arguments that carry it.
