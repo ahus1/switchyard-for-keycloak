@@ -2,7 +2,8 @@
 // Runs the demo's cycle in a running sandbox and takes the decks' screenshots and the demo's video (R-SLD-15, D-248).
 // Usage: node media/scenario.mjs <sandbox.env> <console FIFO> <sandbox log> <output directory>
 // .github/scripts/ci-slides-media.sh starts the sandbox and calls it; for a trial run, PHASE_SECONDS shortens the phases,
-// DRAIN_SECONDS the drain of each switch, and LOAD_WORKERS sets the number of workers of the steady load.
+// DRAIN_SECONDS the drain of each switch, LOAD_WORKERS sets the number of workers of the steady load,
+// and PANELS picks the Grafana panels by name.
 import { chromium } from 'playwright-chromium'
 import { execFile } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -208,11 +209,19 @@ try {
   await status('06-status-green')
   await sleep(phaseSeconds * 1000)
 
+  step('change-on-green')
+  await page.fill('#lastName', 'Smith')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByText('Your account has been updated').waitFor({ timeout: 30_000 })
+  await account('07-account-green-changed')
+  await sleep(phaseSeconds * 1000)
+
   step('rollback-to-blue')
   await cutover('BLUE', drain)
   step('blue-again')
-  await account('07-account-blue-again')
-  await status('08-status-blue-again')
+  await account('08-account-blue-again')
+  if (await page.inputValue('#lastName') !== 'Smith') throw new Error('BLUE does not show the last name changed on GREEN')
+  await status('09-status-blue-again')
   await sleep(phaseSeconds * 1000)
   step('end')
 } catch (e) {
@@ -231,33 +240,42 @@ const panels = {
 }
 const from = (steps[0]?.at ?? Date.now()) - 30_000
 const to = (steps.at(-1)?.at ?? Date.now()) + 30_000
+// The replication lag from just before the switch, so the second it takes while GREEN starts does not set the scale.
+const fromSwitch = (steps.find(s => s.name === 'switch-to-green')?.at ?? from) - 30_000
+const panelFrom = { 'replication-lag': fromSwitch }
+// PANELS takes a comma-separated subset of the panels' names, or none, for a trial run
+const chosen = process.env.PANELS === undefined ? Object.keys(panels)
+  : process.env.PANELS.split(',').map(s => s.trim()).filter(Boolean)
+const shots = chosen.flatMap(name => ['GREEN', 'BLUE'].flatMap(target => ['light', 'dark'].map(theme => ({ name, target, theme }))))
 log('waiting for the last scrape')
-await sleep(20_000)
+// two of Prometheus' scrape intervals of 5 seconds
+await sleep(shots.length ? 10_000 : 0)
 // a narrow viewport at a high scale, so that the panel's text stays readable on a slide
 const grafana = await browser.newContext({ viewport: { width: 720, height: 360 }, deviceScaleFactor: 3 })
-const panelPage = await grafana.newPage()
-for (const [name, id] of Object.entries(panels)) {
-  for (const target of ['GREEN', 'BLUE']) {
-    for (const theme of ['light', 'dark']) {
-      const url = `${env.GRAFANA_URL}/d-solo/switchyard/switchyard?orgId=1&panelId=${id}&from=${from}&to=${to}`
-        + `&var-target=${target}&theme=${theme}&timezone=utc&hideLogo=true`
-      await panelPage.goto(url)
-      await panelPage.waitForLoadState('networkidle')
-      // older Grafana versions ignore hideLogo and show a badge over the panel's corner
-      await panelPage.evaluate(() => {
-        for (const el of document.querySelectorAll('body *')) {
-          if (el.childElementCount < 4 && el.textContent.trim().startsWith('Powered by')) {
-            let box = el
-            while (box && !['absolute', 'fixed'].includes(getComputedStyle(box).position)) box = box.parentElement
-            ;(box ?? el).style.display = 'none'
-          }
+async function panelWorker() {
+  const panelPage = await grafana.newPage()
+  for (let shot = shots.shift(); shot; shot = shots.shift()) {
+    const { name, target, theme } = shot
+    const url = `${env.GRAFANA_URL}/d-solo/switchyard/switchyard?orgId=1&panelId=${panels[name]}&from=${panelFrom[name] ?? from}&to=${to}`
+      + `&var-target=${target}&theme=${theme}&timezone=utc&hideLogo=true`
+    await panelPage.goto(url)
+    await panelPage.waitForLoadState('networkidle')
+    // older Grafana versions ignore hideLogo and show a badge over the panel's corner
+    await panelPage.evaluate(() => {
+      for (const el of document.querySelectorAll('body *')) {
+        if (el.childElementCount < 4 && el.textContent.trim().startsWith('Powered by')) {
+          let box = el
+          while (box && !['absolute', 'fixed'].includes(getComputedStyle(box).position)) box = box.parentElement
+          ;(box ?? el).style.display = 'none'
         }
-      })
-      await sleep(1500)
-      await panelPage.screenshot({ path: join(out, 'grafana', `${name}-${target.toLowerCase()}-${theme}.png`) })
-    }
+      }
+    })
+    await sleep(1500)
+    await panelPage.screenshot({ path: join(out, 'grafana', `${name}-${target.toLowerCase()}-${theme}.png`) })
   }
 }
+// four pages at once; Grafana renders each panel on its own
+await Promise.all(Array.from({ length: 4 }, panelWorker))
 await browser.close()
 
 writeFileSync(join(out, 'steps.json'), JSON.stringify({ from, to, steps, load }, null, 2) + '\n')

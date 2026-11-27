@@ -450,24 +450,29 @@ The advice names the next step with its command; the switch back to BLUE needs n
 section: Demo
 ---
 
-# Rolled back: BLUE serves again
+# Changed on GREEN, still there on BLUE
 
 <div class="sy-shot-note">
+<div class="sy-shot-pair">
 
-<Screenshot src="screenshots/status-blue.webp" alt="The proxy's status page after the rollback: mode BLUE, overall OK, and the advice that GREEN is ready to switch to again" />
+<Screenshot src="screenshots/account-green-changed.webp" alt="The account console on GREEN 26.8.2 after Alice changed her last name: the masthead shows Alice Smith" />
 
+<Screenshot src="screenshots/account-blue-again.webp" alt="The account console on BLUE 26.6.4 after the rollback, still logged in, the masthead showing Alice Smith" />
+
+</div>
 <div class="sy-note">
 
-The same switch, the other way.
+Alice changes her last name on GREEN.
 
-GREEN stays ready, so the upgrade can be tried again.
+After the rollback, BLUE shows it at the top right, in the same session.
 
 </div>
 </div>
 
 <!--
 Only if the live demo failed; skip it otherwise.
-The proxy's status page after the rollback, from the slides-media run, step 08-status-blue-again; the account console looks as it did before the switch, still logged in.
+The account console after the change on GREEN and after the rollback, from the slides-media run, steps 07-account-green-changed and 08-account-blue-again.
+GREEN's change reached BLUE all along, so the rollback loses nothing; the run checks that BLUE shows the new last name.
 -->
 
 ---
@@ -476,16 +481,16 @@ section: Demo
 
 <div class="sy-shot">
 
-<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag over the cycle: up to a second while GREEN starts, then a few milliseconds through both switches" />
+<Screenshot bare src="screenshots/replication-lag.webp" alt="Replication lag from just before the switch to GREEN until after the rollback: a few milliseconds throughout" />
 
-Replication lag stays at about 25 ms, except while GREEN starts
+Replication lag stays at about 25 ms, through the switch and back
 
 </div>
 
 <!--
-The panel Replication lag from the slides-media run, for the target GREEN.
-The queue holds what GREEN misses while it starts; once it is ready, the proxy delivers the backlog, and the lag falls back.
-From then on, even the 99th percentile stays at about 25 ms, through both switches.
+The panel Replication lag from the slides-media run, for the target GREEN, from 30 seconds before the switch.
+While GREEN starts, the queue holds what it misses, and the lag rises to a second; the range leaves that out, so the scale shows the switches.
+Even the 99th percentile stays at about 25 ms, through both switches.
 -->
 
 ---
