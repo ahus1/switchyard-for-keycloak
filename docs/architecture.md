@@ -302,6 +302,15 @@ It writes a temporary file in that directory, syncs it to disk and renames it ov
 The queue and the `seqId` counter stay in memory, and a graceful stop logs the batches it discards.
 The [spill](#the-spill-of-the-queue) only saves memory: the proxy empties its files when it starts, so a restart still loses the queue.
 
+## The indexes of the queue
+
+The queue keeps its batches in memory in indexes, so each operation costs O(1) or O(log n) with tens of thousands of batches queued. <!-- R-PRX-91 -->
+Every batch is in a chain, ordered by `seqId`, for each of its hold keys, and a batch is ready when it heads the chains of all its ordering keys; the claim takes the lowest ready `seqId` from a set of these.
+A batch in its retry delay waits in a separate map until the delay passes, and the counts, the oldest batch and the sign-out rules read their own indexes, not the queue.
+A batch leaves the queue in one place, which updates every index.
+Each batch has a future that completes when it ends, and the [hold](#the-hold) waits on the future of the last batch that names its keys, so an end releases it and nothing polls.
+One lock guards both queues, as each step under it is short.
+
 ## The spill of the queue
 
 The queue of the cluster that serves no traffic can grow for hours, for example while an operator builds that cluster from a clone, so beyond `switchyard.queue.memory-size` the proxy writes its batches to files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together.
@@ -407,6 +416,7 @@ The proxy reads keys from the request, each as the extension names it in a batch
 
 It reads them without checking signatures, because they only delay the request.
 While a batch queued for that cluster has one of the keys, the proxy holds the request, up to the hold timeout, and then forwards it.
+The hold waits for the end of the last such batch and asks again when it ends, as batches can end in any order, so it wakes on the event and not on a timer that checks the queue. <!-- R-PRX-91 -->
 
 ## The freeze at the proxy
 

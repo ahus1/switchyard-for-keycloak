@@ -40,6 +40,13 @@ For a trial run, `PHASE_SECONDS=5 DRAIN_SECONDS=5 LOAD_WORKERS=0 dev/ci.sh slide
 The `slides-media` workflow runs the same script on demand and keeps its output as an artifact for 7 days.
 The decks use the screenshots as described in the [slides' README](../../docs/slides/README.md).
 
+## The queue's reference store and scaling test
+
+`InMemoryEventStoreReference` in the proxy's tests is the queue as it was before its indexes: a plain list that each operation scans.
+`EventStoreEquivalenceTest` runs the same seeded random sequence of ingests, claims, completions, sign-outs and expiries on it and on the real store with a fake clock, and compares each answer and the state; the three differences it accepts are named in its comments.
+`-Dswitchyard.equivalence.sequences=N` runs more sequences, such as 3,000 for a long run.
+`EventStoreScalingTest` runs a fixed number of calls on a queue of 3,000 and on one of 30,000 batches, and fails when a call costs more than 5 times as much on the larger one; `-Dswitchyard.scaling.store=reference` runs it on the reference store, where it fails.
+
 ## Runtime budget
 
 Report the runtime after each full verify.

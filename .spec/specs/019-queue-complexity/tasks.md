@@ -1,6 +1,6 @@
 # 019 Queue complexity: tasks
 
-Status: approved; in implementation.
+Status: accepted; all tasks done.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then the reference and the equivalence test, which guard every later change, then the indexes, the counts, the logout rules, the hold, its span, the scaling test and the closing.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -12,7 +12,8 @@ A change that users or operators notice adds its line to the release notes in th
 
 ## Handover
 
-Next: T-256.
+All tasks are done, and the feature is accepted.
+Open: the spill's writer and reader threads are not in the scaling test's threaded run; `D-264` is revisited if a soak test shows a cost.
 T-250 keeps the chains as a `TreeSet` by `seqId` per hold key, not a linked list, since a successor in a linked set is not found in O(1); the plan's chains of `D-256` mean this.
 T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, as the proxy module has no extended profile; the default is 60 sequences of 400 steps.
 
@@ -67,7 +68,7 @@ T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, a
   Prerequisites: T-254.
   Done when: the peer review's findings are handled, the test passes and fails against the reference store, it takes no more than a few seconds or runs in the extended profile, and the plan's notes record the measurement and the decision on the lock.
 
-- [ ] **T-256 Guides and closing.**
+- [x] **T-256 Guides and closing.**
   The operations guide's section on the hold (an event releases it, the span shows the wait), the architecture guide's queue, the testing guide's reference store and scaling test, the code map, the threat model if a flooded queue's cost changes, the roadmap and the release notes, each reviewed against the feature's commits.
   Prerequisites: T-255.
   Done when: markdownlint, lychee and `CheckIds.java` pass, the extended tests are green, and the spec, plan and tasks are accepted with all tasks done.
