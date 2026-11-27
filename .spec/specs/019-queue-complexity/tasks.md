@@ -12,7 +12,7 @@ A change that users or operators notice adds its line to the release notes in th
 
 ## Handover
 
-Next: T-254.
+Next: T-255.
 T-250 keeps the chains as a `TreeSet` by `seqId` per hold key, not a linked list, since a successor in a linked set is not found in O(1); the plan's chains of `D-256` mean this.
 T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, as the proxy module has no extended profile; the default is 60 sequences of 400 steps.
 
@@ -54,7 +54,7 @@ T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, a
   Prerequisites: T-252.
   Done when: `RequestHoldTest` covers the release on the event, the timeout, the overflow and the cancelled waiter; no callback runs under the lock; the end-to-end tests of the hold stay green.
 
-- [ ] **T-254 The hold's span.**
+- [x] **T-254 The hold's span.**
   The child span `switchyard hold` with the target, the number of keys and the outcome, its `ERROR` status for `timeout` and `overflow`, and up to 10 links to the ingest spans of the batches it waits for, in place of the two attributes of the server span (`R-TRC-8`); a line in the release notes' Upgrading section for the attributes that go.
   Prerequisites: T-253.
   Done when: `RequestHoldTest` and `TracingTest` cover the span, its status and its links, and the end-to-end test that reads Jaeger finds the span in a held request's trace.

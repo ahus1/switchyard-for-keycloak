@@ -54,7 +54,7 @@ class HoldTest {
 
     private static final int BLUE_PORT = 19191;
     private static final int GREEN_PORT = 19192;
-    private static final AttributeKey<String> HOLD_OUTCOME = AttributeKey.stringKey("switchyard.hold.outcome");
+    private static final AttributeKey<String> HOLD_OUTCOME = AttributeKey.stringKey("switchyard.outcome");
     private static final Duration HOLD_TIMEOUT = Duration.ofSeconds(1);
 
     public static class Profile implements QuarkusTestProfile {
@@ -186,7 +186,7 @@ class HoldTest {
     }
 
     @Test
-    void recordsTheHoldOnThePublicRequestsServerSpan() throws Exception {
+    void recordsTheHoldAsAChildOfThePublicRequestsServerSpan() throws Exception {
         spans.reset();
         long seqId = queue(user, "other-" + UUID.randomUUID());
         var response = get("KEYCLOAK_IDENTITY=" + jwt("{\"sub\":\"" + user + "\"}"));
@@ -195,12 +195,16 @@ class HoldTest {
         deliver(seqId);
         assertEquals(204, response.get(5, TimeUnit.SECONDS).statusCode());
 
-        awaitHeld(() -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getAttributes().get(HOLD_OUTCOME) != null));
-        var held = spans.getFinishedSpanItems().stream().filter(s -> s.getAttributes().get(HOLD_OUTCOME) != null).toList();
+        awaitHeld(() -> spans.getFinishedSpanItems().stream().anyMatch(s -> s.getName().equals("switchyard hold")));
+        var held = spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals("switchyard hold")).toList();
         assertEquals(1, held.size());
-        assertEquals("released", held.getFirst().getAttributes().get(HOLD_OUTCOME));
-        assertTrue(held.getFirst().getAttributes().get(AttributeKey.longKey("switchyard.hold.millis")) >= 100);
-        assertTrue(held.getFirst().getKind() == io.opentelemetry.api.trace.SpanKind.SERVER, "the hold is on the request's server span");
+        var span = held.getFirst();
+        assertEquals("released", span.getAttributes().get(HOLD_OUTCOME));
+        assertEquals("GREEN", span.getAttributes().get(AttributeKey.stringKey("switchyard.target")));
+        assertEquals(1L, span.getAttributes().get(AttributeKey.longKey("switchyard.hold.keys")));
+        assertTrue(span.getEndEpochNanos() - span.getStartEpochNanos() >= 100_000_000L);
+        assertTrue(spans.getFinishedSpanItems().stream().anyMatch(s -> s.getSpanContext().getSpanId().equals(span.getParentSpanId())
+                && s.getKind() == io.opentelemetry.api.trace.SpanKind.SERVER), "the hold is a child of the request's server span");
     }
 
     @Test

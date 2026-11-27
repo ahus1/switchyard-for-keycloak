@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -1028,6 +1030,26 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 }
             }
             return Optional.ofNullable(latest).map(entry -> entry.ended);
+        }
+    }
+
+    @Override
+    public List<Context> blockingContexts(ClusterName target, Set<String> keys, int max) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            Map<Long, Context> found = new TreeMap<>(Comparator.reverseOrder());
+            for (String key : keys) {
+                TreeSet<Entry> chain = queue.chains.get(key);
+                if (chain == null) {
+                    continue;
+                }
+                int taken = 0;
+                for (Iterator<Entry> latest = chain.descendingIterator(); latest.hasNext() && taken < max; taken++) {
+                    Entry entry = latest.next();
+                    found.put(entry.seqId, entry.context);
+                }
+            }
+            return found.values().stream().limit(max).toList();
         }
     }
 

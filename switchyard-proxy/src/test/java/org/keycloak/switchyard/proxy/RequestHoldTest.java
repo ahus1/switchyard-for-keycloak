@@ -14,6 +14,11 @@ import java.util.concurrent.TimeUnit;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import org.junit.jupiter.api.AfterAll;
@@ -40,6 +45,10 @@ class RequestHoldTest {
     private final MeterRegistry registry = new SimpleMeterRegistry();
     private final InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
 
+    private final InMemorySpanExporter spans = InMemorySpanExporter.create();
+    private final Tracing tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
+            SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
+
     private RequestHold hold(String maxRequests) {
         Map<String, String> properties = new HashMap<>(ConfigTest.REQUIRED);
         properties.put("switchyard.hold.timeout", "150ms");
@@ -50,6 +59,7 @@ class RequestHoldTest {
         hold.config = config;
         hold.store = store;
         hold.metrics = ProxyMetricsTest.create(registry, config, store);
+        hold.tracing = tracing;
         return hold;
     }
 
@@ -127,6 +137,20 @@ class RequestHoldTest {
         assertEquals(1, held("GREEN", "timeout"));
         assertEquals(0, held("GREEN", "released"));
         assertEquals(0, hold.current(ClusterName.GREEN));
+    }
+
+    @Test
+    void theHoldSpanLinksTheIngestSpansOfTheBatchesItWaitsForAndFailsOnATimeout() throws Exception {
+        io.opentelemetry.context.Context queued = tracing.startIngest(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"), io.opentelemetry.context.Context.root());
+        store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"), 100, new SwitchyardEventStore.Limits(1 << 20, 1 << 20, false), false, queued);
+
+        wait(hold("10").await(ClusterName.GREEN, Set.of("u:a")));
+
+        var span = spans.getFinishedSpanItems().stream().filter(s -> s.getName().equals("switchyard hold")).findFirst().orElseThrow();
+        assertEquals("timeout", span.getAttributes().get(Tracing.OUTCOME));
+        assertEquals(io.opentelemetry.api.trace.StatusCode.ERROR, span.getStatus().getStatusCode());
+        assertEquals(1, span.getLinks().size());
+        assertEquals(Span.fromContext(queued).getSpanContext().getSpanId(), span.getLinks().getFirst().getSpanContext().getSpanId());
     }
 
     private static String jwt(String payload) {

@@ -239,6 +239,11 @@ public interface SwitchyardEventStore {
      */
     Optional<CompletionStage<Void>> blocking(ClusterName target, Set<String> keys);
 
+    /** The ingest span contexts of up to {@code max} of the batches that {@link #blocking} could wait for, the latest first, for the links of a hold's span (R-TRC-8). */
+    default List<Context> blockingContexts(ClusterName target, Set<String> keys, int max) {
+        return List.of();
+    }
+
     /** Whether a pending or in-flight batch of the target has any of the {@code keys} (D-25, R-PRX-19). */
     default boolean hasOpen(ClusterName target, Set<String> keys) {
         return blocking(target, keys).isPresent();

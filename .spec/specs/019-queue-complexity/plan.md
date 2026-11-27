@@ -146,3 +146,14 @@ The first step keeps the one lock; the scaling test (`R-TST-10`) and a measureme
 - The oracle test passes where its sequences do not reach a state; the sequences mix every operation and the extended profile runs more.
 - The futures add an object per queued batch, and a completed future with no waiters is cheap; at the default `64M` and the smallest batches, about 32,000 of them.
 - A hold now wakes on an end and asks again; a batch that ends and is replaced by one with the same key in the same moment makes the hold ask again, which costs a lookup, and the hold's timeout bounds the loop.
+
+## Results of the peer review
+
+A review by another model family (`gpt-6.2-sol`) of the whole diff found seven points.
+
+- Fixed: a timed-out hold kept its state alive through its registration on a pending batch; cancelling a waiter now drops its action.
+- Fixed: a timeout that fires before the waiter is set, which only happens off the request's context, as in unit tests, no longer fails.
+- Not fixed, as the old store behaved the same: a request that disconnects keeps its hold slot until the timeout, and the cutover's spill check is not atomic with an ingest that holds stale limits.
+- Not fixed: concurrent `flush` calls may complete another operation's futures; the waiters only schedule work on a context and never block, so no progress depends on which thread completes them.
+- Not fixed: a retry promoted from `backoff` is not checked again against a clock that moves backwards; retries use the wall clock, as before.
+- To check in T-255: the logout prune finds snapshots by the envelope's keys, and the reference by the items' fields; the equivalence test's sequences use envelopes that name every key.

@@ -57,6 +57,9 @@ public class RequestHold {
     @Inject
     ProxyMetrics metrics;
 
+    @Inject
+    Tracing tracing;
+
     private final Map<ClusterName, Counters> counters = new EnumMap<>(ClusterName.class);
 
     public RequestHold() {
@@ -91,14 +94,34 @@ public class RequestHold {
         if (c.current.incrementAndGet() > config.hold().maxRequests()) {
             c.current.decrementAndGet();
             c.overflows.incrementAndGet();
-            record(Span.current(), 0, "overflow");
+            tracing.endHold(tracing.startHold(target, keys.size(), List.of()), "overflow");
             return Future.succeededFuture();
         }
         c.held.incrementAndGet();
-        Hold hold = new Hold(target, keys, c, vertx.getOrCreateContext(), Span.current(), System.nanoTime());
+        Span span = tracing.startHold(target, keys.size(), tracing.enabled() ? store.blockingContexts(target, keys, Tracing.MAX_HOLD_LINKS) : List.of());
+        Hold hold = new Hold(target, keys, c, vertx.getOrCreateContext(), span);
         hold.timer = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> hold.finish(true));
         hold.waitFor(blocking.get());
         return hold.done.future();
+    }
+
+    /**
+     * The registration on a batch's stage; a cancelled waiter is skipped when the stage completes, and is not removed from it (R-PRX-98).
+     * Cancelling drops the action, so the registration no longer keeps the hold, its span and its context alive.
+     */
+    private static final class Waiter {
+        private volatile Runnable action;
+
+        void fire() {
+            Runnable a = action;
+            if (a != null) {
+                a.run();
+            }
+        }
+
+        void cancel() {
+            action = null;
+        }
     }
 
     /**
@@ -111,34 +134,24 @@ public class RequestHold {
         private final Counters counters;
         private final Context context;
         private final Span span;
-        private final long start;
         final Promise<Void> done = Promise.promise();
         long timer;
         private boolean finished;
         private Waiter waiter;
 
-        Hold(ClusterName target, Set<String> keys, Counters counters, Context context, Span span, long start) {
+        Hold(ClusterName target, Set<String> keys, Counters counters, Context context, Span span) {
             this.target = target;
             this.keys = keys;
             this.counters = counters;
             this.context = context;
             this.span = span;
-            this.start = start;
-        }
-
-        /** The registration on a batch's stage; a cancelled waiter is skipped when the stage completes, and is not removed from it (R-PRX-98). */
-        private final class Waiter {
-            volatile boolean cancelled;
         }
 
         void waitFor(CompletionStage<Void> stage) {
             Waiter current = new Waiter();
             waiter = current;
-            stage.whenComplete((v, e) -> {
-                if (!current.cancelled) {
-                    context.runOnContext(x -> next());
-                }
-            });
+            current.action = () -> context.runOnContext(x -> next());
+            stage.whenComplete((v, e) -> current.fire());
         }
 
         private void next() {
@@ -158,7 +171,9 @@ public class RequestHold {
                 return;
             }
             finished = true;
-            waiter.cancelled = true;
+            if (waiter != null) {
+                waiter.cancel();
+            }
             boolean timedOut = expired && store.blocking(target, keys).isPresent();
             vertx.cancelTimer(timer);
             if (timedOut) {
@@ -166,18 +181,9 @@ public class RequestHold {
             }
             metrics.held(target, timedOut);
             counters.current.decrementAndGet();
-            record(span, (System.nanoTime() - start) / 1_000_000, timedOut ? "timeout" : "released");
+            tracing.endHold(span, timedOut ? "timeout" : "released");
             done.complete();
         }
-    }
-
-    /**
-     * Adds the hold to the public request's server span (R-TRC-5): {@code released} when no open batch names the request any longer,
-     * {@code timeout} when the hold timeout passed first, and {@code overflow} (with no wait) when too many requests were already held.
-     */
-    private static void record(Span span, long millis, String outcome) {
-        span.setAttribute("switchyard.hold.millis", millis);
-        span.setAttribute("switchyard.hold.outcome", outcome);
     }
 
     /** The ordering keys {@code u:<sub>} and {@code s:<sid>} that the identity cookie names (R-PRX-20). */
