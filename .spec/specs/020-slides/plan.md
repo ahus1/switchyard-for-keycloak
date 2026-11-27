@@ -1,6 +1,6 @@
 # 020 Slides: technical plan
 
-Status: draft; not reviewed.
+Status: accepted.
 
 This plan covers what the [spec](spec.md) leaves to build after the exploration: the decision makers' deck, the conference talk, the checks in CI, the license and the living review questions.
 It changes no code of Switchyard's modules.
@@ -110,7 +110,7 @@ Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid
 | `D-245` | The theme offers named slide types, with the Bento Grid as the anchor for boxes, and emojis as pictograms by audience: none for decision makers, one per tile or item elsewhere. | A run of bullet lists bores; a named layout gives the author, the reviewer and an agent the same picture, and its criticism a review question; pictograms help recognition without carrying meaning alone. | Bullet lists only, plain but monotonous; emojis everywhere or nowhere, which ignores the audience; icons from an icon font, which adds a dependency for what the emoji font gives. |
 | `D-246` | Node.js pinned exactly in a root `.nvmrc`, which the docs and `slides` jobs read and the tools job keeps current. | One version for CI and developers, and a deck that builds the same in years; the file is the convention version managers and `setup-node` read, and the tools job's issue makes an update visible, as for the other tools. | `engines` in `package.json`, which npm only warns about; a major version in the workflow, which drifts from the developer's. |
 
-They go into `.spec/decisions.md` once the plan is approved.
+They are in the [decision log](../../decisions.md).
 
 ## Requirement → verification mapping
 
