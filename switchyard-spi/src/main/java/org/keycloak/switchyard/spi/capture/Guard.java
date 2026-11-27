@@ -28,9 +28,9 @@ import org.keycloak.switchyard.spi.SwitchyardMetrics;
 /**
  * Locks the stored rows of users and sessions in a transaction of its own and runs a read and send under the lock, so the
  * batches of one user or session leave the cluster one at a time, each reading what its predecessors committed
- * (R-SPI-28 … R-SPI-30, D-38).
+ * (R-SPI-28 … R-SPI-30, D-38); the apply locks the rows of its batch the same way (R-DLV-18, D-265).
  */
-class Guard {
+public class Guard {
 
     private static final Logger LOG = Logger.getLogger(Guard.class);
     private static final long FIRST_BACKOFF_MILLIS = 5;
@@ -45,7 +45,7 @@ class Guard {
 
     /** The work in the guard's transaction; {@code rows} is {@code null} when it runs without the lock. */
     @FunctionalInterface
-    interface Work {
+    public interface Work {
         void run(KeycloakSession session, RealmModel realm, Rows rows);
     }
 
@@ -53,7 +53,7 @@ class Guard {
      * The rows that the guard locked: user IDs, and session IDs with their form.
      * Under A-2, a session without a row is gone, even if a node's cache still has it (R-SPI-32).
      */
-    record Rows(Set<String> users, Set<String> sessions) {
+    public record Rows(Set<String> users, Set<String> sessions) {
 
         static String key(String sessionId, boolean offline) {
             return (offline ? "1:" : "0:") + sessionId;
@@ -80,7 +80,7 @@ class Guard {
      * Retries the lock until {@code deadlineNanos} and runs the work under it; returns {@code false} if the lock could not be
      * taken in time, so the work did not run. The work does not run if the realm no longer exists.
      */
-    boolean run(KeycloakSession origin, String realmId, Collection<String> users, Collection<String> sessions, long deadlineNanos, Work work) {
+    public boolean run(KeycloakSession origin, String realmId, Collection<String> users, Collection<String> sessions, long deadlineNanos, Work work) {
         long start = System.nanoTime();
         SwitchyardMetrics metrics = this.metrics;
         List<String> userIds = users.stream().distinct().sorted().toList();
@@ -124,7 +124,7 @@ class Guard {
     }
 
     /** Runs the work in a transaction of its own without a lock (R-SPI-31, R-SPI-43). */
-    void unguarded(KeycloakSession origin, String realmId, Work work) {
+    public void unguarded(KeycloakSession origin, String realmId, Work work) {
         transaction(origin, realmId, (session, realm) -> {
             if (realm != null) {
                 work.run(session, realm, null);

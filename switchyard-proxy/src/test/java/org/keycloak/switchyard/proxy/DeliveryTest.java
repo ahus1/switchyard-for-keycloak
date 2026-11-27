@@ -53,6 +53,7 @@ import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /** Delivery against in-process Vert.x stubs of each cluster's apply endpoint and capture endpoint (R-DLV-1 … R-DLV-8). */
 class DeliveryTest {
@@ -75,6 +76,7 @@ class DeliveryTest {
         final List<Integer> clientPorts = new CopyOnWriteArrayList<>();
         final List<String> authorizations = new CopyOnWriteArrayList<>();
         final List<String> traceparents = new CopyOnWriteArrayList<>();
+        final List<String> applyBys = new CopyOnWriteArrayList<>();
         final Map<String, Promise<Integer>> gates = new ConcurrentHashMap<>();
         volatile Function<String, Integer> auto = label -> 204;
         volatile String body422 = "{\"error\":\"not_applicable\",\"item\":1,\"reason\":\"nope\"}";
@@ -105,6 +107,7 @@ class DeliveryTest {
                     clientPorts.add(request.connection().remoteAddress().port());
                     authorizations.add(request.getHeader("Authorization"));
                     traceparents.add(request.getHeader("traceparent"));
+                    applyBys.add(request.getHeader(WireHeaders.APPLY_BY));
                     arrivalTimes.computeIfAbsent(label, k -> new CopyOnWriteArrayList<>()).add(System.nanoTime());
                     arrivals.add(label);
                     Integer status = auto == null ? null : auto.apply(label);
@@ -345,6 +348,20 @@ class DeliveryTest {
         assertEquals(List.of("retry", "applied"), delivers.stream().map(s -> s.getAttributes().get(Tracing.OUTCOME)).toList());
         assertTrue(delivers.stream().allMatch(s -> s.getParentSpanId().equals(ingest.getSpanId())));
         assertEquals(delivers.stream().map(s -> "00-" + TRACE_ID + "-" + s.getSpanId() + "-01").toList(), greenStub.traceparents);
+    }
+
+    @Test
+    void tellsTheTargetTheTimeAfterWhichItMustNotApply() throws Exception {
+        greenStub.ready = true;
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+        long before = System.currentTimeMillis();
+
+        assertEquals(DeliveryOutcome.APPLIED, get(toGreen("u", "x")).outcome());
+
+        long applyBy = Long.parseLong(greenStub.applyBys.getFirst());
+        // the default request timeout of 30 s, less the margin of 5 s
+        assertTrue(applyBy >= before + 25_000 && applyBy <= System.currentTimeMillis() + 25_000, "apply by " + (applyBy - before) + " ms after the send");
+        assertEquals(2_000, Deliverer.applyBy(0, Duration.ofSeconds(4)), "half of a request timeout shorter than 10 s");
     }
 
     @Test

@@ -10,6 +10,12 @@ public final class WireHeaders {
     /** The Switchyard version of the extension that sends a batch, or answers an apply or capture request (R-STA-9). */
     public static final String SWITCHYARD_VERSION = "Switchyard-Version";
 
+    /**
+     * The time in epoch milliseconds after which the target must not apply the batch of an apply request, as the proxy may have given up on the
+     * request by then (R-DLV-18, D-265).
+     */
+    public static final String APPLY_BY = "Switchyard-Apply-By";
+
     private WireHeaders() {
     }
 }

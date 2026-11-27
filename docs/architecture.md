@@ -99,6 +99,20 @@ If the lock cannot be taken in time, the extension sends the batch without it an
 A batch whose users and sessions have no stored rows, for example for a user without import who has no local data and sessions kept only in memory, has nothing to lock and is unguarded as well.
 A batch that holds only single-use records or revoked tokens carries only what its transaction wrote and needs no lock.
 
+### The apply's fence
+
+The proxy retries a delivery whose request timed out, and then delivers the later batches of the same user, while the first request may still run in Keycloak, for example after it waited for a worker thread.
+If the first request applied last, it would overwrite the newer state.
+The extension fences each apply against that:
+
+1. The proxy sends with each attempt the header `Switchyard-Apply-By`: the time of the send plus the request timeout, less 5 seconds for the clocks and the commit.
+2. The extension applies the batch in a transaction of its own and first locks the rows of the batch's users and sessions, as the race guard does, with a lock that doesn't wait and a retry with backoff until that time.
+3. With the rows locked, it checks the time once more; past it, or without the lock in time, it rolls back and answers `503` with `apply_too_late`, and the proxy retries.
+
+A later batch of the same user waits for the lock until an earlier apply that started in time has committed, and an earlier apply that gets the rows only after a later one is past its time and changes nothing.
+The extension answers only after its transaction has committed.
+Users and sessions without stored rows, such as new users or users without import, are protected only by the time.
+
 ### Kinds of items
 
 The proxy's rules treat the item types of a batch in three kinds:

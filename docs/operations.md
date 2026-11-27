@@ -127,6 +127,7 @@ Before you install anything, check that your deployment keeps these during the m
 - Start `GREEN` from a database clone of `BLUE` taken after every `BLUE` node records, see [Wake before an upgrade](#wake-before-an-upgrade).
 - Don't rotate, add or reprioritize realm keys; the clone shares them, so tokens from one cluster are valid on the other.
 - Give both clusters the same public hostname (`--hostname`), so the token issuer and the cookies are the same.
+- Keep the clocks of the proxy and of every Keycloak node in sync, for example with NTP: a cluster refuses a batch that it would apply after the time the proxy gives it, and a token issued on one cluster is checked on the other.
 - Give both clusters the same user federation backends, for example the same LDAP directory, and keep them reachable from both; a user of a user federation is the same user on both clusters only if both see the same entry.
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.

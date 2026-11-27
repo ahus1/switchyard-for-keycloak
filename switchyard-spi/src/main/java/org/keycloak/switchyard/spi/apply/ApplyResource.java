@@ -8,9 +8,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,6 +39,8 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.LogValues;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.SwitchyardPayload;
@@ -46,6 +52,7 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.Guard;
 import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
 
@@ -60,6 +67,9 @@ final class ApplyResource implements RealmResourceProvider {
     private static final Logger LOG = Logger.getLogger(ApplyResource.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final RateLimit FAILED_AUTHENTICATIONS = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
+    private static final RateLimit LATE_APPLIES = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
+    // its lock waits are not the capture's, so it counts none (R-MET-7)
+    private static final Guard FENCE = new Guard();
 
     private final KeycloakSession session;
     private final Optional<SwitchyardConfig> config;
@@ -84,18 +94,19 @@ final class ApplyResource implements RealmResourceProvider {
     @Path("apply")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
-    public Response apply(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, byte[] body) {
+    public Response apply(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @HeaderParam(WireHeaders.APPLY_BY) String applyBy, byte[] body) {
         if (!authorized("apply", authorization)) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         // R-TRC-3: a child of the span that Keycloak's HTTP server continued from the delivery
         Span span = Tracing.startApply(session);
         try (Scope ignored = span.makeCurrent()) {
-            Response response = applyBatch(body);
+            Response response = applyBatch(body, applyBy);
             metrics().applied(response.getStatus());
             Tracing.outcome(span, switch (response.getStatus()) {
                 case 204 -> "applied";
                 case 422 -> "not_applicable";
+                case 503 -> "too_late";
                 default -> "invalid";
             });
             return versioned(response);
@@ -166,10 +177,14 @@ final class ApplyResource implements RealmResourceProvider {
         return versioned(json(200, DatabaseFactsReader.read(session)));
     }
 
-    private Response applyBatch(byte[] body) {
-        session.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
-        CaptureContext.applying(session);
+    private Response applyBatch(byte[] body, String applyByHeader) {
         RealmModel realm = session.getContext().getRealm();
+        Long applyBy;
+        try {
+            applyBy = applyByHeader == null ? null : Long.valueOf(applyByHeader.trim());
+        } catch (NumberFormatException e) {
+            return error(400, "invalid_request", null, "the header " + WireHeaders.APPLY_BY + " must be a time in epoch milliseconds");
+        }
         SwitchyardBatch batch;
         try {
             batch = MAPPER.readValue(body, SwitchyardBatch.class);
@@ -203,17 +218,92 @@ final class ApplyResource implements RealmResourceProvider {
                 return notApplicable(i, "keyId " + batch.keyId() + ": " + e.getMessage());
             }
         }
-        BatchApplier applier = new BatchApplier(session, realm, batch.sourceVersion(), metrics());
-        for (int i = 0; i < items.size(); i++) {
-            try {
-                applier.apply(items.get(i));
-            } catch (NotApplicableException | ModelException e) {
-                LOG.warnf("Rejected batch %s from %s for realm %s at item %d: %s", batch.batchId(), batch.sourceCluster(), realm.getName(), i,
-                        e.getMessage());
-                return notApplicable(i, e.getMessage());
+        boolean[] ran = {false};
+        Guard.Work work = (applying, applyingRealm, rows) -> {
+            if (applyBy != null && System.currentTimeMillis() > applyBy) {
+                throw new TooLate();
             }
+            ran[0] = true;
+            applying.setAttribute(Switchyard.MIRROR_INBOUND_APPLY, Boolean.TRUE);
+            CaptureContext.applying(applying);
+            BatchApplier applier = new BatchApplier(applying, applyingRealm, batch.sourceVersion(), metrics());
+            for (int i = 0; i < items.size(); i++) {
+                try {
+                    applier.apply(items.get(i));
+                } catch (NotApplicableException | ModelException e) {
+                    throw new Rejected(i, e.getMessage());
+                }
+            }
+        };
+        try {
+            if (applyBy == null) {
+                FENCE.unguarded(session, realm.getId(), work);
+            } else {
+                // R-DLV-18, D-265: the rows first, so a later batch of the same user or session waits for this one; then the time
+                long left = applyBy - System.currentTimeMillis();
+                if (left <= 0 || !FENCE.run(session, realm.getId(), users(items), sessions(items), System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(left), work)) {
+                    return tooLate(batch, realm, applyBy);
+                }
+            }
+        } catch (TooLate e) {
+            return tooLate(batch, realm, applyBy);
+        } catch (Rejected e) {
+            LOG.warnf("Rejected batch %s from %s for realm %s at item %d: %s", batch.batchId(), batch.sourceCluster(), realm.getName(), e.item,
+                    e.getMessage());
+            return error(422, "not_applicable", e.item, e.getMessage());
+        }
+        if (!ran[0]) {
+            return error(422, "not_applicable", null, "the realm " + realm.getName() + " no longer exists");
         }
         return Response.noContent().build();
+    }
+
+    private static Set<String> users(List<SwitchyardPayload> items) {
+        Set<String> users = new LinkedHashSet<>();
+        items.stream().map(SwitchyardPayload::userId).filter(Objects::nonNull).forEach(users::add);
+        return users;
+    }
+
+    private static Set<String> sessions(List<SwitchyardPayload> items) {
+        Set<String> sessions = new LinkedHashSet<>();
+        for (SwitchyardPayload item : items) {
+            String id = switch (item) {
+                case SessionSync sync -> sync.sessionId();
+                case SessionLogout logout -> logout.sessionId();
+                default -> null;
+            };
+            if (id != null) {
+                sessions.add(id);
+            }
+        }
+        return sessions;
+    }
+
+    private Response tooLate(SwitchyardBatch batch, RealmModel realm, long applyBy) {
+        long late = System.currentTimeMillis() - applyBy;
+        if (LATE_APPLIES.allow("late")) {
+            LOG.warnf("Refused batch %s from %s for realm %s, as it could not apply before %s (%d ms late), so the proxy will retry it;"
+                            + " if this repeats, check that the clocks of the proxy and of this cluster agree; further refusals are not logged for a minute",
+                    batch.batchId(), batch.sourceCluster(), realm.getName(), WireHeaders.APPLY_BY, Math.max(0, late));
+        }
+        return error(503, "apply_too_late", null, "the batch could not apply before " + WireHeaders.APPLY_BY);
+    }
+
+    /** The apply passed the time of {@link WireHeaders#APPLY_BY} after it locked the rows; it rolls the attempt back. */
+    private static final class TooLate extends RuntimeException {
+        TooLate() {
+            super(null, null, false, false);
+        }
+    }
+
+    /** An item that cannot apply; it rolls the attempt back. */
+    private static final class Rejected extends RuntimeException {
+        final int item;
+
+        Rejected(int item, String reason) {
+            super(reason, null, false, false);
+            this.item = item;
+        }
     }
 
     private SwitchyardMetrics metrics() {

@@ -26,10 +26,10 @@ The wire format gains two optional fields (`D-265`, `D-267`); as both sides of a
 
 This part depends on Keycloak's internals and runs in the main loop.
 
-- **Apply fence** (`R-DLV-18`, `D-265`): `ApplyResource.applyBatch`, after it opened the items and before it applies any, locks the rows of the batch's users in `USER_ENTITY` and of its persistent sessions in ID order, with the statements of `Guard` and a lock timeout of the time left until `Switchyard-Apply-By`.
-  It then reads the clock: past the time, or without the locks in time, it rolls back and answers `503` with the code `apply_too_late`, and logs one `WARN` line per minute with the batch and how late it was.
-  A later batch of the same user or session that the proxy sends after the timeout waits for the locks, so the earlier apply commits or rolls back first.
-  A batch without the header, such as one from a test, applies as today.
+- **Apply fence** (`R-DLV-18`, `D-265`): `ApplyResource.applyBatch`, after it opened the items, applies them through `Guard.run` in a transaction of its own per attempt: it locks the rows of the batch's users and sessions in ID order without waiting, as the race guard does (`D-38`), and retries with backoff until `Switchyard-Apply-By`.
+  With the rows locked, it reads the clock: past the time, or without the locks in time, it rolls back and answers `503` with the code `apply_too_late`, and logs one `WARN` line per minute with the batch and how late it was.
+  A later batch of the same user or session that the proxy sends after the timeout waits for the locks, so the earlier apply commits or rolls back first; the answer follows the commit.
+  A batch without the header, such as one from a test, applies in a transaction of its own without the locks.
 - **User fields** (`R-APL-30`, `D-266`): `UserWriter.scalars` writes `email`, `firstName`, `lastName` and `federationLink` also when the item carries them empty, which clears them; the task checks every other nullable field of `UserUpsert` and `FederatedUserUpsert` against `SnapshotReader`, and writes empty those that the reader always fills.
   A federation link that names no component is refused as today; an empty one unlinks the user.
 - **Session notes** (`R-APL-31`, `D-268`): `SessionWriter.update` removes the user session's notes that the item does not carry, except `mirrored_from_peer`, and `upsertClientSessions` does the same for each client session's notes, and sets its action and redirect URI also when they are empty.
@@ -63,7 +63,7 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 ## switchyard-e2e and tests
 
 - `ApplyIT` (`R-TST-17`): checks the known event right after the mixed batch, and the target's send counter before and after.
-- `ApplyIT` (`R-DLV-18`): holds a batch's apply on the user's row with a database lock past its `Switchyard-Apply-By`, sends the next batch of the same user, releases the lock, and checks that the first answers `503` and the user shows the second batch's state.
+- `ApplyIT` (`R-DLV-18`): holds the user's row with a database lock past a batch's `Switchyard-Apply-By`, checks that the batch answers `503` at its time and changes nothing, releases the lock, and checks that the user's next batch applies and that a batch past its time is refused at once.
 - `DrainingIT` (`R-TST-11`): holds the late batch's apply with a lock on the user's row, as `aHeldDispatchOfARequestToBlueDelaysTheSwitch` does, and checks that the mode stays draining until the lock is released.
 - `MultiNodeIT` (`R-TST-12`): the profile writes must succeed, each write sets a distinct value, and the final state on both clusters equals the value of the write with the highest `seqId`, which the test reads from the proxy's ingest answers.
 - `FlowsIT` (`R-TST-13`, `R-TST-14`): a new test switches and rolls back with rotation on and `refreshTokenMaxReuse` 0, checking that the latest token works on each cluster and a used one is refused; the logout race accepts only the refusal `invalid_grant` and checks that at least one race produced a refresh batch, through the proxy's ingest counter.
@@ -81,10 +81,10 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 
 ## Decisions
 
-- **D-265** The apply locks its users' and sessions' rows first and refuses a batch past the time that the proxy sets in `Switchyard-Apply-By`.
+- **D-265** The apply locks its users' and sessions' rows first, in a transaction of its own per attempt with the race guard's lock that does not wait and its backoff, and refuses a batch past the time that the proxy sets in `Switchyard-Apply-By`.
   Why: the lock makes a later batch of the same user wait for the earlier apply, and the time refuses an apply that starts after the proxy gave up on it; together they keep the order of `R-DLV-2` without storage on the target.
   The time is absolute, so the clocks must agree within the margin of five seconds, as tokens issued on one cluster and checked on the other already need.
-  Alternatives: a fence table of the last `seqId` applied per key, which needs a table of Switchyard's own in Keycloak's database and a stream identity that survives a restart of the proxy; a time relative to the receipt, which misses the time the request waits in Keycloak before it runs; a limitation only, rejected as the overwrite is silent; a field in the body, rejected as the time belongs to each attempt and not to the batch, and the body is a bare list of items that would need an envelope.
+  Alternatives: a fence table of the last `seqId` applied per key, which needs a table of Switchyard's own in Keycloak's database and a stream identity that survives a restart of the proxy; a time relative to the receipt, which misses the time the request waits in Keycloak before it runs; a limitation only, rejected as the overwrite is silent; a lock timeout of the time left in the request's transaction, rejected as `D-38` found lock timeouts above zero not portable, and a failed lock without one leaves a PostgreSQL transaction unusable (found in T-257); a field in the body, rejected as the time belongs to each attempt and not to the batch, and the body is a bare list of items that would need an envelope.
   Revisit if the clocks cannot be kept in sync, or if a target applies batches of users without a row, such as users without import, out of order in practice.
 - **D-266** An empty field in a user snapshot clears the field on the target, for the fields that the reader always fills.
   Why: the snapshot is the whole state (`D-26`), and both sides run the same release, so an empty field means empty, not unknown.
@@ -138,7 +138,9 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 ## Risks
 
 - The apply's deadline (`D-265`) refuses every batch when a cluster's clock runs more than five seconds ahead of the proxy's: the failed batches show in the status and the `WARN` lines name the clock, and the operations guide names the cause.
-- Locking rows before the apply may wait on a live write of the same user on the target; the lock's timeout is the time left until `Switchyard-Apply-By`, so it answers before the proxy gives up.
+- Locking rows before the apply may wait on a live write of the same user on the target; it retries only until `Switchyard-Apply-By`, so it answers before the proxy gives up.
+- The fence's row locks turn an apply that changes nothing, such as a user snapshot that equals the target's state, into a write: on PostgreSQL the lock is written to the row and the commit waits for the write-ahead log, as for the capture's guard (`D-38`).
+  A performance test is to measure it (user input); if it costs too much, an apply could compare the snapshot before it locks, or use the database's advisory locks where they exist.
 - The task of `D-268` may find notes that Keycloak sets on the target alone and that the snapshot must not remove; it lists them in the plan before the code.
 - A hold's registrations on a batch that stays undelivered while its target is not ready accumulate after their requests time out, as the queue's review noted; `R-PRX-98` accepts them until the batch ends, and the batch's expiry counts only ready time.
   This plan does not change it; the living documents' review lists it as a limitation if the task of `R-PRX-98` cannot remove the registration with the cancellation.

@@ -13,11 +13,12 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 
 ## Handover
 
-Next: T-257, the apply's fence, in the main loop.
+T-257 is done: the apply locks its rows through the race guard's `Guard.run` in a transaction of its own per attempt, as the plan's lock timeout was not portable (`D-265`).
+Next: T-258, the cleared user fields and the replaced session notes, in the main loop.
 
 ## Tasks
 
-- [ ] **T-257 The apply's fence.**
+- [x] **T-257 The apply's fence.**
   `WireHeaders.APPLY_BY`; the row locks in ID order and the deadline in `ApplyResource.applyBatch`, with the `503` `apply_too_late` and its `WARN` line; the header and the retry in `Deliverer` (`R-DLV-18`, `D-265`); the operations guide on the clocks, the architecture guide's section on delivery, the reference's code, and the release notes' Fixes and Upgrading lines.
   Done when: the plan's `ApplyIT` and `DeliveryTest` cases for `R-DLV-18` pass, and the full verify is green.
 

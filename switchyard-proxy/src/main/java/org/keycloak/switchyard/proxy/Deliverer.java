@@ -30,6 +30,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * Sends one claimed batch to the target's apply endpoint and records the result in the store (R-DLV-3 … R-DLV-5).
@@ -39,6 +40,7 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 public class Deliverer {
 
     private static final Logger LOG = Logger.getLogger(Deliverer.class);
+    private static final long APPLY_MARGIN_MILLIS = 5_000;
 
     private final Vertx vertx;
     private final SwitchyardConfig config;
@@ -126,6 +128,7 @@ public class Deliverer {
             var request = client.postAbs(applyUrl(target, queued))
                     .putHeader("Authorization", "Bearer " + config.secret())
                     .putHeader("Content-Type", "application/json")
+                    .putHeader(WireHeaders.APPLY_BY, String.valueOf(applyBy(System.currentTimeMillis(), config.delivery().requestTimeout())))
                     .timeout(config.delivery().requestTimeout().toMillis());
             tracing.headers(span).forEach(request::putHeader);
             response = request.sendBuffer(Buffer.buffer(mapper.writeValueAsBytes(queued.batch())));
@@ -134,6 +137,15 @@ public class Deliverer {
         }
         return response.transform(result -> Future.succeededFuture(finish(target, queued, span, started, result.succeeded() ? result.result() : null,
                 result.cause())));
+    }
+
+    /**
+     * The time after which the target must not apply the batch: before the proxy gives up on the request, by five seconds for the clocks and the
+     * commit, or by half a request timeout shorter than ten seconds (R-DLV-18, D-265).
+     */
+    static long applyBy(long now, Duration requestTimeout) {
+        long timeout = requestTimeout.toMillis();
+        return now + timeout - Math.min(APPLY_MARGIN_MILLIS, timeout / 2);
     }
 
     private String applyUrl(ClusterName target, QueuedBatch queued) {

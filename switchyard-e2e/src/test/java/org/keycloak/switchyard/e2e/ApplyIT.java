@@ -11,8 +11,10 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.apply;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.post;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.releaseInDatabase;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -32,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -513,6 +516,42 @@ class ApplyIT {
         UserUpsert missingRole = basic(userId, username, null, null, null, null, true, null, List.of("no-such-role"));
         assertEquals(422, apply(target, secret, batch(missingRole)).statusCode());
         assertTrue(target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).isEmpty(), "nothing left behind");
+    }
+
+    /** R-DLV-18: a batch that cannot lock its user's row before its time answers 503 and changes nothing, and the user's next batch applies. */
+    @Test
+    void batchThatCannotApplyInTimeIsRefused() {
+        String secret = environment.secrets().switchyardSecret();
+        String userId = UUID.randomUUID().toString();
+        String username = "late-" + userId;
+        assertApplied(apply(target, secret, batch(basic(userId, username, "first@example.org", true, null, null, true, null, List.of()))));
+        UserUpsert stale = basic(userId, username, "stale@example.org", true, null, null, true, null, List.of());
+
+        CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase, "SELECT 1 FROM user_entity WHERE id = '" + userId + "' FOR UPDATE", "8.5");
+        long started = System.currentTimeMillis();
+        HttpResponse<String> refused;
+        try {
+            refused = apply(target, secret, batch(stale), started + 1_000);
+        } finally {
+            releaseInDatabase(environment::queryGreenDatabase, "8.5", lock);
+        }
+
+        assertEquals(503, refused.statusCode(), refused.body());
+        assertEquals("apply_too_late", read(refused.body()).get("error").asText());
+        assertTrue(System.currentTimeMillis() - started < 8_000, "the apply gave up at its time, not when the lock ended");
+        assertEquals("first@example.org", email(username));
+
+        assertApplied(apply(target, secret, batch(basic(userId, username, "next@example.org", true, null, null, true, null, List.of())),
+                System.currentTimeMillis() + 25_000));
+        assertEquals("next@example.org", email(username));
+
+        HttpResponse<String> past = apply(target, secret, batch(stale), System.currentTimeMillis() - 1);
+        assertEquals(503, past.statusCode(), past.body());
+        assertEquals("next@example.org", email(username));
+    }
+
+    private static String email(String username) {
+        return target.admin().get("/" + SwitchyardEnvironment.REALM + "/users?exact=true&username=" + username).get(0).get("email").asText();
     }
 
     @Test

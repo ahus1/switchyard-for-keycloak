@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * The one environment of the test JVM, with the proxy in mode {@code BLUE} and both clusters running (D-12).
@@ -221,8 +222,13 @@ final class SharedEnvironment {
 
     /** POSTs a batch to the SPI apply endpoint of a node, as the proxy does. */
     static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch) {
+        return apply(node, secret, batch, null);
+    }
+
+    /** POSTs a batch to the SPI apply endpoint of a node with the time after which it must not apply, as the proxy does (R-DLV-18). */
+    static HttpResponse<String> apply(KeycloakNode node, String secret, SwitchyardBatch batch, Long applyBy) {
         try {
-            return post(node, secret, JSON.writeValueAsString(batch));
+            return post(node, secret, JSON.writeValueAsString(batch), applyBy);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -230,10 +236,17 @@ final class SharedEnvironment {
 
     /** POSTs a raw body to the SPI apply endpoint of a node. */
     static HttpResponse<String> post(KeycloakNode node, String secret, String body) {
+        return post(node, secret, body, null);
+    }
+
+    private static HttpResponse<String> post(KeycloakNode node, String secret, String body, Long applyBy) {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(node.baseUrl() + "/realms/" + SwitchyardEnvironment.REALM + "/switchyard/apply"))
                 .header("Content-Type", "application/json")
                 .timeout(Duration.ofSeconds(30))
                 .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (applyBy != null) {
+            request.header(WireHeaders.APPLY_BY, applyBy.toString());
+        }
         if (secret != null) {
             request.header("Authorization", "Bearer " + secret);
         }
