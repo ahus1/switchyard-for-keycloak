@@ -234,7 +234,7 @@ public class CheckIds {
         Pattern style = Pattern.compile("\\bstyle\\s*=");
         Pattern classes = Pattern.compile("\\bclass\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
         Pattern pictogram = Pattern.compile("<noto-");
-        Pattern allowed = Pattern.compile("div|SwitchyardLogo|Screenshot|noto-[a-z0-9-]+");
+        Pattern allowed = Pattern.compile("div|SwitchyardLogo|Screenshot|SwitchCycle|noto-[a-z0-9-]+");
         Path decisionMakers = SLIDES.resolve("decision-makers.md");
         for (Path file : markdown(SLIDES)) {
             List<String> lines = Files.readAllLines(file);
@@ -255,7 +255,7 @@ public class CheckIds {
                     while (element.find()) {
                         String attributes = element.group();
                         if (!allowed.matcher(element.group(1)).matches()) {
-                            errors.add(where + "the element " + element.group(1) + "; a deck uses div, SwitchyardLogo, Screenshot and <noto-…> pictograms only (R-SLD-14, D-244, D-247)");
+                            errors.add(where + "the element " + element.group(1) + "; a deck uses div, SwitchyardLogo, Screenshot, SwitchCycle and <noto-…> pictograms only (R-SLD-14, D-244, D-247, D-249)");
                         }
                         if (style.matcher(attributes).find()) {
                             errors.add(where + "a style attribute in " + element.group(1) + "; use a sy- class of the theme (R-SLD-14, D-244)");

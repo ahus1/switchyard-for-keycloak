@@ -1,0 +1,516 @@
+---
+theme: default
+title: Upgrading Keycloak without downtime, and back
+colorSchema: auto
+aspectRatio: 16/9
+canvasWidth: 1280
+fonts:
+  provider: none
+  sans: Barlow
+  serif: Barlow Condensed
+  mono: JetBrains Mono
+mdc: true
+addons:
+  - "@/brand"
+layout: cover
+deck: Upgrading Keycloak without downtime
+---
+
+<SwitchyardLogo class="sy-logo-cover" />
+
+Upgrading Keycloak without downtime, and back
+
+Two clusters, one proxy, and a rollback that keeps your users' changes
+
+<!--
+About 1 minute.
+Introduce yourself.
+Who in the room has upgraded Keycloak to a new minor version? Who needed a maintenance window for it?
+Target time for this talk: 26 minutes, of which the demo takes 5; it fits a slot of 30 to 40 minutes with questions.
+-->
+
+---
+layout: agenda
+section: Agenda
+---
+
+# Three acts
+
+<!--
+About 30 seconds.
+Today: why a Keycloak upgrade needs a window.
+The idea: what if both versions ran at once, and how Switchyard keeps them in sync.
+The way back: how a rollback keeps what users changed.
+-->
+
+---
+layout: section
+agenda: true
+section: Today
+question: Why an upgrade window?
+answer: The new version migrates the database
+---
+
+# Why an upgrade window?
+
+The new version migrates the database
+
+<!--
+About 15 seconds.
+-->
+
+---
+section: Today
+---
+
+# Today: stop, migrate, and restore a backup to go back
+
+<div class="sy-timeline">
+
+1. **Announce** The maintenance window _days ahead_
+2. **Stop** Nobody logs in _the window starts_
+3. **Back up** The database _minutes_
+4. **Migrate** The new version changes the schema _minutes_
+5. **Verify** Then open the doors _your call_
+6. **Restore** If it fails: the backup, without the changes since _the way back_
+
+</div>
+
+<!--
+About 1.5 minutes.
+A minor or major Keycloak version migrates the database schema at its first start, so the old and the new version cannot share one database.
+Rolling updates work between patch releases; for minor and major versions, the cluster stops.
+The way back is the backup: every login, password change and new user since then is gone, which is why teams postpone upgrades.
+-->
+
+---
+layout: statement
+section: Today
+---
+
+# What if both versions ran at once?
+
+Each on its own database, kept in sync
+
+<!--
+About 1 minute.
+Blue-green deployments solve this for stateless applications; Keycloak is not stateless: users, credentials and sessions change with every login.
+So two clusters need their users and sessions kept in sync, in both directions, so that either one can serve the next request.
+-->
+
+---
+layout: section
+agenda: true
+section: The idea
+question: How do two versions stay in sync?
+answer: An extension reports each change, a proxy replays it
+---
+
+# How do two versions stay in sync?
+
+An extension reports each change, a proxy replays it
+
+<!--
+About 15 seconds.
+-->
+
+---
+src: ./shared/how-it-works.md
+---
+
+---
+section: The idea
+---
+
+# The extension reports each user change after the commit
+
+<div class="sy-bento">
+<div class="sy-tile sy-tile-hero">
+
+### <noto-cookie class="sy-icon" />Sessions
+
+Logins, refreshes and offline sessions, with their IDs, so tokens stay valid on the other cluster
+
+</div>
+<div class="sy-tile sy-tile-wide">
+
+### <noto-bust-in-silhouette class="sy-icon" />Users
+
+Profiles, roles, groups and federation links
+
+</div>
+<div class="sy-tile">
+
+### <noto-key class="sy-icon" />Credentials
+
+Passwords, OTP and passkeys
+
+</div>
+<div class="sy-tile">
+
+### <noto-door class="sy-icon" />Logouts
+
+Ended on both clusters
+
+</div>
+</div>
+
+<!--
+About 1.5 minutes.
+The extension is a Keycloak provider in each node of both clusters; it reads what a transaction changed while the transaction runs, and sends it to the proxy after the commit, as one batch.
+A login does not wait for the other cluster: the send has a short timeout and fails open.
+Also kept in sync: events, consents, identity provider links, and single-use records such as used action tokens, so a token used on one cluster cannot be replayed on the other.
+Not kept in sync: the configuration, which the proxy freezes during the upgrade; more on that in a moment.
+-->
+
+---
+section: The idea
+---
+
+# The proxy numbers each batch and delivers it in order
+
+```mermaid
+sequenceDiagram
+    participant B as BLUE
+    participant P as Proxy
+    participant G as GREEN
+    B->>B: Login commits
+    B->>P: Batch of the transaction
+    P->>P: Next number, queued for GREEN
+    P-->>B: Accepted
+    P->>G: Delivered once GREEN is ready
+    G->>G: Applied, not reported back
+```
+
+<!--
+About 1.5 minutes.
+Keycloak nodes never number batches; the proxy does, so there is one order across all nodes of a cluster.
+The queue holds the batches while GREEN is not running: during the clone and the upgrade, which take minutes to hours; it spills to encrypted files on disk.
+The proxy delivers a user's batches one at a time, in order, and only when the target reports ready.
+GREEN marks what it applies as coming from its peer, so it never sends it back: no echo loop.
+-->
+
+---
+section: Challenge
+---
+
+# If the queue outgrows memory, spill to disk
+
+```mermaid
+flowchart LR
+    blue["BLUE<br/>changes all day"] -->|"batches 1, 2, 3 …"| memory[("Memory<br/>the lowest numbers")]
+    memory -->|"full: this one and<br/>all later ones"| files[("Encrypted files")]
+    files -->|"read back<br/>before the switch"| memory
+    memory -->|"in order, once ready"| green["GREEN<br/>down for hours"]
+    class blue blue
+    class green green
+```
+
+<!--
+About 1.5 minutes.
+The queue of the cluster that serves no traffic grows for as long as an operator needs to build it, hours for a large database.
+Beyond the memory size, the proxy writes the batches to encrypted files, up to a maximum for memory and files together.
+Once a batch for a target spills, every later batch for that target follows it until the spill is read back, so memory holds the lowest numbers and no batch passes another.
+The files are scratch space, not a store: the proxy deletes them at its start, so they need no format that survives a version and no recovery.
+Only the cluster that serves no traffic spills, and the switch waits until its spill is read back.
+-->
+
+---
+section: Challenge
+---
+
+# If both clusters must agree, send state in one order
+
+<div class="sy-bento">
+<div class="sy-tile sy-tile-hero">
+
+### <noto-input-numbers class="sy-icon" />One sequencer
+
+The proxy numbers every batch; Keycloak nodes never do
+
+</div>
+<div class="sy-tile sy-tile-wide">
+
+### <noto-camera class="sy-icon" />State, not changes
+
+The next batch heals one that went missing
+
+</div>
+<div class="sy-tile">
+
+### <noto-locked class="sy-icon" />A row lock
+
+Nodes of one cluster send in commit order
+
+</div>
+<div class="sy-tile">
+
+### <noto-hourglass-not-done class="sy-icon" />A hold
+
+A request waits for its own batch
+
+</div>
+</div>
+
+<!--
+About 2 minutes.
+Keycloak nodes never number batches; the proxy is the single sequencer, and delivers the batches that share a user or a session in order, the others in parallel.
+Two nodes of one cluster can commit in one order and reach the proxy in the other: after the commit, the extension locks the user's rows, reads them and sends the batch, so the order at the proxy matches the order of the snapshots.
+A batch carries the user's or session's state, not the change, so a later batch repairs whatever an earlier one missed; the price is that the last write wins.
+While draining, a refresh can reach GREEN before the batch of its session: the proxy reads the user and the session from the request and holds it until that batch is delivered, at most the hold timeout.
+Each wait has a limit; when it runs out, Switchyard lets the request go on, counts it, and a later change or a resync heals it: availability before consistency, but never silently.
+-->
+
+---
+section: Challenge
+---
+
+# If the configuration must not change, refuse the edits
+
+<div class="sy-code-note">
+
+```http {1,2}
+PUT /admin/realms/acme/clients/7c1f…
+HTTP/1.1 409 Conflict
+
+{"errorMessage": "This change is paused
+  while Keycloak is being upgraded; …
+  (reference 3f9a2c1d)"}
+```
+
+<div class="sy-note">
+
+Rules per Keycloak version decide each admin write.
+
+Unknown endpoints fail closed.
+
+</div>
+</div>
+
+<!--
+About 1.5 minutes.
+While Switchyard records, the proxy refuses writes to realm settings, clients, roles, groups, organizations, identity providers and flows; users and sessions stay open.
+Realm keys stay your job: don't add, rotate or reprioritize them during the window.
+So nobody has to police the freeze: an admin who tries an edit gets a refusal with a reference that the proxy's log explains.
+Why at the proxy, not inside Keycloak: Keycloak writes structural data itself during logins, such as a client's registered nodes, so a wrapper inside would break logins; and the proxy sees every request in one place, independent of Keycloak's internals, which change between versions.
+Extensions' own endpoints: the operator classifies them in a rules file as open or frozen; unknown writes are refused.
+The price: traffic that bypasses the proxy is not checked, so all admin traffic goes through it during the upgrade.
+-->
+
+---
+section: The idea
+clicks: 4
+---
+
+# The switch drains for a minute, and users don't notice
+
+<SwitchCycle />
+
+<!--
+About 1 minute.
+New logins go to GREEN at once; a login that started on BLUE finishes there, for a minute by default.
+A request that depends on a batch still in the queue waits for it, at most the hold timeout, so it finds its session on GREEN.
+The proxy refuses a switch to a cluster that is not ready or has a backlog.
+-->
+
+---
+section: Demo
+---
+
+# Demo: a user stays logged in across the switch
+
+1. Log in to the account console on BLUE
+2. Start GREEN on a clone, on the new version
+3. Switch to GREEN, and reload
+4. Change the profile on GREEN
+5. Roll back to BLUE, and find the change
+
+<!--
+About 5 minutes.
+Before the talk: start the sandbox with dev/sandbox.sh, and open the account console and Grafana in two tabs.
+1. Open http://localhost:8080/realms/switchyard/account/ and log in as alice with password; the logo shows BLUE and its version.
+2. Type rebuild-green in the sandbox console; while it starts, show the queue in Grafana; wait for "GREEN is running."
+3. Run dev/cutover.sh GREEN 5s, then reload the account console: still logged in, the logo shows GREEN.
+4. Change the last name and save.
+5. Run dev/cutover.sh BLUE 0s, then reload: still logged in on BLUE, with the new last name.
+If the demo fails, the next slides show each step.
+-->
+
+---
+section: Demo
+---
+
+# Still logged in, now on GREEN
+
+<div class="sy-shot-note">
+
+<Screenshot src="screenshots/example-mode.svg" alt="Placeholder: the account console after the switch, its logo showing GREEN" />
+
+<div class="sy-note">
+
+The same session, served by the new version.
+
+</div>
+</div>
+
+<!--
+About 30 seconds, only if the live demo failed; skip it otherwise.
+Placeholder: the account console after the switch, from the slides-media run, 05-account-green.
+-->
+
+---
+section: Demo
+---
+
+<div class="sy-shot">
+
+<Screenshot src="screenshots/example-lag.svg" alt="Placeholder: replication lag over the cycle, low on BLUE, rising while GREEN starts, low again after the drain" />
+
+</div>
+
+Replication lag stays below a second, except while GREEN starts
+
+<!--
+About 1 minute.
+Placeholder: the panel Replication lag from the slides-media run, for the target GREEN.
+The queue holds what GREEN misses while it starts; once it is ready, the proxy delivers the backlog, and the lag falls back.
+-->
+
+---
+layout: section
+agenda: true
+section: The way back
+question: How do I roll back?
+answer: Switch back, and keep every change
+---
+
+# How do I roll back?
+
+Switch back, and keep every change
+
+<!--
+About 15 seconds.
+-->
+
+---
+section: The way back
+---
+
+# A rollback is the same switch, with GREEN's changes kept
+
+<div class="sy-compare">
+<div>
+
+### A restore
+
+- Stops Keycloak again
+- Loses the changes since the backup
+- Is final
+
+</div>
+<div>
+
+### A rollback with Switchyard
+
+- One call, users stay logged in
+- Keeps the changes made on GREEN
+- Can switch forward again
+
+</div>
+</div>
+
+<!--
+About 1.5 minutes.
+After the switch, GREEN's changes flow back to BLUE the same way, so BLUE stays current.
+A rollback is not a downgrade: BLUE still runs the old version on its own database.
+Keep the rollback open until the new version has seen a full cycle of your traffic, such as the month-end runs.
+-->
+
+---
+src: ./shared/timeline.md
+---
+
+---
+section: Fit
+---
+
+# What Switchyard asks of you, and what it is not
+
+<div class="sy-cats">
+<div>
+
+### <noto-snowflake class="sy-icon" />Frozen by its proxy
+
+- Realm settings
+- Clients and roles
+- Groups and orgs
+- Flows and IdPs
+
+</div>
+<div>
+
+### <noto-hammer-and-wrench class="sy-icon" />Needs
+
+- Its extension on both
+- A database clone
+- All traffic via its proxy
+- No direct DB writes
+
+</div>
+<div>
+
+### <noto-no-entry class="sy-icon" />Is not
+
+- Multi-region
+- Permanent
+- Active-active
+- A config sync
+
+</div>
+</div>
+
+<!--
+About 1.5 minutes.
+Frozen: Switchyard syncs users and sessions, not the configuration; the proxy refuses edits to realm settings, clients, roles, groups, organizations, identity providers and flows while it records.
+Realm keys stay your job: don't add, rotate or reprioritize them during the window.
+Not synced: user-managed access and workflows.
+The proxy is a single instance while Switchyard records, by design.
+Needs: the Switchyard extension in each Keycloak of both clusters; GREEN starts from a clone of BLUE's database taken after BLUE records; browsers, applications and admins all go through the proxy; users change through Keycloak, its APIs and its user federations, not directly in the database, and periodic LDAP syncs run only on the active cluster.
+Not multi-region: each change reaches the other cluster before the request completes; not permanent: it runs for an upgrade; not active-active: each user is served by one cluster at a time.
+Supported: Keycloak 26.6, 26.7 and 26.8, each path tested every night.
+-->
+
+---
+layout: agenda
+section: Summary
+recap: true
+---
+
+# Upgrade Keycloak without a window, and keep the way back
+
+<!--
+About 30 seconds.
+Today: the new version migrates the database, so the cluster stops and a rollback restores a backup.
+The idea: two clusters on their own databases, an extension that reports each change, and a proxy that replays it in order.
+The way back: the same switch, with every change kept.
+-->
+
+---
+layout: cover
+---
+
+<SwitchyardLogo class="sy-logo-end" />
+
+# Try it in the sandbox
+
+<div />
+
+[github.com/ahus1/switchyard](https://github.com/ahus1/switchyard#switchyard)
+
+In preview: tell us what breaks and [what you need](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
+
+<!--
+About 1 minute.
+The sandbox runs both clusters, the proxy, Prometheus, Grafana and Jaeger on one machine with one command.
+The feedback page lists the questions where your experience decides what Switchyard does next.
+-->

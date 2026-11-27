@@ -6,6 +6,7 @@ Their rules for content and style are in the [specification](../../.spec/specs/0
 | Deck | Length | Audience |
 | --- | --- | --- |
 | [`pitch.md`](pitch.md) | 3 minutes | Anyone who runs Keycloak, as an elevator pitch |
+| [`conference.md`](conference.md) | 26 minutes with a live demo, plus questions | Keycloak administrators and developers at a conference: today's upgrade, the mechanics, the way back |
 | [`decision-makers.md`](decision-makers.md) | 12 minutes, plus questions | Those who approve a Keycloak upgrade: risk, effort, fit and evidence |
 | [`slide-types.md`](slide-types.md) | — | Authors: the gallery of slide types, each with when to use it in its notes |
 
@@ -61,6 +62,7 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Wide screenshot | A time series that needs the slide's width | `sy-shot` with `<Screenshot src="screenshots/NAME.webp" alt="…" />` and one line below | Tufte style |
 | Screenshot with notes | A square panel that needs a why | `sy-shot-note` with a `Screenshot` and a `sy-note` | Tufte style |
 | Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
+| Cycle of the switch | BLUE to GREEN and back, step by step | `<SwitchCycle />` with `clicks: 4` in the slide's front matter; each click moves one step; the one exception to Mermaid | — |
 
 A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.
 Find the names on [icones.js.org](https://icones.js.org/collection/noto); the build bundles only those a deck uses.
