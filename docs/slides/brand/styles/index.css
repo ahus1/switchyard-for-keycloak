@@ -98,6 +98,8 @@ html.dark {
 .sy-shot { padding-top: 0.78rem; }
 .sy-shot .sy-screenshot { width: 100%; }
 .sy-shot p { margin-top: 0.8rem; color: var(--sy-muted); }
+/* Slidev puts a 4px margin around its code wrapper, which would start the code below the note and the boxes of other slides */
+.sy-code-note { --slidev-code-margin: 0; }
 .sy-code-note pre.shiki { margin-top: 0; }
 .sy-code-note .sy-note { margin-top: 0; }
 .slidev-layout .sy-timeline ol { list-style: none; margin: 2.4rem 0 0 12.5px; padding: 0 0 0 21px; border-left: 2px solid var(--sy-rule); }
@@ -163,3 +165,5 @@ html.dark {
 
 /* a pictogram before its label, about the label's cap height: Noto's emojis as SVG, so they look the same everywhere */
 .slidev-layout .sy-icon { width: 0.9em; height: 0.9em; vertical-align: -0.1em; margin-right: 0.3em; }
+/* centred over the bullets below, with the caption starting where their text does */
+.slidev-layout .sy-cats .sy-icon { width: 1.8rem; height: 1.8rem; vertical-align: -0.5rem; margin-left: -0.35rem; margin-right: 0.75rem; }
