@@ -54,7 +54,7 @@ Out of scope:
 
 - **R-APL-30** WHEN applying a `USER_UPSERT` or a `FEDERATED_USER_UPSERT`, THE SPI SHALL clear on the target each field of the user that the snapshot carries empty, such as the email, the first and last name and the federation link, so the target's user matches the snapshot (`D-26`).
   The plan lists every nullable field of the snapshot and checks each.
-- **R-APL-31** WHEN applying a `SESSION_SYNC` for an existing session, THE SPI SHALL remove the notes of the user session and of its client sessions that the item does not carry, and clear a client session's action that the item carries empty, keeping only the target's own note `mirrored_from_peer`.
+- **R-APL-31** WHEN applying a `SESSION_SYNC` for an existing session, THE SPI SHALL remove the notes of the user session and of its client sessions that the item does not carry, and clear a client session's action and redirect URI that the item carries empty, so the session's notes equal the snapshot's.
 - **R-SPI-71** WHEN the SPI reads a user's consents, THE SPI SHALL tell a client from a client scope by the kind of the stored grant, not by its name, so a client whose ID equals a scope's name replicates as a client.
 - **R-RSY-10** WHEN a resync sends its batch to the proxy, THE SPI SHALL not hold the guard's row locks for longer than a live dispatch does (`R-SPI-28`), so live writes of the same users wait no longer during a resync than they do otherwise.
 

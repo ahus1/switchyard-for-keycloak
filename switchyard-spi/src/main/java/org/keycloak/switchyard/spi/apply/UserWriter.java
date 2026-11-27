@@ -152,30 +152,31 @@ final class UserWriter {
         }
     }
 
+    // R-APL-30, D-266: the reader always fills the email, the names, the creation time and the federation link, so null there means empty
     private void scalars(UserModel user, UserUpsert item) {
-        if (item.email() != null) {
+        if (!Objects.equals(item.email(), user.getEmail())) {
             user.setEmail(item.email());
         }
         if (item.emailVerified() != null) {
             user.setEmailVerified(item.emailVerified());
         }
-        if (item.firstName() != null) {
+        if (!Objects.equals(item.firstName(), user.getFirstName())) {
             user.setFirstName(item.firstName());
         }
-        if (item.lastName() != null) {
+        if (!Objects.equals(item.lastName(), user.getLastName())) {
             user.setLastName(item.lastName());
         }
         if (item.enabled() != null) {
             user.setEnabled(item.enabled());
         }
-        if (item.createdTimestamp() != null) {
+        if (!Objects.equals(item.createdTimestamp(), user.getCreatedTimestamp())) {
             user.setCreatedTimestamp(item.createdTimestamp());
         }
         if (item.notBefore() != null) {
             session.users().setNotBeforeForUser(realm, user, item.notBefore());
         }
-        if (item.federationLink() != null) {
-            if (realm.getComponent(item.federationLink()) == null) {
+        if (!Objects.equals(item.federationLink(), user.getFederationLink())) {
+            if (item.federationLink() != null && realm.getComponent(item.federationLink()) == null) {
                 throw new NotApplicableException("user federation provider " + item.federationLink() + " does not exist");
             }
             user.setFederationLink(item.federationLink());

@@ -13,8 +13,8 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 
 ## Handover
 
-T-257 is done: the apply locks its rows through the race guard's `Guard.run` in a transaction of its own per attempt, as the plan's lock timeout was not portable (`D-265`).
-Next: T-258, the cleared user fields and the replaced session notes, in the main loop.
+T-258 is done: the apply clears the user's fields that the reader always fills, and replaces the sessions' notes; no code set `mirrored_from_peer`, so `R-APL-31` and `D-268` lost their exception (`D-268`).
+Next: T-259, the client's own consent and the resync's timeout, in the main loop.
 
 ## Tasks
 
@@ -22,7 +22,7 @@ Next: T-258, the cleared user fields and the replaced session notes, in the main
   `WireHeaders.APPLY_BY`; the row locks in ID order and the deadline in `ApplyResource.applyBatch`, with the `503` `apply_too_late` and its `WARN` line; the header and the retry in `Deliverer` (`R-DLV-18`, `D-265`); the operations guide on the clocks, the architecture guide's section on delivery, the reference's code, and the release notes' Fixes and Upgrading lines.
   Done when: the plan's `ApplyIT` and `DeliveryTest` cases for `R-DLV-18` pass, and the full verify is green.
 
-- [ ] **T-258 Cleared user fields and replaced session notes.**
+- [x] **T-258 Cleared user fields and replaced session notes.**
   `UserWriter.scalars` and the check of every nullable field of `UserUpsert` and `FederatedUserUpsert` against `SnapshotReader` (`R-APL-30`, `D-266`); `SessionWriter`'s notes, actions and redirect URIs (`R-APL-31`, `D-268`), after listing in the plan the notes that Keycloak sets on the target alone, if any.
   Prerequisites: T-257, as both change `ApplyResource`'s callers.
   Done when: the plan's `ApplyIT` cases for `R-APL-30` and `R-APL-31` pass, and the full verify is green.

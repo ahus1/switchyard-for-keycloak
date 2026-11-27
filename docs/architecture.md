@@ -252,7 +252,7 @@ The apply sets the protocol of each client session that it creates to its client
 A SAML single logout changes the user session's state to `LOGGING_OUT`, keeps the application that started it in the user session's notes, and marks each client session it reaches, all without an event. <!-- R-SML-3, D-184 -->
 The extension registers a Hibernate listener on the stored rows of user and client sessions, which compares the old and the new data of each updated row and adds the session to the request's batch when one of these changed.
 The batch is sent when the request's Keycloak session closes, after the commit, because Keycloak writes the rows while it commits.
-The item carries the session's state, and the apply writes the state and the notes that differ, so the other cluster continues an open logout from where the first one stopped and asks the applications not yet reached once more.
+The item carries the session's state, and the apply writes the state and replaces the notes of the user session and its client sessions with the item's, so the other cluster continues an open logout from where the first one stopped and asks the applications not yet reached once more.
 Online sessions that Keycloak keeps only in memory have no rows, so their state stays on the cluster that changed it. <!-- L-34 -->
 
 ## Encrypted items

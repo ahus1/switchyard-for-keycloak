@@ -227,6 +227,28 @@ class ApplyIT {
         assertEquals(fromNodeBefore, accepted(peer), "an applied batch produces no batch");
     }
 
+    /** R-APL-30: the reader always fills these fields, so an empty one clears the field on the target. */
+    @Test
+    void emptyFieldsClearTheUsersFields() {
+        String secret = environment.secrets().switchyardSecret();
+        String userId = UUID.randomUUID().toString();
+        UserUpsert filled = with(full(userId, "fay-" + userId, 0, List.of(), Map.of(), List.of(), List.of(), List.of(), null, null, null), null, null,
+                null, null, null, null, SwitchyardEnvironment.TEST_FEDERATION_ID, null);
+        assertEquals(204, apply(target, secret, batch(filled)).statusCode());
+        String path = "/" + SwitchyardEnvironment.REALM + "/users/" + userId;
+        JsonNode user = target.admin().get(path);
+        assertEquals(List.of("fay-" + userId + "@example.org", "Dora", "Explorer", SwitchyardEnvironment.TEST_FEDERATION_ID),
+                List.of(user.path("email").asText(), user.path("firstName").asText(), user.path("lastName").asText(), user.path("federationLink").asText()));
+
+        UserUpsert cleared = new UserUpsert(userId, filled.username(), null, false, null, null, true, null, List.of(), 0, null, Map.of(), List.of(),
+                List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), null, null);
+        assertApplied(apply(target, secret, batch(cleared)));
+        user = target.admin().get(path);
+        for (String field : List.of("email", "firstName", "lastName", "createdTimestamp", "federationLink")) {
+            assertTrue(user.path(field).isMissingNode() || user.path(field).isNull(), field + " is cleared: " + user);
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(ClusterName.class)
     void missingReferencesAndForeignEmailsAreNotApplicable(ClusterName cluster) {
@@ -270,6 +292,33 @@ class ApplyIT {
         HttpResponse<String> response = apply(node, secret, batch(federated));
         assertEquals(422, response.statusCode(), response.body());
         assertTrue(read(response.body()).get("reason").asText().contains(federationLink), response.body());
+    }
+
+    /** R-APL-31: the apply replaces the notes of the user session and of its client sessions, and clears the action and the redirect URI. */
+    @Test
+    void removedNotesAndAClearedActionAreGoneOnTheTarget() {
+        String secret = environment.secrets().switchyardSecret();
+        String userId = userId(target, SwitchyardEnvironment.USERNAME);
+        String sid = UUID.randomUUID().toString();
+        int now = (int) (System.currentTimeMillis() / 1000);
+        Map<String, String> clientNotes = Map.of("startedAt", Integer.toString(now), "userSessionStartedAt", Integer.toString(now));
+        Map<String, String> withExtra = new HashMap<>(clientNotes);
+        withExtra.put("removed", "x");
+        SessionSync noted = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, now, now, "LOGGED_IN",
+                Map.of("kept", "1", "removed", "2"), List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, SwitchyardEnvironment.REDIRECT_URI,
+                        "AUTHENTICATE", now, now, withExtra)), null);
+        assertEquals(204, apply(target, secret, batch(noted)).statusCode());
+        String query = "SELECT s.data::jsonb->'notes' ? 'kept', s.data::jsonb->'notes' ? 'removed', c.data::jsonb->'notes' ? 'removed', "
+                + "coalesce(c.data::jsonb->>'action', ''), coalesce(c.data::jsonb->>'redirectUri', '') FROM offline_user_session s "
+                + "JOIN offline_client_session c ON c.user_session_id = s.user_session_id AND c.offline_flag = s.offline_flag "
+                + "WHERE s.user_session_id = '" + sid + "' AND s.offline_flag = '0'";
+        Await.until(SharedEnvironment.TIMEOUT, "the notes written",
+                () -> ("t|t|t|AUTHENTICATE|" + SwitchyardEnvironment.REDIRECT_URI).equals(environment.queryGreenDatabase(query).trim()));
+
+        SessionSync cleared = new SessionSync(sid, userId, SwitchyardEnvironment.USERNAME, "127.0.0.1", "openid-connect", false, now, now + 1, "LOGGED_IN",
+                Map.of("kept", "1"), List.of(new ClientSessionSnapshot(SwitchyardEnvironment.CLIENT_ID, null, null, now, now + 1, clientNotes)), null);
+        assertApplied(apply(target, secret, batch(cleared)));
+        Await.until(SharedEnvironment.TIMEOUT, "the notes removed", () -> "t|f|f||".equals(environment.queryGreenDatabase(query).trim()));
     }
 
     @Test

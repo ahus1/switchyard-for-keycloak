@@ -32,7 +32,8 @@ This part depends on Keycloak's internals and runs in the main loop.
   A batch without the header, such as one from a test, applies in a transaction of its own without the locks.
 - **User fields** (`R-APL-30`, `D-266`): `UserWriter.scalars` writes `email`, `firstName`, `lastName` and `federationLink` also when the item carries them empty, which clears them; the task checks every other nullable field of `UserUpsert` and `FederatedUserUpsert` against `SnapshotReader`, and writes empty those that the reader always fills.
   A federation link that names no component is refused as today; an empty one unlinks the user.
-- **Session notes** (`R-APL-31`, `D-268`): `SessionWriter.update` removes the user session's notes that the item does not carry, except `mirrored_from_peer`, and `upsertClientSessions` does the same for each client session's notes, and sets its action and redirect URI also when they are empty.
+- **Session notes** (`R-APL-31`, `D-268`): `SessionWriter.update` removes the user session's notes that the item does not carry, and `upsertClientSessions` does the same for each client session's notes, and sets its action and redirect URI also when they are empty.
+  Keycloak sets no note on the target alone: each `setNote` of Keycloak 26.6.4 on a user or client session runs while that cluster serves a request for the session, whose capture then sends that cluster's snapshot back (found in T-258).
   The task checks which notes Keycloak sets on the target alone, such as at the creation of a client session, and keeps those that the snapshot cannot carry.
 - **Consents** (`R-SPI-71`, `D-267`): `SnapshotReader.consent` sets `clientGranted` instead of listing the client among the scopes, and the writer grants the client itself when it is set and resolves `scopes` against the realm's client scopes only.
 - **Resync** (`R-RSY-10`, `D-269`): `Dispatcher.resync` sends with the dispatch timeout instead of `RESYNC_TIMEOUT`, so the guard's locks are held as long as for a live dispatch; a timeout answers `502` with the advice to request the resync again.
@@ -91,8 +92,9 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 - **D-267** The consent snapshot carries the client's own grant as a flag instead of the client's ID among the scopes.
   Why: a string list cannot tell the client from a scope of the same name.
   Alternative: a prefix on the client's entry, rejected as a scope's name may contain it.
-- **D-268** The apply replaces a session's notes with the snapshot's, keeping only `mirrored_from_peer`.
-  Why: the source's notes are the whole state, as `R-SML-3` sends them; `mirrored_from_peer` is the target's own mark of a replicated session.
+- **D-268** The apply replaces a session's notes with the snapshot's.
+  Why: the source's notes are the whole state, as `R-SML-3` sends them, and Keycloak sets no note on the target alone.
+  Alternative: keeping a note `mirrored_from_peer` as the target's own mark, rejected in T-258 as no code sets it; the apply marks itself through the session's attribute `MIRROR_INBOUND_APPLY` instead.
 - **D-269** A resync sends with the dispatch timeout.
   Why: the locks of a resync then last no longer than those of a live write; an operator repeats a resync that timed out, while a user's write cannot wait 10 seconds.
 - **D-270** Without a state file, the proxy freezes and stays unready until each cluster answered or failed its first capture report.
@@ -118,7 +120,7 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 | Requirement | Verified by |
 |---|---|
 | `R-APL-30` | `ApplyIT`: a user whose email, first and last name are cleared on the source shows them empty on the target; an unlinked user loses the federation link |
-| `R-APL-31` | `ApplyIT`: a note removed from a user session and from a client session, and a cleared action, are gone on the target, and `mirrored_from_peer` stays |
+| `R-APL-31` | `ApplyIT`: a note removed from a user session and from a client session, and a cleared action, are gone on the target |
 | `R-SPI-71` | `ApplyIT`: a consent of a client whose ID equals a scope's name, granting both, replicates both |
 | `R-RSY-10` | `ResyncIT`: a resync against a proxy that does not answer returns within the dispatch timeout and a live write of the same user then succeeds |
 | `R-DLV-18` | `ApplyIT` as above; `DeliveryTest`: the header is set and a `503` `apply_too_late` is retried |
@@ -141,6 +143,6 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 - Locking rows before the apply may wait on a live write of the same user on the target; it retries only until `Switchyard-Apply-By`, so it answers before the proxy gives up.
 - The fence's row locks turn an apply that changes nothing, such as a user snapshot that equals the target's state, into a write: on PostgreSQL the lock is written to the row and the commit waits for the write-ahead log, as for the capture's guard (`D-38`).
   A performance test is to measure it (user input); if it costs too much, an apply could compare the snapshot before it locks, or use the database's advisory locks where they exist.
-- The task of `D-268` may find notes that Keycloak sets on the target alone and that the snapshot must not remove; it lists them in the plan before the code.
+- The task of `D-268` found no note that Keycloak sets on the target alone; a later Keycloak version may add one, which the apply would then remove until that cluster's next snapshot.
 - A hold's registrations on a batch that stays undelivered while its target is not ready accumulate after their requests time out, as the queue's review noted; `R-PRX-98` accepts them until the batch ends, and the batch's expiry counts only ready time.
   This plan does not change it; the living documents' review lists it as a limitation if the task of `R-PRX-98` cannot remove the registration with the cancellation.

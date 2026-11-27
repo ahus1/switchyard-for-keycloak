@@ -9,7 +9,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * Creates or updates a user with the same ID (R-SPI-6).
  * <p>
- * Each field is applied only when present (R-APL-3).
+ * Each field is applied only when present (R-APL-3), except the email, the first and last name, the creation time and the federation link:
+ * the reader always fills them, so an absent one clears the field (R-APL-30).
  *
  * @param createdTimestamp      epoch milliseconds
  * @param realmRoles            names of the directly assigned realm roles

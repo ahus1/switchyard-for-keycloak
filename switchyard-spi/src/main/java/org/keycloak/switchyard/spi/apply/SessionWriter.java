@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.spi.apply;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.keycloak.models.AuthenticatedClientSessionModel;
@@ -68,13 +72,7 @@ final class SessionWriter {
         if (state != current(userSession)) {
             userSession.setState(state);
         }
-        if (data.notes() != null) {
-            data.notes().forEach((name, value) -> {
-                if (!Objects.equals(value, userSession.getNote(name))) {
-                    userSession.setNote(name, value);
-                }
-            });
-        }
+        replaceNotes(userSession.getNotes(), data.notes() == null ? Map.of() : data.notes(), userSession::setNote, userSession::removeNote);
         upsertClientSessions(session, realm, userSession, data);
     }
 
@@ -106,24 +104,34 @@ final class SessionWriter {
             if (clientSession.getProtocol() == null) {
                 clientSession.setProtocol(client.getProtocol());
             }
-            if (snapshot.redirectUri() != null) {
+            if (!Objects.equals(snapshot.redirectUri(), clientSession.getRedirectUri())) {
                 clientSession.setRedirectUri(snapshot.redirectUri());
             }
-            if (snapshot.action() != null) {
+            if (!Objects.equals(snapshot.action(), clientSession.getAction())) {
                 clientSession.setAction(snapshot.action());
             }
-            if (snapshot.notes() != null) {
-                snapshot.notes().forEach(clientSession::setNote);
-            }
+            Map<String, String> notes = new HashMap<>(snapshot.notes() == null ? Map.of() : snapshot.notes());
             // getStarted() reads this note
             if (snapshot.started() != null) {
-                clientSession.setNote(AuthenticatedClientSessionModel.STARTED_AT_NOTE, String.valueOf(snapshot.started()));
+                notes.put(AuthenticatedClientSessionModel.STARTED_AT_NOTE, String.valueOf(snapshot.started()));
             }
+            replaceNotes(clientSession.getNotes(), notes, clientSession::setNote, clientSession::removeNote);
             if (snapshot.timestamp() != null) {
                 setTimestamp(clientSession, snapshot.timestamp());
             }
         }
         removeUnlisted(session, realm, userSession, data);
+    }
+
+    // R-APL-31, D-268: the snapshot carries all notes, and Keycloak sets none on the target alone
+    private static void replaceNotes(Map<String, String> present, Map<String, String> wanted, BiConsumer<String, String> set,
+            Consumer<String> remove) {
+        List.copyOf(present.keySet()).stream().filter(name -> !wanted.containsKey(name)).forEach(remove);
+        wanted.forEach((name, value) -> {
+            if (!Objects.equals(value, present.get(name))) {
+                set.accept(name, value);
+            }
+        });
     }
 
     // R-APL-16: an offline session without client sessions is removed, as Keycloak does on the source
