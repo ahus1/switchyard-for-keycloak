@@ -38,7 +38,7 @@ section: Agenda
 <!--
 Today: why a Keycloak upgrade needs a window.
 The idea: what if both versions ran at once, and how Switchyard keeps them in sync.
-The way back: how a rollback keeps what users changed.
+The way back: how long a rollback stays open.
 
 ***
 **By 1:00**
@@ -97,6 +97,40 @@ Each on its own database, kept in sync
 <!--
 Blue-green deployments solve this for stateless applications; Keycloak is not stateless: users, credentials and sessions change with every login.
 So two clusters need their users and sessions kept in sync, in both directions, so that either one can serve the next request.
+-->
+
+---
+section: Today
+---
+
+# Instant switch, and back the same way
+
+<div class="sy-compare">
+<div>
+
+### Today
+
+- A maintenance window
+- A rollback loses changes
+- A rollback is final
+
+</div>
+<div>
+
+### With Switchyard
+
+- No window, users stay logged in
+- A rollback keeps users' changes
+- Can switch forward again
+
+</div>
+</div>
+
+<!--
+With both versions running, the upgrade is a switch of traffic: users stay logged in, and nobody waits for a window.
+Going back is the same switch: the new version's changes flow back to the old one, so it stays current.
+A rollback is not a downgrade: the old version still runs on its own database.
+Keep the rollback open until the new version has seen a full cycle of your traffic, such as the month-end runs.
 -->
 
 ---
@@ -498,51 +532,18 @@ The gap in the middle is the time GREEN serves: then the changes go to BLUE, not
 layout: section
 agenda: true
 section: The way back
-question: Why not restore a backup?
-answer: Switching back keeps every change
+question: How long can I roll back?
+answer: For days, until the final go
 ---
 
-# Why not restore a backup?
+# How long can I roll back?
 
-Switching back keeps every change
+For days, until the final go
 
 <!--
 
 ***
 **By 20:45**
--->
-
----
-section: The way back
----
-
-# A rollback is the same switch, with GREEN's changes kept
-
-<div class="sy-compare">
-<div>
-
-### A restore
-
-- Stops Keycloak again
-- Loses the changes since the backup
-- Is final
-
-</div>
-<div>
-
-### A rollback with Switchyard
-
-- One call, users stay logged in
-- Keeps the changes made on GREEN
-- Can switch forward again
-
-</div>
-</div>
-
-<!--
-After the switch, GREEN's changes flow back to BLUE the same way, so BLUE stays current.
-A rollback is not a downgrade: BLUE still runs the old version on its own database.
-Keep the rollback open until the new version has seen a full cycle of your traffic, such as the month-end runs.
 -->
 
 ---
@@ -612,7 +613,7 @@ recap: true
 <!--
 Today: the new version migrates the database, so the cluster stops and a rollback restores a backup.
 The idea: two clusters on their own databases, an extension that reports each change, and a proxy that replays it in order.
-The way back: the same switch, with every change kept.
+The way back: the same switch, with users' changes kept.
 
 ***
 **By 24:45**
