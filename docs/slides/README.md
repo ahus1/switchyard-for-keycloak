@@ -6,6 +6,7 @@ Their rules for content and style are in the [specification](../../.spec/specs/0
 | Deck | Length | Audience |
 | --- | --- | --- |
 | [`pitch.md`](pitch.md) | 3 minutes | Anyone who runs Keycloak, as an elevator pitch |
+| [`slide-types.md`](slide-types.md) | — | Authors: the gallery of slide types, each with when to use it in its notes |
 
 ## Present a deck
 
@@ -36,6 +37,27 @@ A deck uses the look with `addons: ["@/brand"]` in its first front matter.
 The logos come from [`docs/logo`](../logo/README.md); use `<SwitchyardLogo />` instead of an image link, so the logo follows the deck's mode rather than the browser's.
 Colors come from the CSS variables in `brand/styles/index.css`, which set both modes; diagrams mark the clusters with `class blue blue` and `class green green` and get their colors from there.
 A slide with `section:` in its front matter gets the header and the footer; the title and the last slide leave it out.
+
+## Slide types
+
+Pick the type that fits the slide's idea; [`slide-types.md`](slide-types.md) shows each in both modes.
+A new type needs a semantic anchor and joins the theme, the gallery and this list in the same change.
+
+| Type | Use | How | Anchor |
+| --- | --- | --- | --- |
+| Bullet list | A few points of equal weight | Markdown list | — |
+| Statement | The one point to remember, or a big number | `layout: statement`, a title and one short line | — |
+| Comparison | Today against Switchyard | `sy-compare` with two `div`s, each a `###` label and a list of the same length | — |
+| Bento grid | Several items of unequal weight | `sy-bento` with `sy-tile` divs, spanned by `sy-tile-wide`, `sy-tile-tall` or `sy-tile-hero` | Bento Grid, with Gestalt's proximity and similarity |
+| Categories | Items that fall into groups | `sy-cats` with a `div` per group, each a `###` label and a list | — |
+| Cards and notes | The main text with what qualifies it | `sy-cols` with a `sy-card`; `sy-note` below | — |
+| Timeline | Steps in order, with their durations | `sy-timeline` around a numbered list | — |
+| Code | What an operator types | A code block, short and shortened | — |
+| Annotated code | Code that needs a why | `sy-code-note` with a code block whose lines `{1,2}` are highlighted and a `sy-note` | Mayer's Spatial Contiguity and Signaling Principles |
+| Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
+
+A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.
+Find the names on [icones.js.org](https://icones.js.org/collection/noto); the build bundles only those a deck uses.
 
 ## Write a slide
 

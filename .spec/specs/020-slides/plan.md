@@ -19,7 +19,7 @@ The exploration left a working base on `main`:
 
 ## Versions
 
-Slidev 53.1.0 and `@slidev/theme-default` 0.25.0, Playwright 1.65.1, Node.js as below, and the `@fontsource` packages 5.3.0, all pinned exactly in `package.json` with `package-lock.json`, so a deck builds the same in a few years.
+Slidev 53.1.0 and `@slidev/theme-default` 0.25.0, Playwright 1.65.1, Node.js as below, the `@fontsource` packages 5.3.0 and `@iconify-json/noto` 1.2.10, all pinned exactly in `package.json` with `package-lock.json`, so a deck builds the same in a few years.
 Updates stay manual, as for Maven and the root's `package.json`: Dependabot proposes only the pinned actions (`D-151`).
 
 Node.js is pinned exactly in a `.nvmrc` at the repository's root, with the newest LTS release when the task runs, 26.13.1 today, provided the decks build and export with it, else the newest 22, 22.23.5, as Node 22 ends in April 2027.
@@ -38,13 +38,16 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
 - The slide types of the spec's Style section (`R-SLD-14`), each as a layout or a `sy-` class, with the existing classes reused where they fit:
   - `layout: statement`, one sentence or a big number with a short line below it, centered, in the title's font;
   - `sy-compare`, two columns with a label each, such as "Today" and "With Switchyard", their rows aligned so the eye reads across;
-  - `sy-bento`, a CSS grid of tiles with `sy-tile` and `sy-tile-wide`, `sy-tile-tall` or `sy-tile-hero` for the spans, rounded corners and one gap on every side, collapsing to one column in the web page on a narrow screen;
+  - `sy-bento`, a CSS grid of tiles with `sy-tile` and `sy-tile-wide`, `sy-tile-tall` or `sy-tile-hero` for the spans, rounded corners and one gap on every side; Slidev scales its fixed canvas on a narrow screen, so the grid keeps its columns;
   - `sy-cats`, labeled boxes in a row, the label in the header's small capitals, for categories;
+  - `sy-code-note`, a code block with its highlighted lines and a `sy-note` beside it, both tops level; the lines a highlight leaves out keep 4.5:1, and every code block takes the tiles' rule and corners;
   - the timeline, the diagram, the cards and the note as they are.
 
   The tiles and boxes take a neutral tint, `--sy-code-bg`, and a thin rule, in both modes, so blue and green stay with the clusters.
-- An emoji in a tile, box or list item is a `sy-icon` span before its label, sized to the label's cap height; the font is `@fontsource/noto-color-emoji` under the OFL 1.1, pinned like the other fonts and listed first for `.sy-icon` only, so the text keeps Barlow.
-  The decision makers' deck uses none; the check in Checks fails on an emoji there, so the rule does not depend on the review alone.
+- A pictogram in a tile, box or list item is a Noto emoji as an SVG component before its label, `<noto-NAME class="sy-icon" />`, sized to the label's text; Slidev's icon plugin resolves it from `@iconify-json/noto` under the Apache License 2.0 and bundles only the icons a deck uses (`D-247`).
+  The names are on [icones.js.org](https://icones.js.org/collection/noto).
+  The decision makers' deck uses none; the check in Checks fails on an emoji or a `<noto-` there, so the rule does not depend on the review alone.
+- `docs/slides/slide-types.md` is the gallery: one slide per type, with a note on when to use it and its anchor; a new type or class joins it in the same change, and the `slides` job builds it like the other decks.
 
 ## Decision makers' deck
 
@@ -73,7 +76,7 @@ The caveats get one slide, Fit, quieter than the arguments but complete, since d
 - Act 3, the way back: the rollback, the changes that flow back to `BLUE`, the timeline (shared), what is frozen and what Switchyard is not, and where to start.
 
 About 15 to 18 slides with an agenda; the demo takes about 5 minutes of the 20.
-Each act opens with a statement slide, its question, so the acts stand out; what the extension captures is a bento grid with emoji pictograms, such as 👤 users, 🔑 credentials and 🍪 sessions, and what Switchyard is not is a set of categories.
+Each act opens with a statement slide, its question, so the acts stand out; what the extension captures is a bento grid with pictograms, such as a bust for users, a key for credentials and a cookie for sessions, and what Switchyard is not is a set of categories.
 Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid block in the deck or in `shared/` when two decks use it.
 
 ## Elevator pitch
@@ -88,7 +91,7 @@ It keeps its three minutes and its AIDA structure, and may use pictograms, as it
   The PDFs and the web pages are uploaded as an artifact, kept 14 days, so a reviewer sees the slides without a local setup; the release does not take them (`R-SLD-11`).
   The docs job keeps the Markdown lint, the link check and `CheckIds.java` over `docs/slides/`, as before, without Node packages for Slidev.
 - `CheckIds.java` checks `docs/slides/**/*.md`, apart from `node_modules/`, for spec IDs in the whole file, the speaker notes included: a presenter reads the notes without the history, so an ID there helps nobody (`R-SLD-4`, `R-SLD-7`).
-- A check in `ci-docs.sh`, or in `CheckIds.java` beside the IDs, fails on a `style=` attribute and on a `class=` whose classes do not start with `sy-` in a deck, so the decks keep to the theme (the spec's Findings), and on an emoji in `decision-makers.md` (`R-SLD-14`).
+- A check in `ci-docs.sh`, or in `CheckIds.java` beside the IDs, fails on a `style=` attribute and on a `class=` whose classes do not start with `sy-` in a deck, so the decks keep to the theme (the spec's Findings), on an element other than `div`, `SwitchyardLogo` and the `noto-` pictograms, which replaces markdownlint's list of elements, and on an emoji or a pictogram in `decision-makers.md` (`R-SLD-14`, `D-247`).
 - The `slides` job sets up Node from `.nvmrc` like the docs job, caches `docs/slides/package-lock.json` with `cache-dependency-path`, and caches Playwright's Chromium by its version, so a run downloads it once per update.
 
 ## License
@@ -112,8 +115,9 @@ It keeps its three minutes and its AIDA structure, and may use pictograms, as it
 | `D-242` | A `slides` job builds the web pages and exports the PDFs in both modes, only when the slides, the logo or `.nvmrc` change, and uploads them as an artifact. | Only the export shows what goes wrong on the page, such as a missing font, text over the footer, a diagram caught before it rendered or the dark mode; gating the job keeps Chromium's weight to the runs that change a slide. | The web build only, which finds those faults when a presenter exports before a talk; the export in the docs job on every Markdown change. |
 | `D-243` | The ID check covers the speaker notes too. | Notes are what a presenter without the history reads; the user docs' exemption for comments serves maintainers, who have the history. | Exempt the notes like comments in the user docs. |
 | `D-244` | A deck uses the theme's `sy-` classes on a `div`, but no inline styles or other classes. | The pitch needs columns, cards, notes and the timeline, which Markdown alone cannot lay out; a prefix keeps them in the theme and checkable. | Only layouts and frontmatter, which would need a layout per slide shape. |
-| `D-245` | The theme offers named slide types, with the Bento Grid as the anchor for boxes, and emojis as pictograms by audience: none for decision makers, one per tile or item elsewhere; further types join when a semantic anchor grounds them. | A run of bullet lists bores; a named layout gives the author, the reviewer and an agent the same picture, and its criticism a review question; pictograms help recognition without carrying meaning alone. | Bullet lists only, plain but monotonous; emojis everywhere or nowhere, which ignores the audience; icons from an icon font, which adds a dependency for what the emoji font gives. |
+| `D-245` | The theme offers named slide types, with the Bento Grid as the anchor for boxes, and emojis as pictograms by audience: none for decision makers, one per tile or item elsewhere; further types join when a semantic anchor grounds them. | A run of bullet lists bores; a named layout gives the author, the reviewer and an agent the same picture, and its criticism a review question; pictograms help recognition without carrying meaning alone. | Bullet lists only, plain but monotonous; emojis everywhere or nowhere, which ignores the audience; an icon font, a dependency for what the emoji gives; the source is `D-247`. |
 | `D-246` | Node.js pinned exactly in a root `.nvmrc`, which the docs and `slides` jobs read and the tools job keeps current. | One version for CI and developers, and a deck that builds the same in years; the file is the convention version managers and `setup-node` read, and the tools job's issue makes an update visible, as for the other tools. | `engines` in `package.json`, which npm only warns about; a major version in the workflow, which drifts from the developer's. |
+| `D-247` | Pictograms are the Noto emojis as SVG from `@iconify-json/noto`, pinned exactly, which Slidev's icon plugin bundles per deck. | The fontsource Noto Color Emoji is an OpenType-SVG font, whose glyphs Chromium paints empty, so the PDF lost them; SVGs render the same in every browser and the export, without a binary in git or a request at the talk. | A COLRv1 build of the font from a small package with one maintainer; the font vendored into the repository, its first binary; Google Fonts at runtime, which fails offline and sends the audience's addresses to Google. |
 
 They are in the [decision log](../../decisions.md).
 

@@ -80,15 +80,17 @@ Taken from the reference deck, which stays current: plain and typographic rather
   - a comparison, for today's upgrade against Switchyard's;
   - a bento grid, for several items of unequal weight, the most important in the largest tile;
   - categories, as labeled boxes, for items that fall into groups;
-  - the timeline, a diagram and code, as the pitch has them.
+  - the timeline, a diagram and code, as the pitch has them;
+  - annotated code, the code beside a note that explains its highlighted lines, after Mayer's Spatial Contiguity and Signaling Principles (user input).
 
   The Bento Grid from the Semantic Anchors catalog names the boxes, as AIDA names a structure: tiles of different sizes on one grid, one idea per tile, size carrying the hierarchy.
   Gestalt's proximity and similarity keep the tiles one system, and the anchor's criticism, too much on one screen, becomes a review question.
   Boxes differ by label, size and position, not by color, since blue and green mark only the clusters.
 
   The list is open: an author or an agent may propose another slide type, as long as a semantic anchor grounds it, one the decks already name or another from the catalog, and the proposal names it; the type then joins the theme and the slides' README with its anchor (user input).
+  A gallery deck shows every slide type with a note on when to use it and its anchor, and changes with the theme, so an author sees the types rendered before choosing one (user input).
 - Emojis as pictograms, with care and depending on the audience (user input): none in the decision makers' deck, where they read as unserious; at most one per tile, category or list item in the pitch and the conference talk, next to the label it illustrates, never in a title and never in place of a word, so a slide reads the same without them and a screen reader does not break up a sentence.
-  The emoji font is in the repository with the other fonts, so an emoji looks the same on every machine and in the PDF.
+  The pictograms come from a pinned package as images in the build, not from a font of the system or a remote one, so a pictogram looks the same on every machine and in the PDF.
 - The logo's colors:
   - slate `#363f4d` for text;
   - green `#0cb87f` for accents, with `#07875d` for text on white, as the logo does in its light scheme;

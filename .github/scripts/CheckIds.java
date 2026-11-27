@@ -24,8 +24,9 @@ import java.util.stream.StreamSupport;
  * anywhere in the file, speaker notes included (R-SLD-4, D-243).
  * In the decks ({@code docs/slides/*.md} and {@code docs/slides/shared/*.md}, not the README) it fails on a
  * {@code style=} attribute and on a {@code class=} of an HTML element with a class that does not start with
- * {@code sy-}, a Vue component's included (R-SLD-14, D-244).
- * It fails on an emoji in {@code docs/slides/decision-makers.md} (R-SLD-14, D-245).
+ * {@code sy-}, a Vue component's included, and on an element other than {@code div}, {@code SwitchyardLogo} and the
+ * {@code noto-} pictograms, outside code blocks and inline code (R-SLD-14, D-244, D-247).
+ * It fails on an emoji or a pictogram ({@code <noto-…>}) in {@code docs/slides/decision-makers.md} (R-SLD-14, D-245, D-247).
  * <p>
  * The decision log repeats the plans' decisions, the registers repeat the limitations and follow-ups the specs
  * introduce, and the operations guide repeats the limitations, so an ID may be defined once in each group: the
@@ -232,6 +233,8 @@ public class CheckIds {
         Pattern tag = Pattern.compile("<([A-Za-z][\\w.-]*)\\b[^<>]*>");
         Pattern style = Pattern.compile("\\bstyle\\s*=");
         Pattern classes = Pattern.compile("\\bclass\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+        Pattern pictogram = Pattern.compile("<noto-");
+        Pattern allowed = Pattern.compile("div|SwitchyardLogo|noto-[a-z0-9-]+");
         Path decisionMakers = SLIDES.resolve("decision-makers.md");
         for (Path file : markdown(SLIDES)) {
             List<String> lines = Files.readAllLines(file);
@@ -248,9 +251,12 @@ public class CheckIds {
                     fenced = !fenced;
                 }
                 if (deck && !fenced) {
-                    Matcher element = tag.matcher(line);
+                    Matcher element = tag.matcher(line.replaceAll("`[^`]*`", ""));
                     while (element.find()) {
                         String attributes = element.group();
+                        if (!allowed.matcher(element.group(1)).matches()) {
+                            errors.add(where + "the element " + element.group(1) + "; a deck uses div, SwitchyardLogo and <noto-…> pictograms only (R-SLD-14, D-244, D-247)");
+                        }
                         if (style.matcher(attributes).find()) {
                             errors.add(where + "a style attribute in " + element.group(1) + "; use a sy- class of the theme (R-SLD-14, D-244)");
                         }
@@ -269,6 +275,9 @@ public class CheckIds {
                     line.codePoints().filter(CheckIds::emoji).findFirst().ifPresent(cp -> errors.add(where + "the emoji "
                             + new String(Character.toChars(cp)) + " (U+" + Integer.toHexString(cp).toUpperCase()
                             + ") in the decision makers' deck, which has none (R-SLD-14, D-245)"));
+                    if (pictogram.matcher(line).find()) {
+                        errors.add(where + "a pictogram in the decision makers' deck, which has none (R-SLD-14, D-245, D-247)");
+                    }
                 }
             }
         }

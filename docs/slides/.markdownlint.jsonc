@@ -10,6 +10,8 @@
   "MD025": false,
   // a side card's heading follows the slide's top-level heading
   "MD001": false,
-  // layouts use div elements for columns and cards
-  "MD033": { "allowed_elements": ["div", "SwitchyardLogo"] }
+  // slides are pages of their own, so a section name or a tile's label may repeat across them
+  "MD024": false,
+  // layouts use div elements, and pictograms one <noto-…> element per icon; CheckIds.java allows these and no others (D-244, D-247)
+  "MD033": false
 }
