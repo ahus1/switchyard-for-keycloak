@@ -24,8 +24,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.keycloak.switchyard.common.ClearFields;
 import org.keycloak.switchyard.common.ClientSessionSnapshot;
 import org.keycloak.switchyard.common.ClusterName;
@@ -778,6 +782,111 @@ class InMemoryEventStoreTest {
         assertEquals(List.of(), ids(store.claimNext(ClusterName.GREEN, 5)).stream().filter(id -> id != dropped).toList());
         assertEquals(1, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
         assertEquals(1, store.stats(ClusterName.GREEN).droppedItems());
+    }
+
+    @Test
+    void aBatchThatOnlyShrinksKeepsItsPlaceInTheChainsOfItsKeys() {
+        long shrunk = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false), sync("s2", "u", false)));
+        long behind = store.store(itemBatch(ClusterName.BLUE, sync("s3", "u", false)));
+
+        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
+
+        assertEquals(items(sync("s2", "u", false)), itemsOf(ClusterName.GREEN, shrunk));
+        assertEquals(List.of(shrunk), ids(store.claimNext(ClusterName.GREEN, 5)), "the batch still blocks the one behind it through the user");
+        store.complete(shrunk, DeliveryOutcome.APPLIED, null);
+        assertEquals(List.of(behind), ids(store.claimNext(ClusterName.GREEN, 5)));
+        assertEquals(1, store.stats(ClusterName.GREEN).droppedItems());
+    }
+
+    @Test
+    void aBatchThatLosesItsLastItemEndsAtOnceAndReleasesTheOnesBehindIt() {
+        long emptied = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
+        long behind = store.store(itemBatch(ClusterName.BLUE, sync("s2", "u", false)));
+        long unrelated = store.store(itemBatch(ClusterName.BLUE, sync("s3", "v", false)));
+
+        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
+
+        assertEquals(List.of(behind, unrelated), ids(store.open(ClusterName.GREEN)));
+        TargetStats stats = store.stats(ClusterName.GREEN);
+        assertEquals(2, stats.pending());
+        assertEquals(0, stats.inFlight());
+        assertEquals(1, stats.droppedItems());
+        assertEquals(0, stats.delivered());
+        assertEquals(List.of(behind, unrelated), ids(store.claimNext(ClusterName.GREEN, 5)), "the emptied batch is not delivered, and the next one is ready");
+        assertFalse(store.pendingSeqIds(ClusterName.GREEN).contains(emptied));
+        assertFalse(store.hasOpen(ClusterName.GREEN, Set.of("s:s1")));
+        assertTrue(store.hasOpen(ClusterName.GREEN, Set.of("u:u")));
+        assertEquals(List.of(), store.failed(ClusterName.GREEN));
+    }
+
+    @Test
+    void aBatchInDeliveryIsNotPrunedAndEndsAsItDoes() {
+        long claimed = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
+        assertEquals(List.of(claimed), ids(store.claimNext(ClusterName.GREEN, 1)));
+
+        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
+
+        assertEquals(items(sync("s1", "u", false)), itemsOf(ClusterName.GREEN, claimed));
+        assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(0, store.stats(ClusterName.GREEN).droppedItems());
+        store.complete(claimed, DeliveryOutcome.APPLIED, null);
+        assertEquals(1, store.stats(ClusterName.GREEN).delivered());
+    }
+
+    @Test
+    void aBatchInBackoffThatLosesItsLastItemEndsAndDoesNotExpire() {
+        long failing = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
+        store.claimNext(ClusterName.GREEN, 1);
+        store.release(failing, Duration.ofSeconds(10), "boom");
+
+        store.store(itemBatch(ClusterName.GREEN, new UserLogout("u")));
+
+        assertEquals(List.of(), store.open(ClusterName.GREEN));
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
+        assertEquals(List.of(), store.expire(ClusterName.GREEN, true, Duration.ZERO));
+    }
+
+    static Stream<Arguments> logoutsAndTheirVictims() {
+        return Stream.of(
+                Arguments.of(new SessionLogout("s1", "u"), sync("s1", "u", false)),
+                Arguments.of(new UserLogout("u"), sync("s1", "u", false)),
+                Arguments.of(new GrantRevoke("u", "app", null), sync("s1", "u", true, "app")),
+                Arguments.of(new UserDelete("u"), sync("s1", "u", true)),
+                Arguments.of(new UserDelete("u"), upsert("u")),
+                Arguments.of(new UserDelete("u"), federatedUpsert("u")),
+                Arguments.of(new UserDelete("u"), new UserSessions("u", List.of("s1"), List.of())));
+    }
+
+    @ParameterizedTest
+    @MethodSource("logoutsAndTheirVictims")
+    void aLogoutOfEveryKindDropsTheQueuedItemsItRemovesAndSparesTheOthers(SwitchyardPayload logout, SwitchyardPayload victim) {
+        long victims = store.store(itemBatch(ClusterName.BLUE, victim, sync("s9", "w", false)));
+        long alone = store.store(itemBatch(ClusterName.BLUE, victim));
+
+        store.store(itemBatch(ClusterName.GREEN, logout));
+
+        assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, victims));
+        assertEquals(List.of(victims), ids(store.open(ClusterName.GREEN)), "the batch with nothing left ends");
+        assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
+        assertFalse(store.pendingSeqIds(ClusterName.GREEN).contains(alone));
+        assertEquals(List.of(victims), ids(store.claimNext(ClusterName.GREEN, 5)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("logoutsAndTheirVictims")
+    void aQueuedLogoutOfEveryKindDropsTheItemsOfALaterBatchThatItRemoves(SwitchyardPayload logout, SwitchyardPayload victim) {
+        store.store(itemBatch(ClusterName.GREEN, logout));
+        long claimed = ids(store.claimNext(ClusterName.BLUE, 1)).get(0);
+
+        long later = store.store(itemBatch(ClusterName.BLUE, victim, sync("s9", "w", false)));
+
+        assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, later), "a logout in delivery still drops");
+        long emptied = store.store(itemBatch(ClusterName.BLUE, victim));
+        assertEquals(items(), itemsOf(ClusterName.GREEN, emptied), "a batch emptied at ingest stays queued (R-PRX-26)");
+        assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
+        store.complete(claimed, DeliveryOutcome.APPLIED, null);
+        long afterEnd = store.store(itemBatch(ClusterName.BLUE, victim));
+        assertEquals(items(victim), itemsOf(ClusterName.GREEN, afterEnd), "an ended logout drops nothing");
     }
 
     @Test

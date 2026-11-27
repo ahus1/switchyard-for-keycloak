@@ -85,6 +85,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         Duration failedFor = Duration.ZERO;
         boolean fresh;
         boolean draining;
+        /** The user and session keys of the logouts and deletions the entry holds, which the queue's {@code logouts} lists it under; the pruning keeps them. */
+        Set<String> logoutKeys = Set.of();
 
         Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context, Instant acceptedAt) {
             this.acceptedAt = acceptedAt;
@@ -110,13 +112,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** How an entry ends (D-258). */
     private enum End {
-        APPLIED, FAILED, EXPIRED, PURGED
+        APPLIED, FAILED, EXPIRED, PURGED, SUPERSEDED
     }
 
     private static final class Queue {
         final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
         /** The entries of each hold key in {@code seqId} order; an entry is ready when it heads the chain of each of its ordering keys (D-256). */
         final Map<String, TreeSet<Entry>> chains = new HashMap<>();
+        /** The entries that hold a logout or a deletion, by the {@code u:} or {@code s:} key it names, for {@code dropSuperseded} (R-PRX-93). */
+        final Map<String, TreeSet<Entry>> logouts = new HashMap<>();
         /** The unclaimed entries that head all their chains and are not in backoff. */
         final TreeSet<Entry> ready = new TreeSet<>(BY_SEQ);
         /** The unclaimed entries after a failed attempt, which head all their chains; {@code claimNext} moves the due ones to {@code ready} (D-260). */
@@ -432,9 +436,40 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 batch.userIds(), batch.sessionIds(), batch.singleUseKeys(), items, batch.resync(), batch.unguarded());
     }
 
-    /** R-PRX-24: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts and deletions remove. */
+    /** The chain key of the user or session that the logout or deletion names; the batch of an item that it removes names the same one (D-25). */
+    private static String logoutKey(SwitchyardItem logout) {
+        boolean session = SessionLogout.TYPE.equals(logout.type());
+        String id = session ? clear(logout).sessionId() : logout.userId();
+        return id == null ? null : (session ? "s:" : "u:") + id;
+    }
+
+    /** The chain keys of the users and sessions of the item that a logout or deletion may remove. */
+    private static List<String> snapshotKeys(SwitchyardItem item) {
+        List<String> keys = new ArrayList<>(2);
+        if (item.userId() != null) {
+            keys.add("u:" + item.userId());
+        }
+        String session = clear(item).sessionId();
+        if (isSync(item) && session != null) {
+            keys.add("s:" + session);
+        }
+        return keys;
+    }
+
+    /**
+     * R-PRX-24, R-PRX-93: drops from the batches queued for the logout's source cluster, and not yet claimed, the snapshots the logouts and deletions remove,
+     * found in the chains of their users and sessions. A batch that still has items stays in its chains; one that loses its last item ends at once (R-PRX-94).
+     */
     private void supersede(Queue queue, List<SwitchyardItem> logouts) {
-        for (Entry entry : queue.open.values()) {
+        TreeSet<Entry> candidates = new TreeSet<>(BY_SEQ);
+        for (SwitchyardItem logout : logouts) {
+            String key = logoutKey(logout);
+            TreeSet<Entry> chain = key == null ? null : queue.chains.get(key);
+            if (chain != null) {
+                candidates.addAll(chain);
+            }
+        }
+        for (Entry entry : candidates) {
             if (entry.claimed) {
                 continue;
             }
@@ -442,17 +477,28 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (kept.size() != entry.batch.items().size()) {
                 queue.droppedItems += entry.batch.items().size() - kept.size();
                 entry.batch = withItems(entry.batch, kept);
+                if (kept.isEmpty()) {
+                    end(queue, entry, End.SUPERSEDED);
+                }
             }
         }
     }
 
-    /** R-PRX-25: drops the batch's snapshots, and deletions, that an open logout or deletion in the source cluster's queue removes, claimed ones included. */
+    /** R-PRX-25, R-PRX-93: drops the batch's snapshots, and deletions, that an open logout or deletion in the source cluster's queue removes, claimed ones included. */
     private SwitchyardBatch dropSuperseded(Queue origin, Queue target, SwitchyardBatch batch) {
         if (batch.items().stream().noneMatch(i -> isUserSnapshot(i) || UserDelete.TYPE.equals(i.type()))) {
             return batch;
         }
-        List<SwitchyardItem> logouts = origin.open.values().stream().flatMap(e -> e.batch.items().stream())
-                .filter(InMemoryEventStore::supersedes).toList();
+        TreeSet<Entry> holders = new TreeSet<>(BY_SEQ);
+        for (SwitchyardItem item : batch.items()) {
+            for (String key : snapshotKeys(item)) {
+                TreeSet<Entry> listed = origin.logouts.get(key);
+                if (listed != null) {
+                    holders.addAll(listed);
+                }
+            }
+        }
+        List<SwitchyardItem> logouts = holders.stream().flatMap(e -> e.batch.items().stream()).filter(InMemoryEventStore::supersedes).toList();
         List<SwitchyardItem> kept = without(batch.items(), logouts, true);
         if (kept.size() == batch.items().size()) {
             return batch;
@@ -742,6 +788,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         for (String key : entry.holdKeys) {
             queue.chains.computeIfAbsent(key, k -> new TreeSet<>(BY_SEQ)).add(entry);
         }
+        entry.logoutKeys = entry.batch.items().stream().filter(InMemoryEventStore::supersedes).map(InMemoryEventStore::logoutKey)
+                .filter(Objects::nonNull).collect(Collectors.toUnmodifiableSet());
+        for (String key : entry.logoutKeys) {
+            queue.logouts.computeIfAbsent(key, k -> new TreeSet<>(BY_SEQ)).add(entry);
+        }
         makeReady(queue, entry);
     }
 
@@ -795,6 +846,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             chain.remove(entry);
             if (chain.isEmpty()) {
                 queue.chains.remove(key);
+            }
+        }
+        for (String key : entry.logoutKeys) {
+            TreeSet<Entry> listed = queue.logouts.get(key);
+            listed.remove(entry);
+            if (listed.isEmpty()) {
+                queue.logouts.remove(key);
             }
         }
         for (String key : entry.keys) {
