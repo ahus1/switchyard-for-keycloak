@@ -13,7 +13,7 @@ const mark = useLogo(svg)
       <img :src="mark" alt="" />
     </header>
     <footer class="sy-footer">
-      <span>CC BY 4.0 | {{ $slidev.configs.title }}</span>
+      <span>CC BY 4.0 | {{ $slidev.configs.title.includes('Switchyard') ? '' : 'Switchyard | ' }}{{ $slidev.configs.title }}</span>
       <span>{{ $page }}</span>
     </footer>
   </template>

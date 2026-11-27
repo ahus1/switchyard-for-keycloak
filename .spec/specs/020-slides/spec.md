@@ -68,7 +68,7 @@ The decision makers' deck is finished first; the conference talk follows.
 Taken from the reference deck, which stays current: plain and typographic rather than decorated, with each slide's type chosen by its idea, so a deck does not read as a run of bullet lists (user input).
 
 - A white page, the title of the slide in color, a small label of the section above it, and a thin rule below the header.
-- A footer in small grey text with the license, CC BY 4.0, the deck's title and the slide's number.
+- A footer in small grey text with the license, CC BY 4.0, the name Switchyard unless the deck's title has it, the deck's title and the slide's number.
 - One left edge and one right edge, equally far from the slide's sides, for the header, the title, the text and the footer; the markers of a list sit on it, not in the margin, and a diagram scales to fill the space below the title, centered both ways (user input).
   The first line of text below the title starts at the same height on every slide, whether it is a bullet, a paragraph or a column, and a paragraph there is text, not a subtitle (user input).
 - A title slide with the full logo (`docs/logo/switchyard.svg`), and only the symbol (`docs/logo/switchyard-mark.svg`) in a corner of the other slides, so the heading leads and the header stays balanced; the footer names the deck.
