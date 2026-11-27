@@ -7,7 +7,7 @@ Their rules for content and style are in the [specification](../../.spec/specs/0
 | --- | --- | --- |
 | [`pitch.md`](pitch.md) | 3 minutes | Anyone who runs Keycloak, as an elevator pitch |
 | [`conference.md`](conference.md) | 26 minutes with a live demo, plus questions | Keycloak administrators and developers at a conference: today's upgrade, the mechanics, the way back |
-| [`decision-makers.md`](decision-makers.md) | 12 minutes, plus questions | Those who approve a Keycloak upgrade: risk, effort, fit and evidence |
+| [`decision-makers.md`](decision-makers.md) | 13 minutes, plus questions | Those who approve a Keycloak upgrade: risk, effort, fit and evidence |
 | [`slide-types.md`](slide-types.md) | — | Authors: the gallery of slide types, each with when to use it in its notes |
 
 ## Present a deck

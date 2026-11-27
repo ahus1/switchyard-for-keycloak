@@ -67,6 +67,7 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
 4. Risk, as a comparison: today's upgrade against Switchyard's: downtime, paperwork for the window, a rollback by restore that loses everything since the backup, versus no downtime and a rollback for days that keeps users' changes.
 5. How it works: the shared slide.
 6. Effort: the timeline, shared, with who does what, and what stays frozen.
+   A second slide shows that a pipeline can run the steps: the preflight check before each, one call to switch or roll back, and what to watch, with a partial screenshot of the status page.
 7. Fit, as categories: when it applies, when it does not, and what Switchyard is not: Keycloak 26.6, 26.7 and 26.8, one database per cluster, the freeze, the proxy as a single point of failure during the window, and the README's Limitations.
 8. Evidence, as a bento grid: the upgrade paths tested end-to-end in the hero tile, the status, a preview, and what is synced in the smaller tiles.
 9. Summary: the recap, the answer again with each argument's answer.

@@ -25,7 +25,7 @@ For those who approve Keycloak upgrades and their risks
 <!--
 Introduce yourself.
 Switchyard is a community project for Keycloak, the open source identity and access management server that your applications use for logins.
-Target time for this deck: 12 minutes; it fits a slot of 10 to 20 minutes, with the rest for questions.
+Target time for this deck: 13 minutes; it fits a slot of 10 to 20 minutes, with the rest for questions.
 -->
 
 ---
@@ -118,6 +118,42 @@ answer: Prepare at your pace, switch in an instant
 ---
 
 ---
+section: Effort
+---
+
+# Your pipeline can run each step
+
+<div class="sy-shot-note">
+<div>
+
+<Screenshot src="screenshots/status-preflight-passed.webp" alt="The status page's preflight check before the switch: all checks passed; BLUE and GREEN both ready, recording on every node, with no pending batches" />
+
+```text
+POST /q/switchyard/cutover   {"mode":"GREEN"}
+POST /q/switchyard/cutover   {"mode":"BLUE"}
+```
+
+</div>
+<div class="sy-note">
+
+The proxy checks both clusters before each step and refuses a step that would fail.
+
+One call switches, one call rolls back.
+
+The status page, metrics and alerts show progress and problems.
+
+</div>
+</div>
+
+<!--
+Effort is not only time; it is also how much of the upgrade a person has to do by hand.
+The preflight check reads what both clusters and their databases report, before every wake and every switch; it refuses a switch to a cluster that is not ready or does not record every change, and warns about what could surprise you, as on this status page.
+The switch and the rollback are calls to the proxy's management API, secured by a shared secret, so the same pipeline or runbook that deploys Keycloak today can run them.
+The status page and the status JSON show where the upgrade stands; the metrics come with a Grafana dashboard and example alerts, such as for replication lag.
+The steps stay the team's decision: the go for the switch and the final go are calls a person or an approval in the pipeline makes.
+-->
+
+---
 section: Fit
 agenda: true
 question: Does it fit your deployment?
@@ -176,7 +212,7 @@ It is not permanent: it runs for an upgrade, as the freeze is too restrictive fo
 The README's Limitations section lists these; the operations guide lists all of them.
 
 ***
-**By 5:30**
+**By 6:30**
 -->
 
 ---
@@ -228,7 +264,7 @@ Open source: the code is under the Apache License 2.0; Switchyard is a separate 
 Between upgrades it sleeps: install it once; it costs nothing until you wake it for the next upgrade.
 
 ***
-**By 8:00**
+**By 9:00**
 -->
 
 ---
@@ -247,7 +283,7 @@ Fit: Keycloak 26.6, 26.7 and 26.8, with a freeze on the configuration while both
 And each upgrade path is tested every night.
 
 ***
-**By 10:00**
+**By 11:00**
 -->
 
 ---
@@ -270,5 +306,5 @@ The sandbox runs both clusters and the proxy on one machine; the operations guid
 The feedback page lists the questions where your experience decides what Switchyard does next.
 
 ***
-**By 10:30**, end by 11:30
+**By 11:30**, end by 12:30
 -->

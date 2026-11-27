@@ -18,6 +18,7 @@ The tasks are approved.
 T-240's demo ran from its notes in a fresh sandbox, and the maintainer approved the talk.
 T-242 added profiles to the pitch's list of what stays in sync, and two review questions to the spec.
 T-241 moved the review questions into the slides' README.
+The maintainer added T-247 after the closing: the decision makers' deck shows that a pipeline can run the upgrade, and the maintainer approved it.
 All tasks are done, and the feature is accepted.
 
 ## Phase A: tooling and checks
@@ -77,3 +78,10 @@ All tasks are done, and the feature is accepted.
   The review questions of the spec's Review section move into the slides' README as a living list, with the questions the reviews of T-239, T-240 and T-242 added; the roadmap moves 020 to Done; the review of the living documents against the feature's commits, such as the developer guide's testing page for `dev/ci.sh slides` and `AGENTS.md`.
   Prerequisites: T-233 … T-240, T-242, T-243.
   Done when: `dev/ci.sh docs lint slides` passes, and the spec, plan and tasks are accepted with all tasks done.
+
+## Phase E: after the closing
+
+- [x] **T-247 The decision makers' deck: the steps a pipeline runs.**
+  A plain slide after the timeline, in the Effort argument, without pictograms: the proxy's preflight check before each step, which refuses a step that would fail, the switch and the rollback as one call each to the proxy's management API, and the status page, metrics and example alerts to watch; the screenshot of the passed preflight check as a partial view of the status page; the plan's slide list, the target times and the deck's length where the deck, the slides' README and the roadmap state it (`R-SLD-6`, `R-SLD-14`, user input).
+  Prerequisites: T-241.
+  Done when: the slide passes the review from the five perspectives on its export in both modes, the maintainer approves it, the target times add up to the stated length, and `dev/ci.sh docs lint slides` passes.
