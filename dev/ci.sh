@@ -4,14 +4,14 @@
 # A job whose tool is missing fails and names the tool instead of being skipped (D-188); nothing is installed.
 # Each job's output goes to dev/.generated/ci/<job>.log; the terminal shows one line per job.
 # Usage: dev/ci.sh [JOB...]   with no job, all of them, in this order:
-#   verify upgrade-paths compose kubernetes docs lint dco
+#   verify upgrade-paths compose kubernetes docs slides lint dco
 # Needs: java and docker for the build jobs; the other tools per job are listed by the failure message.
 # the job_* functions are called by name
 # shellcheck disable=SC2329
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-all_jobs=(verify upgrade-paths compose kubernetes docs lint dco)
+all_jobs=(verify upgrade-paths compose kubernetes docs slides lint dco)
 logs=dev/.generated/ci
 
 usage() {
@@ -144,6 +144,11 @@ job_kubernetes() {
 job_docs() {
   require node npm lychee java || return 1
   .github/scripts/ci-docs.sh
+}
+
+job_slides() {
+  require node npm || return 1
+  .github/scripts/ci-slides.sh
 }
 
 job_lint() {

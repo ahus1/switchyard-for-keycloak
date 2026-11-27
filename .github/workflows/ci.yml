@@ -37,6 +37,7 @@ jobs:
       workflows: ${{ steps.filter.outputs.workflows }}
       compose: ${{ steps.filter.outputs.compose }}
       kubernetes: ${{ steps.filter.outputs.kubernetes }}
+      slides: ${{ steps.filter.outputs.slides }}
       matrix: ${{ steps.filter.outputs.matrix }}
       paths: ${{ steps.paths.outputs.paths }}
     steps:
@@ -236,6 +237,35 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: .github/scripts/ci-docs.sh
 
+  slides:
+    needs: changes
+    if: needs.changes.outputs.slides == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: docs/slides/package-lock.json
+      - name: Playwright version
+        id: playwright
+        # the cache key is the version that package-lock.json pins, so a run downloads Chromium once per update
+        run: echo "version=$(node -p "require('./docs/slides/package-lock.json').packages['node_modules/playwright-chromium'].version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - run: .github/scripts/ci-slides.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slides
+          path: docs/slides/dist
+          retention-days: 14
+
   lint:
     needs: changes
     if: needs.changes.outputs.workflows == 'true'
@@ -276,7 +306,7 @@ jobs:
 
   summary:
     if: always()
-    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, lint, dco]
+    needs: [changes, verify, upgrade-paths, compose, kubernetes, docs, slides, lint, dco]
     runs-on: ubuntu-latest
     steps:
       - env:

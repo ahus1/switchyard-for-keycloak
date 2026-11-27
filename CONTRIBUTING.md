@@ -96,7 +96,7 @@ CI checks the Markdown, the links and anchors, and that each ID is defined only 
 dev/ci.sh docs
 ```
 
-`dev/ci.sh` runs every job of CI on your machine through the same scripts under `.github/scripts/`, or only the jobs you name, such as `verify`, `upgrade-paths`, `compose`, `kubernetes`, `docs`, `lint` and `dco`.
+`dev/ci.sh` runs every job of CI on your machine through the same scripts under `.github/scripts/`, or only the jobs you name, such as `verify`, `upgrade-paths`, `compose`, `kubernetes`, `docs`, `slides`, `lint` and `dco`.
 It fails a job whose tool is missing rather than skipping it, and writes each job's log to `dev/.generated/ci/`.
 
 CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor at its version there.

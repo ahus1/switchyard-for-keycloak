@@ -15,7 +15,7 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 ## Handover
 
 The tasks are approved.
-Next: T-234; T-233, T-235 and T-236 are done.
+Next: T-237; Phase A is done.
 
 ## Phase A: tooling and checks
 
@@ -23,7 +23,7 @@ Next: T-234; T-233, T-235 and T-236 are done.
   `.nvmrc` at the root with the newest LTS release, if the pitch builds and exports with it, else the newest 22; the docs job's `setup-node` with `node-version-file: .nvmrc`; `CONTRIBUTING.md` names the file next to the JDK; `tool-updates.sh` checks Node.js from nodejs.org's release index, for a newer release in the pinned line and a newer LTS line, with the cooldown, the search for an open issue, and an issue body that asks to update `.nvmrc` and to build the decks (`D-246`).
   Done when: the pitch builds and exports with the pinned version; `tool-updates.sh` without `--issues` lists Node.js when `.nvmrc` holds an older version and not when it holds the newest; `dev/ci.sh lint` passes, actionlint and shellcheck included.
 
-- [ ] **T-234 The slides job.**
+- [x] **T-234 The slides job.**
   The output `slides` of `changes.sh` for `docs/slides/`, `docs/logo/` and `.nvmrc`; `.github/scripts/ci-slides.sh` with `npm ci`, `slidev build` and `slidev export` in both modes for each deck, the Markdown files at the top of `docs/slides/` apart from `README.md` and `LICENSE.md`; `dev/ci.sh slides`; the `slides` job in `ci.yml`, with Node from `.nvmrc`, the caches of `docs/slides/package-lock.json` and of Playwright's Chromium, the artifact kept 14 days, and its place in the final job's `needs` (`R-SLD-2`, `R-SLD-9`, `D-242`).
   Prerequisites: T-233.
   Done when: `dev/ci.sh slides` builds the pitch's web page and exports its PDF in both modes, and fails on a deck with a missing shared slide, tried locally and not committed; `changes.sh` sets `slides` for a change in each of the three paths and not for a change elsewhere in `docs/`; `dev/ci.sh lint` passes.
