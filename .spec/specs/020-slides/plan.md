@@ -24,7 +24,7 @@ Updates stay manual, as for Maven and the root's `package.json`: Dependabot prop
 
 Node.js is pinned exactly in a `.nvmrc` at the repository's root, with the newest LTS release when the task runs, 26.13.1 today, provided the decks build and export with it, else the newest 22, 22.23.5, as Node 22 ends in April 2027.
 `nvm use` and other version managers read the file on a developer's machine, for the root's `package.json` and for `docs/slides/` below it, as they search the parent directories.
-The docs job's `actions/setup-node` reads the same file with `node-version-file: .nvmrc` instead of its own `'22'`, so CI and the developer run one version and an update changes one line (`D-246`).
+The docs and `slides` jobs' `actions/setup-node` reads the same file with `node-version-file: .nvmrc` instead of its own `'22'`, so CI and the developer run one version and an update changes one line (`D-246`).
 `CONTRIBUTING.md` names the file next to the JDK.
 The tools job, `tool-updates.sh`, keeps it current, as Dependabot does not (`D-151`): it reads the version from `.nvmrc` and the releases from `https://nodejs.org/dist/index.json`, as Node's GitHub releases name the newest current line, not an LTS one.
 It opens one issue for a newer release in the pinned line, and one for a newer LTS line, with the same seven days of cooldown and the same search for an open issue as for the other tools; the issue asks to update `.nvmrc`, rather than `.github/tools.env`, and to build the decks with it.
@@ -78,11 +78,13 @@ Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid
 
 ## Checks
 
-- `ci-docs.sh` runs `npm ci` in `docs/slides/` and builds each deck as a web page with `slidev build`, so a broken deck, a missing shared slide or a broken theme fails the docs job (`R-SLD-9`).
-  The PDF export stays local, as it needs Playwright's Chromium, about 300 MB more per run; the web build exercises the same Markdown, layouts and components.
+- A `slides` job in `ci.yml`, run only when the new output `slides` of `changes.sh` is true, as the Compose and Kubernetes jobs are: a change under `docs/slides/`, in `docs/logo/`, whose files the theme loads, or in `.nvmrc`; a run by hand and the nightly run set it, like every output (`D-154`).
+  It runs `.github/scripts/ci-slides.sh`, which `dev/ci.sh slides` runs locally: `npm ci` in `docs/slides/` with Playwright's Chromium, then for each deck `slidev build` for the web page and `slidev export` for the PDF in both modes, so a broken deck, a missing shared slide, a broken theme or a page that renders wrong in the PDF fails the job (`R-SLD-2`, `R-SLD-9`).
+  The PDFs and the web pages are uploaded as an artifact, kept 14 days, so a reviewer sees the slides without a local setup; the release does not take them (`R-SLD-11`).
+  The docs job keeps the Markdown lint, the link check and `CheckIds.java` over `docs/slides/`, as before, without Node packages for Slidev.
 - `CheckIds.java` checks `docs/slides/**/*.md`, apart from `node_modules/`, for spec IDs in the whole file, the speaker notes included: a presenter reads the notes without the history, so an ID there helps nobody (`R-SLD-4`, `R-SLD-7`).
 - A check in `ci-docs.sh`, or in `CheckIds.java` beside the IDs, fails on a `style=` attribute and on a `class=` whose classes do not start with `sy-` in a deck, so the decks keep to the theme (the spec's Findings), and on an emoji in `decision-makers.md` (`R-SLD-14`).
-- The setup of Node in the docs job caches both lock files, with `cache-dependency-path`.
+- The `slides` job sets up Node from `.nvmrc` like the docs job, caches `docs/slides/package-lock.json` with `cache-dependency-path`, and caches Playwright's Chromium by its version, so a run downloads it once per update.
 
 ## License
 
@@ -102,11 +104,11 @@ Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid
 |---|---|---|---|
 | `D-240` | Slidev for the decks, with the theme as a local addon. | The shared slides, Mermaid in the theme's colors and the editable PPTX (the spec's Findings). | Marp, lighter, but no includes and no Mermaid. |
 | `D-241` | Each deck names its own structure from the Semantic Anchors catalog: AIDA for the pitch, the Pyramid Principle for the decision makers' deck, three acts for the conference talk. | Each audience needs a different order; a named structure gives the author, the reviewer and an agent the same outline. | One shared structure for all decks, dropped by the maintainer. |
-| `D-242` | CI builds the web pages of the decks, not the PDFs. | The web build covers the Markdown, the layouts and the components; the PDF adds Chromium's weight for little more. | Export the PDFs in CI, and upload them as artifacts. |
+| `D-242` | A `slides` job builds the web pages and exports the PDFs in both modes, only when the slides, the logo or `.nvmrc` change, and uploads them as an artifact. | Only the export shows what goes wrong on the page, such as a missing font, text over the footer, a diagram caught before it rendered or the dark mode; gating the job keeps Chromium's weight to the runs that change a slide. | The web build only, which finds those faults when a presenter exports before a talk; the export in the docs job on every Markdown change. |
 | `D-243` | The ID check covers the speaker notes too. | Notes are what a presenter without the history reads; the user docs' exemption for comments serves maintainers, who have the history. | Exempt the notes like comments in the user docs. |
 | `D-244` | A deck uses the theme's `sy-` classes on a `div`, but no inline styles or other classes. | The pitch needs columns, cards, notes and the timeline, which Markdown alone cannot lay out; a prefix keeps them in the theme and checkable. | Only layouts and frontmatter, which would need a layout per slide shape. |
 | `D-245` | The theme offers named slide types, with the Bento Grid as the anchor for boxes, and emojis as pictograms by audience: none for decision makers, one per tile or item elsewhere. | A run of bullet lists bores; a named layout gives the author, the reviewer and an agent the same picture, and its criticism a review question; pictograms help recognition without carrying meaning alone. | Bullet lists only, plain but monotonous; emojis everywhere or nowhere, which ignores the audience; icons from an icon font, which adds a dependency for what the emoji font gives. |
-| `D-246` | Node.js pinned exactly in a root `.nvmrc`, which the docs job reads and the tools job keeps current. | One version for CI and developers, and a deck that builds the same in years; the file is the convention version managers and `setup-node` read, and the tools job's issue makes an update visible, as for the other tools. | `engines` in `package.json`, which npm only warns about; a major version in the workflow, which drifts from the developer's. |
+| `D-246` | Node.js pinned exactly in a root `.nvmrc`, which the docs and `slides` jobs read and the tools job keeps current. | One version for CI and developers, and a deck that builds the same in years; the file is the convention version managers and `setup-node` read, and the tools job's issue makes an update visible, as for the other tools. | `engines` in `package.json`, which npm only warns about; a major version in the workflow, which drifts from the developer's. |
 
 They go into `.spec/decisions.md` once the plan is approved.
 
@@ -115,12 +117,12 @@ They go into `.spec/decisions.md` once the plan is approved.
 | Requirement | Verified by |
 |---|---|
 | `R-SLD-1` | Review: each deck is a Markdown file; shared slides included with `src:` |
-| `R-SLD-2` | The web build in CI; the PDF export by the review, in both modes |
+| `R-SLD-2` | The `slides` job: the web build and the PDF export in both modes; the review looks at the artifact |
 | `R-SLD-3` | Review, Facts perspective; the slides' README asks a docs change to check the slides |
 | `R-SLD-4` | `CheckIds.java` over `docs/slides/` |
 | `R-SLD-5`, `R-SLD-6`, `R-SLD-7` | Review, Message, Facts and Presenter perspectives |
 | `R-SLD-8` | Review, Facts and Design perspectives |
-| `R-SLD-9` | The docs job: `slidev build`, lychee and `CheckIds.java` |
+| `R-SLD-9` | The `slides` job: `slidev build` and `slidev export`; the docs job: lychee and `CheckIds.java` |
 | `R-SLD-10` | The docs job's markdownlint and lychee over `docs/slides/` |
 | `R-SLD-11` | `StageDist.java` excludes `docs/slides/`; the Compose job checks the ZIP |
 | `R-SLD-12` | Deferred to [010](../010-public/spec.md) |
@@ -132,6 +134,7 @@ The decks have no automated test of their content, as the docs have none (`C-15`
 ## Risks
 
 - A Slidev release changes its layers or its CSS, which the theme relies on; the exact pins and the web build in CI catch it before a talk.
-- The docs job grows by `npm ci` for Slidev, about 590 MB with Chromium; `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` keeps Chromium out of CI, as the web build does not need it.
+- The `slides` job installs about 590 MB with Chromium and takes a few minutes; it runs only when a slide changes, and the caches keep the download to an update of the pins.
+- The PDF can differ between Chromium on the runner and on a presenter's machine, such as in a font's rendering; the fonts in the repository and the pinned Playwright keep that small, and the artifact is the reference.
 - A live demo fails on a conference network; the conference talk keeps screenshots of each step, and the sandbox pulls its images ahead of time.
 - The decision makers' deck may run over 20 minutes; the first draft is timed from its speaker notes before the review.
