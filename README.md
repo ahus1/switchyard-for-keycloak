@@ -125,4 +125,4 @@ The files are under the Apache License 2.0 like the rest of the repository; that
 
 ## License
 
-[Apache License 2.0](LICENSE.txt).
+The repository is under the [Apache License 2.0](LICENSE.txt), except the slides in [`docs/slides/`](docs/slides/LICENSE.md), which are under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).

@@ -32,7 +32,7 @@ Next: T-233.
   `CheckIds.java` checks `docs/slides/**/*.md`, apart from `node_modules/`, for spec IDs in the whole file, the speaker notes included, and fails on a `style=` attribute, a `class=` with a class that does not start with `sy-`, and an emoji in `decision-makers.md` (`R-SLD-4`, `R-SLD-14`, `D-243`, `D-244`).
   Done when: `CheckIds.java` passes on the pitch and fails on each of an ID in a note, a `style=`, a foreign class and an emoji in `decision-makers.md`, tried locally and not committed.
 
-- [ ] **T-236 The slides' license.**
+- [x] **T-236 The slides' license.**
   `docs/slides/LICENSE.md` with CC BY 4.0, the attribution "Switchyard contributors" and the link to the legal code, the logo under the README's terms; the README's License section names it (`R-SLD-13`).
   Done when: `dev/ci.sh docs` passes, lychee included.
 
