@@ -496,7 +496,7 @@ layout: cover
 
 <div />
 
-The full logo, the call to action and the link, without header or footer: [github.com/ahus1/switchyard](https://github.com/ahus1/switchyard#switchyard)
+The full logo, the call to action and the link, without header or footer: [github.com/ahus1/switchyard-for-keycloak](https://github.com/ahus1/switchyard-for-keycloak#switchyard)
 
 <!--
 Each deck ends like this.

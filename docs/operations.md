@@ -252,7 +252,7 @@ A sleeping extension captures nothing, sends nothing and takes no lock, so it ad
 
 ### Download
 
-Each [release](https://github.com/ahus1/switchyard/releases) holds:
+Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds:
 
 - the Switchyard extension, `switchyard-spi-<version>.jar`, for Keycloak's `providers` directory;
 - the proxy as a single file, `switchyard-proxy-<version>-runner.jar`, which you start with Java 21 or later;
@@ -260,7 +260,7 @@ Each [release](https://github.com/ahus1/switchyard/releases) holds:
 - a CycloneDX SBOM, `.cdx.json`, for each JAR and the ZIP, and a SHA-256 checksum, `.sha256`, for each file.
 
 While the repository is private, a release is visible to the preview users who have read access to it.
-The pre-release [`nightly`](https://github.com/ahus1/switchyard/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI with every upgrade path and both examples; use it to check whether a bug is fixed, not in production.
+The pre-release [`nightly`](https://github.com/ahus1/switchyard-for-keycloak/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI with every upgrade path and both examples; use it to check whether a bug is fixed, not in production.
 
 Download the files with their checksums into one directory, and verify them before you install them:
 
@@ -288,7 +288,7 @@ Add the extension to your Keycloak image with one pinned line, which the build c
 
 ```dockerfile
 FROM quay.io/keycloak/keycloak:26.6.4
-ADD --checksum=sha256:<sum> https://github.com/ahus1/switchyard/releases/download/v<version>/switchyard-spi-<version>.jar /opt/keycloak/providers/
+ADD --checksum=sha256:<sum> https://github.com/ahus1/switchyard-for-keycloak/releases/download/v<version>/switchyard-spi-<version>.jar /opt/keycloak/providers/
 RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true
 ```
 
@@ -974,7 +974,7 @@ The [Kubernetes example](../examples/kubernetes/README.md) holds complete manife
 
 ```dockerfile
 FROM quay.io/keycloak/keycloak:26.6.4
-ADD --checksum=sha256:<sum> https://github.com/ahus1/switchyard/releases/download/v<version>/switchyard-spi-<version>.jar /opt/keycloak/providers/
+ADD --checksum=sha256:<sum> https://github.com/ahus1/switchyard-for-keycloak/releases/download/v<version>/switchyard-spi-<version>.jar /opt/keycloak/providers/
 RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true
 ```
 
@@ -1632,7 +1632,7 @@ Delivery and switching:
   The [hold](#the-hold) narrows this to changes made within moments of each other: an administrator's request for a user, or a request with a user's bearer token, waits until the changes of that user already queued for its cluster are applied, but not for a change still on its way from the other cluster, and the steps of a login are not held.
   The next change of that user on the cluster that serves repairs it; if you notice it, for example after concurrent edits during the drain, [resync](#failed-dispatches-and-resync) the user from that cluster.
   To rule out the likely case, an administrator's edit, freeze the admin API's user writes for the drain only: add a frozen rule for `/admin/realms/{realm}/users/**` to the [rules file](#the-rules-file), reload it before you switch, and remove it and reload again once the drain has ended; logins go on as usual.
-  If this matters in your deployment, tell us in an [issue](https://github.com/ahus1/switchyard/issues) how often both clusters change the same user during a drain and what a disagreement costs you, so we can judge how far to go to prevent it.
+  If this matters in your deployment, tell us in an [issue](https://github.com/ahus1/switchyard-for-keycloak/issues) how often both clusters change the same user during a drain and what a disagreement costs you, so we can judge how far to go to prevent it.
 
 Logins and email links:
 

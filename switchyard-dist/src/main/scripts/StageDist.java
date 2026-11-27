@@ -15,7 +15,7 @@ import java.util.stream.Stream;
 
 public class StageDist {
 
-    private static final String REPOSITORY = "https://github.com/ahus1/switchyard/blob/v%s/%s";
+    private static final String REPOSITORY = "https://github.com/ahus1/switchyard-for-keycloak/blob/v%s/%s";
     // docs that need a checkout or are not for the people who run a release
     private static final Set<String> EXCLUDED_DOCS = Set.of("prfaq.md", "sandbox.md", "spike-multi-node-race.md");
     // the logo and its page, which are for people who use the logo, the developer guide, which needs a checkout, and the slide decks, which build from a checkout

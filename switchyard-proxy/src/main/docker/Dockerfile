@@ -6,8 +6,8 @@ FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.title="Switchyard proxy" \
       org.opencontainers.image.description="Switchyard upgrades Keycloak without downtime; the proxy routes traffic and carries changes between the clusters." \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.source="https://github.com/ahus1/switchyard" \
-      org.opencontainers.image.url="https://github.com/ahus1/switchyard"
+      org.opencontainers.image.source="https://github.com/ahus1/switchyard-for-keycloak" \
+      org.opencontainers.image.url="https://github.com/ahus1/switchyard-for-keycloak"
 
 COPY THIRD-PARTY.txt /licenses/THIRD-PARTY.txt
 COPY switchyard-proxy.jar /opt/switchyard/switchyard-proxy.jar

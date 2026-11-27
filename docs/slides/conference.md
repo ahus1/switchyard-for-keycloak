@@ -622,9 +622,9 @@ layout: cover
 
 <div />
 
-[github.com/ahus1/switchyard](https://github.com/ahus1/switchyard#switchyard)
+[github.com/ahus1/switchyard-for-keycloak](https://github.com/ahus1/switchyard-for-keycloak#switchyard)
 
-In preview: tell us what breaks and [what you need](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
+In preview: tell us what breaks and [what you need](https://github.com/ahus1/switchyard-for-keycloak/blob/main/docs/feedback.md)
 
 <!--
 The sandbox runs both clusters, the proxy, Prometheus, Grafana and Jaeger on one machine with one command.

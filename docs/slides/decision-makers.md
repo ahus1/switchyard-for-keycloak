@@ -260,9 +260,9 @@ layout: cover
 
 <div />
 
-Start with the sandbox: [github.com/ahus1/switchyard](https://github.com/ahus1/switchyard#switchyard)
+Start with the sandbox: [github.com/ahus1/switchyard-for-keycloak](https://github.com/ahus1/switchyard-for-keycloak#switchyard)
 
-In preview: tell us what breaks and [what you need](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
+In preview: tell us what breaks and [what you need](https://github.com/ahus1/switchyard-for-keycloak/blob/main/docs/feedback.md)
 
 <!--
 The ask: let your team rehearse one upgrade with Switchyard in a test environment, with your own realms and upgrade path.

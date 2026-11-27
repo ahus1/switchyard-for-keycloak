@@ -4,7 +4,7 @@ Status: draft, a collection of ideas; not reviewed.
 
 ## Goal
 
-Collect what becomes possible, or free, once `ahus1/switchyard` is public, so that making it public is one planned step and not a series of surprises.
+Collect what becomes possible, or free, once `ahus1/switchyard-for-keycloak` is public, so that making it public is one planned step and not a series of surprises.
 Each idea names where it comes from; the review turns the ideas into EARS requirements or drops them.
 
 ## Scope

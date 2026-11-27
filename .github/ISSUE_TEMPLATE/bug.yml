@@ -6,9 +6,9 @@ body:
     attributes:
       label: Before reporting a bug
       description: |
-        Search the issues to see if the bug is already reported, and try to reproduce it on the [latest release](https://github.com/ahus1/switchyard/releases/latest) or the [nightly snapshot](https://github.com/ahus1/switchyard/releases/tag/nightly).
+        Search the issues to see if the bug is already reported, and try to reproduce it on the [latest release](https://github.com/ahus1/switchyard-for-keycloak/releases/latest) or the [nightly snapshot](https://github.com/ahus1/switchyard-for-keycloak/releases/tag/nightly).
 
-        Report a vulnerability privately as the [security policy](https://github.com/ahus1/switchyard/blob/main/SECURITY.md) describes, not here.
+        Report a vulnerability privately as the [security policy](https://github.com/ahus1/switchyard-for-keycloak/blob/main/SECURITY.md) describes, not here.
       options:
         - label: I searched the issues and reproduced the bug on the latest release or the nightly snapshot.
           required: true

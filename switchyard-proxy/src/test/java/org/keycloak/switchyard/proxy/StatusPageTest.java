@@ -233,7 +233,7 @@ class StatusPageTest {
     @Test
     void pageShowsTheCachedLogoAndLinksToTheProject() throws Exception {
         String body = get("/").body();
-        assertTrue(body.contains("<a class=\"logo\" href=\"https://github.com/ahus1/switchyard\"><img src=\"/switchyard.svg\""), body);
+        assertTrue(body.contains("<a class=\"logo\" href=\"https://github.com/ahus1/switchyard-for-keycloak\"><img src=\"/switchyard.svg\""), body);
         assertTrue(body.contains(">Switchyard on GitHub</a>"), body);
         var logo = get("/switchyard.svg");
         assertEquals(200, logo.statusCode());

@@ -98,9 +98,9 @@ layout: cover
 
 <div />
 
-One script starts both clusters and the proxy: [github.com/ahus1/switchyard](https://github.com/ahus1/switchyard#switchyard)
+One script starts both clusters and the proxy: [github.com/ahus1/switchyard-for-keycloak](https://github.com/ahus1/switchyard-for-keycloak#switchyard)
 
-In preview: try it in your test environment and [tell us what breaks](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
+In preview: try it in your test environment and [tell us what breaks](https://github.com/ahus1/switchyard-for-keycloak/blob/main/docs/feedback.md)
 
 <!--
 Point to the sandbox guide; if a demo slot follows, switch to the terminal now.

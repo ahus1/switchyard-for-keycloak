@@ -54,7 +54,7 @@ public class ManagementRoutes {
     private static final long MAX_PURGE_BODY_BYTES = 1024;
     private static final long MAX_NODE_REPORT_BYTES = 64L * 1024;
     private static final String RECEIVE_STARTED = "switchyard.receiveStarted";
-    private static final String HOMEPAGE = "https://github.com/ahus1/switchyard";
+    private static final String HOMEPAGE = "https://github.com/ahus1/switchyard-for-keycloak";
     private static final String LOGO_PATH = "/switchyard.svg";
     private static final Buffer LOGO = readLogo();
 

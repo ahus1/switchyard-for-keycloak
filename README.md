@@ -43,7 +43,7 @@ The [sandbox guide](docs/sandbox.md) walks you through it step by step, includin
 
 ## Download
 
-While the repository is private, the [releases](https://github.com/ahus1/switchyard/releases) are visible to preview users with read access to it.
+While the repository is private, the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) are visible to preview users with read access to it.
 Each release holds the Switchyard extension for Keycloak's `providers` directory, the proxy as a single JAR, a ZIP with both, and their checksums and SBOMs.
 The proxy is also the public container image `quay.io/ahus1/switchyard`.
 The [operations guide](docs/operations.md#download) says how to verify the files and run the image, and which Keycloak versions each release supports.

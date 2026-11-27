@@ -1,7 +1,7 @@
 # Feedback wanted
 
 These are the questions where your experience decides what Switchyard does next.
-Answer in [GitHub Discussions](https://github.com/ahus1/switchyard/discussions), in a new discussion or an existing one on the topic.
+Answer in [GitHub Discussions](https://github.com/ahus1/switchyard-for-keycloak/discussions), in a new discussion or an existing one on the topic.
 Each entry links to the [known limitation](../.spec/known-limitations.md) or the [roadmap](../.spec/roadmap.md) item that your answer informs; they describe it for the project, this page for you.
 
 ## Which upgrades have you run?

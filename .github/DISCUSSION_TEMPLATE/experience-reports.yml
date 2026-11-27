@@ -7,7 +7,7 @@ body:
         Every field apart from the first is optional; share what you can.
 
         Do not share realm exports, logs with user data, host names or secrets.
-        Report a vulnerability privately as the [security policy](https://github.com/ahus1/switchyard/blob/main/SECURITY.md) describes, not here.
+        Report a vulnerability privately as the [security policy](https://github.com/ahus1/switchyard-for-keycloak/blob/main/SECURITY.md) describes, not here.
         If you cannot post under your GitHub account or name your organisation, send the report privately to a maintainer, to the email address in their GitHub profile; we publish only what you agree to, without naming you.
   - type: textarea
     id: story

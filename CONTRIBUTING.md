@@ -9,12 +9,12 @@ The [developer guide](docs/development/README.md) maps the code, explains the te
 ## Issues
 
 - **Bug**: something does not work as the [operations guide](docs/operations.md) describes.
-  Reproduce it on the [latest release](https://github.com/ahus1/switchyard/releases/latest) or the [nightly snapshot](https://github.com/ahus1/switchyard/releases/tag/nightly) first, and give the versions, the database, the platform and the mode the form asks for.
+  Reproduce it on the [latest release](https://github.com/ahus1/switchyard-for-keycloak/releases/latest) or the [nightly snapshot](https://github.com/ahus1/switchyard-for-keycloak/releases/tag/nightly) first, and give the versions, the database, the platform and the mode the form asks for.
 - **Feature**: something Switchyard should do, with the value it brings and what it should not do.
 - **Task**: any other change, such as documentation, tests, the build or a dependency.
 
 Report a vulnerability privately as the [security policy](SECURITY.md) describes, never in an issue.
-Ask questions, and tell us about upgrades that worked, in [GitHub Discussions](https://github.com/ahus1/switchyard/discussions).
+Ask questions, and tell us about upgrades that worked, in [GitHub Discussions](https://github.com/ahus1/switchyard-for-keycloak/discussions).
 The [feedback page](docs/feedback.md) lists the questions where your answer decides what comes next.
 
 ## How a change flows
