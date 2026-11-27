@@ -1,6 +1,6 @@
 # 020 Slides: tasks
 
-Status: draft; not reviewed.
+Status: approved; in implementation.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the tooling and checks first, so each deck is built, exported and checked from its first commit, then the theme, the two decks and the closing.
 A task is done when its "Done when" items hold and `dev/ci.sh docs lint` passes, and `dev/ci.sh slides` too once T-234 is done, with the runtime reported; no task changes Switchyard's modules, so the Maven verify is not needed.
@@ -14,7 +14,7 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 
 ## Handover
 
-The plan is accepted; these tasks wait for review.
+The tasks are approved.
 Next: T-233.
 
 ## Phase A: tooling and checks
