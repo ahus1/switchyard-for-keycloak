@@ -42,10 +42,10 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
   - `sy-cats`, labeled boxes in a row, the label in the header's small capitals, for categories;
   - `sy-code-note`, a code block with its highlighted lines and a `sy-note` beside it, both tops level; the lines a highlight leaves out keep 4.5:1, and every code block takes the tiles' rule and corners;
   - Slidev's `layout: section`, an act's opening slide with its question, after the Three-Act Structure;
-  - Slidev's `layout: image-right`, a screenshot with its explanation beside it, after Tufte style, for the demo's fallback;
+  - the component `Screenshot` in `brand/components/`, which shows the light or the dark file of a panel as the deck's mode is, with its alt text and the tiles' rule; `sy-shot` puts a wide panel across the slide with one line below it, and `sy-shot-note` a square one with its notes beside it, after Tufte style, for the demo's fallback;
   - the timeline, the diagram, the cards and the note as they are.
 
-  Slidev's other layouts stay out: `two-cols-header` splits evenly and aligns no rows, which the comparison and annotated code need; `fact` and `quote` add nothing the statement does not, and the decks have no user to quote yet; `iframe` needs the network at the venue.
+  Slidev's other layouts stay out: `two-cols-header` splits evenly and aligns no rows, which the comparison and annotated code need; `fact` and `quote` add nothing the statement does not, and the decks have no user to quote yet; `iframe` needs the network at the venue; `image-right` paints its image as a CSS background, which has no alt text and cannot change with the deck's mode.
 
   The tiles and boxes take a neutral tint, `--sy-code-bg`, and a thin rule, in both modes, so blue and green stay with the clusters.
 - A pictogram in a tile, box or list item is a Noto emoji as an SVG component before its label, `<noto-NAME class="sy-icon" />`, sized to the label's text; Slidev's icon plugin resolves it from `@iconify-json/noto` under the Apache License 2.0 and bundles only the icons a deck uses (`D-247`).
@@ -95,7 +95,7 @@ Playwright, which `docs/slides/` pins, then:
 
 A `slides-media` workflow runs it on GitHub on demand, `workflow_dispatch` only, as its runtime costs minutes while the repository is private (`D-153`), and uploads the screenshots and the video as artifacts for 14 days; `dev/ci.sh slides-media` runs the same script locally.
 The maintainer commits the screenshots a deck uses as WebP to `docs/slides/public/screenshots/`, cropped to the panel, so the decks build offline and in the `slides` job without the sandbox; the video stays an artifact, downloaded before a talk (`D-248`).
-A slide shows one panel, not a dashboard, which a projector makes unreadable: a square panel on `image-right` with its notes beside it, a wide one across the slide with one line below it, each with the deck's mode choosing the light or the dark image, after Tufte style.
+A slide shows one panel, not a dashboard, which a projector makes unreadable: a square panel in `sy-shot-note` with its notes beside it, a wide one in `sy-shot` across the slide with one line below it, each through the component `Screenshot`, which chooses the light or the dark image by the deck's mode, after Tufte style.
 
 ## Elevator pitch
 

@@ -335,6 +335,50 @@ Plain code stays on the code slide.
 -->
 
 ---
+section: Screenshot
+---
+
+# The lag falls back once GREEN is ready
+
+<div class="sy-shot">
+
+<Screenshot src="screenshots/example-lag.svg" alt="Replication lag over twelve minutes: low, rising to 18 seconds while GREEN builds, low again after the drain" />
+
+The backlog drains within seconds once GREEN reports ready.
+
+</div>
+
+<!--
+One wide panel across the slide, its caption below; the title says what to see.
+The component shows the image's light or dark file, as the deck's mode is, with the alt text for a screen reader.
+Anchor: Tufte style, where caption, annotation and graphic sit in one place.
+-->
+
+---
+section: Screenshot
+---
+
+# The mode shows which cluster serves
+
+<div class="sy-shot-note">
+
+<Screenshot src="screenshots/example-mode.svg" alt="The mode panel showing GREEN" />
+
+<div class="sy-note">
+
+The proxy switched after the drain.
+
+A rollback shows BLUE here again.
+
+</div>
+</div>
+
+<!--
+A square panel with one to three notes beside it, as annotated code does for code.
+Anchor: Tufte style.
+-->
+
+---
 src: ./shared/how-it-works.md
 ---
 

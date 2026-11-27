@@ -54,10 +54,15 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Timeline | Steps in order, with their durations | `sy-timeline` around a numbered list | — |
 | Code | What an operator types | A code block, short and shortened | — |
 | Annotated code | Code that needs a why | `sy-code-note` with a code block whose lines `{1,2}` are highlighted and a `sy-note` | Tufte style |
+| Wide screenshot | A time series that needs the slide's width | `sy-shot` with `<Screenshot src="screenshots/NAME.webp" alt="…" />` and one line below | Tufte style |
+| Screenshot with notes | A square panel that needs a why | `sy-shot-note` with a `Screenshot` and a `sy-note` | Tufte style |
 | Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
 
 A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.
 Find the names on [icones.js.org](https://icones.js.org/collection/noto); the build bundles only those a deck uses.
+
+A screenshot is one panel, not a dashboard, in `public/screenshots/` as two files, `NAME-light.webp` and `NAME-dark.webp`; `Screenshot` takes `NAME.webp` and shows the file of the deck's mode.
+The alt text says what the panel shows, for a screen reader.
 
 ## Write a slide
 

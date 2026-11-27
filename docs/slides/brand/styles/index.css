@@ -89,7 +89,15 @@ html.dark {
 /* the lines a highlight leaves out stay at 4.5:1 */
 .slidev-layout .slidev-code .slidev-code-dishonored { opacity: 0.75; }
 /* annotated code: the code on the left, its note level with the code box on the right */
-.sy-code-note { padding-top: 0.78rem; display: grid; grid-template-columns: 1fr 22rem; gap: 2.4rem; align-items: start; }
+.sy-code-note, .sy-shot-note { padding-top: 0.78rem; display: grid; grid-template-columns: 1fr 22rem; gap: 2.4rem; align-items: start; }
+.sy-shot-note .sy-note { margin-top: 0; }
+.sy-shot-note { grid-template-columns: auto minmax(0, 1fr); }
+.sy-shot-note .sy-screenshot { height: 22rem; width: auto; }
+/* a screenshot framed like the tiles; a wide one spans the slide with its caption below */
+.slidev-layout .sy-screenshot { display: block; max-width: 100%; border: 1px solid var(--sy-rule); border-radius: 0.6rem; }
+.sy-shot { padding-top: 0.78rem; }
+.sy-shot .sy-screenshot { width: 100%; }
+.sy-shot p { margin-top: 0.8rem; color: var(--sy-muted); }
 .sy-code-note pre.shiki { margin-top: 0; }
 .sy-code-note .sy-note { margin-top: 0; }
 .slidev-layout .sy-timeline ol { list-style: none; margin: -0.4rem 0 0 12.5px; padding: 0 0 0 21px; border-left: 2px solid var(--sy-rule); }
