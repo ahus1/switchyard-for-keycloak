@@ -148,7 +148,7 @@ An extension reports each change, a proxy replays it
 <!--
 
 ***
-**By 4:15**
+**By 5:00**
 -->
 
 ---
@@ -199,7 +199,7 @@ Also kept in sync: events, consents, identity provider links, and single-use rec
 Not kept in sync: the configuration, which the proxy freezes during the upgrade; more on that in a moment.
 
 ***
-**By 5:15**
+**By 6:00**
 -->
 
 ---
@@ -233,7 +233,7 @@ The files are scratch space, not a store: the proxy deletes them at its start, s
 Only the cluster that serves no traffic spills, and the switch waits until its spill is read back.
 
 ***
-**By 8:15**
+**By 9:00**
 -->
 
 ---
@@ -331,7 +331,7 @@ A request that depends on a batch still in the queue waits for it, at most the h
 The proxy refuses a switch to a cluster that is not ready or has a backlog.
 
 ***
-**By 13:15**
+**By 14:00**
 -->
 
 ---
@@ -368,7 +368,7 @@ The rollback is the same call with the other cluster; recording stops once the o
 The demo's scripts make exactly these calls.
 
 ***
-**By 14:15**
+**By 15:00**
 -->
 
 ---
@@ -543,7 +543,7 @@ For days, until the final go
 <!--
 
 ***
-**By 20:45**
+**By 21:30**
 -->
 
 ---
