@@ -12,11 +12,11 @@ The tasks run in the main loop, as they are small and touch the proxy, the scrip
 
 ## Handover
 
-Next: T-244.
+T-244 is done; next: T-245.
 
 ## Tasks
 
-- [ ] **T-244 The proxy reads the cutover from its body.**
+- [x] **T-244 The proxy reads the cutover from its body.**
   The body with `mode`, `drain` and `force`, its `400` answers, the query parameters with a `WARN` line per request, and `400` for both (`R-PRX-87` … `R-PRX-89`, `D-253`, `D-254`); the advice and the refusals' `next` texts write the body (`R-PRX-90`); the reference, the operations guide, the threat model's mention of `force=true`, and the release notes' Highlights and Upgrading lines.
   Done when: the plan's tests for `R-PRX-87` … `R-PRX-90` pass, and the full verify is green.
 

@@ -21,6 +21,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.configuration.DurationConverter;
 import io.quarkus.vertx.http.ManagementInterface;
@@ -137,7 +138,9 @@ public class ManagementRoutes {
         router.get("/q/switchyard/status").handler(this::status);
         router.get("/").handler(this::statusPage);
         router.get(LOGO_PATH).handler(this::logo);
-        router.post("/q/switchyard/cutover").blockingHandler(this::cutover, false);
+        router.post("/q/switchyard/cutover")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
+                .blockingHandler(this::cutover, false);
         router.post("/q/switchyard/capture")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::capture, false);
@@ -604,6 +607,86 @@ public class ManagementRoutes {
         return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
+    /** The values of a cutover request, from its JSON body or, deprecated until 1.0, from its query parameters (R-PRX-87 … R-PRX-89). */
+    record CutoverRequest(Mode mode, Duration drain, boolean force) {
+    }
+
+    private static final Set<String> CUTOVER_FIELDS = Set.of("mode", "drain", "force");
+
+    /** @param warn log the deprecation of the query parameters; false when a request that waited in the entry step reads them again */
+    private CutoverRequest cutoverRequest(RoutingContext ctx, String caller, boolean warn) {
+        var query = CUTOVER_FIELDS.stream().filter(name -> ctx.request().getParam(name) != null).sorted().toList();
+        boolean hasBody = ctx.body() != null && ctx.body().length() > 0;
+        if (hasBody && !query.isEmpty()) {
+            throw new IllegalArgumentException("give the cutover either as a JSON body or, deprecated, as query parameters, not both; the query has " + query);
+        }
+        if (hasBody) {
+            JsonNode body;
+            try {
+                body = mapper.readTree(ctx.body().buffer().getBytes());
+            } catch (IOException e) {
+                throw new IllegalArgumentException("the body is not JSON, give an object such as {\"mode\":\"GREEN\"}");
+            }
+            if (body == null || !body.isObject()) {
+                throw new IllegalArgumentException("the body is not a JSON object, give an object such as {\"mode\":\"GREEN\"}");
+            }
+            for (var names = body.fieldNames(); names.hasNext(); ) {
+                String name = names.next();
+                if (!CUTOVER_FIELDS.contains(name)) {
+                    throw new IllegalArgumentException("unknown field \"" + name + "\", give mode, drain and force");
+                }
+            }
+            JsonNode mode = body.path("mode");
+            JsonNode drain = body.path("drain");
+            JsonNode force = body.path("force");
+            if (!mode.isMissingNode() && !mode.isTextual()) {
+                throw new IllegalArgumentException("mode must be a string such as \"GREEN\"");
+            }
+            if (!drain.isMissingNode() && !drain.isTextual()) {
+                throw new IllegalArgumentException("drain must be a string such as \"300s\" or \"0s\"");
+            }
+            if (!force.isMissingNode() && !force.isBoolean()) {
+                throw new IllegalArgumentException("force must be true or false");
+            }
+            return new CutoverRequest(mode(mode.isMissingNode() ? null : mode.asText()), drain(drain.isMissingNode() ? null : drain.asText()),
+                    force.asBoolean(false));
+        }
+        String forceParam = ctx.request().getParam("force");
+        if (forceParam != null && !forceParam.equals("true") && !forceParam.equals("false")) {
+            throw new IllegalArgumentException("invalid force, give true or false");
+        }
+        var request = new CutoverRequest(mode(ctx.request().getParam("mode")), drain(ctx.request().getParam("drain")), "true".equals(forceParam));
+        if (warn) {
+            LOG.warnf("Cutover by %s uses the query parameters of /q/switchyard/cutover, which are deprecated and removed in 1.0; send the JSON body %s instead",
+                    caller, cutoverBody(request.mode(), ctx.request().getParam("drain"), request.force()));
+        }
+        return request;
+    }
+
+    private static Mode mode(String value) {
+        try {
+            return Mode.valueOf(String.valueOf(value));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("missing or unknown mode");
+        }
+    }
+
+    private Duration drain(String value) {
+        try {
+            Duration drain = value == null ? config.drain().time() : DurationConverter.parseDuration(value);
+            if (drain == null || drain.isNegative()) {
+                throw new IllegalArgumentException("negative or empty");
+            }
+            return drain;
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("invalid drain time, give a duration such as 300s or 0s");
+        }
+    }
+
+    static String cutoverBody(Mode mode, String drain, boolean force) {
+        return "{\"mode\":\"" + mode.name() + "\"" + (drain == null ? "" : ",\"drain\":\"" + drain + "\"") + (force ? ",\"force\":true" : "") + "}";
+    }
+
     private void cutover(RoutingContext ctx) {
         synchronized (cutoverRun.stateChange()) {
             changeMode(ctx, false);
@@ -614,34 +697,20 @@ public class ManagementRoutes {
     private void changeMode(RoutingContext ctx, boolean entered) {
         Instant requestedAt = cutoverRun.now();
         String caller = caller(ctx);
-        Mode next;
+        CutoverRequest request;
         try {
-            next = Mode.valueOf(String.valueOf(ctx.request().getParam("mode")));
+            request = cutoverRequest(ctx, caller, !entered);
         } catch (IllegalArgumentException e) {
-            reject(ctx, "missing or unknown mode");
+            reject(ctx, e.getMessage());
             return;
         }
+        Mode next = request.mode();
         if (next.draining()) {
             reject(ctx, "the mode " + next + " cannot be requested, request " + Routing.defaultCluster(next) + " instead");
             return;
         }
-        Duration drain;
-        try {
-            String requested = ctx.request().getParam("drain");
-            drain = requested == null ? config.drain().time() : DurationConverter.parseDuration(requested);
-            if (drain == null || drain.isNegative()) {
-                throw new IllegalArgumentException("negative or empty");
-            }
-        } catch (IllegalArgumentException e) {
-            reject(ctx, "invalid drain time, give a duration such as 300s or 0s");
-            return;
-        }
-        String forceParam = ctx.request().getParam("force");
-        if (forceParam != null && !forceParam.equals("true") && !forceParam.equals("false")) {
-            reject(ctx, "invalid force, give true or false");
-            return;
-        }
-        boolean force = "true".equals(forceParam);
+        Duration drain = request.drain();
+        boolean force = request.force();
         Mode current = modes.current().mode();
         boolean starts = !current.draining();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
@@ -751,7 +820,7 @@ public class ManagementRoutes {
         if (cutoverRun.hasTooOldBatch(target, requestedAt)) {
             refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queued.size(), "a batch queued for " + target
                     + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + queued.size() + " batches are pending",
-                    "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with force=true");
+                    "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
             return true;
         }
         cutoverRun.beginEntry(target);
@@ -771,7 +840,7 @@ public class ManagementRoutes {
                     } else if (remaining > 0) {
                         refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
                                 + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
-                                "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with force=true");
+                                "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
                     } else {
                         changeMode(ctx, true);
                     }

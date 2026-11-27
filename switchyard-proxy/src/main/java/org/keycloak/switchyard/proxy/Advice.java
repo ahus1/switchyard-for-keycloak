@@ -202,7 +202,7 @@ public final class Advice {
             case SLEEP -> "When you no longer need the rollback, put Switchyard to sleep.";
             case FINISH_SWITCH -> step.command() == null
                     ? "The drain ended and the switch to " + cluster + " finishes by itself once the requests in flight and the queued batches are done."
-                    : "The drain ends by itself; to finish the switch to " + cluster + " now, request " + cluster + " with drain=0s.";
+                    : "The drain ends by itself; to finish the switch to " + cluster + " now, request " + cluster + " with \"drain\": \"0s\".";
             case RETURN -> "Or return to " + cluster + ".";
             default -> throw new IllegalArgumentException(step.code() + " is not an advice code");
         };
@@ -240,7 +240,7 @@ public final class Advice {
     }
 
     private static String cutover(Mode mode, String drain) {
-        return curl("-X POST ", "/q/switchyard/cutover?mode=" + mode.name() + (drain == null ? "" : "&drain=" + drain));
+        return post(ManagementRoutes.cutoverBody(mode, drain, false), "/q/switchyard/cutover");
     }
 
     private static String capture(CaptureState state) {

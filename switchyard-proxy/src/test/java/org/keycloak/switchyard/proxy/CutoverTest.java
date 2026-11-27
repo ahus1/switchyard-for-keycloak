@@ -154,8 +154,19 @@ class CutoverTest {
     }
 
     private HttpResponse<String> cutover(String query, String authorization) throws Exception {
+        return cutover(query, null, authorization);
+    }
+
+    private HttpResponse<String> cutoverBody(String body) throws Exception {
+        return cutover("", body, "Bearer test-secret-at-least-32-bytes-long");
+    }
+
+    private HttpResponse<String> cutover(String query, String body, String authorization) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover" + query))
-                .POST(HttpRequest.BodyPublishers.noBody());
+                .POST(body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
         if (authorization != null) {
             request.header("Authorization", authorization);
         }
@@ -163,7 +174,7 @@ class CutoverTest {
     }
 
     private HttpResponse<String> cutover(Mode mode) throws Exception {
-        return cutover("?mode=" + mode, "Bearer test-secret-at-least-32-bytes-long");
+        return cutoverBody("{\"mode\":\"" + mode + "\"}");
     }
 
     private void setReady(boolean blueReady, boolean greenReady) {
@@ -212,7 +223,7 @@ class CutoverTest {
     }
 
     private HttpResponse<String> cutover(Mode mode, String drain) throws Exception {
-        return cutover("?mode=" + mode + "&drain=" + drain, "Bearer test-secret-at-least-32-bytes-long");
+        return cutoverBody("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain + "\"}");
     }
 
     private JsonNode status() throws Exception {
@@ -466,7 +477,7 @@ class CutoverTest {
         try {
             queueHeldBatch();
             Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG, "1 of the 1 batches queued for GREEN at the request were not applied within",
-                    "force the cutover with force=true");
+                    "force the cutover with \"force\": true");
             assertEquals(Mode.BLUE, modes.current().mode());
             assertNull(cutoverRun.entering());
             var entries = refusals();
@@ -498,7 +509,7 @@ class CutoverTest {
             queueHeldBatch();
             Thread.sleep(300);
             long started = System.nanoTime();
-            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG_TOO_OLD, "was accepted more than", "force the cutover with force=true");
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.BACKLOG_TOO_OLD, "was accepted more than", "force the cutover with \"force\": true");
             assertTrue(System.nanoTime() - started < Duration.ofSeconds(1).toNanos());
             assertEquals(Mode.BLUE, modes.current().mode());
             assertNull(cutoverRun.entering());
@@ -545,7 +556,7 @@ class CutoverTest {
     }
 
     private HttpResponse<String> forced(Mode mode, String drain) throws Exception {
-        return cutover("?mode=" + mode + "&drain=" + drain + "&force=true", "Bearer test-secret-at-least-32-bytes-long");
+        return cutoverBody("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain + "\",\"force\":true}");
     }
 
     @Test
@@ -557,9 +568,9 @@ class CutoverTest {
         try {
             queueHeldBatch();
             cutoverRun.entryLimit(Duration.ofMillis(300));
-            Refusals.assertRefusal(cutover(Mode.GREEN, "0s"), 409, StatusCode.BACKLOG, "not applied within", "force=true");
+            Refusals.assertRefusal(cutover(Mode.GREEN, "0s"), 409, StatusCode.BACKLOG, "not applied within", "\"force\": true");
             cutoverRun.entryLimit(CutoverRun.ENTRY_LIMIT);
-            assertEquals(400, cutover("?mode=GREEN&force=maybe", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+            assertEquals(400, cutoverBody("{\"mode\":\"GREEN\",\"force\":\"maybe\"}").statusCode());
 
             long started = System.nanoTime();
             assertEquals(200, forced(Mode.GREEN, "0s").statusCode());
@@ -695,6 +706,30 @@ class CutoverTest {
     @Test
     void rejectsAMissingOrUnknownMode() throws Exception {
         assertEquals(400, cutover("", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+        assertEquals(400, cutoverBody("{}").statusCode());
+        assertEquals(400, cutoverBody("{\"mode\":\"SIDEWAYS\"}").statusCode());
         assertEquals(400, cutover("?mode=SIDEWAYS", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+    }
+
+    @Test
+    void rejectsABodyThatIsNotAnObjectOrHasAnUnknownFieldOrAWrongType() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        for (String body : List.of("not json", "[\"GREEN\"]", "\"GREEN\"", "{\"mode\":\"GREEN\",\"drian\":\"0s\"}",
+                "{\"mode\":1}", "{\"mode\":\"GREEN\",\"drain\":0}", "{\"mode\":\"GREEN\",\"drain\":\"-1s\"}", "{\"mode\":\"GREEN\",\"force\":\"true\"}")) {
+            assertEquals(400, cutoverBody(body).statusCode(), body);
+        }
+        assertTrue(cutoverBody("{\"mode\":\"GREEN\",\"drian\":\"0s\"}").body().contains("drian"));
+        assertEquals(Mode.BLUE, modes.current().mode());
+    }
+
+    @Test
+    void theDeprecatedQueryParametersStillSwitchButNotTogetherWithABody() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        assertEquals(400, cutover("?drain=0s", "{\"mode\":\"GREEN\"}", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+        assertEquals(Mode.BLUE, modes.current().mode());
+        assertEquals(200, cutover("?mode=GREEN&drain=0s", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+        Awaitility.await("the switch to GREEN").atMost(Duration.ofSeconds(10)).until(() -> modes.current().mode() == Mode.GREEN);
     }
 }

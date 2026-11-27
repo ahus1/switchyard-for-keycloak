@@ -142,7 +142,7 @@ class ManagementLogTest {
     }
 
     private HttpResponse<String> cutover(String mode) throws Exception {
-        return post("/q/switchyard/cutover?mode=" + mode, "", SECRET);
+        return post("/q/switchyard/cutover", "{\"mode\":\"" + mode + "\"}", SECRET);
     }
 
     private void awaitReady(boolean green) {
@@ -176,6 +176,20 @@ class ManagementLogTest {
         assertTrue(done.get(0).contains("INFO Cutover by 127.0.0.1: BLUE -> DRAINING_TO_GREEN, the drain ends at "), done.get(0));
         assertTrue(done.get(1).contains("INFO Cutover by 127.0.0.1: DRAINING_TO_GREEN -> BLUE"), done.get(1));
         assertFalse(lines.toString().contains("test-secret"));
+    }
+
+    @Test
+    void logsEachCutoverWithTheDeprecatedQueryParameters() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        awaitReady(true);
+        lines.clear();
+        for (int i = 0; i < 2; i++) {
+            assertEquals(409, post("/q/switchyard/cutover?mode=BLUE&drain=0s", "", SECRET).statusCode());
+        }
+        var warnings = matching("deprecated");
+        assertEquals(2, warnings.size(), lines.toString());
+        assertTrue(warnings.get(0).contains("WARN Cutover by 127.0.0.1 uses the query parameters of /q/switchyard/cutover, which are deprecated and removed in 1.0; "
+                + "send the JSON body {\"mode\":\"BLUE\",\"drain\":\"0s\"} instead"), warnings.get(0));
     }
 
     @Test
@@ -220,7 +234,7 @@ class ManagementLogTest {
 
     @Test
     void warnsOncePerMinuteAboutFailedAuthentication() throws Exception {
-        assertEquals(401, post("/q/switchyard/cutover?mode=BLUE", "", null).statusCode());
+        assertEquals(401, post("/q/switchyard/cutover", "{\"mode\":\"BLUE\"}", null).statusCode());
         assertEquals(401, post("/q/switchyard/events", "{}", "Bearer wrong").statusCode());
         var warnings = matching("failed authentication");
         assertSingle(warnings, "WARN Management request from 127.0.0.1 failed authentication");

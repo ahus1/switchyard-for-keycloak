@@ -117,7 +117,7 @@ class AdviceTest {
         var sw = steps.get(0);
         assertEquals(ClusterName.GREEN, sw.cluster());
         assertTrue(sw.doableAt(NOW));
-        assertEquals("curl -sS --fail-with-body -X POST -H \"Authorization: Bearer $SWITCHYARD_SECRET\" \"$MANAGEMENT_URL/q/switchyard/cutover?mode=GREEN\"",
+        assertEquals("curl -sS --fail-with-body -X POST -H \"Authorization: Bearer $SWITCHYARD_SECRET\" -H 'Content-Type: application/json' --data '{\"mode\":\"GREEN\"}' \"$MANAGEMENT_URL/q/switchyard/cutover\"",
                 sw.command());
         assertEquals("GREEN is ready and 0 batches are pending: you can switch to GREEN.", Advice.sentence(sw, c -> 0, NOW));
     }
@@ -157,9 +157,9 @@ class AdviceTest {
         var ok = advice(state, healthy(), healthy());
         assertEquals(List.of(StatusCode.FINISH_SWITCH, StatusCode.RETURN), codes(ok));
         assertEquals(ClusterName.GREEN, ok.get(0).cluster());
-        assertTrue(ok.get(0).command().endsWith("/q/switchyard/cutover?mode=GREEN&drain=0s\""));
+        assertTrue(ok.get(0).command().endsWith("--data '{\"mode\":\"GREEN\",\"drain\":\"0s\"}' \"$MANAGEMENT_URL/q/switchyard/cutover\""));
         assertEquals(ClusterName.BLUE, ok.get(1).cluster());
-        assertTrue(ok.get(1).command().endsWith("/q/switchyard/cutover?mode=BLUE\""));
+        assertTrue(ok.get(1).command().endsWith("--data '{\"mode\":\"BLUE\"}' \"$MANAGEMENT_URL/q/switchyard/cutover\""));
         assertTrue(ok.stream().allMatch(s -> s.blockedBy().isEmpty()));
 
         var queued = advice(state, cluster(true, CaptureState.RECORDING, 2, 0, 0), cluster(true, CaptureState.RECORDING, 1, 0, 0));
@@ -174,8 +174,8 @@ class AdviceTest {
         var base = state(Mode.DRAINING_TO_GREEN, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
         var draining = new StateStore.State(base.mode(), base.capture(), base.changedAt(), base.changedBy(), base.captureChangedAt(), NOW.plusSeconds(30), base.timeline());
         var finish = step(advice(draining, healthy(), healthy()), StatusCode.FINISH_SWITCH);
-        assertTrue(finish.command().endsWith("mode=GREEN&drain=0s\""));
-        assertTrue(Advice.sentence(finish, c -> 0, NOW).contains("drain=0s"));
+        assertTrue(finish.command().contains("{\"mode\":\"GREEN\",\"drain\":\"0s\"}"));
+        assertTrue(Advice.sentence(finish, c -> 0, NOW).contains("\"drain\": \"0s\""));
 
         var closing = new StateStore.State(base.mode(), base.capture(), base.changedAt(), base.changedBy(), base.captureChangedAt(), NOW.minusSeconds(1), base.timeline());
         var busy = withRequests(healthy(), 2);

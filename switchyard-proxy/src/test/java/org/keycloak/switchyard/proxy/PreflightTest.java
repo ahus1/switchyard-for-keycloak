@@ -565,7 +565,7 @@ class PreflightTest {
         assertEquals(Status.WARN, warned.get(0).status());
 
         var before = preflight.last().at();
-        var cutover = post("/q/switchyard/cutover?mode=GREEN&drain=1h", null);
+        var cutover = post("/q/switchyard/cutover", "{\"mode\":\"GREEN\",\"drain\":\"1h\"}");
         assertEquals(200, cutover.statusCode(), cutover.body());
         assertTrue(preflight.last().at().isAfter(before));
         reset();
@@ -580,7 +580,7 @@ class PreflightTest {
         Refusals.assertRefusal(wake, 409, StatusCode.VERSION_MISMATCH, "0.9.0", "run the Switchyard release of the proxy");
         assertTrue(wake.body().contains(proxyVersion), wake.body());
 
-        var cutover = post("/q/switchyard/cutover?mode=GREEN&drain=1h", null);
+        var cutover = post("/q/switchyard/cutover", "{\"mode\":\"GREEN\",\"drain\":\"1h\"}");
         Refusals.assertRefusal(cutover, 409, StatusCode.VERSION_MISMATCH, "0.9.0", "run the Switchyard release of the proxy");
         assertTrue(cutover.body().contains(proxyVersion), cutover.body());
         assertEquals(Mode.BLUE, modes.current().mode());

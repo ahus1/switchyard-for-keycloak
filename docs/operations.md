@@ -687,11 +687,13 @@ It shows the mode, the desired capture state and, for each cluster, whether it i
 Request a mode:
 
 ```shell
-curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=GREEN&drain=300s"
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
+  --data '{"mode":"GREEN","drain":"300s"}' "$MANAGEMENT_URL/q/switchyard/cutover"
 ```
 
 The proxy answers `200` with the mode and the time the drain ends, `400` for a draining mode, which names the mode to request instead, or `409` with the reason when it refuses.
-The `drain` parameter sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
+The field `drain` sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
+The proxy still takes the query parameters `?mode=GREEN&drain=300s` without a body until 1.0, and logs a `WARN` line for each such request that names the body to send instead.
 A request that starts a switch first waits, up to 10 seconds, for the batches that are queued for the new cluster at that moment to be applied or to fail, while the proxy keeps routing to the active cluster and delivers each new batch for the new cluster before it answers; so a queue that never empties under load no longer blocks the switch.
 The request answers once the drain begins.
 If a batch was accepted more than 10 seconds before the request, or the queued batches are not applied within 10 seconds, the proxy answers `409` with the number of pending batches, changes nothing and records the refusal in the timeline: check that the new cluster is healthy and that no batches fail, wait and request again, or [force the cutover](#force-a-cutover).
@@ -727,11 +729,11 @@ The procedure:
    `GREEN` migrates the database when it starts.
    The proxy queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
 3. Wait until the status shows `GREEN` ready with no pending and no failed batches.
-4. Request `GREEN` with a drain time that lets the logins started on `BLUE` finish, for example `drain=300s`.
+4. Request `GREEN` with a drain time that lets the logins started on `BLUE` finish, for example `"drain": "300s"`.
    The mode becomes `DRAINING_TO_GREEN`: new requests go to `GREEN`, and a login that a user started on `BLUE` finishes there.
    The status shows the end of the drain under `cutover`.
 5. Wait until the drain ends.
-   A new request for `GREEN` moves the end of the drain to its own drain time, so `drain=0s` ends it at once.
+   A new request for `GREEN` moves the end of the drain to its own drain time, so `"drain": "0s"` ends it at once.
    Most users finish a login within a few minutes; one that is still open afterwards starts again on `GREEN`.
    After the drain, the proxy sends nothing more to `BLUE` and switches to `GREEN` as soon as the requests in flight to `BLUE` have finished and the batches queued for `GREEN` are delivered; until then the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
 6. Watch `GREEN`.
@@ -755,7 +757,7 @@ Until then, its database lacks changes that the serving cluster made, so the pro
 - Changes of single-use records, such as the approval of a device code, never reach the serving cluster.
 
 The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
-The proxy refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `force=true` does not skip this check.
+The proxy refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
 If the resync gives up, the proxy logs a `WARN` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
 
 In a planned upgrade, nothing writes to the unserved cluster, so none of this happens.
@@ -765,10 +767,11 @@ To find the cause of such writes, read `switchyard_behind_spill_items_total` by 
 
 ### Force a cutover
 
-Add `force=true` when a batch queued for the new cluster blocks a switch that you need now, for example a rollback while the cluster you leave is failing and the batches it queued for the other cluster cannot be delivered:
+Add `"force": true` to the body when a batch queued for the new cluster blocks a switch that you need now, for example a rollback while the cluster you leave is failing and the batches it queued for the other cluster cannot be delivered:
 
 ```shell
-curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/cutover?mode=BLUE&drain=0s&force=true"
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
+  --data '{"mode":"BLUE","drain":"0s","force":true}' "$MANAGEMENT_URL/q/switchyard/cutover"
 ```
 
 A forced request skips only the waits for pending batches: the entry step's wait and refusals when it starts the switch, and the closing step's wait for the new cluster's queue.

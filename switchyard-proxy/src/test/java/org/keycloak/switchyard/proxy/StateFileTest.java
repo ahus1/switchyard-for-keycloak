@@ -100,9 +100,9 @@ class StateFileTest {
     }
 
     private HttpResponse<String> cutover(Mode mode, String drain) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover?mode=" + mode + "&drain=" + drain))
-                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
-                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain + "\"}")).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
