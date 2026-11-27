@@ -58,7 +58,7 @@ html.dark {
 .slidev-layout ul, .slidev-layout ol { padding-left: 1.1em; }
 .slidev-layout li { margin: 0.4rem 0; line-height: 1.35; }
 .slidev-layout p { margin: 0 0 0.4rem; line-height: 1.35; }
-.slidev-layout li::marker { color: var(--sy-green-accent); }
+.slidev-layout li::marker { color: var(--sy-heading); }
 .slidev-layout code { color: var(--sy-link); background: none; }
 .slidev-layout.cover { display: flex; flex-direction: column; justify-content: center; padding-top: 3rem; }
 .slidev-layout.cover p { font-size: 2.4rem; color: var(--sy-text); opacity: 1; }
