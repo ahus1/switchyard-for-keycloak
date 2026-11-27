@@ -16,6 +16,10 @@ const colors = [
 export default defineMermaidSetup(() => ({
   theme: 'base',
   flowchart: { diagramPadding: 0 },
+  // Sequence diagrams scale to the slide's height, which leaves Mermaid's 16 px labels small.
+  // Their renderer takes the size from the top-level fontSize, which overrides the sizes under sequence; flowcharts take theirs from the theme variables.
+  fontSize: 26,
+  sequence: { diagramMarginY: 0, boxMargin: 4 },
   // Room around edge labels on a solid background; their foreignObject is sized to the bare text.
   // Mermaid 12 sets an inline dash on every edge, which hides the dotted pattern.
   themeCSS: '.edgeLabel foreignObject, foreignObject { overflow: visible; } .labelBkg, .edgeLabel p { padding: 0 0.2em; } path.edge-pattern-dotted { stroke-dasharray: 3 3 !important; } '

@@ -100,7 +100,7 @@ html.dark {
 .sy-shot p { margin-top: 0.8rem; color: var(--sy-muted); }
 .sy-code-note pre.shiki { margin-top: 0; }
 .sy-code-note .sy-note { margin-top: 0; }
-.slidev-layout .sy-timeline ol { list-style: none; margin: -0.4rem 0 0 12.5px; padding: 0 0 0 21px; border-left: 2px solid var(--sy-rule); }
+.slidev-layout .sy-timeline ol { list-style: none; margin: 2.4rem 0 0 12.5px; padding: 0 0 0 21px; border-left: 2px solid var(--sy-rule); }
 .slidev-layout .sy-timeline li { position: relative; display: grid; grid-template-columns: 7rem 1fr auto; gap: 1.2rem; margin: 0 0 0.55rem; }
 .slidev-layout .sy-timeline li::before { content: ''; position: absolute; left: calc(-21px - 7px); top: 0.55em; width: 12px; height: 12px; border-radius: 50%; background: var(--sy-green-accent); }
 .slidev-layout .sy-timeline strong { font-family: 'Barlow Condensed', sans-serif; font-weight: 500; color: var(--sy-heading); }
