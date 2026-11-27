@@ -1,6 +1,6 @@
 # 022 Cutover request in the body
 
-Status: draft; not reviewed.
+Status: accepted.
 
 ## Goal
 
