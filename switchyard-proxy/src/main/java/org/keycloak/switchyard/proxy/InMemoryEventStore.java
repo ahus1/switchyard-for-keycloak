@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -108,8 +109,22 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
+    private static final Comparator<Entry> BY_SEQ = Comparator.comparingLong(e -> e.seqId);
+    private static final Comparator<Entry> BY_NOT_BEFORE = Comparator.<Entry, Instant>comparing(e -> e.notBefore).thenComparingLong(e -> e.seqId);
+
+    /** How an entry ends (D-258). */
+    private enum End {
+        APPLIED, FAILED, EXPIRED, PURGED
+    }
+
     private static final class Queue {
         final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
+        /** The entries of each hold key in {@code seqId} order; an entry is ready when it heads the chain of each of its ordering keys (D-256). */
+        final Map<String, TreeSet<Entry>> chains = new HashMap<>();
+        /** The unclaimed entries that head all their chains and are not in backoff. */
+        final TreeSet<Entry> ready = new TreeSet<>(BY_SEQ);
+        /** The unclaimed entries after a failed attempt, which head all their chains; {@code claimNext} moves the due ones to {@code ready} (D-260). */
+        final TreeSet<Entry> backoff = new TreeSet<>(BY_NOT_BEFORE);
         final ConcurrentSkipListMap<Long, FailedBatch> failed = new ConcurrentSkipListMap<>();
         long delivered;
         long memoryBytes;
@@ -277,7 +292,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Entry entry = new Entry(seqId, stored, size, keys, context, clock.instant());
             entry.fresh = !anyWaiting(queue);
             entry.draining = draining;
-            queue.open.put(seqId, entry);
+            enter(queue, entry);
             queue.memoryBytes += size;
         }
         if (split != null) {
@@ -495,7 +510,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             handOff(spill, seqId, echo, 0, holdKeys(echo, keys(echo)), Context.root());
             return echoed;
         }
-        origin.open.put(seqId, new Entry(seqId, echo, 0, keys(echo), Context.root(), clock.instant()));
+        enter(origin, new Entry(seqId, echo, 0, keys(echo), Context.root(), clock.instant()));
         return echoed;
     }
 
@@ -724,29 +739,74 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         lock.notifyAll();
     }
 
+    /** An entry joins the queue after every entry already there, as entries come in {@code seqId} order (R-PRX-99). */
+    private void enter(Queue queue, Entry entry) {
+        queue.open.put(entry.seqId, entry);
+        for (String key : entry.holdKeys) {
+            queue.chains.computeIfAbsent(key, k -> new TreeSet<>(BY_SEQ)).add(entry);
+        }
+        makeReady(queue, entry);
+    }
+
+    private static boolean headsChains(Queue queue, Entry entry) {
+        return entry.keys.stream().allMatch(key -> queue.chains.get(key).first() == entry);
+    }
+
+    /** Puts an unclaimed entry that heads all its chains into {@code ready}, or into {@code backoff} while it waits for a retry. */
+    private void makeReady(Queue queue, Entry entry) {
+        if (entry.claimed || !headsChains(queue, entry)) {
+            return;
+        }
+        if (entry.notBefore.isAfter(clock.instant())) {
+            queue.backoff.add(entry);
+        } else {
+            queue.ready.add(entry);
+        }
+    }
+
+    private static void promoteDue(Queue queue, Instant now) {
+        while (!queue.backoff.isEmpty() && !queue.backoff.first().notBefore.isAfter(now)) {
+            queue.ready.add(queue.backoff.pollFirst());
+        }
+    }
+
+    /** D-258: the one end of an entry, which keeps the indexes consistent; the entries behind it that now head all their chains become ready. */
+    private void end(Queue queue, Entry entry, End how) {
+        queue.open.remove(entry.seqId);
+        queue.ready.remove(entry);
+        queue.backoff.remove(entry);
+        for (String key : entry.holdKeys) {
+            TreeSet<Entry> chain = queue.chains.get(key);
+            chain.remove(entry);
+            if (chain.isEmpty()) {
+                queue.chains.remove(key);
+            }
+        }
+        for (String key : entry.keys) {
+            TreeSet<Entry> chain = queue.chains.get(key);
+            if (chain != null) {
+                Entry head = chain.first();
+                if (!queue.ready.contains(head) && !queue.backoff.contains(head)) {
+                    makeReady(queue, head);
+                }
+            }
+        }
+        freed(queue, entry.size);
+        if (how == End.APPLIED) {
+            queue.delivered++;
+        }
+    }
+
     @Override
     public List<QueuedBatch> claimNext(ClusterName target, int limit) {
         List<QueuedBatch> claimed = new ArrayList<>();
         synchronized (lock) {
-            Instant now = clock.instant();
-            Set<String> blocked = new HashSet<>();
-            for (Entry entry : queues.get(target).open.values()) {
-                if (entry.claimed) {
-                    blocked.addAll(entry.keys);
-                }
-            }
-            for (Entry entry : queues.get(target).open.values()) {
-                if (claimed.size() >= limit) {
-                    break;
-                }
-                if (entry.claimed) {
-                    continue;
-                }
-                if (!entry.notBefore.isAfter(now) && !entry.sharesKey(blocked)) {
-                    entry.claimed = true;
-                    claimed.add(entry.view());
-                }
-                blocked.addAll(entry.keys);
+            Queue queue = queues.get(target);
+            promoteDue(queue, clock.instant());
+            while (claimed.size() < limit && !queue.ready.isEmpty()) {
+                Entry entry = queue.ready.pollFirst();
+                entry.claimed = true;
+                claimed.add(entry.view());
             }
         }
         return claimed;
@@ -756,19 +816,10 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     public Optional<QueuedBatch> claim(ClusterName target, long seqId) {
         synchronized (lock) {
             Queue queue = queues.get(target);
+            promoteDue(queue, clock.instant());
             Entry wanted = queue.open.get(seqId);
-            if (wanted == null || wanted.claimed || wanted.notBefore.isAfter(clock.instant())) {
+            if (wanted == null || !queue.ready.remove(wanted)) {
                 return Optional.empty();
-            }
-            for (Entry other : queue.open.headMap(seqId, true).values()) {
-                if (other != wanted && other.sharesKey(wanted.keys)) {
-                    return Optional.empty();
-                }
-            }
-            for (Entry other : queue.open.tailMap(seqId, false).values()) {
-                if (other.claimed && other.sharesKey(wanted.keys)) {
-                    return Optional.empty();
-                }
             }
             wanted.claimed = true;
             return Optional.of(wanted.view());
@@ -782,11 +833,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
         synchronized (lock) {
             Queue queue = queueOfClaimed(seqId);
-            Entry entry = queue.open.remove(seqId);
-            freed(queue, entry.size);
-            if (outcome == DeliveryOutcome.APPLIED) {
-                queue.delivered++;
-            } else {
+            Entry entry = queue.open.get(seqId);
+            end(queue, entry, outcome == DeliveryOutcome.APPLIED ? End.APPLIED : End.FAILED);
+            if (outcome == DeliveryOutcome.FAILED) {
                 queue.failed.put(seqId, new FailedBatch(
                         seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
                         BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync()));
@@ -803,6 +852,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             entry.claimed = false;
             Instant now = clock.instant();
             entry.notBefore = now.plus(backoff);
+            queue.backoff.add(entry);
             if (entry.countedUntil == null) {
                 entry.countedUntil = now;
             }
@@ -829,8 +879,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 }
                 entry.countedUntil = now;
                 if (!entry.claimed && entry.failedFor.compareTo(maxRetryTime) > 0) {
-                    queue.open.remove(entry.seqId);
-                    freed(queue, entry.size);
+                    end(queue, entry, End.EXPIRED);
                     String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
                     FailedBatch failed = new FailedBatch(entry.seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
                             BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync());
@@ -892,8 +941,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (entry.claimed) {
                     continue;
                 }
-                queue.open.remove(entry.seqId);
-                freed(queue, entry.size);
+                end(queue, entry, End.PURGED);
                 count++;
                 from = from == null ? entry.seqId : from;
                 to = entry.seqId;
@@ -1224,7 +1272,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 }
                 spill.unread--;
                 spill.spilledBytes -= spilled.size();
-                queue.open.put(record.seqId(), new Entry(record.seqId(), batch, spilled.size(), keys(batch), context, spilled.acceptedAt()));
+                enter(queue, new Entry(record.seqId(), batch, spilled.size(), keys(batch), context, spilled.acceptedAt()));
                 queue.memoryBytes += spilled.size();
                 if (queue.memoryBytes >= spill.memorySize) {
                     spill.refilling = false;

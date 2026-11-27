@@ -364,6 +364,131 @@ class InMemoryEventStoreTest {
     }
 
     @Test
+    void aRetriedBatchKeepsItsPlaceAndItsSuccessorsBlockedWhileOthersPass() {
+        long a1 = store.store(batch(ClusterName.BLUE, "a"));
+        long a2 = store.store(batch(ClusterName.BLUE, "a"));
+        long ab = store.store(batch(ClusterName.BLUE, "a", "b"));
+        long c = store.store(batch(ClusterName.BLUE, "c"));
+
+        assertEquals(List.of(a1, c), ids(store.claimNext(ClusterName.GREEN, 10)));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            store.release(a1, Duration.ofSeconds(1), "boom");
+            assertTrue(store.claimNext(ClusterName.GREEN, 10).isEmpty());
+            assertTrue(store.claim(ClusterName.GREEN, a2).isEmpty());
+            clock.advance(Duration.ofSeconds(1));
+            assertEquals(List.of(a1), ids(store.claimNext(ClusterName.GREEN, 10)));
+        }
+        store.complete(a1, DeliveryOutcome.APPLIED, null);
+        assertTrue(store.claim(ClusterName.GREEN, ab).isEmpty());
+        assertEquals(List.of(a2), ids(store.claimNext(ClusterName.GREEN, 10)));
+        store.complete(a2, DeliveryOutcome.APPLIED, null);
+        assertEquals(ab, store.claim(ClusterName.GREEN, ab).orElseThrow().seqId());
+    }
+
+    @Test
+    void aBatchGivenUpReleasesItsSuccessors() {
+        long a1 = store.store(batch(ClusterName.BLUE, "a"));
+        long a2 = store.store(batch(ClusterName.BLUE, "a"));
+        long ab = store.store(batch(ClusterName.BLUE, "a", "b"));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        assertEquals(List.of(a1), ids(store.claimNext(ClusterName.GREEN, 10)));
+        store.expire(ClusterName.GREEN, true, Duration.ofSeconds(5));
+        store.release(a1, Duration.ofSeconds(1), "boom");
+
+        clock.advance(Duration.ofSeconds(3));
+        assertTrue(store.expire(ClusterName.GREEN, true, Duration.ofSeconds(5)).isEmpty());
+        assertTrue(store.claim(ClusterName.GREEN, a2).isEmpty(), "a1 is due again, so it still heads the chain");
+        clock.advance(Duration.ofSeconds(3));
+        assertEquals(List.of(a1), store.expire(ClusterName.GREEN, true, Duration.ofSeconds(5)).stream().map(FailedBatch::seqId).toList());
+
+        assertEquals(List.of(a2), ids(store.claimNext(ClusterName.GREEN, 10)));
+        store.complete(a2, DeliveryOutcome.APPLIED, null);
+        assertEquals(List.of(ab), ids(store.claimNext(ClusterName.GREEN, 10)));
+        assertTrue(store.claim(ClusterName.GREEN, b).isEmpty());
+        assertEquals(1, store.stats(ClusterName.GREEN).failed());
+    }
+
+    @Test
+    void aBatchWithNoKeysIsReadyAtOnceAndPassesBlockedBatches() {
+        long a1 = store.store(batch(ClusterName.BLUE, "a"));
+        long a2 = store.store(batch(ClusterName.BLUE, "a"));
+        long keyless = store.store(batch(ClusterName.BLUE));
+        store.claimNext(ClusterName.GREEN, 1);
+        long keyless2 = store.store(batch(ClusterName.BLUE));
+
+        assertEquals(List.of(keyless, keyless2), ids(store.claimNext(ClusterName.GREEN, 10)));
+        store.release(keyless, Duration.ofSeconds(1), "boom");
+        assertEquals(List.of(), ids(store.claimNext(ClusterName.GREEN, 10)));
+        clock.advance(Duration.ofSeconds(1));
+        assertEquals(keyless, store.claim(ClusterName.GREEN, keyless).orElseThrow().seqId());
+        assertTrue(store.claim(ClusterName.GREEN, a2).isEmpty());
+        assertTrue(a1 < a2);
+    }
+
+    @Test
+    void aBatchOfTheRealmHoldKeyOnlyDoesNotBlockOthersOfTheRealm() {
+        long first = store.store(realmKeyBatch("r", "u", "h1"));
+        long second = store.store(realmKeyBatch("r", "v", "h2"));
+
+        assertEquals(List.of(first, second), ids(store.claimNext(ClusterName.GREEN, 10)));
+    }
+
+    @Test
+    void anEchoJoinsTheChainsBehindTheBatchesThatNameItsSessionAndBlocksLaterOnes() {
+        long earlier = store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", true)));
+        long original = storeDraining(itemBatch(ClusterName.BLUE, new SessionLogout("s1", "u"), new UserLogout("v")));
+        long keyless = store.store(batch(ClusterName.GREEN));
+        long later = store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.GREEN, "26.6.4", "0123456789abcdef", "realm", 0L,
+                List.of("w"), List.of("s1"), null, List.of(), null, null));
+        long echo = store.open(ClusterName.BLUE).stream().filter(q -> q.seqId() > original).findFirst().orElseThrow().seqId();
+
+        assertEquals(List.of(earlier, keyless), ids(store.claimNext(ClusterName.BLUE, 10)));
+        assertTrue(store.claim(ClusterName.BLUE, echo).isEmpty());
+        store.complete(earlier, DeliveryOutcome.APPLIED, null);
+        assertTrue(store.claim(ClusterName.BLUE, later).isEmpty(), "the echo is before it");
+        assertEquals(echo, store.claim(ClusterName.BLUE, echo).orElseThrow().seqId());
+        store.release(echo, Duration.ofSeconds(1), "boom");
+        assertTrue(store.claimNext(ClusterName.BLUE, 10).isEmpty());
+        clock.advance(Duration.ofSeconds(1));
+        assertEquals(List.of(echo), ids(store.claimNext(ClusterName.BLUE, 10)));
+        store.complete(echo, DeliveryOutcome.APPLIED, null);
+        assertEquals(List.of(later), ids(store.claimNext(ClusterName.BLUE, 10)));
+    }
+
+    @Test
+    void batchesReadBackFromTheSpillJoinTheChainsInOrder(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        InMemoryEventStore spilling = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir,
+                new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
+        try {
+            Limits limits = new Limits(300, 100_000, true);
+            List<Long> same = new ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                same.add(spilling.store(batch(ClusterName.BLUE, "u"), 100, limits, false).seqIdOrThrow());
+            }
+            long other = spilling.store(batch(ClusterName.BLUE, "x"), 100, limits, false).seqIdOrThrow();
+            long keyless = spilling.store(batch(ClusterName.BLUE), 100, limits, false).seqIdOrThrow();
+            assertEquals(3, spilling.open(ClusterName.GREEN).size());
+
+            List<Long> delivered = new ArrayList<>();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (delivered.size() < 8 && System.nanoTime() < deadline) {
+                List<QueuedBatch> claimed = spilling.claimNext(ClusterName.GREEN, 10);
+                assertTrue(claimed.stream().filter(q -> same.contains(q.seqId())).count() <= 1);
+                for (QueuedBatch q : claimed) {
+                    delivered.add(q.seqId());
+                    spilling.complete(q.seqId(), DeliveryOutcome.APPLIED, null);
+                }
+                Thread.sleep(1);
+            }
+            assertEquals(8, delivered.size());
+            assertEquals(same, delivered.stream().filter(same::contains).toList());
+            assertTrue(delivered.contains(other) && delivered.contains(keyless));
+        } finally {
+            spilling.close();
+        }
+    }
+
+    @Test
     void claimNextHonorsTheLimit() {
         Instant accepted = clock.instant();
         long a = store.store(batch(ClusterName.BLUE, "a"));
