@@ -90,7 +90,7 @@ Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid
 
 ## Screenshots and the recording
 
-A Grafana panel fills only after a full cycle: the sandbox starts in about a minute, `rebuild-green` takes one or two, Prometheus scrapes every 10 seconds and the panels' rates need about 40 seconds, so each phase needs about two minutes of steady load to show as a plateau, about 12 to 15 minutes in all.
+A Grafana panel fills only after a full cycle: the sandbox starts in about a minute, `rebuild-green` takes one or two, Prometheus scrapes every 5 seconds and the panels' rates need about 40 seconds, so each phase needs about two minutes of steady load to show as a plateau, about 12 to 15 minutes in all.
 A scenario script runs the cycle in the sandbox: steady logins and token requests, two minutes on `BLUE`, `rebuild-green`, two minutes, the switch to `GREEN`, two minutes, the rollback and two minutes more, noting the time of each step.
 Playwright, which `docs/slides/` pins, then:
 
