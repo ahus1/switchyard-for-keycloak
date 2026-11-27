@@ -188,7 +188,6 @@ try {
   step('blue')
   await page.goto(env.ACCOUNT_URL)
   await loginShown()
-  await shoot(page, '01-login', loginShown, accountView)
   await page.fill('#username', env.TEST_USERNAME)
   await page.click('#kc-login')
   await page.waitForSelector('#password')
@@ -196,7 +195,6 @@ try {
   await page.click('#kc-login')
   await accountShown()
   await shoot(page, '02-account-blue', accountShown, accountView)
-  await status('03-status-blue')
   await sleep(phaseSeconds * 1000)
 
   step('rebuild-green')
@@ -224,7 +222,6 @@ try {
   step('blue-again')
   await account('08-account-blue-again')
   if (await page.inputValue('#lastName') !== 'Smith') throw new Error('BLUE does not show the last name changed on GREEN')
-  await status('09-status-blue-again')
   await sleep(phaseSeconds * 1000)
   step('end')
 } catch (e) {
