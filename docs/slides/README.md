@@ -32,7 +32,7 @@ For another deck, run `npx slidev <deck>.md` or `npx slidev export <deck>.md --o
 | --- | --- |
 | `*.md` | One deck per file |
 | [`shared/`](shared) | Slides that several decks include with `src:` |
-| [`brand/`](brand) | Switchyard's look as a local Slidev addon: the fonts, the colors, the header and footer, the `agenda` layout, the logo and screenshot components and the Mermaid theme |
+| [`brand/`](brand) | Switchyard's look as a local Slidev addon: the fonts, the colors, the header and footer, the `agenda` layout, the logo, screenshot and diagram components and the Mermaid theme |
 | [`.markdownlint.jsonc`](.markdownlint.jsonc) | The Markdown rules relaxed for Slidev's syntax, each with its reason |
 
 A deck uses the look with `addons: ["@/brand"]` in its first front matter.
@@ -62,7 +62,8 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Wide screenshot | A time series that needs the slide's width | `sy-shot` with `<Screenshot src="screenshots/NAME.webp" alt="…" />` and one line below | Tufte style |
 | Screenshot with notes | A square panel that needs a why | `sy-shot-note` with a `Screenshot` and a `sy-note` | Tufte style |
 | Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
-| Cycle of the switch | BLUE to GREEN and back, step by step | `<SwitchCycle />` with `clicks: 4` in the slide's front matter; each click moves one step; the one exception to Mermaid | — |
+| Cycle of the switch | BLUE to GREEN and back, step by step | `<SwitchCycle />` with `clicks: 4` in the slide's front matter; each click moves one step; an exception to Mermaid | — |
+| Proxy's queue | One batch numbered and delivered in order; the queue spilling to disk | `<ProxyQueue />` and `<ProxySpill />`, the second growing the first; exceptions to Mermaid | — |
 
 A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.
 Find the names on [icones.js.org](https://icones.js.org/collection/noto); the build bundles only those a deck uses.

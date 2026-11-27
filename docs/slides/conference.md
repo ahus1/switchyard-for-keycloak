@@ -169,18 +169,7 @@ section: The idea
 
 # The proxy numbers each batch and delivers it in order
 
-```mermaid
-sequenceDiagram
-    participant B as BLUE
-    participant P as Proxy
-    participant G as GREEN
-    B->>B: Login commits
-    B->>P: Batch of the transaction
-    P->>P: Next number, queued for GREEN
-    P-->>B: Accepted
-    P->>G: Delivered once GREEN is ready
-    G->>G: Applied, not reported back
-```
+<ProxyQueue />
 
 <!--
 About 1.5 minutes.
@@ -196,15 +185,7 @@ section: Challenge
 
 # If the queue outgrows memory, spill to disk
 
-```mermaid
-flowchart LR
-    blue["BLUE<br/>changes all day"] -->|"batches 1, 2, 3 …"| memory[("Memory<br/>the lowest numbers")]
-    memory -->|"full: this one and<br/>all later ones"| files[("Encrypted files")]
-    files -->|"read back<br/>before the switch"| memory
-    memory -->|"in order, once ready"| green["GREEN<br/>down for hours"]
-    class blue blue
-    class green green
-```
+<ProxySpill />
 
 <!--
 About 1.5 minutes.
