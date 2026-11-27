@@ -132,9 +132,15 @@ async function shoot(target, name) {
   await target.emulateMedia({ colorScheme: 'light' })
 }
 
+// The account console keeps polling on slow runners, so the network may never go idle: wait for its form instead.
+async function accountShown() {
+  await page.waitForSelector('#firstName', { timeout: 60_000 })
+  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+}
+
 async function account(name) {
   await page.goto(env.ACCOUNT_URL)
-  await page.waitForLoadState('networkidle')
+  await accountShown()
   await shoot(page, name)
 }
 
@@ -160,7 +166,7 @@ try {
   await page.waitForSelector('#password')
   await page.fill('#password', env.TEST_PASSWORD)
   await page.click('#kc-login')
-  await page.waitForLoadState('networkidle')
+  await accountShown()
   await shoot(page, '02-account-blue')
   await status('03-status-blue')
   await sleep(phaseSeconds * 1000)
