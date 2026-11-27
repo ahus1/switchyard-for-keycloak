@@ -51,7 +51,7 @@ The [operations guide](docs/operations.md#download) says how to verify the files
 ## Status
 
 Switchyard is under active development, and its first releases go to preview users; see [Download](#download).
-It supports upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases; see [Supported versions](docs/operations.md#supported-versions).
+It supports upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases; see [Supported Keycloak versions](docs/supported-versions.md).
 
 What is kept in sync between the two clusters:
 

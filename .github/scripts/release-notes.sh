@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Writes the body of a GitHub Release: the notes file, the supported Keycloak versions and the issues closed since the
-# previous release (R-REL-8). Usage: release-notes.sh <version> <notes-file>; needs GH_TOKEN and the tags fetched.
+# Writes the body of a GitHub Release: the notes file, the supported Keycloak versions from docs/supported-versions.md
+# (D-255) and the issues closed since the previous release (R-REL-8).
+# Usage: release-notes.sh <version> <notes-file>; needs GH_TOKEN and the tags fetched.
 set -euo pipefail
 
 version=$1
@@ -12,11 +13,7 @@ if [[ "$previous" == "$version" ]]; then previous=""; fi
 
 cat "$notes"
 echo
-echo "## Supported Keycloak versions"
-echo
-jq -r '"This release supports Keycloak " + (.supported | join(", ")) + ".",
-  "", "The tested upgrade paths:", "",
-  (.paths[] | "- \(.blue) to \(.green)")' .github/supported-versions.json
+sed -e '1s/^# /## /' -e '/^<!--/d' docs/supported-versions.md
 echo
 if [[ -n "$previous" ]]; then
   since=$(git log -1 --format=%cI "v$previous")

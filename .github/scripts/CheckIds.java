@@ -60,8 +60,13 @@ public class CheckIds {
 
     private static final long AGENTS_MAX_BYTES = 10 * 1024;
 
+    private static final Path SUPPORTED_VERSIONS = Path.of("docs", "supported-versions.md");
+
     public static void main(String[] args) throws IOException {
         List<String> errors = new ArrayList<>();
+        if (List.of(args).contains("--fix")) {
+            Files.writeString(SUPPORTED_VERSIONS, supportedVersions(Files.readString(Path.of(".github", "supported-versions.json"))));
+        }
         Map<String, List<String>> definitions = new LinkedHashMap<>();
         for (Path file : markdown(Path.of(".spec"), Path.of("docs"))) {
             List<String> lines = Files.readAllLines(file);
@@ -79,6 +84,7 @@ public class CheckIds {
             }
         });
         checkDefaultPath(errors);
+        checkSupportedVersions(errors);
         checkUserDocs(errors);
         checkSlides(errors);
         checkTasks(errors);
@@ -90,7 +96,7 @@ public class CheckIds {
         }
         printFeatures();
         printNextIds();
-        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path, the IDs in the user docs, the decks and the size of AGENTS.md.");
+        System.out.println("Checked " + definitions.size() + " definitions, the default upgrade path, the supported versions page, the IDs in the user docs, the decks and the size of AGENTS.md.");
     }
 
     /** AGENTS.md is read in every session, so a rule that does not apply to every session goes to the developer guide (R-DEV-21). */
@@ -319,6 +325,37 @@ public class CheckIds {
             return "specs";
         }
         return file.startsWith("docs") ? "docs" : "registers";
+    }
+
+    /** The page is rendered from the JSON, so it cannot drift from what CI tests (D-255). */
+    private static void checkSupportedVersions(List<String> errors) throws IOException {
+        String expected = supportedVersions(Files.readString(Path.of(".github", "supported-versions.json")));
+        if (!Files.exists(SUPPORTED_VERSIONS) || !Files.readString(SUPPORTED_VERSIONS).equals(expected)) {
+            errors.add(SUPPORTED_VERSIONS + " differs from .github/supported-versions.json; run java .github/scripts/CheckIds.java --fix");
+        }
+    }
+
+    /** The JSON's shape is fixed, so a pattern reads it without a JSON library; the default path comes first. */
+    static String supportedVersions(String json) {
+        Matcher array = Pattern.compile("\"supported\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
+        if (!array.find()) {
+            throw new IllegalStateException(".github/supported-versions.json has no supported versions");
+        }
+        List<String> minors = Pattern.compile("\"([^\"]+)\"").matcher(array.group(1)).results().map(m -> m.group(1)).toList();
+        String supported = minors.size() == 1 ? minors.getFirst()
+                : String.join(", ", minors.subList(0, minors.size() - 1)) + " and " + minors.getLast();
+        List<String> paths = Pattern.compile("\"blue\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"green\"\\s*:\\s*\"([^\"]+)\"").matcher(json).results()
+                .map(m -> m.group(1) + " to " + m.group(2)).toList();
+        StringBuilder text = new StringBuilder("# Supported Keycloak versions\n\n")
+                .append("This release of Switchyard supports upgrades between Keycloak ").append(supported)
+                .append(", with the rollback to the version you started from.\n")
+                .append("A patch release of these minor releases works too.\n\n")
+                .append("CI tests these upgrade paths, from the version `BLUE` runs to the version `GREEN` runs:\n\n");
+        for (int i = 0; i < paths.size(); i++) {
+            text.append("- ").append(paths.get(i)).append(i == 0 ? ", the default path of the tests" : "")
+                    .append(i == paths.size() - 1 ? ".\n" : ";\n");
+        }
+        return text.append("\n<!-- Rendered from .github/supported-versions.json by `java .github/scripts/CheckIds.java --fix`; edit the JSON, not this page. -->\n").toString();
     }
 
     private static void checkDefaultPath(List<String> errors) throws IOException {

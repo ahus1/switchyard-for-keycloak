@@ -82,18 +82,8 @@ The [architecture guide](architecture.md) explains each of these in depth.
 
 ## Supported versions
 
-Each Switchyard release supports upgrades between these Keycloak versions, with the rollback to the version you started from; its release notes list them too.
-
-| Switchyard | Keycloak |
-|---|---|
-| 0.1 | 26.6, 26.7 and 26.8 |
-
-CI tests these upgrade paths every night, from the version `BLUE` runs to the version `GREEN` runs:
-
-- 26.6.4 to 26.8.2, the default path of the tests;
-- 26.6.4 to 26.7.5;
-- 26.7.5 to 26.8.2;
-- 26.8.0 to 26.8.2.
+Each Switchyard release supports upgrades between the Keycloak versions on the page [Supported Keycloak versions](supported-versions.md), with the rollback to the version you started from; the page also lists the upgrade paths that CI tests, and the release notes on GitHub repeat it.
+A patch release of a supported minor release works too; the [preflight check](#the-preflight-check) warns about a minor release that no test covers.
 
 Both clusters run the same Switchyard version; to change it, see [Upgrade Switchyard](#upgrade-switchyard).
 
