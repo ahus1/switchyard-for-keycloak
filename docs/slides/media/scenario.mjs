@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Runs the demo's cycle in a running sandbox and takes the decks' screenshots and the demo's video (R-SLD-15, D-248).
 // Usage: node media/scenario.mjs <sandbox.env> <console FIFO> <sandbox log> <output directory>
-// .github/scripts/ci-slides-media.sh starts the sandbox and calls it; PHASE_SECONDS shortens the phases for a trial run.
+// .github/scripts/ci-slides-media.sh starts the sandbox and calls it; for a trial run, PHASE_SECONDS shortens the phases,
+// DRAIN_SECONDS the drain of each switch, and LOAD_WORKERS sets the number of workers of the steady load.
 import { chromium } from 'playwright-chromium'
 import { execFile } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -12,6 +13,8 @@ const [envFile, fifo, sandboxLog, out] = process.argv.slice(2)
 const env = Object.fromEntries(readFileSync(envFile, 'utf8').split('\n')
   .map(line => line.match(/^([A-Z_]+)='(.*)'$/)).filter(Boolean).map(m => [m[1], m[2]]))
 const phaseSeconds = Number(process.env.PHASE_SECONDS ?? 120)
+const drain = `${Number(process.env.DRAIN_SECONDS ?? 60)}s`
+const loadWorkers = Number(process.env.LOAD_WORKERS ?? 3)
 const run = promisify(execFile)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const log = message => console.log(`${new Date().toISOString()} ${message}`)
@@ -123,51 +126,72 @@ const context = await browser.newContext({
 })
 const page = await context.newPage()
 
-async function shoot(target, name) {
-  for (const scheme of ['light', 'dark']) {
-    await target.emulateMedia({ colorScheme: scheme })
-    await sleep(500)
-    await target.screenshot({ path: join(out, 'demo', `${name}-${scheme}.png`) })
+// The video shows the account console in light mode only: each dark screenshot comes from a context of its own with the same cookies, that records nothing.
+async function shoot(target, name, ready) {
+  await target.screenshot({ path: join(out, 'demo', `${name}-light.png`) })
+  const dark = await browser.newContext({
+    viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: 'dark',
+    storageState: await target.context().storageState()
+  })
+  try {
+    const tab = await dark.newPage()
+    await tab.goto(target.url())
+    await ready(tab)
+    await tab.screenshot({ path: join(out, 'demo', `${name}-dark.png`) })
+  } finally {
+    await dark.close()
   }
-  await target.emulateMedia({ colorScheme: 'light' })
 }
 
 // The account console keeps polling on slow runners, so the network may never go idle: wait for its form instead.
-async function accountShown() {
-  await page.waitForSelector('#firstName', { timeout: 60_000 })
-  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+async function accountShown(target = page) {
+  await target.waitForSelector('#firstName', { timeout: 60_000 })
+  await target.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+}
+
+async function loginShown(target = page) {
+  await target.waitForSelector('#username')
+}
+
+async function statusShown(target = page) {
+  await target.waitForLoadState('networkidle')
 }
 
 async function account(name) {
   await page.goto(env.ACCOUNT_URL)
   await accountShown()
-  await shoot(page, name)
+  await shoot(page, name, accountShown)
 }
 
+// The status page in a context that records no video, as the video is of the account console only.
 async function status(name) {
-  const tab = await context.newPage()
-  await tab.goto(env.MANAGEMENT_URL)
-  await tab.waitForLoadState('networkidle')
-  await shoot(tab, name)
-  await tab.close()
+  const plain = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+  try {
+    const tab = await plain.newPage()
+    await tab.goto(env.MANAGEMENT_URL)
+    await statusShown(tab)
+    await shoot(tab, name, statusShown)
+  } finally {
+    await plain.close()
+  }
 }
 
 let failed = false
 const workers = []
 try {
-  for (let i = 0; i < 3; i++) workers.push(worker())
+  for (let i = 0; i < loadWorkers; i++) workers.push(worker())
 
   step('blue')
   await page.goto(env.ACCOUNT_URL)
-  await page.waitForSelector('#username')
-  await shoot(page, '01-login')
+  await loginShown()
+  await shoot(page, '01-login', loginShown)
   await page.fill('#username', env.TEST_USERNAME)
   await page.click('#kc-login')
   await page.waitForSelector('#password')
   await page.fill('#password', env.TEST_PASSWORD)
   await page.click('#kc-login')
   await accountShown()
-  await shoot(page, '02-account-blue')
+  await shoot(page, '02-account-blue', accountShown)
   await status('03-status-blue')
   await sleep(phaseSeconds * 1000)
 
@@ -178,14 +202,14 @@ try {
   await sleep(phaseSeconds * 1000)
 
   step('switch-to-green')
-  await cutover('GREEN', '60s')
+  await cutover('GREEN', drain)
   step('green')
   await account('05-account-green')
   await status('06-status-green')
   await sleep(phaseSeconds * 1000)
 
   step('rollback-to-blue')
-  await cutover('BLUE', '60s')
+  await cutover('BLUE', drain)
   step('blue-again')
   await account('07-account-blue-again')
   await status('08-status-blue-again')

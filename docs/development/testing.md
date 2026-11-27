@@ -35,8 +35,8 @@ They run where a feature's plan says, at the end of each feature's implementatio
 ## Screenshots and the recording
 
 `dev/ci.sh slides-media` starts the sandbox, runs the demo's cycle with a steady load, and keeps the screenshots of the demo's steps and of the chosen Grafana panels, in both modes, and the demo's video in `dev/.generated/slides-media/`; it runs only on request, as it takes about 15 minutes and the sandbox's ports.
-`PHASE_SECONDS=60` shortens each phase for a trial run, at the cost of plateaus too short for the slides.
-The `slides-media` workflow runs the same script on demand and keeps its output as an artifact for 14 days.
+For a trial run, `PHASE_SECONDS=10 DRAIN_SECONDS=10 LOAD_WORKERS=0 dev/ci.sh slides-media` shortens each phase and each switch's drain, and runs without the steady load, at the cost of panels that show no plateaus.
+The `slides-media` workflow runs the same script on demand and keeps its output as an artifact for 7 days.
 The decks use the screenshots as described in the [slides' README](../../docs/slides/README.md).
 
 ## Runtime budget

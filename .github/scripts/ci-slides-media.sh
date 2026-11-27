@@ -10,6 +10,8 @@ cd "$(dirname "$0")/../.."
 out="$PWD/dev/.generated/slides-media"
 env_file="$PWD/dev/.generated/sandbox.env"
 rm -rf "$out"
+# a sandbox that was killed leaves its file behind, which would pass for a running one
+rm -f "$env_file"
 mkdir -p "$out"
 fifo="$out/console"
 sandbox_log="$out/sandbox.log"
