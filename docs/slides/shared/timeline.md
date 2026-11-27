@@ -17,7 +17,7 @@ section: The timeline
 
 <div class="sy-note">
 
-Users stay logged in and can change passwords and profiles; the proxy freezes clients, roles and realm settings from wake to sleep.\
+Users keep working; the proxy refuses configuration edits until sleep.\
 A no-go at any step means: back to BLUE, start over.
 
 </div>
@@ -30,5 +30,6 @@ A no-go stops GREEN, and users never notice; try again with the next clone.
 The switch moves new traffic at once; for a minute by default, logins that started on BLUE finish there, and users do not notice.
 Keep the rollback until the new version has seen a full cycle of your traffic, such as the month-end runs; a rollback is as safe on the last day as on the first.
 A no-go rolls back to BLUE, and you can start over with a new clone; the final go is the point of no return, as BLUE then retires.
-The freeze also covers identity providers, groups, organizations and flows; Switchyard syncs users and sessions, not the configuration.
+Users stay logged in and can change passwords and profiles.
+From wake to sleep, the proxy refuses edits to realm settings, clients, roles, identity providers, groups, organizations and flows, so nobody has to police the freeze; Switchyard syncs users and sessions, not the configuration.
 -->

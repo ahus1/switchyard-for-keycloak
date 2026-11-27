@@ -153,7 +153,7 @@ answer: Keycloak 26.6 to 26.8, with a settings freeze
 
 <div class="sy-note">
 
-Frozen: realm settings, clients, roles and the rest of the configuration.\
+Frozen by Switchyard's proxy, which refuses the edits: realm settings, clients, roles and the rest of the configuration.\
 Not synced: user-managed access and workflows.
 
 </div>
@@ -164,7 +164,8 @@ Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch
 Version upgrades: minor and major Keycloak versions; the same switch moves Keycloak to a new database version, another database host or another platform.
 A database each: each cluster runs on its own database; the new one starts on a clone of the old one.
 Changes made directly in the database, rather than through Keycloak, reach the other cluster only with a resync.
-The freeze: during the upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, as Switchyard syncs users and sessions, not the configuration; the proxy refuses such edits.
+The freeze: during the upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers and authentication flows must not change, as Switchyard syncs users and sessions, not the configuration; the proxy refuses such edits, so the team does not have to police the freeze.
+Realm keys stay the team's job: no new, rotated or reprioritized keys during the upgrade.
 The proxy is a single point of failure during the upgrade, by design; it runs as one instance while Switchyard records, and a restart loses the changes queued for the other cluster until an operator resyncs them.
 Switchyard is not multi-region: each change reaches the other cluster before the request completes, so the latency between regions would slow every login.
 It is not permanent: it runs for an upgrade, as the freeze is too restrictive for longer; and it is not active-active, as each user and session is served by one cluster at a time.

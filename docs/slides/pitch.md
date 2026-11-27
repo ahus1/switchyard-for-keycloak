@@ -76,7 +76,7 @@ curl -X POST "$PROXY/q/switchyard/cutover?mode=BLUE"    # and back
 About 30 seconds.
 Rollback uses the same mechanism as the forward switch.
 The calls are shortened: they go to the proxy's management port, with a token.
-Switchyard keeps users and sessions in sync, not the configuration; the next slide says what stays frozen.
+Switchyard keeps users and sessions in sync, not the configuration; the next slide says what stays frozen, and the proxy refuses those edits, so nobody has to police the freeze.
 Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases.
 A rollback is not a downgrade: it switches back to BLUE, which still runs the old version on its own database.
 -->
