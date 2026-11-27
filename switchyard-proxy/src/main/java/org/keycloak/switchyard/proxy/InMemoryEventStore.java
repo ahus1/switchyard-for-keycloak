@@ -22,6 +22,8 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
@@ -87,6 +89,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         boolean draining;
         /** The user and session keys of the logouts and deletions the entry holds, which the queue's {@code logouts} lists it under; the pruning keeps them. */
         Set<String> logoutKeys = Set.of();
+        /** Completes with the end of the entry, after the store has left its lock (R-PRX-96, R-PRX-97). */
+        final CompletableFuture<Void> ended = new CompletableFuture<>();
 
         Entry(long seqId, SwitchyardBatch batch, long size, Set<String> keys, Context context, Instant acceptedAt) {
             this.acceptedAt = acceptedAt;
@@ -96,10 +100,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             this.size = size;
             this.keys = keys;
             this.holdKeys = holdKeys(batch, keys);
-        }
-
-        boolean holds(Set<String> others) {
-            return holdKeys.stream().anyMatch(others::contains);
         }
 
         QueuedBatch view() {
@@ -203,6 +203,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private final Object lock = new Object();
+    /** The futures of the entries that ended under the lock and are not completed yet. */
+    private final List<CompletableFuture<Void>> ended = new ArrayList<>();
     private final Sequencer sequencer;
     private final Clock clock;
     private final Map<ClusterName, Queue> queues = new EnumMap<>(ClusterName.class);
@@ -248,8 +250,22 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         synchronized (lock) {
             stored = storeLocked(batch, size, limits, draining, context, logged);
         }
+        flush();
         logged.emit(batch, context);
         return stored;
+    }
+
+    /** Completes the futures of the entries that ended under the lock, outside it, so no waiter's code runs under it (R-PRX-97). */
+    private void flush() {
+        List<CompletableFuture<Void>> done;
+        synchronized (lock) {
+            if (ended.isEmpty()) {
+                return;
+            }
+            done = List.copyOf(ended);
+            ended.clear();
+        }
+        done.forEach(future -> future.complete(null));
     }
 
     private Stored storeLocked(SwitchyardBatch batch, long size, Limits limits, boolean draining, Context context, Logged logged) {
@@ -828,6 +844,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** D-258: the one end of an entry, which keeps the indexes consistent; the entries behind it that now head all their chains become ready. */
     private void end(Queue queue, Entry entry, End how) {
+        ended.add(entry.ended);
         queue.open.remove(entry.seqId);
         queue.ready.remove(entry);
         queue.backoff.remove(entry);
@@ -915,6 +932,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 queue.lastError = reason;
             }
         }
+        flush();
     }
 
     @Override
@@ -966,6 +984,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             queue.lastCheck = now;
             queue.lastReady = ready;
         }
+        flush();
         return expired;
     }
 
@@ -998,16 +1017,28 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
-    public boolean hasOpen(ClusterName target, Set<String> keys) {
+    public Optional<CompletionStage<Void>> blocking(ClusterName target, Set<String> keys) {
         synchronized (lock) {
             Queue queue = queues.get(target);
-            return queue.open.values().stream().anyMatch(e -> e.holds(keys))
-                    || queue.spill.spilled.values().stream().anyMatch(spilled -> spilled.holdKeys().stream().anyMatch(keys::contains));
+            Entry latest = null;
+            for (String key : keys) {
+                TreeSet<Entry> chain = queue.chains.get(key);
+                if (chain != null && (latest == null || chain.last().seqId > latest.seqId)) {
+                    latest = chain.last();
+                }
+            }
+            return Optional.ofNullable(latest).map(entry -> entry.ended);
         }
     }
 
     @Override
     public Purged purge(ClusterName target) {
+        Purged purged = purgeLocked(target);
+        flush();
+        return purged;
+    }
+
+    private Purged purgeLocked(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);
             long count = 0;
@@ -1042,6 +1073,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             }
             return new Purged(count, from, to, keys);
         }
+    }
+
+    /** Whether the calling thread holds the store's lock, for the test that no waiter runs under it (R-PRX-97). */
+    boolean holdsLock() {
+        return Thread.holdsLock(lock);
     }
 
     /** The running counts of the batches in memory (R-PRX-92). */

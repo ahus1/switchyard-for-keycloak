@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -230,8 +231,18 @@ public interface SwitchyardEventStore {
     /** The target's pending and in-flight batches in {@code seqId} order. */
     List<QueuedBatch> open(ClusterName target);
 
+    /**
+     * The stage of the latest pending or in-flight batch of the target that has any of the {@code keys} (D-25, R-PRX-19), which completes with the end of that batch
+     * and never with a failed attempt (R-PRX-96); empty when no batch has one.
+     * The stage completes after the store has left its lock (R-PRX-97), on the thread that ended the batch.
+     * A batch before it may still be queued, so a caller that needs none asks again on each completion.
+     */
+    Optional<CompletionStage<Void>> blocking(ClusterName target, Set<String> keys);
+
     /** Whether a pending or in-flight batch of the target has any of the {@code keys} (D-25, R-PRX-19). */
-    boolean hasOpen(ClusterName target, Set<String> keys);
+    default boolean hasOpen(ClusterName target, Set<String> keys) {
+        return blocking(target, keys).isPresent();
+    }
 
     /**
      * Removes the target's pending batches, backed-off ones included, those in its spill too, and leaves those in flight alone (R-PRX-37).

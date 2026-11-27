@@ -1072,6 +1072,70 @@ class InMemoryEventStoreTest {
         assertFalse(fresh(open, e), "d is ready");
     }
 
+    @Test
+    void theStageOfABatchCompletesWithItsEndAndNotWithAFailedAttempt() {
+        long seqId = store.store(batch(ClusterName.BLUE, "a"));
+        java.util.concurrent.CompletableFuture<Void> stage = store.blocking(ClusterName.GREEN, Set.of("u:a")).orElseThrow().toCompletableFuture();
+        assertFalse(store.blocking(ClusterName.GREEN, Set.of("u:other")).isPresent());
+
+        store.claimNext(ClusterName.GREEN, 1);
+        store.release(seqId, Duration.ofSeconds(1), "down");
+        assertFalse(stage.isDone(), "a retry keeps the batch queued");
+
+        clock.advance(Duration.ofSeconds(2));
+        store.claimNext(ClusterName.GREEN, 1);
+        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+        assertTrue(stage.isDone());
+        assertFalse(store.blocking(ClusterName.GREEN, Set.of("u:a")).isPresent());
+    }
+
+    @Test
+    void theStageIsTheOneOfTheLatestBatchThatNamesAKey() {
+        long first = store.store(batch(ClusterName.BLUE, "a"));
+        long last = store.store(batch(ClusterName.BLUE, "a"));
+        var stage = store.blocking(ClusterName.GREEN, Set.of("u:a", "u:b")).orElseThrow().toCompletableFuture();
+
+        store.claimNext(ClusterName.GREEN, 1);
+        store.complete(first, DeliveryOutcome.APPLIED, null);
+        assertFalse(stage.isDone(), "the first batch is not the latest");
+        store.claimNext(ClusterName.GREEN, 1);
+        store.complete(last, DeliveryOutcome.APPLIED, null);
+        assertTrue(stage.isDone());
+    }
+
+    @Test
+    void aGivenUpBatchAndAPurgeCompleteTheirStagesOutsideTheLock() {
+        long seqId = store.store(batch(ClusterName.BLUE, "a"));
+        store.store(batch(ClusterName.BLUE, "b"));
+        var given = store.blocking(ClusterName.GREEN, Set.of("u:a")).orElseThrow().toCompletableFuture();
+        var purged = store.blocking(ClusterName.GREEN, Set.of("u:b")).orElseThrow().toCompletableFuture();
+        boolean[] underLock = new boolean[1];
+        purged.thenRun(() -> underLock[0] = store.holdsLock());
+
+        store.claimNext(ClusterName.GREEN, 1);
+        store.release(seqId, Duration.ofSeconds(1), "down");
+        clock.advance(Duration.ofMinutes(10));
+        store.expire(ClusterName.GREEN, true, Duration.ofMinutes(5));
+        clock.advance(Duration.ofMinutes(10));
+        store.expire(ClusterName.GREEN, true, Duration.ofMinutes(5));
+        assertTrue(given.isDone());
+
+        store.purge(ClusterName.GREEN);
+        assertTrue(purged.isDone());
+        assertFalse(underLock[0], "no waiter runs under the store's lock");
+    }
+
+    @Test
+    void anEmptiedBatchCompletesItsStage() {
+        store.store(itemBatch(ClusterName.GREEN, sync("s1", "u", false)));
+        var stage = store.blocking(ClusterName.BLUE, Set.of("u:u")).orElseThrow().toCompletableFuture();
+
+        store.store(itemBatch(ClusterName.BLUE, new UserLogout("u")));
+
+        assertTrue(stage.isDone());
+        assertFalse(store.blocking(ClusterName.BLUE, Set.of("u:u")).isPresent());
+    }
+
     private static List<Long> ids2(List<FailedBatch> failed) {
         return failed.stream().map(FailedBatch::seqId).toList();
     }

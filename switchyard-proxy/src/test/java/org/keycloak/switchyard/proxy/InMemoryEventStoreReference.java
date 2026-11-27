@@ -875,6 +875,11 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     }
 
     @Override
+    public java.util.Optional<java.util.concurrent.CompletionStage<Void>> blocking(ClusterName target, Set<String> keys) {
+        return hasOpen(target, keys) ? java.util.Optional.of(new java.util.concurrent.CompletableFuture<>()) : java.util.Optional.empty();
+    }
+
+    @Override
     public boolean hasOpen(ClusterName target, Set<String> keys) {
         synchronized (lock) {
             Queue queue = queues.get(target);

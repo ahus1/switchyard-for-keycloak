@@ -8,13 +8,16 @@ import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.Span;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -33,7 +36,6 @@ public class RequestHold {
     static final String IDENTITY_COOKIE = "KEYCLOAK_IDENTITY";
     static final List<String> TOKEN_PARAMETERS = List.of("refresh_token", "token", "id_token_hint");
     private static final String CIBA_GRANT = "urn:openid:params:grant-type:ciba";
-    private static final long RECHECK_MILLIS = 25;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final class Counters {
@@ -63,6 +65,10 @@ public class RequestHold {
         }
     }
 
+    int current(ClusterName target) {
+        return counters.get(target).current.get();
+    }
+
     long held(ClusterName target) {
         return counters.get(target).held.get();
     }
@@ -77,7 +83,8 @@ public class RequestHold {
 
     /** Completes when no open batch for the target names any of the keys, or when the hold timeout has passed; it never fails. */
     Future<Void> await(ClusterName target, Set<String> keys) {
-        if (keys.isEmpty() || !store.hasOpen(target, keys)) {
+        Optional<CompletionStage<Void>> blocking = keys.isEmpty() ? Optional.empty() : store.blocking(target, keys);
+        if (blocking.isEmpty()) {
             return Future.succeededFuture();
         }
         Counters c = counters.get(target);
@@ -88,28 +95,80 @@ public class RequestHold {
             return Future.succeededFuture();
         }
         c.held.incrementAndGet();
-        long deadline = System.nanoTime() + config.hold().timeout().toNanos();
-        Promise<Void> done = Promise.promise();
-        recheck(target, keys, c, deadline, done, Span.current(), System.nanoTime());
-        return done.future();
+        Hold hold = new Hold(target, keys, c, vertx.getOrCreateContext(), Span.current(), System.nanoTime());
+        hold.timer = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> hold.finish(true));
+        hold.waitFor(blocking.get());
+        return hold.done.future();
     }
 
-    private void recheck(ClusterName target, Set<String> keys, Counters c, long deadline, Promise<Void> done, Span span, long start) {
-        vertx.setTimer(RECHECK_MILLIS, id -> {
-            boolean open = store.hasOpen(target, keys);
-            boolean expired = System.nanoTime() - deadline >= 0;
-            if (open && !expired) {
-                recheck(target, keys, c, deadline, done, span, start);
+    /**
+     * One held request: it waits for the end of the latest batch that names its keys and asks again at each end, until none is left or the timeout passes (R-PRX-91).
+     * Its state is touched only on the request's context.
+     */
+    private final class Hold {
+        private final ClusterName target;
+        private final Set<String> keys;
+        private final Counters counters;
+        private final Context context;
+        private final Span span;
+        private final long start;
+        final Promise<Void> done = Promise.promise();
+        long timer;
+        private boolean finished;
+        private Waiter waiter;
+
+        Hold(ClusterName target, Set<String> keys, Counters counters, Context context, Span span, long start) {
+            this.target = target;
+            this.keys = keys;
+            this.counters = counters;
+            this.context = context;
+            this.span = span;
+            this.start = start;
+        }
+
+        /** The registration on a batch's stage; a cancelled waiter is skipped when the stage completes, and is not removed from it (R-PRX-98). */
+        private final class Waiter {
+            volatile boolean cancelled;
+        }
+
+        void waitFor(CompletionStage<Void> stage) {
+            Waiter current = new Waiter();
+            waiter = current;
+            stage.whenComplete((v, e) -> {
+                if (!current.cancelled) {
+                    context.runOnContext(x -> next());
+                }
+            });
+        }
+
+        private void next() {
+            if (finished) {
                 return;
             }
-            if (open) {
-                c.timeouts.incrementAndGet();
+            Optional<CompletionStage<Void>> blocking = store.blocking(target, keys);
+            if (blocking.isPresent()) {
+                waitFor(blocking.get());
+            } else {
+                finish(false);
             }
-            metrics.held(target, open);
-            c.current.decrementAndGet();
-            record(span, (System.nanoTime() - start) / 1_000_000, open ? "timeout" : "released");
+        }
+
+        void finish(boolean expired) {
+            if (finished) {
+                return;
+            }
+            finished = true;
+            waiter.cancelled = true;
+            boolean timedOut = expired && store.blocking(target, keys).isPresent();
+            vertx.cancelTimer(timer);
+            if (timedOut) {
+                counters.timeouts.incrementAndGet();
+            }
+            metrics.held(target, timedOut);
+            counters.current.decrementAndGet();
+            record(span, (System.nanoTime() - start) / 1_000_000, timedOut ? "timeout" : "released");
             done.complete();
-        });
+        }
     }
 
     /**

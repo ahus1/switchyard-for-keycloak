@@ -12,7 +12,7 @@ A change that users or operators notice adds its line to the release notes in th
 
 ## Handover
 
-Next: T-253.
+Next: T-254.
 T-250 keeps the chains as a `TreeSet` by `seqId` per hold key, not a linked list, since a successor in a linked set is not found in O(1); the plan's chains of `D-256` mean this.
 T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, as the proxy module has no extended profile; the default is 60 sequences of 400 steps.
 
@@ -49,7 +49,7 @@ T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, a
 
 ## Phase D: the hold
 
-- [ ] **T-253 The event-driven hold.**
+- [x] **T-253 The event-driven hold.**
   A future per queued batch, completed after the store's lock is released; `blocking(target, keys)` in place of `hasOpen`; `RequestHold` waiting on one future at a time on the request's context, asking again on each completion, and marking a cancelled waiter, which the future skips (`R-PRX-95`, `R-PRX-97`, `R-PRX-98`, `D-257`).
   Prerequisites: T-252.
   Done when: `RequestHoldTest` covers the release on the event, the timeout, the overflow and the cancelled waiter; no callback runs under the lock; the end-to-end tests of the hold stay green.

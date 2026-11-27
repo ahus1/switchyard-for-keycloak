@@ -99,6 +99,36 @@ class RequestHoldTest {
         assertTrue(hold.overflows(ClusterName.GREEN) == 1);
     }
 
+    @Test
+    void aHeldRequestAsksAgainAtEachEndUntilNoBatchIsLeft() throws Exception {
+        long first = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        long second = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "b"));
+        store.claimNext(ClusterName.GREEN, 2);
+        Future<Void> held = hold("10").await(ClusterName.GREEN, Set.of("u:a", "u:b"));
+
+        vertx.setTimer(20, id -> store.complete(second, DeliveryOutcome.APPLIED, null));
+        vertx.setTimer(60, id -> store.complete(first, DeliveryOutcome.APPLIED, null));
+        wait(held);
+
+        assertEquals(1, held("GREEN", "released"));
+        assertEquals(0, held("GREEN", "timeout"));
+    }
+
+    @Test
+    void aHeldRequestThatTimedOutDoesNotCountAgainWhenItsBatchEndsLater() throws Exception {
+        long seqId = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        store.claimNext(ClusterName.GREEN, 1);
+        RequestHold hold = hold("10");
+
+        wait(hold.await(ClusterName.GREEN, Set.of("u:a")));
+        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+        Thread.sleep(50);
+
+        assertEquals(1, held("GREEN", "timeout"));
+        assertEquals(0, held("GREEN", "released"));
+        assertEquals(0, hold.current(ClusterName.GREEN));
+    }
+
     private static String jwt(String payload) {
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
         return encoder.encodeToString("{\"alg\":\"none\"}".getBytes(StandardCharsets.UTF_8)) + "."
