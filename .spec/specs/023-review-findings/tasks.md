@@ -1,6 +1,6 @@
 # 023 Findings of the code review: tasks
 
-Status: draft, not reviewed.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the extension's fixes first, then the proxy's, then the missing tests and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -13,7 +13,7 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 
 ## Handover
 
-No task has started; T-257 comes next.
+Next: T-257, the apply's fence, in the main loop.
 
 ## Tasks
 
