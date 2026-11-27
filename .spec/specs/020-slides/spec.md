@@ -139,10 +139,12 @@ The questions below are what the pitch's reviews asked; each review that finds a
   - Does each slide's type fit its idea, and do consecutive slides vary their type rather than repeat bullet lists?
   - Does a bento grid's largest tile hold the most important item, with one idea per tile and not too much on one screen (Bento Grid)?
   - Does each emoji stand next to the word it illustrates, does the slide read the same without it, and does the deck's audience allow it?
+  - Does a chart's range and scale show the value its caption cites, rather than letting an earlier peak flatten it?
 - **Presenter**:
   - Does the last time mark in the speaker notes match the deck's length, and do the title, the footer, this spec and the README state the same length?
   - Can a presenter who has not followed the history give the deck from the notes alone?
   - Do the notes answer the objections a premortem predicts, such as Keycloak's rolling updates, the proxy as a single point of failure, and whether a rollback is a downgrade?
+  - Does each step the demo slide promises have its fallback screenshot, such as the change on GREEN that the rollback keeps?
 - **Source**:
   - Is the Markdown free of theme settings, with the look in `docs/slides/brand/`, and do the docs job's lint and link check pass?
 

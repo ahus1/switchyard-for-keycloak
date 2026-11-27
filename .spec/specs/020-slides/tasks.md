@@ -16,7 +16,8 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 
 The tasks are approved.
 T-240's demo ran from its notes in a fresh sandbox, and the maintainer approved the talk.
-Next: T-242, the pitch revisited.
+T-242 added profiles to the pitch's list of what stays in sync, and two review questions to the spec.
+Next: T-241, the closing.
 
 ## Phase A: tooling and checks
 
@@ -64,7 +65,7 @@ Next: T-242, the pitch revisited.
   Prerequisites: T-239, T-243.
   Done when: the demo runs from its notes in a fresh sandbox, the deck passes the review from the five perspectives on its export in both modes, the target times add up to 20 minutes or more, the maintainer approves it, and `dev/ci.sh docs slides` passes.
 
-- [ ] **T-242 The pitch revisited.**
+- [x] **T-242 The pitch revisited.**
   The elevator pitch reviewed again from the five perspectives with what T-237 to T-240 taught: the slide types and pictograms where a slide's idea calls for one, the shared slides as the other decks changed them, and the review questions they added; a change only where it makes a difference, with its anchor named (`R-SLD-5` … `R-SLD-7`, `R-SLD-14`).
   Prerequisites: T-240.
   Done when: the findings are ranked with their anchors, the maintainer approves the changes, the target times still add up to 3 minutes, and `dev/ci.sh docs slides` passes.

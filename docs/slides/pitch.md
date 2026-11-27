@@ -64,7 +64,7 @@ section: The switch
 # Switch with one call, and back the same way
 
 - Sessions and refresh tokens survive the switch
-- Credentials, consents, memberships stay in sync
+- Profiles, credentials, consents and memberships stay in sync
 - Applications need no changes
 - Upgrades between Keycloak 26.6, 26.7 and 26.8, each tested end-to-end
 
