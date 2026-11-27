@@ -19,8 +19,15 @@ The exploration left a working base on `main`:
 
 ## Versions
 
-Slidev 53.1.0 and `@slidev/theme-default` 0.25.0, Playwright 1.65.1, Node.js 22 as the docs job uses, and the `@fontsource` packages 5.3.0, all pinned exactly in `package.json` with `package-lock.json`, so a deck builds the same in a few years.
+Slidev 53.1.0 and `@slidev/theme-default` 0.25.0, Playwright 1.65.1, Node.js as below, and the `@fontsource` packages 5.3.0, all pinned exactly in `package.json` with `package-lock.json`, so a deck builds the same in a few years.
 Updates stay manual, as for Maven and the root's `package.json`: Dependabot proposes only the pinned actions (`D-151`).
+
+Node.js is pinned exactly in a `.nvmrc` at the repository's root, with the newest LTS release when the task runs, 26.13.1 today, provided the decks build and export with it, else the newest 22, 22.23.5, as Node 22 ends in April 2027.
+`nvm use` and other version managers read the file on a developer's machine, for the root's `package.json` and for `docs/slides/` below it, as they search the parent directories.
+The docs job's `actions/setup-node` reads the same file with `node-version-file: .nvmrc` instead of its own `'22'`, so CI and the developer run one version and an update changes one line (`D-246`).
+`CONTRIBUTING.md` names the file next to the JDK.
+The tools job, `tool-updates.sh`, keeps it current, as Dependabot does not (`D-151`): it reads the version from `.nvmrc` and the releases from `https://nodejs.org/dist/index.json`, as Node's GitHub releases name the newest current line, not an LTS one.
+It opens one issue for a newer release in the pinned line, and one for a newer LTS line, with the same seven days of cooldown and the same search for an open issue as for the other tools; the issue asks to update `.nvmrc`, rather than `.github/tools.env`, and to build the decks with it.
 
 ## Theme
 
@@ -99,6 +106,7 @@ Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid
 | `D-243` | The ID check covers the speaker notes too. | Notes are what a presenter without the history reads; the user docs' exemption for comments serves maintainers, who have the history. | Exempt the notes like comments in the user docs. |
 | `D-244` | A deck uses the theme's `sy-` classes on a `div`, but no inline styles or other classes. | The pitch needs columns, cards, notes and the timeline, which Markdown alone cannot lay out; a prefix keeps them in the theme and checkable. | Only layouts and frontmatter, which would need a layout per slide shape. |
 | `D-245` | The theme offers named slide types, with the Bento Grid as the anchor for boxes, and emojis as pictograms by audience: none for decision makers, one per tile or item elsewhere. | A run of bullet lists bores; a named layout gives the author, the reviewer and an agent the same picture, and its criticism a review question; pictograms help recognition without carrying meaning alone. | Bullet lists only, plain but monotonous; emojis everywhere or nowhere, which ignores the audience; icons from an icon font, which adds a dependency for what the emoji font gives. |
+| `D-246` | Node.js pinned exactly in a root `.nvmrc`, which the docs job reads and the tools job keeps current. | One version for CI and developers, and a deck that builds the same in years; the file is the convention version managers and `setup-node` read, and the tools job's issue makes an update visible, as for the other tools. | `engines` in `package.json`, which npm only warns about; a major version in the workflow, which drifts from the developer's. |
 
 They go into `.spec/decisions.md` once the plan is approved.
 
