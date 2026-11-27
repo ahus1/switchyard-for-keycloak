@@ -83,6 +83,20 @@ About 15 to 18 slides with an agenda; the demo takes about 5 minutes of the 20.
 Each act opens with a section slide, its question, so the acts stand out; what the extension captures is a bento grid with pictograms, such as a bust for users, a key for credentials and a cookie for sessions, and what Switchyard is not is a set of categories.
 Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid block in the deck or in `shared/` when two decks use it.
 
+## Screenshots and the recording
+
+A Grafana panel fills only after a full cycle: the sandbox starts in about a minute, `rebuild-green` takes one or two, Prometheus scrapes every 10 seconds and the panels' rates need about 40 seconds, so each phase needs about two minutes of steady load to show as a plateau, about 12 to 15 minutes in all.
+A scenario script runs the cycle in the sandbox: steady logins and token requests, two minutes on `BLUE`, `rebuild-green`, two minutes, the switch to `GREEN`, two minutes, the rollback and two minutes more, noting the time of each step.
+Playwright, which `docs/slides/` pins, then:
+
+- screenshots each step of the demo in the account console, in the light and the dark color scheme;
+- captures the chosen panels from Grafana's single-panel URL, `d-solo`, with the cycle's absolute `from` and `to`, once with `theme=light` and once with `theme=dark`;
+- records the demo's browser as a video, without sound, the fallback when the live demo fails.
+
+A `slides-media` workflow runs it on GitHub on demand, `workflow_dispatch` only, as its runtime costs minutes while the repository is private (`D-153`), and uploads the screenshots and the video as artifacts for 14 days; `dev/ci.sh slides-media` runs the same script locally.
+The maintainer commits the screenshots a deck uses as WebP to `docs/slides/public/screenshots/`, cropped to the panel, so the decks build offline and in the `slides` job without the sandbox; the video stays an artifact, downloaded before a talk (`D-248`).
+A slide shows one panel, not a dashboard, which a projector makes unreadable: a square panel on `image-right` with its notes beside it, a wide one across the slide with one line below it, each with the deck's mode choosing the light or the dark image, after Tufte style.
+
 ## Elevator pitch
 
 The pitch exists; once the other two decks are done, it is revisited with what their making taught, such as the new slide types, the shared slides they changed and the review questions they added, and changed only where that makes a difference, as the spec's Review section asks (user input).
@@ -122,6 +136,7 @@ It keeps its three minutes and its AIDA structure, and may use pictograms, as it
 | `D-245` | The theme offers named slide types, with the Bento Grid as the anchor for boxes, and emojis as pictograms by audience: none for decision makers, one per tile or item elsewhere; further types join when a semantic anchor grounds them. | A run of bullet lists bores; a named layout gives the author, the reviewer and an agent the same picture, and its criticism a review question; pictograms help recognition without carrying meaning alone. | Bullet lists only, plain but monotonous; emojis everywhere or nowhere, which ignores the audience; an icon font, a dependency for what the emoji gives; the source is `D-247`. |
 | `D-246` | Node.js pinned exactly in a root `.nvmrc`, which the docs and `slides` jobs read and the tools job keeps current. | One version for CI and developers, and a deck that builds the same in years; the file is the convention version managers and `setup-node` read, and the tools job's issue makes an update visible, as for the other tools. | `engines` in `package.json`, which npm only warns about; a major version in the workflow, which drifts from the developer's. |
 | `D-247` | Pictograms are the Noto emojis as SVG from `@iconify-json/noto`, pinned exactly, which Slidev's icon plugin bundles per deck. | The fontsource Noto Color Emoji is an OpenType-SVG font, whose glyphs Chromium paints empty, so the PDF lost them; SVGs render the same in every browser and the export, without a binary in git or a request at the talk. | A COLRv1 build of the font from a small package with one maintainer; the font vendored into the repository, its first binary; Google Fonts at runtime, which fails offline and sends the audience's addresses to Google. |
+| `D-248` | Screenshots and the demo's video come from a scenario script in the sandbox, which a workflow runs on demand; the screenshots a deck uses are committed as WebP, the video stays an artifact. | A dashboard fills only after a cycle of 12 to 15 minutes, which nobody repeats by hand for each change; committed images keep the decks building offline and the `slides` job light. | Screenshots by hand, which drift from the product; the script in the `slides` job, which would start the sandbox on every slide change; the video committed, megabytes that change with every run. |
 
 They are in the [decision log](../../decisions.md).
 
@@ -141,6 +156,7 @@ They are in the [decision log](../../decisions.md).
 | `R-SLD-12` | Deferred to [010](../010-public/spec.md) |
 | `R-SLD-13` | Review: the footer, the README and `docs/slides/LICENSE.md` |
 | `R-SLD-14` | The check for emojis in the decision makers' deck; review, Design perspective, on the slide types rendered in both modes |
+| `R-SLD-15` | The `slides-media` workflow, run on demand: its artifacts hold each demo step and each chosen panel in both modes, and the video |
 
 The decks have no automated test of their content, as the docs have none (`C-15`); the Review section is their test.
 

@@ -24,7 +24,7 @@ In scope:
 Out of scope:
 
 - Decks for operations, for Keycloak's internals and for security; they follow in a spec of their own if the three decks in scope show they are needed, or fold into the conference talk (user input).
-- Recorded talks, videos and blog posts.
+- Recorded talks, videos and blog posts; the silent recording of the demo, the fallback of `R-SLD-15`, is in scope.
 - The demo kit of [010](../010-public/spec.md); a deck links to the sandbox and shows screenshots as the fallback for a failed demo.
 
 ## Decks
@@ -61,6 +61,7 @@ The decision makers' deck is finished first; the conference talk follows.
 - **R-SLD-12** THE PDFs and web pages of the decks SHALL eventually be published on Switchyard's website, once it exists (user input).
 - **R-SLD-13** THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
 - **R-SLD-14** THE theme SHALL offer the slide types of the Style section as layouts or `sy-` classes, and EACH deck SHALL use emojis only as its audience allows: none for decision makers, and elsewhere as pictograms next to the word they illustrate, never in place of it (user input).
+- **R-SLD-15** THE screenshots of the demo's steps and of the Grafana dashboard, and a recording of the demo, SHALL come from a scripted scenario in the sandbox, which a CI job runs on demand and whose output it keeps as artifacts, so they can be made again when the product, the dashboard or the story changes (user input).
 
 ## Style
 

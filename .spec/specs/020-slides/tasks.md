@@ -53,9 +53,14 @@ Next: T-238; T-237 added the slide types, the gallery `docs/slides/slide-types.m
   Prerequisites: T-234, T-235, T-237, T-238.
   Done when: the deck passes the review from the five perspectives of the spec's Review section on its export in both modes, the target times add up to between 10 and 20 minutes, the maintainer approves it, and `dev/ci.sh docs slides` passes.
 
+- [ ] **T-243 The scenario for the screenshots and the recording.**
+  The scenario script, its `dev/ci.sh slides-media` job and the `slides-media` workflow, `workflow_dispatch` only, with the cycle, the screenshots of the demo's steps and of Grafana's panels in both modes, and the video of the demo as artifacts for 14 days; the developer guide's testing page names the job (`R-SLD-15`, `D-248`).
+  Prerequisites: T-234.
+  Done when: `dev/ci.sh slides-media` produces the screenshots and the video locally, the workflow does on GitHub once the maintainer agrees to the push, the panels show each phase as a plateau, and `dev/ci.sh lint` passes.
+
 - [ ] **T-240 The conference talk.**
-  `docs/slides/conference.md`, about 15 to 18 slides in three acts with an agenda and a section slide opening each act, the live demo in the sandbox and a screenshot of each of its steps as the fallback on `image-right` slides, the slide types and pictograms of the plan, speaker notes with the target times, and its line in the slides' README (`R-SLD-3` … `R-SLD-8`, `R-SLD-14`).
-  Prerequisites: T-239.
+  `docs/slides/conference.md`, about 15 to 18 slides in three acts with an agenda and a section slide opening each act, the live demo in the sandbox and a screenshot of each of its steps as the fallback on `image-right` slides, from T-243's artifacts, committed as WebP, the slide types and pictograms of the plan, speaker notes with the target times, and its line in the slides' README (`R-SLD-3` … `R-SLD-8`, `R-SLD-14`).
+  Prerequisites: T-239, T-243.
   Done when: the demo runs from its notes in a fresh sandbox, the deck passes the review from the five perspectives on its export in both modes, the target times add up to 20 minutes or more, the maintainer approves it, and `dev/ci.sh docs slides` passes.
 
 - [ ] **T-242 The pitch revisited.**
@@ -67,5 +72,5 @@ Next: T-238; T-237 added the slide types, the gallery `docs/slides/slide-types.m
 
 - [ ] **T-241 The living documents and closing.**
   The review questions of the spec's Review section move into the slides' README as a living list, with the questions the reviews of T-239, T-240 and T-242 added; the roadmap moves 020 to Done; the review of the living documents against the feature's commits, such as the developer guide's testing page for `dev/ci.sh slides` and `AGENTS.md`.
-  Prerequisites: T-233 … T-240, T-242.
+  Prerequisites: T-233 … T-240, T-242, T-243.
   Done when: `dev/ci.sh docs lint slides` passes, and the spec, plan and tasks are accepted with all tasks done.
