@@ -12,7 +12,7 @@ A change that users or operators notice adds its line to the release notes in th
 
 ## Handover
 
-Next: T-251.
+Next: T-252.
 T-250 keeps the chains as a `TreeSet` by `seqId` per hold key, not a linked list, since a successor in a linked set is not found in O(1); the plan's chains of `D-256` mean this.
 T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, as the proxy module has no extended profile; the default is 60 sequences of 400 steps.
 
@@ -37,7 +37,7 @@ T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, a
   Prerequisites: T-249.
   Done when: `InMemoryEventStoreTest` covers a retry that keeps the successors blocked, a batch given up that releases them, a keyless batch, a batch read back and the echoes; the equivalence test passes.
 
-- [ ] **T-251 Counts, expiry and the lag's mark.**
+- [x] **T-251 Counts, expiry and the lag's mark.**
   The running counts of the pending, in-flight and failing batches and their bytes, `stats` from them, the oldest batch and accepted time from the head, `expire` over the failing entries, and `fresh` from the ready set and the backoff map (`R-PRX-92`, `D-259`, `D-263`).
   Prerequisites: T-250.
   Done when: `InMemoryEventStoreTest` covers the counts through every end, the expiry that counts only the time while the target is ready, and the mark; the equivalence test passes, with the difference of `D-263` listed.

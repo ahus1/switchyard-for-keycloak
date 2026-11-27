@@ -38,10 +38,11 @@ import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
  * <li>The {@code batchId} of an echo is drawn at random by each store, so {@link #withoutId} blanks it in what is compared.
  * <li>R-PRX-90 and R-PRX-94: a batch that loses its last item stays queued and empty in the reference and is delivered, and the store ends it at once;
  * {@link #acceptedDifferences} would leave such batches out of a claim and of the queue's view, and the counts that follow from them.
- * <li>D-263: {@code fresh} of a claimed batch (R-MET-11) is defined by the ready set and the backoff map, and the reference counts a batch that waits
- * behind one in delivery as well; {@link #fresh} is the one place where the comparison would accept it.
+ * <li>D-263: {@code fresh} (R-MET-11) is true when the ready set holds a batch or a batch is in backoff, and the reference also counts a batch that
+ * waits behind one in delivery through another key, so it marks fewer batches fresh; {@link #fresh} accepts exactly a reference's {@code false}
+ * against the store's {@code true}, and nothing else.
  * </ol>
- * Today the store is unchanged and nothing differs, so both are the identity.
+ * Only the first is the identity today.
  * The default run takes {@value #DEFAULT_SEQUENCES} sequences; {@code -Dswitchyard.equivalence.sequences=N} runs more, as the extended runs do.
  */
 class EventStoreEquivalenceTest {
@@ -58,7 +59,22 @@ class EventStoreEquivalenceTest {
 
     /** The queued batches as they are compared; the one place that leaves out what the accepted differences of the list above allow. */
     static List<Claimed> acceptedDifferences(List<QueuedBatch> batches) {
-        return batches.stream().map(q -> new Claimed(q.seqId(), withoutId(q.batch()), q.acceptedAt(), fresh(q), q.draining())).toList();
+        return batches.stream().map(q -> new Claimed(q.seqId(), withoutId(q.batch()), q.acceptedAt(), q.fresh(), q.draining())).toList();
+    }
+
+    /** The store's batches as they are compared with the reference's: the same, with {@code fresh} lowered where D-263 accepts the difference. */
+    static List<Claimed> acceptedDifferences(List<QueuedBatch> reference, List<QueuedBatch> store) {
+        List<Claimed> compared = acceptedDifferences(store);
+        if (reference.size() != store.size()) {
+            return compared;
+        }
+        List<Claimed> result = new ArrayList<>();
+        for (int i = 0; i < compared.size(); i++) {
+            Claimed c = compared.get(i);
+            boolean fresh = reference.get(i).seqId() == c.seqId() ? fresh(reference.get(i), c.fresh()) : c.fresh();
+            result.add(new Claimed(c.seqId(), c.batch(), c.acceptedAt(), fresh, c.draining()));
+        }
+        return result;
     }
 
     static SwitchyardBatch withoutId(SwitchyardBatch b) {
@@ -70,8 +86,8 @@ class EventStoreEquivalenceTest {
         return failed.stream().map(f -> new FailedBatch(f.seqId(), null, f.realm(), f.sourceCluster(), f.reason(), f.resync())).toList();
     }
 
-    static boolean fresh(QueuedBatch batch) {
-        return batch.fresh();
+    static boolean fresh(QueuedBatch reference, boolean store) {
+        return store && reference.fresh();
     }
 
     TestClock clock;
@@ -105,11 +121,15 @@ class EventStoreEquivalenceTest {
             ingest(what);
         } else if (op < 55) {
             int limit = 1 + random.nextInt(4);
-            assertEquals(acceptedDifferences(reference.claimNext(target, limit)), acceptedDifferences(store.claimNext(target, limit)), what + " claimNext");
+            List<QueuedBatch> expected = reference.claimNext(target, limit);
+            assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.claimNext(target, limit)), what + " claimNext");
         } else if (op < 60) {
             Long seqId = pick(reference.pendingSeqIds(target));
             if (seqId != null) {
-                assertEquals(claimed(reference.claim(target, seqId)), claimed(store.claim(target, seqId)), what + " claim");
+                Optional<QueuedBatch> expected = reference.claim(target, seqId);
+                Optional<QueuedBatch> actual = store.claim(target, seqId);
+                assertEquals(claimed(expected), actual.isPresent() && expected.isPresent()
+                        ? Optional.of(acceptedDifferences(List.of(expected.get()), List.of(actual.get())).get(0)) : claimed(actual), what + " claim");
             }
         } else if (op < 72) {
             Long seqId = pick(reference.inFlightSeqIds(target));
@@ -186,7 +206,8 @@ class EventStoreEquivalenceTest {
 
     void compare(String what) {
         for (ClusterName target : ClusterName.values()) {
-            assertEquals(acceptedDifferences(reference.open(target)), acceptedDifferences(store.open(target)), what + " open " + target);
+            List<QueuedBatch> expected = reference.open(target);
+            assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.open(target)), what + " open " + target);
             assertEquals(reference.pendingSeqIds(target), store.pendingSeqIds(target), what + " pending " + target);
             assertEquals(reference.inFlightSeqIds(target), store.inFlightSeqIds(target), what + " in flight " + target);
             assertEquals(withoutId(reference.failed(target)), withoutId(store.failed(target)), what + " failed " + target);

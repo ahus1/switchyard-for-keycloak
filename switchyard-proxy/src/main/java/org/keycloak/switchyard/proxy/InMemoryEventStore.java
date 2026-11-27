@@ -100,10 +100,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             return holdKeys.stream().anyMatch(others::contains);
         }
 
-        boolean sharesKey(Set<String> others) {
-            return keys.stream().anyMatch(others::contains);
-        }
-
         QueuedBatch view() {
             return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining);
         }
@@ -126,6 +122,14 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         /** The unclaimed entries after a failed attempt, which head all their chains; {@code claimNext} moves the due ones to {@code ready} (D-260). */
         final TreeSet<Entry> backoff = new TreeSet<>(BY_NOT_BEFORE);
         final ConcurrentSkipListMap<Long, FailedBatch> failed = new ConcurrentSkipListMap<>();
+        /** The entries with failed attempts, whose time {@code expire} counts (R-PRX-92). */
+        final TreeSet<Entry> failing = new TreeSet<>(BY_SEQ);
+        /** Running counts of the entries in memory: unclaimed and claimed ones, with their bytes, and the bytes of {@code failing}. */
+        long pendingCount;
+        long inFlightCount;
+        long pendingBytes;
+        long inFlightBytes;
+        long failingBytes;
         long delivered;
         long memoryBytes;
         long lostBatches;
@@ -334,18 +338,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         lock.notifyAll();
     }
 
-    /**
-     * Whether a batch of the queue waits for delivery: it is open, not claimed, and does not share a key with a claimed one, which holds it back only
-     * while that one is in delivery (R-MET-11, D-217); a batch in backoff after a failed attempt is not claimed, so it waits.
-     */
+    /** Whether a batch of the queue waits for delivery: one can be claimed now or is in backoff (R-MET-11, D-263). */
     private static boolean anyWaiting(Queue queue) {
-        Set<String> claimedKeys = new HashSet<>();
-        for (Entry entry : queue.open.values()) {
-            if (entry.claimed) {
-                claimedKeys.addAll(entry.keys);
-            }
-        }
-        return queue.open.values().stream().anyMatch(entry -> !entry.claimed && !entry.sharesKey(claimedKeys));
+        return !queue.ready.isEmpty() || !queue.backoff.isEmpty();
     }
 
     /** The keys that hold a request: the ordering keys, and {@code r:<realm>} for a batch with single-use keys, which a CIBA request awaits. */
@@ -742,6 +737,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     /** An entry joins the queue after every entry already there, as entries come in {@code seqId} order (R-PRX-99). */
     private void enter(Queue queue, Entry entry) {
         queue.open.put(entry.seqId, entry);
+        queue.pendingCount++;
+        queue.pendingBytes += entry.size;
         for (String key : entry.holdKeys) {
             queue.chains.computeIfAbsent(key, k -> new TreeSet<>(BY_SEQ)).add(entry);
         }
@@ -764,6 +761,14 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
+    private static void claimed(Queue queue, Entry entry) {
+        entry.claimed = true;
+        queue.pendingCount--;
+        queue.pendingBytes -= entry.size;
+        queue.inFlightCount++;
+        queue.inFlightBytes += entry.size;
+    }
+
     private static void promoteDue(Queue queue, Instant now) {
         while (!queue.backoff.isEmpty() && !queue.backoff.first().notBefore.isAfter(now)) {
             queue.ready.add(queue.backoff.pollFirst());
@@ -775,6 +780,16 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         queue.open.remove(entry.seqId);
         queue.ready.remove(entry);
         queue.backoff.remove(entry);
+        if (entry.claimed) {
+            queue.inFlightCount--;
+            queue.inFlightBytes -= entry.size;
+        } else {
+            queue.pendingCount--;
+            queue.pendingBytes -= entry.size;
+        }
+        if (queue.failing.remove(entry)) {
+            queue.failingBytes -= entry.size;
+        }
         for (String key : entry.holdKeys) {
             TreeSet<Entry> chain = queue.chains.get(key);
             chain.remove(entry);
@@ -805,7 +820,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             promoteDue(queue, clock.instant());
             while (claimed.size() < limit && !queue.ready.isEmpty()) {
                 Entry entry = queue.ready.pollFirst();
-                entry.claimed = true;
+                claimed(queue, entry);
                 claimed.add(entry.view());
             }
         }
@@ -821,7 +836,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (wanted == null || !queue.ready.remove(wanted)) {
                 return Optional.empty();
             }
-            wanted.claimed = true;
+            claimed(queue, wanted);
             return Optional.of(wanted.view());
         }
     }
@@ -850,11 +865,17 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queueOfClaimed(seqId);
             Entry entry = queue.open.get(seqId);
             entry.claimed = false;
+            queue.inFlightCount--;
+            queue.inFlightBytes -= entry.size;
+            queue.pendingCount++;
+            queue.pendingBytes += entry.size;
             Instant now = clock.instant();
             entry.notBefore = now.plus(backoff);
             queue.backoff.add(entry);
             if (entry.countedUntil == null) {
                 entry.countedUntil = now;
+                queue.failing.add(entry);
+                queue.failingBytes += entry.size;
             }
             queue.lastError = error;
         }
@@ -867,10 +888,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queues.get(target);
             Instant now = clock.instant();
             boolean counts = ready && queue.lastReady && queue.lastCheck != null;
-            for (Entry entry : List.copyOf(queue.open.values())) {
-                if (entry.countedUntil == null) {
-                    continue;
-                }
+            for (Entry entry : List.copyOf(queue.failing)) {
                 if (counts) {
                     Instant from = entry.countedUntil.isAfter(queue.lastCheck) ? entry.countedUntil : queue.lastCheck;
                     if (now.isAfter(from)) {
@@ -968,19 +986,29 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
+    /** The running counts of the batches in memory (R-PRX-92). */
+    record Counts(long pending, long inFlight, long failing, long pendingBytes, long inFlightBytes, long failingBytes) {
+    }
+
+    Counts counts(ClusterName target) {
+        synchronized (lock) {
+            Queue queue = queues.get(target);
+            return new Counts(queue.pendingCount, queue.inFlightCount, queue.failing.size(), queue.pendingBytes, queue.inFlightBytes, queue.failingBytes);
+        }
+    }
+
     @Override
     public TargetStats stats(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);
             Spill spill = queue.spill;
-            long inFlight = queue.open.values().stream().filter(e -> e.claimed).count();
             OptionalLong oldest = !queue.open.isEmpty() ? OptionalLong.of(queue.open.firstKey())
                     : spill.spilled.isEmpty() ? OptionalLong.empty() : OptionalLong.of(spill.spilled.keySet().iterator().next());
-            Optional<Instant> oldestAccepted = queue.open.values().stream().map(e -> e.acceptedAt).min(Comparator.naturalOrder());
+            Optional<Instant> oldestAccepted = queue.open.isEmpty() ? Optional.empty() : Optional.of(queue.open.firstEntry().getValue().acceptedAt);
             if (oldestAccepted.isEmpty() && !spill.spilled.isEmpty()) {
                 oldestAccepted = Optional.of(spill.spilled.values().iterator().next().acceptedAt());
             }
-            return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failed.size(), queue.rejected,
+            return new TargetStats(queue.pendingCount + spill.spilled.size(), queue.inFlightCount, queue.delivered, queue.failed.size(), queue.rejected,
                     queue.droppedItems, queue.echoedLogouts, countedBytes(queue), oldest, oldestAccepted,
                     queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);

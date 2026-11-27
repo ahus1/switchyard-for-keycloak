@@ -846,4 +846,124 @@ class InMemoryEventStoreTest {
         assertEquals("realm", echo.realm());
         assertEquals("26.6.4", echo.sourceVersion());
     }
+
+    private static void assertCounts(InMemoryEventStore.Counts counts, long pending, long pendingBytes, long inFlight, long inFlightBytes, long failing, long failingBytes) {
+        assertEquals(new InMemoryEventStore.Counts(pending, inFlight, failing, pendingBytes, inFlightBytes, failingBytes), counts);
+    }
+
+    @Test
+    void theCountsFollowEveryEndOfABatch() {
+        Limits limits = Limits.inMemory(1000);
+        long a = store.store(batch(ClusterName.BLUE, "a"), 10, limits, false).seqIdOrThrow();
+        long b = store.store(batch(ClusterName.BLUE, "b"), 20, limits, false).seqIdOrThrow();
+        long c = store.store(batch(ClusterName.BLUE, "c"), 40, limits, false).seqIdOrThrow();
+        store.store(batch(ClusterName.BLUE, "d"), 80, limits, false);
+        ClusterName green = ClusterName.GREEN;
+        assertCounts(store.counts(green), 4, 150, 0, 0, 0, 0);
+
+        store.claim(green, a);
+        store.claim(green, b);
+        assertCounts(store.counts(green), 2, 120, 2, 30, 0, 0);
+        TargetStats claimed = store.stats(green);
+        assertEquals(2, claimed.pending());
+        assertEquals(2, claimed.inFlight());
+        assertEquals(a, claimed.oldestPendingSeqId().getAsLong());
+
+        store.complete(a, DeliveryOutcome.APPLIED, null);
+        assertCounts(store.counts(green), 2, 120, 1, 20, 0, 0);
+        assertEquals(b, store.stats(green).oldestPendingSeqId().getAsLong());
+
+        store.release(b, Duration.ofSeconds(1), "boom");
+        assertCounts(store.counts(green), 3, 140, 0, 0, 1, 20);
+        store.claim(green, c);
+        assertCounts(store.counts(green), 2, 100, 1, 40, 1, 20);
+
+        clock.advance(Duration.ofSeconds(1));
+        store.claim(green, b);
+        store.complete(b, DeliveryOutcome.FAILED, "bad");
+        assertCounts(store.counts(green), 1, 80, 1, 40, 0, 0);
+
+        store.release(c, Duration.ofSeconds(1), "boom");
+        store.expire(green, true, Duration.ofSeconds(5));
+        clock.advance(Duration.ofSeconds(6));
+        assertEquals(List.of(c), ids2(store.expire(green, true, Duration.ofSeconds(5))));
+        assertCounts(store.counts(green), 1, 80, 0, 0, 0, 0);
+        assertEquals(2, store.stats(green).failed());
+
+        assertEquals(1, store.purge(green).count());
+        assertCounts(store.counts(green), 0, 0, 0, 0, 0, 0);
+        assertTrue(store.stats(green).oldestPendingSeqId().isEmpty());
+        assertTrue(store.stats(green).oldestPendingAcceptedAt().isEmpty());
+    }
+
+    @Test
+    void theOldestAcceptedTimeIsTheHeadsAndMovesWithIt() {
+        Instant first = clock.instant();
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        clock.advance(Duration.ofSeconds(5));
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+
+        assertEquals(first, store.stats(ClusterName.GREEN).oldestPendingAcceptedAt().orElseThrow());
+        store.claim(ClusterName.GREEN, a);
+        store.complete(a, DeliveryOutcome.APPLIED, null);
+        assertEquals(first.plusSeconds(5), store.stats(ClusterName.GREEN).oldestPendingAcceptedAt().orElseThrow());
+        assertEquals(b, store.stats(ClusterName.GREEN).oldestPendingSeqId().getAsLong());
+    }
+
+    @Test
+    void expiryCountsOnlyTheTimeWhileTheTargetIsReady() {
+        Duration max = Duration.ofSeconds(10);
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        store.store(batch(ClusterName.BLUE, "b"));
+        store.claim(ClusterName.GREEN, a);
+        store.expire(ClusterName.GREEN, true, max);
+        store.release(a, Duration.ofSeconds(1), "boom");
+
+        clock.advance(Duration.ofSeconds(8));
+        assertTrue(store.expire(ClusterName.GREEN, false, max).isEmpty());
+        clock.advance(Duration.ofSeconds(8));
+        assertTrue(store.expire(ClusterName.GREEN, true, max).isEmpty(), "the check before it found the target not ready");
+        clock.advance(Duration.ofSeconds(8));
+        assertTrue(store.expire(ClusterName.GREEN, true, max).isEmpty(), "8 seconds of failing time so far");
+        clock.advance(Duration.ofSeconds(3));
+        assertEquals(List.of(a), ids2(store.expire(ClusterName.GREEN, true, max)));
+        assertEquals(1, store.counts(ClusterName.GREEN).pending());
+        assertEquals(0, store.counts(ClusterName.GREEN).failing());
+    }
+
+    @Test
+    void aBatchInDeliveryIsNotGivenUpAndAnEndedOneLeavesTheFailingSet() {
+        Duration max = Duration.ofSeconds(5);
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        store.claim(ClusterName.GREEN, a);
+        store.expire(ClusterName.GREEN, true, max);
+        store.release(a, Duration.ZERO, "boom");
+        store.claim(ClusterName.GREEN, a);
+
+        clock.advance(Duration.ofSeconds(20));
+        assertTrue(store.expire(ClusterName.GREEN, true, max).isEmpty());
+        assertEquals(1, store.counts(ClusterName.GREEN).failing());
+        store.complete(a, DeliveryOutcome.APPLIED, null);
+        assertEquals(0, store.counts(ClusterName.GREEN).failing());
+    }
+
+    @Test
+    void aBatchWaitsForTheLagWhenOneIsReadyOrInBackoffAndNotWhenAllAreHeldBack() {
+        store.store(batch(ClusterName.BLUE, "u"));
+        store.claimNext(ClusterName.GREEN, 1);
+        long b = store.store(batch(ClusterName.BLUE, "u", "x"));
+        long c = store.store(batch(ClusterName.BLUE, "x"));
+        long d = store.store(batch(ClusterName.BLUE, "y"));
+        long e = store.store(batch(ClusterName.BLUE, "z"));
+
+        List<QueuedBatch> open = store.open(ClusterName.GREEN);
+        assertTrue(fresh(open, b));
+        assertTrue(fresh(open, c), "held back by batches that wait on the one in delivery: nothing can be claimed");
+        assertTrue(fresh(open, d));
+        assertFalse(fresh(open, e), "d is ready");
+    }
+
+    private static List<Long> ids2(List<FailedBatch> failed) {
+        return failed.stream().map(FailedBatch::seqId).toList();
+    }
 }
