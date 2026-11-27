@@ -6,7 +6,7 @@ section: The timeline
 
 <div class="sy-timeline">
 
-1. **Wake** Switchyard records every change on BLUE _seconds_
+1. **Wake** Switchyard starts recording changes on BLUE _seconds_
 2. **Clone** GREEN upgrades a copy to the new Keycloak _minutes to hours_
 3. **Verify** Check GREEN, then decide to switch _your call_
 4. **Switch** Traffic moves to GREEN _an instant_

@@ -340,7 +340,7 @@ section: Timeline
 
 <div class="sy-timeline">
 
-1. **Wake** Switchyard records every change _seconds_
+1. **Wake** Switchyard starts recording changes _seconds_
 2. **Clone** GREEN upgrades a copy _minutes to hours_
 3. **Switch** Traffic moves to GREEN _an instant_
 
