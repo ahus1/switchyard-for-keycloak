@@ -104,6 +104,7 @@ When a review finds a gap the questions miss, add its question here.
 - **Facts**, as the maintainer reviews them:
   - Does each fact, duration and step match the user docs, such as the timeline's phases and their durations?
   - Does each term name what it refers to, such as what the freeze covers, even when an earlier slide said it?
+  - Does a claim name what it covers rather than promise everything, such as a rollback that keeps users' changes rather than every change?
   - Do the speaker notes explain each term the slide uses, such as the extension and the clone, for an audience that has read nothing before?
   - Does the slide use the audience's words rather than the project's, such as "tested end-to-end" rather than "tested in CI" (Curse of Knowledge)?
   - Does a range name every version it covers, so a listener on a version in between sees it included, such as "26.6, 26.7 and 26.8" rather than "26.6 to 26.8"?
