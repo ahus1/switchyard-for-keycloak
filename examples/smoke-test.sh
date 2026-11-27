@@ -63,7 +63,7 @@ json_string() {
 cutover() {
   local mode="$1" deadline=$((SECONDS + TIMEOUT)) code
   while true; do
-    code="$(manage -o "$work/cutover.out" -w '%{http_code}' -X POST "$MANAGEMENT_URL/q/switchyard/cutover?mode=$mode&drain=5s")" \
+    code="$(manage -o "$work/cutover.out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "{\"mode\":\"$mode\",\"drain\":\"5s\"}" "$MANAGEMENT_URL/q/switchyard/cutover")" \
       || fail "cutover to $mode" "the request to $MANAGEMENT_URL failed"
     [ "$code" = 200 ] && return 0
     [ "$code" = 409 ] || fail "cutover to $mode" "the proxy answered $code: $(cat "$work/cutover.out")"

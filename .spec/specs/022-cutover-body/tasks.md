@@ -12,7 +12,7 @@ The tasks run in the main loop, as they are small and touch the proxy, the scrip
 
 ## Handover
 
-T-244 is done; next: T-245.
+T-244 and T-245 are done. Next: T-246.
 
 ## Tasks
 
@@ -20,7 +20,7 @@ T-244 is done; next: T-245.
   The body with `mode`, `drain` and `force`, its `400` answers, the query parameters with a `WARN` line per request, and `400` for both (`R-PRX-87` … `R-PRX-89`, `D-253`, `D-254`); the advice and the refusals' `next` texts write the body (`R-PRX-90`); the reference, the operations guide, the threat model's mention of `force=true`, and the release notes' Highlights and Upgrading lines.
   Done when: the plan's tests for `R-PRX-87` … `R-PRX-90` pass, and the full verify is green.
 
-- [ ] **T-245 The scripts and the end-to-end tests send the body.**
+- [x] **T-245 The scripts and the end-to-end tests send the body.**
   `dev/cutover.sh` (`R-SBX-27`), `examples/smoke-test.sh` and `ProxyNode` of `switchyard-e2e`.
   Prerequisites: T-244.
   Done when: the full verify, `dev/ci.sh compose` and `dev/ci.sh slides-media` are green, and the proxy's log of these runs has no deprecation warning.

@@ -86,7 +86,7 @@ public final class ProxyNode {
         return read(response.body());
     }
 
-    /** Requests {@code BLUE} or {@code GREEN} with {@code drain=0s} and waits until the proxy is in that mode; throws when the proxy refuses it. */
+    /** Requests {@code BLUE} or {@code GREEN} with the drain {@code 0s} and waits until the proxy is in that mode; throws when the proxy refuses it. */
     public void cutover(String mode) {
         cutover(mode, Duration.ZERO);
         awaitMode(mode);
@@ -94,8 +94,7 @@ public final class ProxyNode {
 
     /** Requests a mode with a drain time and returns once the proxy answers; throws when it refuses. */
     public void cutover(String mode, Duration drain) {
-        HttpResponse<String> response = send(authorized("/q/switchyard/cutover?mode=" + mode + "&drain=" + drain.toMillis() + "ms")
-                .POST(HttpRequest.BodyPublishers.noBody()));
+        HttpResponse<String> response = send(cutoverRequest("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain.toMillis() + "ms\"}"));
         if (response.statusCode() != 200) {
             throw new IllegalStateException("Cutover to " + mode + " returned " + response.statusCode() + ": " + response.body());
         }
@@ -103,12 +102,16 @@ public final class ProxyNode {
 
     /** Requests a mode and returns the response, for a test of a refusal. */
     public HttpResponse<String> requestCutover(String mode) {
-        return send(authorized("/q/switchyard/cutover?mode=" + mode).POST(HttpRequest.BodyPublishers.noBody()));
+        return send(cutoverRequest("{\"mode\":\"" + mode + "\"}"));
     }
 
-    /** Requests a mode with {@code force=true} and {@code drain=0s} and returns the response, which a test reads for a refusal. */
+    private HttpRequest.Builder cutoverRequest(String body) {
+        return authorized("/q/switchyard/cutover").header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+    }
+
+    /** Requests a forced cutover with the drain {@code 0s} and returns the response, which a test reads for a refusal. */
     public HttpResponse<String> requestForcedCutover(String mode) {
-        return send(authorized("/q/switchyard/cutover?mode=" + mode + "&drain=0s&force=true").POST(HttpRequest.BodyPublishers.noBody()));
+        return send(cutoverRequest("{\"mode\":\"" + mode + "\",\"drain\":\"0s\",\"force\":true}"));
     }
 
     /** Waits until the proxy is in {@code mode}. */
