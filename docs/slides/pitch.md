@@ -126,7 +126,7 @@ layout: cover
 
 <div />
 
-One script starts both clusters and the proxy: [github.com/ahus1/switchyard](https://github.com/ahus1/switchyard)
+One script starts both clusters and the proxy: [github.com/ahus1/switchyard](https://github.com/ahus1/switchyard#switchyard)
 
 In preview: try it in your test environment and [tell us what breaks](https://github.com/ahus1/switchyard/blob/main/docs/feedback.md)
 
