@@ -10,7 +10,7 @@ It changes no code of Switchyard's modules.
 The exploration left a working base on `main`:
 
 - `docs/slides/pitch.md`, the elevator pitch, reviewed from the five perspectives of the spec's Review section.
-- `docs/slides/shared/how-it-works.md`, the shared slide with the Mermaid diagram.
+- `docs/slides/shared/how-it-works.md`, the shared slide with the `HowItWorks` diagram (`D-251`).
 - `docs/slides/brand/`, the theme as a local Slidev addon: fonts, colors in both modes, header and footer, the `SwitchyardLogo` component, the Mermaid theme, and the classes `sy-cols`, `sy-card`, `sy-note` and `sy-timeline`.
 - `docs/slides/package.json` with Slidev 53.1.0, the fonts and Playwright's Chromium pinned, and `docs/slides/README.md`.
 - `docs/slides/.markdownlint.jsonc`, the rules relaxed for Slidev's syntax; the docs job's lint and link check already cover `docs/slides/` (`R-SLD-10`).
@@ -86,7 +86,7 @@ The caveats get one slide, Fit, quieter than the arguments but complete, since d
 
 About 15 to 18 slides with an agenda; the demo takes about 5 minutes of the 20.
 Each act opens with a section slide, its question, so the acts stand out; what the extension captures is a bento grid with pictograms, such as a bust for users, a key for credentials and a cookie for sessions, and what Switchyard is not is a set of categories.
-Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid block in the deck or in `shared/` when two decks use it, or a theme component where Mermaid's layout loses the point: `SwitchCycle` for the switch's cycle (`D-249`), `ProxyQueue` and `ProxySpill` for the proxy's queue (`D-250`).
+Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid block in the deck or in `shared/` when two decks use it, or a theme component where Mermaid's layout loses the point: `SwitchCycle` for the switch's cycle (`D-249`), `ProxyQueue` and `ProxySpill` for the proxy's queue (`D-250`), `HowItWorks` for the overview on the shared slide (`D-251`).
 
 ## Screenshots and the recording
 
@@ -114,7 +114,7 @@ It keeps its three minutes and its AIDA structure, and may use pictograms, as it
   The PDFs and the web pages are uploaded as an artifact, kept 14 days, so a reviewer sees the slides without a local setup; the release does not take them (`R-SLD-11`).
   The docs job keeps the Markdown lint, the link check and `CheckIds.java` over `docs/slides/`, as before, without Node packages for Slidev.
 - `CheckIds.java` checks `docs/slides/**/*.md`, apart from `node_modules/`, for spec IDs in the whole file, the speaker notes included: a presenter reads the notes without the history, so an ID there helps nobody (`R-SLD-4`, `R-SLD-7`).
-- A check in `ci-docs.sh`, or in `CheckIds.java` beside the IDs, fails on a `style=` attribute and on a `class=` whose classes do not start with `sy-` in a deck, so the decks keep to the theme (the spec's Findings), on an element other than `div`, `SwitchyardLogo`, `Screenshot`, `SwitchCycle`, `ProxyQueue`, `ProxySpill` and the `noto-` pictograms, which replaces markdownlint's list of elements, and on an emoji or a pictogram in `decision-makers.md` (`R-SLD-14`, `D-247`, `D-249`, `D-250`).
+- A check in `ci-docs.sh`, or in `CheckIds.java` beside the IDs, fails on a `style=` attribute and on a `class=` whose classes do not start with `sy-` in a deck, so the decks keep to the theme (the spec's Findings), on an element other than `div`, `SwitchyardLogo`, `Screenshot`, `SwitchCycle`, `ProxyQueue`, `ProxySpill`, `HowItWorks` and the `noto-` pictograms, which replaces markdownlint's list of elements, and on an emoji or a pictogram in `decision-makers.md` (`R-SLD-14`, `D-247`, `D-249`, `D-250`, `D-251`).
 - The `slides` job sets up Node from `.nvmrc` like the docs job, caches `docs/slides/package-lock.json` with `cache-dependency-path`, and caches Playwright's Chromium by its version, so a run downloads it once per update.
 
 ## License
@@ -144,6 +144,7 @@ It keeps its three minutes and its AIDA structure, and may use pictograms, as it
 | `D-248` | Screenshots and the demo's video come from a scenario script in the sandbox, which a workflow runs on demand; the screenshots a deck uses are committed as WebP, the video stays an artifact. | A dashboard fills only after a cycle of 12 to 15 minutes, which nobody repeats by hand for each change; committed images keep the decks building offline and the `slides` job light. | Screenshots by hand, which drift from the product; the script in the `slides` job, which would start the sandbox on every slide change; the video committed, megabytes that change with every run. |
 | `D-249` | The switch's cycle is a theme component, `<SwitchCycle />`, which each click moves one step; an exception to Mermaid, not a slide type. | Mermaid lays a cycle out as a line, and the cycle's shape is the slide's point; a component keeps both modes' colors in the theme, where inline SVG would break `D-244`. | Mermaid's state diagram; inline SVG per slide; a cycle slide type, which waits for an anchor and a second use. |
 | `D-250` | The proxy's queue is drawn by two theme components, `<ProxyQueue />` for one batch's way and `<ProxySpill />` for the queue that spills to disk, with numbered batches; further exceptions to Mermaid, not a slide type. | The numbers in their order are the slides' point, which a sequence diagram and a flowchart leave out; the second drawing grows the first, so the audience sees the same queue again. | Mermaid's sequence diagram and flowchart; the drawings redrawn as a sequence, a strip or a flowchart, which the maintainer compared on the slides; inline SVG per slide. |
+| `D-251` | The shared overview is drawn by the theme component `<HowItWorks />`: BLUE, the proxy and GREEN side by side, with a click for the switch that moves the traffic and the highlight to GREEN and turns the changes around; no queue in it. | The overview's point is which cluster is active and which way the changes flow, which Mermaid draws neither as a highlight nor as a change of direction; the queue waits for the slide that numbers it, and the pitch and the decision makers' deck do not need it. | The Mermaid flowchart; redrawn with the clusters stacked, side by side with the queue, and top-down with each cluster's database, which the maintainer compared on the slides. |
 
 They are in the [decision log](../../decisions.md).
 
