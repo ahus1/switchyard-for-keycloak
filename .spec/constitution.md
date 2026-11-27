@@ -18,7 +18,7 @@ Differential analysis (token claim diffing, HTTP shadow diffing) is a future ext
 - **Source cluster**: the cluster where a change originated.
 - **Target cluster**: the other cluster, which receives the change.
 - **Batch**: all synchronization items produced by one committed Keycloak transaction in one realm.
-- **Item**: one `SwitchyardPayload` inside a batch, for example `USER_UPSERT`, `USER_DELETE`, `SESSION_SYNC` or `SESSION_LOGOUT`.
+- **Item**: one `SwitchyardPayload` inside a batch, for example `USER_UPSERT`, `USER_DELETE`, `SESSION_SYNC` or `SESSION_LOGOUT`, sent as its type, its clear fields and its body encrypted end to end (`CA-18`).
   Each feature specification lists the item types it introduces.
 - **Active cluster**: the cluster that the proxy currently routes new traffic to.
 
@@ -26,7 +26,7 @@ Differential analysis (token claim diffing, HTTP shadow diffing) is a future ext
 
 The project is a Maven multi-module build with exactly three production modules.
 
-- `switchyard-common` contains only pure Java wire contracts (envelope, payloads, snapshots, enums).
+- `switchyard-common` contains pure Java wire contracts (envelope, payloads, snapshots, enums) and the helpers both modules need, such as log escaping (`CA-24`).
   It depends on nothing except the JDK and compile-time-only Jackson annotations.
   It must not depend on Keycloak, Quarkus, Vert.x or any other runtime library.
 - `switchyard-spi` is a Keycloak provider JAR.
@@ -85,6 +85,7 @@ Neither module duplicates its contracts.
 
 ## C-6 Wire contract
 
+- The SPI encrypts each item's body end to end under the encryption key; the proxy never holds the key and reads only the batch header and the items' clear fields (`CA-18`).
 - Every batch is an envelope that carries `schemaVersion`, a batch ID, the source cluster, the realm name, a creation timestamp and the ordered items.
 - Readers ignore unknown fields, so a newer contract can add fields without breaking existing readers.
 - A field that is absent from an item is not managed by that item.
@@ -157,20 +158,21 @@ Neither module duplicates its contracts.
 - Event ingestion, status and cutover live only on the proxy's management interface.
 - All machine-to-machine calls (SPI → proxy, proxy → SPI) and all management calls are authenticated with a shared secret.
   The secret is compared in constant time.
-- Neither component ships a default secret.
+- Neither component ships a default secret or encryption key.
   The proxy refuses to start without a configured secret.
-  The SPI without a configured secret captures nothing and rejects every inbound batch.
+  The SPI without a configured secret or encryption key captures nothing and rejects every inbound batch (`CA-18`).
 - No secrets, keys or certificates are committed to the repository.
-- Logs, status output and error messages never contain the shared secret or credential material (`secretData`, `credentialData`).
+- Logs, status output and error messages never contain the shared secret, the encryption key or credential material (`secretData`, `credentialData`).
 - A log line writes each value that a caller or a client can influence, such as a header, a path, an address or a token's claim, as a JSON string of bounded length that escapes every character outside printable ASCII, so no value can forge a log line or change what a terminal shows (`CA-24`).
   Values parsed into a fixed set, such as an enum, and values from authenticated Switchyard components are written as they are.
 
 ## C-12 State seams
 
-- The proxy runs as a single instance and keeps its state behind abstractions (`CA-15`):
+- The proxy runs as a single instance while Switchyard records; several instances, all in the same mode, may run only while it sleeps (`CA-25`).
+  It keeps its state behind abstractions (`CA-15`):
   - `SwitchyardEventStore` for queueing, claiming batches for delivery, acknowledgement and statistics;
   - a sequencer that hands out `seqId` values (`C-4`);
-  - a mode store that holds the cutover mode and changes it only by compare-and-set from an expected mode (`C-10`).
+  - a state store that holds the cutover mode, the desired capture state and the timeline in the proxy's state file, and changes the mode only by compare-and-set from an expected mode (`C-10`, `D-77`).
 - Ingestion, delivery, routing and management code use only these abstractions, never their in-memory state.
 - Milestone 1 provides in-memory implementations.
   Milestone 2i lets the event store spill a target's queue to local files, without changes to the ingestion, delivery or management code (`CA-19`).
@@ -192,6 +194,8 @@ Switchyard assumes the following during a migration window, and its documentatio
 - Structural edits are frozen: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
   Memberships in groups and organizations are user data and are not frozen.
 - Removing the imported users of a user federation and unlinking them are frozen (`CA-14`).
+- The user-managed access (UMA) writes of users and resource servers are frozen: the resources that users own, the permission tickets with which they share them, and the user-managed policies (`D-185`).
+- While Switchyard records, the proxy enforces the freeze on structural edits and on UMA for the traffic through it; the documentation still requires it for traffic that bypasses the proxy and for writes that the operator's rules open (`CA-23`).
 - All traffic to the clusters goes through the proxy: front channel, back channel (token, introspection, userinfo, logout and other client-to-server calls), admin REST and the admin console.
   Tests and the developer sandbox may reach a cluster directly to observe it.
 - Each cluster's URL, which the proxy calls, is a load balancer that routes only to ready nodes (`CA-21`).
