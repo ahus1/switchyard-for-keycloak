@@ -1,6 +1,6 @@
 ---
 theme: default
-title: Switchyard for decision makers
+title: Keycloak upgrades without downtime and with a real rollback
 colorSchema: auto
 aspectRatio: 16/9
 canvasWidth: 1280
@@ -13,7 +13,7 @@ mdc: true
 addons:
   - "@/brand"
 layout: cover
-deck: Switchyard for decision makers
+deck: Keycloak upgrades without downtime and with a real rollback
 ---
 
 <SwitchyardLogo class="sy-logo-cover" />

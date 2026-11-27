@@ -1,6 +1,6 @@
 ---
 theme: default
-title: Switchyard in three minutes
+title: Upgrade and roll back Keycloak, while your users stay logged in
 colorSchema: auto
 aspectRatio: 16/9
 canvasWidth: 1280
@@ -13,7 +13,7 @@ mdc: true
 addons:
   - "@/brand"
 layout: cover
-deck: Switchyard in three minutes
+deck: Upgrade and roll back Keycloak, while your users stay logged in
 ---
 
 <SwitchyardLogo class="sy-logo-cover" />
