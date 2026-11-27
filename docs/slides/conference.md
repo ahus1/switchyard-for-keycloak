@@ -309,7 +309,6 @@ Unknown endpoints fail closed.
 
 <!--
 While Switchyard records, the proxy refuses writes to realm settings, clients, roles, groups, organizations, identity providers and flows; users and sessions stay open.
-Realm keys stay your job: don't add, rotate or reprioritize them during the window.
 So nobody has to police the freeze: an admin who tries an edit gets a refusal with a reference that the proxy's log explains.
 Why at the proxy, not inside Keycloak: Keycloak writes structural data itself during logins, such as a client's registered nodes, so a wrapper inside would break logins; and the proxy sees every request in one place, independent of Keycloak's internals, which change between versions.
 Extensions' own endpoints: the operator classifies them in a rules file as open or frozen; unknown writes are refused.
@@ -591,7 +590,6 @@ section: Fit
 
 <!--
 Frozen: Switchyard syncs users and sessions, not the configuration; the proxy refuses edits to realm settings, clients, roles, groups, organizations, identity providers and flows while it records.
-Realm keys stay your job: don't add, rotate or reprioritize them during the window.
 Not synced: user-managed access and workflows.
 The proxy is a single instance while Switchyard records, by design.
 Needs: the Switchyard extension in each Keycloak of both clusters; GREEN starts from a clone of BLUE's database taken after BLUE records; browsers, applications and admins all go through the proxy; users change through Keycloak, its APIs and its user federations, not directly in the database, and periodic LDAP syncs run only on the active cluster.
