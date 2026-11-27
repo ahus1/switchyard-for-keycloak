@@ -15,7 +15,7 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 ## Handover
 
 The tasks are approved.
-Next: T-238; T-237 added the slide types, the gallery `docs/slides/slide-types.md` and the pictograms.
+Next: T-239; T-238 added the `agenda` and `section` layouts, grouped the gallery into three acts, and moved the timeline to `shared/timeline.md`.
 
 ## Phase A: tooling and checks
 
@@ -42,7 +42,7 @@ Next: T-238; T-237 added the slide types, the gallery `docs/slides/slide-types.m
   The layout `statement` and the classes `sy-compare`, `sy-bento` with `sy-tile`, `sy-tile-wide`, `sy-tile-tall` and `sy-tile-hero`, `sy-cats`, `sy-code-note` and `sy-icon`, in neutral tints in both modes; `@iconify-json/noto` pinned exactly; the gallery `docs/slides/slide-types.md`; a line per type in the slides' README (`R-SLD-14`, `D-245`, `D-247`).
   Done when: the gallery with each type, exported in both modes, shows the types on the edges and heights of the spec's Style section, measured on the PNGs, with the contrast of 4.5:1 and the pictograms in color, also with the system's emoji fonts hidden.
 
-- [ ] **T-238 The agenda and the shared timeline.**
+- [x] **T-238 The agenda and the shared timeline.**
   The layout `agenda` in `brand/layouts/`, which lists the deck's sections from the slides' `section` frontmatter with numbered circles and highlights the current one; the timeline moved to `shared/timeline.md`, which the pitch includes; Slidev's `section` layout styled in the theme, with its slide in the gallery and its line in the slides' README (`R-SLD-1`, `R-SLD-14`).
   Done when: the pitch's export is unchanged, compared on the PNGs; the gallery's agenda highlights each of its sections in turn in both modes; the section and screenshot slides keep the edges and heights of the other types.
 

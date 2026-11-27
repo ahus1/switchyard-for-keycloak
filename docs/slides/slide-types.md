@@ -28,6 +28,34 @@ Change the theme, then look at this deck in both modes before a real one.
 -->
 
 ---
+layout: agenda
+section: Agenda
+---
+
+# Agenda
+
+<!--
+The agenda lists the section of each slide with agenda: true, here the acts' opening slides, and fills the circle of the one that comes next.
+Put it before each act, so the audience sees where the talk stands; it reads the acts from the deck, so it cannot drift.
+Anchor: Three-Act Structure.
+-->
+
+---
+layout: section
+agenda: true
+section: Words
+---
+
+# How do I say it?
+
+Lists, statements, numbers and comparisons
+
+<!--
+An act's opening slide: its question as the title, one line below it; the agenda names the act by its section.
+Anchor: Three-Act Structure.
+-->
+
+---
 section: Bullet list
 ---
 
@@ -96,6 +124,67 @@ section: Comparison
 
 <!--
 Two columns with a label each; the rows line up across, so give both columns the same number of items.
+-->
+
+---
+section: Cards and notes
+---
+
+# A side card, and a note below the text
+
+<div class="sy-cols">
+<div>
+
+- Users stay logged in through the switch
+- A rollback keeps what changed on the new version
+
+</div>
+<div class="sy-card">
+
+### Not synced
+
+- Clients
+- Realm settings
+
+</div>
+</div>
+
+<div class="sy-note">
+
+The proxy freezes the configuration from wake to sleep.
+
+</div>
+
+<!--
+The card holds what qualifies the main text; the note adds a remark the speaker may skip.
+-->
+
+---
+layout: agenda
+section: Agenda
+---
+
+# Agenda
+
+<!--
+The agenda lists the section of each slide with agenda: true, here the acts' opening slides, and fills the circle of the one that comes next.
+Put it before each act, so the audience sees where the talk stands; it reads the acts from the deck, so it cannot drift.
+Anchor: Three-Act Structure.
+-->
+
+---
+layout: section
+agenda: true
+section: Grids
+---
+
+# How do I show many things at once?
+
+Tiles, categories, pictograms and steps
+
+<!--
+Each act opens like this one.
+Anchor: Three-Act Structure.
 -->
 
 ---
@@ -240,39 +329,6 @@ The icons are Google's Noto emojis as SVG; find their names on icones.js.org und
 -->
 
 ---
-section: Cards and notes
----
-
-# A side card, and a note below the text
-
-<div class="sy-cols">
-<div>
-
-- Users stay logged in through the switch
-- A rollback keeps what changed on the new version
-
-</div>
-<div class="sy-card">
-
-### Not synced
-
-- Clients
-- Realm settings
-
-</div>
-</div>
-
-<div class="sy-note">
-
-The proxy freezes the configuration from wake to sleep.
-
-</div>
-
-<!--
-The card holds what qualifies the main text; the note adds a remark the speaker may skip.
--->
-
----
 section: Timeline
 ---
 
@@ -288,6 +344,34 @@ section: Timeline
 
 <!--
 A numbered list in sy-timeline: the step in bold, then the text, then its duration in italics.
+-->
+
+---
+layout: agenda
+section: Agenda
+---
+
+# Agenda
+
+<!--
+The agenda lists the section of each slide with agenda: true, here the acts' opening slides, and fills the circle of the one that comes next.
+Put it before each act, so the audience sees where the talk stands; it reads the acts from the deck, so it cannot drift.
+Anchor: Three-Act Structure.
+-->
+
+---
+layout: section
+agenda: true
+section: Code and pictures
+---
+
+# How do I show the product?
+
+Code, screenshots and diagrams
+
+<!--
+Each act opens like this one.
+Anchor: Three-Act Structure.
 -->
 
 ---

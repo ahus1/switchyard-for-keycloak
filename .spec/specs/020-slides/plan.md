@@ -32,6 +32,8 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
 ## Theme
 
 - An agenda for the 20-minute decks, as the spec's style asks: a layout `agenda` in `brand/layouts/` that lists the deck's sections with numbered circles and highlights the current one, read from the `section` frontmatter of the slides, so the agenda cannot drift from the deck.
+  It lists the slides with `agenda: true`, the acts' section slides in the talk and the arguments' first slides in the decision makers' deck, so the header of the slides in between can name their own topic; a deck marks a shared slide in its `src:` front matter, which overrides the shared slide's own.
+  The current one is the next marked slide after the agenda slide, which a deck may repeat before each act.
   The pitch needs none, as it has five slides.
 - The timeline moves to `shared/timeline.md`, so the decision makers' deck and the conference talk include it as the pitch does (`R-SLD-1`).
 - New classes only where a deck needs a structure the existing ones do not give; each lands in `brand/styles/index.css` with a line in the slides' README, so the agent who edits a deck finds it.

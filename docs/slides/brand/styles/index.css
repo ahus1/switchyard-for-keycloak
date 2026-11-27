@@ -110,6 +110,19 @@ html.dark {
 .slidev-layout.statement { display: flex; flex-direction: column; justify-content: center; text-align: center; }
 .slidev-layout.statement h1 { font-weight: 500; font-size: 5.6rem; line-height: 1.1; margin: 0 0 1.2rem; }
 .slidev-layout.statement p { font-size: 2.4rem; color: var(--sy-muted); opacity: 1; }
+/* an act's opening slide: its question, left-aligned and large, after a short accent rule */
+.slidev-layout.section { display: flex; flex-direction: column; justify-content: center; }
+.slidev-layout.section > div { text-align: left; }
+.slidev-layout.section h1 { font-size: 5.6rem; line-height: 1.1; margin: 0 0 1.2rem; }
+.slidev-layout.section h1::before { content: ''; display: block; width: 6rem; height: 0.4rem; margin-bottom: 2.4rem; background: var(--sy-green-accent); }
+.slidev-layout.section p { font-size: 2.4rem; color: var(--sy-muted); opacity: 1; }
+/* the agenda: the acts with numbered circles, the next one filled */
+.slidev-layout .sy-agenda { list-style: none; padding: 0.78rem 0 0; margin: 0; display: grid; gap: 1.4rem; }
+.slidev-layout .sy-agenda li { display: flex; align-items: center; gap: 1.6rem; margin: 0; padding: 0; color: var(--sy-muted); }
+.sy-agenda li span { flex: none; width: 3.4rem; height: 3.4rem; border: 2px solid var(--sy-rule); border-radius: 50%;
+  display: grid; place-items: center; font-family: 'Barlow Condensed', sans-serif; font-weight: 500; font-size: 1.9rem; }
+.slidev-layout .sy-agenda li.sy-current { color: var(--sy-text); font-weight: 600; }
+.sy-agenda li.sy-current span { background: var(--sy-heading); border-color: var(--sy-heading); color: var(--sy-bg); }
 
 .sy-compare { display: grid; grid-template-columns: 1fr 1fr; column-gap: 3rem; }
 .sy-compare > div { display: grid; grid-row: span 9; grid-template-rows: subgrid; }

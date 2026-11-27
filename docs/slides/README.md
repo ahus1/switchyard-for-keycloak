@@ -30,7 +30,7 @@ For another deck, run `npx slidev <deck>.md` or `npx slidev export <deck>.md --o
 | --- | --- |
 | `*.md` | One deck per file |
 | [`shared/`](shared) | Slides that several decks include with `src:` |
-| [`brand/`](brand) | Switchyard's look as a local Slidev addon: the fonts, the colors, the header and footer, the logo component and the Mermaid theme |
+| [`brand/`](brand) | Switchyard's look as a local Slidev addon: the fonts, the colors, the header and footer, the `agenda` layout, the logo and screenshot components and the Mermaid theme |
 | [`.markdownlint.jsonc`](.markdownlint.jsonc) | The Markdown rules relaxed for Slidev's syntax, each with its reason |
 
 A deck uses the look with `addons: ["@/brand"]` in its first front matter.
@@ -45,6 +45,8 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 
 | Type | Use | How | Anchor |
 | --- | --- | --- | --- |
+| Agenda | Where the talk stands, before each act or argument | `layout: agenda` and a title; it lists the `section` of each slide with `agenda: true` and fills the circle of the next one; a deck marks a shared slide in its `src:` front matter | Three-Act Structure, Pyramid Principle |
+| Section | An act's opening, its question | `layout: section` with `agenda: true`, `section:` naming the act, the question as the title and one line below | Three-Act Structure |
 | Bullet list | A few points of equal weight | Markdown list | — |
 | Statement | The one point to remember, or a big number | `layout: statement`, a title and one short line | — |
 | Comparison | Today against Switchyard | `sy-compare` with two `div`s, each a `###` label and a list of the same length | — |
