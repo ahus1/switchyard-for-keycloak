@@ -1,6 +1,6 @@
 # 020 Slides
 
-Status: draft, explored; not reviewed.
+Status: accepted.
 
 ## Goal
 
@@ -45,21 +45,21 @@ Each deck follows its own structure, as the maintainer decided, since each audie
 A deck reuses another deck's slide where it fits its structure, such as how it works, so the facts stay in one place.
 The decision makers' deck is finished first; the conference talk follows.
 
-## Ideas
+## Requirements
 
-- THE decks SHALL be Markdown files under `docs/slides/`, one per deck, with slides that several decks share kept once and included by each.
-- THE build SHALL turn each deck into a PDF in 16:9 and a web page with a presenter view, and SHALL work offline, with its fonts and images in the repository, so a talk runs on a conference network.
-- WHEN a fact on a slide is in the user docs, THE slide SHALL state it as the docs do, and a change of that fact in the docs SHALL update the slides in the same commit, as for the release notes.
-- THE slides SHALL show no spec IDs, as the user docs do (`R-DOC-15`).
-- EACH deck SHALL stand on its own: it SHALL assume the audience has read nothing about Switchyard before, not even the README, SHALL explain each term it uses, and SHALL end with where to read next, as the audience reads the docs after the talk, if at all (user input).
-- EACH deck SHALL name its audience on the title slide, state the pain in the problem's headline rather than describe today's process, back its claims with what the docs and the CI show, such as the tested upgrade paths, show the call that switches where it promises one, keep the caveats visible but quieter than the benefits, and invite feedback through `docs/feedback.md` on its last slide (user input).
-- EACH slide SHALL carry speaker notes with what to say, and each deck its target time per section, so a devrel presenter can give it without the history.
-- THE diagrams SHALL be Mermaid in the deck, simplified from the user docs' diagrams, as the architecture guide's diagram is too detailed to read on a slide; a change of a docs diagram SHALL be checked against the slides' versions in the same review.
-- THE CI SHALL build the decks in its `docs` job and fail on a broken build, a broken link or a spec ID on a slide.
-- THE docs job's Markdown lint and link check SHALL cover `docs/slides/` like the other docs, by default, so the slides keep the docs' common format, which also keeps them easy for an AI agent to read and edit; a rule that conflicts with the slides' syntax MAY be relaxed for `docs/slides/` only, with the reason next to the exception (user input).
-- THE distribution and the release SHALL NOT contain the decks, for now: `StageDist.java` excludes `docs/slides/` as it does `docs/logo/` and `docs/development/` (user input).
-- THE PDFs and web pages of the decks SHALL eventually be published on Switchyard's website, once it exists (user input).
-- THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
+- **R-SLD-1** THE decks SHALL be Markdown files under `docs/slides/`, one per deck, with slides that several decks share kept once and included by each.
+- **R-SLD-2** THE build SHALL turn each deck into a PDF in 16:9 and a web page with a presenter view, and SHALL work offline, with its fonts and images in the repository, so a talk runs on a conference network.
+- **R-SLD-3** WHEN a fact on a slide is in the user docs, THE slide SHALL state it as the docs do, and a change of that fact in the docs SHALL update the slides in the same commit, as for the release notes.
+- **R-SLD-4** THE slides SHALL show no spec IDs, as the user docs do (`R-DOC-15`).
+- **R-SLD-5** EACH deck SHALL stand on its own: it SHALL assume the audience has read nothing about Switchyard before, not even the README, SHALL explain each term it uses, and SHALL end with where to read next, as the audience reads the docs after the talk, if at all (user input).
+- **R-SLD-6** EACH deck SHALL name its audience on the title slide, state the pain in the problem's headline rather than describe today's process, back its claims with what the docs and the CI show, such as the tested upgrade paths, show the call that switches where it promises one, keep the caveats visible but quieter than the benefits, and invite feedback through `docs/feedback.md` on its last slide (user input).
+- **R-SLD-7** EACH slide SHALL carry speaker notes with what to say, and each deck its target time per section, so a devrel presenter can give it without the history.
+- **R-SLD-8** THE diagrams SHALL be Mermaid in the deck, simplified from the user docs' diagrams, as the architecture guide's diagram is too detailed to read on a slide; a change of a docs diagram SHALL be checked against the slides' versions in the same review.
+- **R-SLD-9** THE CI SHALL build the decks in its `docs` job and fail on a broken build, a broken link or a spec ID on a slide.
+- **R-SLD-10** THE docs job's Markdown lint and link check SHALL cover `docs/slides/` like the other docs, by default, so the slides keep the docs' common format, which also keeps them easy for an AI agent to read and edit; a rule that conflicts with the slides' syntax MAY be relaxed for `docs/slides/` only, with the reason next to the exception (user input).
+- **R-SLD-11** THE distribution and the release SHALL NOT contain the decks, for now: `StageDist.java` excludes `docs/slides/` as it does `docs/logo/` and `docs/development/` (user input).
+- **R-SLD-12** THE PDFs and web pages of the decks SHALL eventually be published on Switchyard's website, once it exists (user input).
+- **R-SLD-13** THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
 
 ## Style
 
@@ -172,9 +172,9 @@ Both reach the reference deck's look, and both build offline with Barlow and Bar
 Both are Markdown that an AI agent edits well: adding a slide, changing a fact and moving the header needed no knowledge beyond the theme.
 Each tool needed one look into its source or its compiled CSS for the theme, once.
 
-Decision of the maintainer, as recommended: Slidev, for the shared slides that five decks need, the Mermaid diagrams in the theme's colors without a second toolchain, and the editable PPTX that some presenters ask for.
-To keep slides from drifting from the theme, a deck uses only the theme's layouts and the `section` frontmatter, and no inline classes or styles; the docs job can check that.
+Decision of the maintainer, as recommended: Slidev, for the shared slides that the decks need, the Mermaid diagrams in the theme's colors without a second toolchain, and the editable PPTX that some presenters ask for.
+To keep slides from drifting from the theme, a deck uses only the theme's layouts, the `section` frontmatter and the theme's own classes, such as `sy-note`, on a `div`, and no inline styles or utility classes; the docs job checks that (user input).
 
 ## Open questions
 
-None; the spec is ready for review.
+None.
