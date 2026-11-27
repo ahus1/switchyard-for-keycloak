@@ -206,7 +206,7 @@ Only the cluster that serves no traffic spills, and the switch waits until its s
 section: Challenge
 ---
 
-# If both clusters must agree, send state in one order
+# Both clusters must agree, so send state in one order
 
 <div class="sy-bento">
 <div class="sy-tile sy-tile-hero">
@@ -251,7 +251,7 @@ Each wait has a limit; when it runs out, Switchyard lets the request go on, coun
 section: Challenge
 ---
 
-# If the configuration must not change, refuse the edits
+# During the upgrade, refuse configuration edits
 
 <div class="sy-code-note">
 
