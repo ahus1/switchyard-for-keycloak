@@ -67,6 +67,8 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 - Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
   Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
 - Commits are signed off (`git commit -s`).
+- The first line of a commit is `NNN T-xxx: what now holds`, for a task of feature NNN; `NNN: ...` for the feature's spec, plan, tasks and fixes outside a task; and a plain sentence without a prefix for work that belongs to no feature.
+  It names the result in the present tense, not the activity, and has no Conventional Commits type such as `feat(proxy):`.
 - This file is the source of truth for the rules; a stored repository memory that restates a rule goes stale when the rule changes, so the change that changes a rule votes down the memory that states the old one.
 - Commits from the last 60 minutes that are not pushed to `main` may be amended, squashed or reworded without asking.
   Squash a commit into an earlier one when it only fixes, rewords or completes that change, so each commit stays one logical change with one reason; keep it separate when it records its own decision or reason.
