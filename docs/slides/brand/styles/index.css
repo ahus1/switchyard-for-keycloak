@@ -20,6 +20,9 @@
   --sy-cluster-bg: #fafafa;
   --sy-blue-tint: #e7f2fd;
   --sy-green-tint: #e6f8f2;
+  /* the bento tiles' frame, which code blocks and screenshots share */
+  --sy-frame: 1px solid var(--sy-rule);
+  --sy-frame-radius: 0.6rem;
 }
 /* the dark mode, for dim rooms and screen recordings; each text color keeps 4.5:1 on the background */
 html.dark {
@@ -79,7 +82,7 @@ html.dark {
 .sy-card ul { margin: 0; }
 .sy-card li::marker { color: var(--sy-muted); }
 .slidev-layout a { color: var(--sy-link); text-decoration: none; border-bottom: 2px solid currentColor; }
-.slidev-layout pre.shiki { --slidev-code-font-size: 1.5rem; --slidev-code-line-height: 1.6; margin-top: 2.5rem; padding: 1rem 1.6rem; background: var(--sy-code-bg) !important; font-size: 1.5rem; line-height: 1.5; border: 1px solid var(--sy-rule); border-radius: 0.6rem; }
+.slidev-layout pre.shiki { --slidev-code-font-size: 1.5rem; --slidev-code-line-height: 1.6; margin-top: 2.5rem; padding: 1rem 1.6rem; background: var(--sy-code-bg) !important; font-size: 1.5rem; line-height: 1.5; border: var(--sy-frame); border-radius: var(--sy-frame-radius); }
 .slidev-layout pre.shiki code { color: inherit; }
 .slidev-layout pre.shiki span { --shiki-light: var(--sy-text) !important; --shiki-dark: var(--sy-text) !important; }
 .slidev-layout pre.shiki span[style*="#A0ADA0"], .slidev-layout pre.shiki span[style*="#758575"] { --shiki-light: var(--sy-comment) !important; --shiki-dark: var(--sy-comment) !important; }
@@ -95,7 +98,7 @@ html.dark {
 .sy-shot-note { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .sy-shot-note .sy-screenshot { width: auto; max-width: 100%; max-height: 29rem; }
 /* a screenshot framed like the tiles; a wide one spans the slide with its caption below */
-.slidev-layout .sy-screenshot { display: block; max-width: 100%; border: 1px solid var(--sy-rule); border-radius: 0.6rem; }
+.slidev-layout .sy-screenshot { display: block; max-width: 100%; border: var(--sy-frame); border-radius: var(--sy-frame-radius); }
 .slidev-layout .sy-screenshot.sy-bare { border: none; border-radius: 0; }
 .sy-shot { padding-top: 0.78rem; }
 .sy-shot .sy-screenshot { width: auto; max-width: 100%; max-height: 30rem; }
@@ -148,7 +151,7 @@ html.dark {
 .sy-bento { padding-top: 0.78rem; display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 1fr; gap: 1.2rem; }
 .slidev-layout:has(.sy-bento) { display: flex; flex-direction: column; }
 .slidev-layout .sy-bento { flex: 1; min-height: 0; }
-.sy-tile, .sy-cats > div { background: var(--sy-code-bg); border: 1px solid var(--sy-rule); border-radius: 0.6rem; padding: 1rem 1.4rem; }
+.sy-tile, .sy-cats > div { background: var(--sy-code-bg); border: var(--sy-frame); border-radius: var(--sy-frame-radius); padding: 1rem 1.4rem; }
 .sy-tile { font-size: 1.7rem; }
 .sy-tile-wide { grid-column: span 2; }
 .sy-tile-tall { grid-row: span 2; }
