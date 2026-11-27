@@ -45,8 +45,7 @@ Milestones:
 
 Enhancements:
 
-- A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`): plain language in each page, and each page or section standing on its own, with hub pages and links for the navigation.
-  It goes with the move of the docs to Antora ([010](specs/010-public/spec.md)), whose pages and navigation make Every Page is Page One simpler to apply.
+- A review of the user docs, the PRFAQ and the README against their semantic anchors (`D-239`), together with the move of the docs to Antora ([010](specs/010-public/spec.md)) ([021](specs/021-docs-review/spec.md)).
 - Markers signed with an HMAC under a key the proxy keeps in memory, so a client cannot forge a route to the drained-from cluster (`D-132`, `TM-5`).
 - User capture at a finer grain, per changed field or relation, to send less data, once the proxies of 2e prove reliable (`D-101`).
 - `switchyard.*` options for every Quarkus property an operator needs, such as ports, TLS and tracing, so Switchyard can set opinionated defaults and validate them (`D-79`).
