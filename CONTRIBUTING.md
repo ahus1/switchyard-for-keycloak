@@ -97,6 +97,7 @@ dev/ci.sh docs
 ```
 
 `dev/ci.sh` runs every job of CI on your machine through the same scripts under `.github/scripts/`, or only the jobs you name, such as `verify`, `upgrade-paths`, `compose`, `kubernetes`, `docs`, `slides`, `lint` and `dco`.
+`dev/ci.sh slides-media` runs only when you name it; it starts the sandbox for the decks' screenshots, see [Testing](docs/development/testing.md#screenshots-and-the-recording).
 It fails a job whose tool is missing rather than skipping it, and writes each job's log to `dev/.generated/ci/`.
 
 CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor at its version there.

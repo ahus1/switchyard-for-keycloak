@@ -32,6 +32,13 @@ Tests that need an environment of their own or many repeated runs, such as sever
 A new one goes into the profile's includes and the default build's excludes in `switchyard-e2e/pom.xml`.
 They run where a feature's plan says, at the end of each feature's implementation, and weekly in CI.
 
+## Screenshots and the recording
+
+`dev/ci.sh slides-media` starts the sandbox, runs the demo's cycle with a steady load, and keeps the screenshots of the demo's steps and of the chosen Grafana panels, in both modes, and the demo's video in `dev/.generated/slides-media/`; it runs only on request, as it takes about 15 minutes and the sandbox's ports.
+`PHASE_SECONDS=60` shortens each phase for a trial run, at the cost of plateaus too short for the slides.
+The `slides-media` workflow runs the same script on demand and keeps its output as an artifact for 14 days.
+The decks use the screenshots as described in the [slides' README](../../docs/slides/README.md).
+
 ## Runtime budget
 
 Report the runtime after each full verify.

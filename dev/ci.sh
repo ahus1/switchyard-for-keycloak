@@ -5,6 +5,7 @@
 # Each job's output goes to dev/.generated/ci/<job>.log; the terminal shows one line per job.
 # Usage: dev/ci.sh [JOB...]   with no job, all of them, in this order:
 #   verify upgrade-paths compose kubernetes docs slides lint dco
+# On request only: slides-media, which runs the sandbox for about 15 minutes.
 # Needs: java and docker for the build jobs; the other tools per job are listed by the failure message.
 # the job_* functions are called by name
 # shellcheck disable=SC2329
@@ -12,11 +13,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 all_jobs=(verify upgrade-paths compose kubernetes docs slides lint dco)
+on_request_jobs=(slides-media)
 logs=dev/.generated/ci
 
 usage() {
   echo "Usage: dev/ci.sh [JOB...]"
   echo "Runs the jobs of CI locally; with no job, all of them. Jobs: ${all_jobs[*]}"
+  echo "On request only: ${on_request_jobs[*]}"
 }
 
 for arg in "$@"; do
@@ -28,7 +31,7 @@ done
 jobs=("$@")
 [ "${#jobs[@]}" -gt 0 ] || jobs=("${all_jobs[@]}")
 for job in "${jobs[@]}"; do
-  case " ${all_jobs[*]} " in
+  case " ${all_jobs[*]} ${on_request_jobs[*]} " in
     *" $job "*) ;;
     *) echo "Unknown job $job" >&2; usage >&2; exit 2 ;;
   esac
@@ -149,6 +152,11 @@ job_docs() {
 job_slides() {
   require node npm || return 1
   .github/scripts/ci-slides.sh
+}
+
+job_slides-media() {
+  require node npm docker || return 1
+  .github/scripts/ci-slides-media.sh
 }
 
 job_lint() {
