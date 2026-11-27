@@ -31,6 +31,20 @@ Each ends with a short note in this plan:
 2. That a hold meets no spilled batch: draining starts only with an empty spill (`R-PRX-12`, 018) and spills nothing, so `hasOpen`'s check of `Spill.spilled` can go; and that `acceptedAt` never decreases with `seqId` in `open`, so the oldest accepted time is the head's.
 3. Which callers hold the store's lock while calling out, so that no future's callback runs under it (`R-PRX-97`).
 
+### Results of the investigations
+
+1. Readiness gates every claim outside the store.
+   `DeliveryWorker.pump` reads `readiness.isReady(target)`, calls `expire(target, ready)` and returns before `claimNext` when the target is not ready; `Ingestion` claims a synchronous batch only when `readiness.isReady(target)` holds.
+   So the store never claims for a target that is not ready, and the worker's tick, the target turning ready, a read-back and a finished attempt are the events that wake a claim; the store needs no readiness of its own, and `claimNext` is the one place that promotes the batches whose backoff has passed (`D-260`).
+2. A hold meets no spilled batch.
+   `Limits.maySpill` is true only in a stable mode and for the unserved cluster, so nothing spills while draining; a cutover into draining waits for `spilledBatches == 0`, no parked keys and no resync (`CutoverCheck.backlogSpilled`, `R-PRX-12`).
+   `hasOpen`'s check of `Spill.spilled` can go.
+   `acceptedAt` is taken with `clock.instant()` and `seqId` with `sequencer.next()` under the same lock, in `storeLocked` and in `echo`, and a spilled batch keeps its time while it is read back in `seqId` order before any later batch enters memory, as a target that spills keeps spilling until the spill is read back; so the first entry's time is the oldest, except when the clock steps back (`D-259`).
+3. No caller holds the store's own lock while calling out.
+   `Ingestion` and `DeliveryWorker` hold `Deliverer.claimLock` around `store.store`, `claim` and `claimNext`, and `Deliverer.complete` and `release` call without it; the store already runs its listeners after it leaves its lock (`behindItemListeners`).
+   The futures are completed after the store's lock and, where it applies, inside `claimLock`, which nothing under it blocks (`Deliverer.claimLock`); the hold hands the completion to the request's context, so no hold's code runs under either lock.
+   No change to the plan or the spec.
+
 ## switchyard-proxy
 
 ### Indexes of a `Queue`

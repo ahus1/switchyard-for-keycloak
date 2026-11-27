@@ -1,6 +1,6 @@
 # 019 Queue complexity: tasks
 
-Status: draft; not reviewed.
+Status: approved; in implementation.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then the reference and the equivalence test, which guard every later change, then the indexes, the counts, the logout rules, the hold, its span, the scaling test and the closing.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -12,12 +12,11 @@ A change that users or operators notice adds its line to the release notes in th
 
 ## Handover
 
-Nothing started; the spec and the plan are accepted.
-T-248 comes first.
+Next: T-249; T-248 is done, and its three results in the plan change nothing.
 
 ## Phase A: investigations
 
-- [ ] **T-248 Readiness, spilled holds and accepted times.**
+- [x] **T-248 Readiness, spilled holds and accepted times.**
   The three investigations of the plan: where the target's readiness gates a claim and what a tick does while it is not ready; that a hold meets no spilled batch and `hasOpen`'s check of the spill can go; that `acceptedAt` never decreases with `seqId` in `open`; and which callers hold the store's lock while calling out.
   Done when: the plan's investigation notes state each result with the code that shows it; a result that differs from the plan is a proposed change to the plan or the spec.
 
