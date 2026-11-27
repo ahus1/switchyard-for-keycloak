@@ -1,6 +1,6 @@
 # 023 Findings of the code review: technical plan
 
-Status: draft, not reviewed.
+Status: accepted.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Decisions continue at `D-265` and go into [decisions.md](../../decisions.md) once accepted.
@@ -10,7 +10,6 @@ Decisions continue at `D-265` and go into [decisions.md](../../decisions.md) onc
 - `R-PRX-100`: the proxy waits for the first capture report of each cluster, answered or failed, not for the adoption.
   Before `GREEN` exists, a sleeping `BLUE` is never adopted, as `CaptureMonitor.adopt` waits for every cluster's answer unless one records, so the spec's first wording would have kept the proxy unready.
 - `R-PRX-105`: the read-back stays within `switchyard.queue.max-size` by a headroom that the admission keeps (`D-273`), not by counting a batch in memory only once its segment is deleted, which would stall the read-back until a whole segment was read.
-
 - `R-PRE-17`, new: the clocks' check gates the wake and the start of a cutover, at 2 seconds instead of the preflight's warning at 5 (user input).
 
 ## Versions
@@ -85,12 +84,8 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 - **D-265** The apply locks its users' and sessions' rows first and refuses a batch past the time that the proxy sets in `Switchyard-Apply-By`.
   Why: the lock makes a later batch of the same user wait for the earlier apply, and the time refuses an apply that starts after the proxy gave up on it; together they keep the order of `R-DLV-2` without storage on the target.
   The time is absolute, so the clocks must agree within the margin of five seconds, as tokens issued on one cluster and checked on the other already need.
-  Alternatives: a fence table of the last `seqId` applied per key, which needs a table of Switchyard's own in Keycloak's database and a stream identity that survives a restart of the proxy; a time relative to the receipt, which misses the time the request waits in Keycloak before it runs; a limitation only, rejected as the overwrite is silent.
+  Alternatives: a fence table of the last `seqId` applied per key, which needs a table of Switchyard's own in Keycloak's database and a stream identity that survives a restart of the proxy; a time relative to the receipt, which misses the time the request waits in Keycloak before it runs; a limitation only, rejected as the overwrite is silent; a field in the body, rejected as the time belongs to each attempt and not to the batch, and the body is a bare list of items that would need an envelope.
   Revisit if the clocks cannot be kept in sync, or if a target applies batches of users without a row, such as users without import, out of order in practice.
-- **D-276** A node whose clock differs from the proxy's by more than 2 seconds blocks the wake and the start of a cutover, as a version mismatch does; the other checks of the preflight still block nothing (amends `DV-2`).
-  Why: the fence of `D-265` holds only while the clocks agree within its 5 seconds, and a refusal before the migration is cheaper than failed batches during it; 2 seconds leave 3 for drift between two reports, which NTP keeps far below (user input).
-  Alternatives: marking the node or its cluster not ready, rejected as it would stop the deliveries to a cluster that is otherwise healthy, and the target's `503` already refuses each late batch.
-  Revisit if operators report refusals on clocks that NTP keeps in sync, such as on virtual machines that pause.
 - **D-266** An empty field in a user snapshot clears the field on the target, for the fields that the reader always fills.
   Why: the snapshot is the whole state (`D-26`), and both sides run the same release, so an empty field means empty, not unknown.
 - **D-267** The consent snapshot carries the client's own grant as a flag instead of the client's ID among the scopes.
@@ -113,6 +108,10 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
   Why: HTTP/2 and chunked requests need no length; refusing them would break clients, and streaming them skips the hold.
 - **D-275** The advice's backlog is the counts of `R-PRX-92` minus the synchronous deliveries in flight.
   Why: the same numbers as the status, at O(1) plus the few batches in synchronous delivery.
+- **D-276** A node whose clock differs from the proxy's by more than 2 seconds blocks the wake and the start of a cutover, as a version mismatch does; the other checks of the preflight still block nothing (amends `DV-2`).
+  Why: the fence of `D-265` holds only while the clocks agree within its 5 seconds, and a refusal before the migration is cheaper than failed batches during it; 2 seconds leave 3 for drift between two reports, which NTP keeps far below (user input).
+  Alternatives: marking the node or its cluster not ready, rejected as it would stop the deliveries to a cluster that is otherwise healthy, and the target's `503` already refuses each late batch.
+  Revisit if operators report refusals on clocks that NTP keeps in sync, such as on virtual machines that pause.
 
 ## Requirement → verification mapping
 
