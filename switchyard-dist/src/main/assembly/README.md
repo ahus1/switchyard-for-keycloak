@@ -1,4 +1,4 @@
-# Switchyard ${project.version}
+# Switchyard for Keycloak ${project.version}
 
 Switchyard upgrades Keycloak without downtime, with a rollback that keeps users and sessions.
 This ZIP holds everything you run with this release.

@@ -86,6 +86,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 
 - Markdown: one sentence per line.
 - Write Switchyard with a capital S in prose; identifiers, paths, options and span names keep their case.
+- Name it Switchyard for Keycloak where readers first meet it: titles, a document's first mention, the slides' footer and the project's description; plain Switchyard after that (`D-252`).
 - The user-facing docs call the provider JAR from `switchyard-spi` the Switchyard extension, or the extension; the specs keep "SPI" for it.
 - The operations guide describes what operators set and observe, not internal wiring; Keycloak internals belong in the architecture guide.
 - User docs state each limitation in full (what happens, when, what to do), as operators find them only there, but leave out its status (accepted, not planned) and future plans; these stay in `.spec/`.

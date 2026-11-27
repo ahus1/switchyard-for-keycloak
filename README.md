@@ -1,4 +1,4 @@
-# Switchyard
+# Switchyard for Keycloak
 
 <p align="center">
   <img src="docs/logo/switchyard.svg" alt="Switchyard: zero-downtime upgrades, blue-green deployments for Keycloak" width="600">

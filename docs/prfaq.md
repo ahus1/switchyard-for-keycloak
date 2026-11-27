@@ -1,4 +1,4 @@
-# PRFAQ: Switchyard - zero-downtime upgrades for Keycloak
+# PRFAQ: Switchyard for Keycloak - zero-downtime upgrades
 
 Status: draft, kept current as the goal evolves.
 This document describes the target state, not what has shipped.
@@ -10,7 +10,7 @@ Before that, the internal FAQ moves out of the published documentation, and stat
 
 ## Press release
 
-### Switchyard: upgrade Keycloak without downtime, and roll back the same way
+### Switchyard for Keycloak: upgrade without downtime, and roll back the same way
 
 *Operators can now move live Keycloak traffic to a new minor or major version, and back, while users stay signed in.*
 
@@ -18,7 +18,7 @@ Today, upgrading Keycloak across minor versions means downtime.
 The new version migrates the database schema and cannot share an Infinispan cluster with the old one, so both versions can't serve traffic at the same time.
 Operators schedule maintenance windows in which nobody can log in or refresh a token, and if the new version misbehaves, rolling back means restoring a backup and losing everything that happened since.
 
-Switchyard runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
+Switchyard for Keycloak runs two Keycloak clusters, blue and green, side by side, each with its own database: one on the current version, one on the next.
 A small Keycloak extension on each cluster reports logins, token refreshes and logouts to the Switchyard proxy, which replays them on the other cluster moments later, and during a switch before the user's request completes.
 The same proxy sits in front of both clusters and lets the operator switch public traffic from blue to green with one call.
 Logins already in progress finish where they started; everything else moves over.

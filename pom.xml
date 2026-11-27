@@ -10,7 +10,7 @@
     <version>999.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <name>Switchyard - zero-downtime upgrades for Keycloak</name>
+    <name>Switchyard for Keycloak - zero-downtime upgrades</name>
     <description>Zero-downtime blue-green upgrades of Keycloak with bidirectional rollback.</description>
 
     <licenses>
