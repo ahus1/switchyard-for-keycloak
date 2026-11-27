@@ -4,6 +4,7 @@ attic/*_files/
 target/
 dev/.generated/
 node_modules/
+docs/slides/dist/
 examples/compose/.generated/*
 !examples/compose/.generated/.gitkeep
 examples/kubernetes/.generated/

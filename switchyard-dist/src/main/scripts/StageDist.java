@@ -18,8 +18,8 @@ public class StageDist {
     private static final String REPOSITORY = "https://github.com/ahus1/switchyard/blob/v%s/%s";
     // docs that need a checkout or are not for the people who run a release
     private static final Set<String> EXCLUDED_DOCS = Set.of("prfaq.md", "sandbox.md", "spike-multi-node-race.md");
-    // the logo and its page, which are for people who use the logo, and the developer guide, which needs a checkout
-    private static final Set<String> EXCLUDED_DOCS_FOLDERS = Set.of("logo", "development");
+    // the logo and its page, which are for people who use the logo, the developer guide, which needs a checkout, and the slide decks, which build from a checkout
+    private static final Set<String> EXCLUDED_DOCS_FOLDERS = Set.of("logo", "development", "slides");
     // helper scripts that need a checkout
     private static final Pattern LINK = Pattern.compile("(\\]\\()([^)\\s]+)((?:\\s+\"[^\"]*\")?\\))");
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");

@@ -79,7 +79,7 @@ Taken from the reference deck, which stays current: plain and typographic rather
   - green `#0cb87f` for accents, with `#07875d` for text on white, as the logo does in its light scheme;
   - blue `#0f81eb`.
   Blue and green also mark the clusters `BLUE` and `GREEN` in every diagram, and nothing else.
-- An open-licensed sans-serif font, kept in the repository.
+- An open-licensed sans-serif font, and an open-licensed monospace font for code, both kept in the repository, so code looks the same on every machine.
 - Contrast of at least 4.5:1 for text (WCAG AA) and text no smaller than about 18 pt on a projector.
 
 A light and a dark mode, as the maintainer decided: light for projectors and printed PDFs, dark for dim rooms and screen recordings.
@@ -156,7 +156,7 @@ What the exploration compares:
 ## Findings
 
 The elevator pitch was built with both tools, Slidev 53.1 and Marp CLI 4.5, from the PRFAQ, with the theme of the style above, a shared slide with a Mermaid diagram, and speaker notes with target times.
-Both reach the reference deck's look, and both build offline with Barlow and Barlow Condensed, the logo's typeface, from `@fontsource` under the SIL Open Font License.
+Both reach the reference deck's look, and both build offline with Barlow and Barlow Condensed, the logo's typeface, and JetBrains Mono for code, from `@fontsource` under the SIL Open Font License.
 
 | | Slidev | Marp |
 |---|---|---|

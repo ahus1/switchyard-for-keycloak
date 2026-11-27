@@ -1,0 +1,15 @@
+{
+  // the slides are Slidev Markdown, see .spec/specs/020-slides/spec.md
+  // this file replaces the config in .markdownlint-cli2.jsonc for docs/slides/, so it repeats what applies here
+  // long sentences stay on one line
+  "MD013": false,
+  // a slide's front matter between --- lines reads as a setext heading
+  "MD003": false,
+  "MD022": false,
+  // each slide has its own top-level heading
+  "MD025": false,
+  // a side card's heading follows the slide's top-level heading
+  "MD001": false,
+  // layouts use div elements for columns and cards
+  "MD033": { "allowed_elements": ["div", "SwitchyardLogo"] }
+}

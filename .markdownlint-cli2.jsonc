@@ -12,5 +12,5 @@
   },
   "customRules": ["./.github/markdownlint/max-one-sentence-per-line.cjs"],
   "globs": ["**/*.md"],
-  "ignores": ["attic/**", "node_modules/**", "**/target/**", "dev/.generated/**"]
+  "ignores": ["attic/**", "**/node_modules/**", "**/target/**", "dev/.generated/**"]
 }
