@@ -85,6 +85,8 @@ Taken from the reference deck, which stays current: plain and typographic rather
   The Bento Grid from the Semantic Anchors catalog names the boxes, as AIDA names a structure: tiles of different sizes on one grid, one idea per tile, size carrying the hierarchy.
   Gestalt's proximity and similarity keep the tiles one system, and the anchor's criticism, too much on one screen, becomes a review question.
   Boxes differ by label, size and position, not by color, since blue and green mark only the clusters.
+
+  The list is open: an author or an agent may propose another slide type, as long as a semantic anchor grounds it, one the decks already name or another from the catalog, and the proposal names it; the type then joins the theme and the slides' README with its anchor (user input).
 - Emojis as pictograms, with care and depending on the audience (user input): none in the decision makers' deck, where they read as unserious; at most one per tile, category or list item in the pitch and the conference talk, next to the label it illustrates, never in a title and never in place of a word, so a slide reads the same without them and a screen reader does not break up a sentence.
   The emoji font is in the repository with the other fonts, so an emoji looks the same on every machine and in the PDF.
 - The logo's colors:

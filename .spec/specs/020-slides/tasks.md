@@ -10,6 +10,7 @@ Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md
 The decks are not part of the distribution, so no task adds to the release notes.
 The tooling tasks, T-233 to T-236, are well specified with fast checks and go to Sonnet sub-agents, T-235 and T-236 in parallel with T-233; the coordinator reviews and commits each.
 The theme and the decks run in the main loop, as their review needs rendered slides and the maintainer's judgment.
+A deck's task may propose a slide type beyond those of T-237, as long as a semantic anchor grounds it and the proposal names it, as the spec's Style section allows; once the maintainer agrees, the type joins the theme and the slides' README in the same task.
 
 ## Handover
 
