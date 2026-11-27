@@ -11,6 +11,8 @@ Decisions continue at `D-265` and go into [decisions.md](../../decisions.md) onc
   Before `GREEN` exists, a sleeping `BLUE` is never adopted, as `CaptureMonitor.adopt` waits for every cluster's answer unless one records, so the spec's first wording would have kept the proxy unready.
 - `R-PRX-105`: the read-back stays within `switchyard.queue.max-size` by a headroom that the admission keeps (`D-273`), not by counting a batch in memory only once its segment is deleted, which would stall the read-back until a whole segment was read.
 
+- `R-PRE-17`, new: the clocks' check gates the wake and the start of a cutover, at 2 seconds instead of the preflight's warning at 5 (user input).
+
 ## Versions
 
 Unchanged; no new dependency.
@@ -40,6 +42,8 @@ This part depends on Keycloak's internals and runs in the main loop.
 
 Well-specified with fast tests; Sonnet sub-agents may take these tasks, in parallel where they touch different classes.
 
+- **Clock gate** (`R-PRE-17`, `D-276`): `Preflight.CLOCK_TOLERANCE_MILLIS` becomes 2 seconds, and `ManagementRoutes.refuseVersionMismatch`, renamed `refuseBlockingChecks`, refuses a wake and the start of a cutover on `CLOCK_DIFFERS` as on a version mismatch, from the nodes' latest reports and without a call to the clusters.
+  `Advice` shows the nodes as a blocker of the wake and the cutover, as it does for a version mismatch; a clock that drifts during recording shows there and in the failed batches of `D-265`, and stops nothing that already runs.
 - **Apply-by header** (`D-265`): `Deliverer` sets `Switchyard-Apply-By` to the send time plus `switchyard.delivery.request-timeout` minus five seconds, and treats `503` with `apply_too_late` as a failed attempt that it retries.
 - **Startup freeze** (`R-PRX-100`, `D-270`): `CaptureMonitor` records whether each cluster has answered or failed its first capture report; until both have, `WriteGate` decides as if the capture state were `RECORDING`, and `ProxyReadiness` reports not ready.
   With a state file, nothing changes.
@@ -73,7 +77,7 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 - `docs/release-notes/0.3.0.md`, under Fixes: one line each for the cleared user fields, the removed session notes, the startup freeze, the out-of-order apply, the cutover requests, the forms without a length and the advice's cost; under Upgrading, that the proxy and the extension must be of the same release, as before, and that a target answers `503` to a batch that arrives too late.
 - `docs/operations.md`: the clocks of the proxy and the clusters must agree within five seconds, as tokens already need; a log line `apply_too_late` points there.
 - `docs/architecture.md`: the apply's fence in the section on delivery, the startup freeze in the section on the freeze, the spill's headroom in the section on the spill.
-- `docs/reference.md`: the code `apply_too_late`, and the readiness's new condition.
+- `docs/reference.md`: the code `apply_too_late`, the readiness's new condition, and `CLOCK_DIFFERS` at 2 seconds as a refusal of the wake and the cutover.
 - `docs/threat-model.md`: unchanged, as no trust path, endpoint or replicated data changes; the header rides on the authenticated apply request.
 
 ## Decisions
@@ -83,6 +87,10 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
   The time is absolute, so the clocks must agree within the margin of five seconds, as tokens issued on one cluster and checked on the other already need.
   Alternatives: a fence table of the last `seqId` applied per key, which needs a table of Switchyard's own in Keycloak's database and a stream identity that survives a restart of the proxy; a time relative to the receipt, which misses the time the request waits in Keycloak before it runs; a limitation only, rejected as the overwrite is silent.
   Revisit if the clocks cannot be kept in sync, or if a target applies batches of users without a row, such as users without import, out of order in practice.
+- **D-276** A node whose clock differs from the proxy's by more than 2 seconds blocks the wake and the start of a cutover, as a version mismatch does; the other checks of the preflight still block nothing (amends `DV-2`).
+  Why: the fence of `D-265` holds only while the clocks agree within its 5 seconds, and a refusal before the migration is cheaper than failed batches during it; 2 seconds leave 3 for drift between two reports, which NTP keeps far below (user input).
+  Alternatives: marking the node or its cluster not ready, rejected as it would stop the deliveries to a cluster that is otherwise healthy, and the target's `503` already refuses each late batch.
+  Revisit if operators report refusals on clocks that NTP keeps in sync, such as on virtual machines that pause.
 - **D-266** An empty field in a user snapshot clears the field on the target, for the fields that the reader always fills.
   Why: the snapshot is the whole state (`D-26`), and both sides run the same release, so an empty field means empty, not unknown.
 - **D-267** The consent snapshot carries the client's own grant as a flag instead of the client's ID among the scopes.
@@ -121,6 +129,7 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 | `R-PRX-101` | `CutoverTest`: a forced request during an entry step is refused; a request whose mode changed during its entry step is refused |
 | `R-DLV-19` | `CutoverTest`: a batch ingested during the preflight after the entry step is delivered before it is answered |
 | `R-PRX-103` | `HoldTest`: a token request over HTTP/2 without a length is held and its marker stripped; a form past the limit arrives whole |
+| `R-PRE-17` | `PreflightTest`: a node 3 seconds off fails the check and one 1 second off passes; `PreflightTest` and `CutoverTest`: the wake and the start of a cutover are refused with `CLOCK_DIFFERS`, naming the node; `AdviceTest`: the advice names the node as a blocker |
 | `R-PRX-104` | `CutoverTest`: a cluster that becomes not ready during the preflight refuses the cutover |
 | `R-STA-24` | `CutoverTest`: after clearing the timeline during a forced drain, the closing step still skips the pending batches, and the timeline shows the drain |
 | `R-PRX-98` | `RequestHoldTest`: a held request whose connection closes frees its slot at once |

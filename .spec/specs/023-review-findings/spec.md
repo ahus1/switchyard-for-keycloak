@@ -73,6 +73,8 @@ Out of scope:
 - **R-DLV-19** THE proxy SHALL keep delivering each new batch before it answers until the mode has changed to the draining mode, also while the switch's preflight runs after the entry step (`R-DLV-12`).
 - **R-PRX-103** WHEN a token request, or while draining a revocation, introspection, logout or SAML request, has a form body without `Content-Length`, THE proxy SHALL read the form up to the size limit of the token body, as it does for a form with a length, and stream the body untouched only once the limit is passed.
 - **R-PRX-104** WHEN a cutover's preflight has run, THE proxy SHALL check the clusters' readiness and capture states again before it changes the mode.
+- **R-PRE-17** WHEN a node's report shows that its clock differs from the proxy's by more than 2 seconds, plus half the time the proxy took to receive the report, THE proxy SHALL refuse to wake capture and to start a cutover with `409` and the code `CLOCK_DIFFERS`, naming the nodes and their offsets, and the status and its advice SHALL show the nodes; the preflight check SHALL use the same tolerance (`R-PRE-3`).
+  Why: the apply's deadline (`R-DLV-18`) needs the clocks to agree within its margin of 5 seconds; a gate at 2 seconds leaves room for drift between two reports (user input).
 - **R-STA-24** WHEN an operator clears the timeline during a forced drain, THE proxy SHALL keep the drain forced, and the new timeline SHALL show it.
 
 ### Tests
@@ -110,6 +112,7 @@ Checked and not stale:
 |---|---|
 | Review of the extension | `R-APL-30`, `R-APL-31`, `R-SPI-71`, `R-RSY-10` |
 | Review of the queue | `R-DLV-18`, `R-PRX-102`, `R-PRX-105`, `R-TST-16` |
+| User input, from the review of the plan's fence | `R-PRE-17` |
 | Review of the traffic | `R-PRX-100`, `R-PRX-101`, `R-DLV-19`, `R-PRX-103`, `R-PRX-104`, `R-STA-24`, `R-PRX-98` |
 | The reviews' lists of possibly stale specs, checked by the maintainer | `R-SPI-8`, `R-PRX-26`, `R-PRX-71` restated |
 | Review of the tests | `R-TST-11` … `R-TST-15`, `R-TST-17` |
