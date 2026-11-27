@@ -60,10 +60,11 @@ The decision makers' deck is finished first; the conference talk follows.
 - **R-SLD-11** THE distribution and the release SHALL NOT contain the decks, for now: `StageDist.java` excludes `docs/slides/` as it does `docs/logo/` and `docs/development/` (user input).
 - **R-SLD-12** THE PDFs and web pages of the decks SHALL eventually be published on Switchyard's website, once it exists (user input).
 - **R-SLD-13** THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
+- **R-SLD-14** THE theme SHALL offer the slide types of the Style section as layouts or `sy-` classes, and EACH deck SHALL use emojis only as its audience allows: none for decision makers, and elsewhere as pictograms next to the word they illustrate, never in place of it (user input).
 
 ## Style
 
-Taken from the reference deck, which stays current: plain and typographic rather than decorated.
+Taken from the reference deck, which stays current: plain and typographic rather than decorated, with each slide's type chosen by its idea, so a deck does not read as a run of bullet lists (user input).
 
 - A white page, the title of the slide in color, a small label of the section above it, and a thin rule below the header.
 - A footer in small grey text with the license, CC BY 4.0, the deck's title and the slide's number.
@@ -74,6 +75,18 @@ Taken from the reference deck, which stays current: plain and typographic rather
   On the title slide, the logo is at least as wide as the text beneath it, which keeps to one or two short lines, so the logo leads (user input).
 - An agenda with numbered circles that highlights the current section.
 - Few words per slide, a diagram or a screenshot where it explains more, and one idea per slide.
+- Slide types beyond the bullet list, each for one kind of idea (user input):
+  - a statement or a big number, for the one point to remember;
+  - a comparison, for today's upgrade against Switchyard's;
+  - a bento grid, for several items of unequal weight, the most important in the largest tile;
+  - categories, as labeled boxes, for items that fall into groups;
+  - the timeline, a diagram and code, as the pitch has them.
+
+  The Bento Grid from the Semantic Anchors catalog names the boxes, as AIDA names a structure: tiles of different sizes on one grid, one idea per tile, size carrying the hierarchy.
+  Gestalt's proximity and similarity keep the tiles one system, and the anchor's criticism, too much on one screen, becomes a review question.
+  Boxes differ by label, size and position, not by color, since blue and green mark only the clusters.
+- Emojis as pictograms, with care and depending on the audience (user input): none in the decision makers' deck, where they read as unserious; at most one per tile, category or list item in the pitch and the conference talk, next to the label it illustrates, never in a title and never in place of a word, so a slide reads the same without them and a screen reader does not break up a sentence.
+  The emoji font is in the repository with the other fonts, so an emoji looks the same on every machine and in the PDF.
 - The logo's colors:
   - slate `#363f4d` for text;
   - green `#0cb87f` for accents, with `#07875d` for text on white, as the logo does in its light scheme;
@@ -90,7 +103,7 @@ The logo already follows both schemes, the green for text is `#0cb87f` on dark, 
 The elevator pitch reached its shape through rounds of review from several perspectives, each of which found what the others missed (user input).
 A deck is reviewed from each of them before it is accepted, on slides rendered in both modes, as the live preview can be stale, and the export too after a change of the theme until Vite's cache in `node_modules/.vite` is cleared.
 A review names its anchor for each finding, ranks the findings by the difference they make, and changes only those that make one, so the deck does not churn (user input).
-Each deck's wording follows Plain Language (ISO 24495), as the user docs do, and the perspectives check against semantic anchors of the same catalog: the Curse of Knowledge for the facts, the Premortem for the caveats, and the Gestalt Principles, Tufte Style and WCAG 2.2 AA for the design (user input).
+Each deck's wording follows Plain Language (ISO 24495), as the user docs do, and the perspectives check against semantic anchors of the same catalog: the Curse of Knowledge for the facts, the Premortem for the caveats, and the Gestalt Principles, Tufte Style, the Bento Grid and WCAG 2.2 AA for the design (user input).
 The questions below are what the pitch's reviews asked; each review that finds a gap they miss adds its question.
 
 - **Message**, as marketing reviews it:
@@ -118,6 +131,9 @@ The questions below are what the pitch's reviews asked; each review that finds a
   - Do both modes keep the contrast, the logos and the diagram's colors?
   - Do list-like elements, such as the timeline, put their markers and text where the bullets of the other slides do, measured on the rendered slides rather than judged by eye?
   - Does each note fit above the footer in both modes?
+  - Does each slide's type fit its idea, and do consecutive slides vary their type rather than repeat bullet lists?
+  - Does a bento grid's largest tile hold the most important item, with one idea per tile and not too much on one screen (Bento Grid)?
+  - Does each emoji stand next to the word it illustrates, does the slide read the same without it, and does the deck's audience allow it?
 - **Presenter**:
   - Do the target times in the speaker notes add up to the deck's length, and do the title, the footer, this spec and the README state the same length?
   - Can a presenter who has not followed the history give the deck from the notes alone?
