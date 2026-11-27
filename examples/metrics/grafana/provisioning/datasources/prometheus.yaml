@@ -8,4 +8,4 @@ datasources:
     isDefault: true
     editable: false
     jsonData:
-      timeInterval: 10s
+      timeInterval: 5s

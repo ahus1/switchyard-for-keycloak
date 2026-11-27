@@ -740,10 +740,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private String prometheusConfigWithExemplars() {
         try {
             String config = Files.readString(sandboxMetrics.resolve("prometheus/prometheus.yaml"));
-            if (!config.contains("\nglobal:\n")) {
-                throw new IllegalStateException("No global section in " + sandboxMetrics.resolve("prometheus/prometheus.yaml"));
+            if (!config.contains("\nglobal:\n  scrape_interval: 5s\n")) {
+                throw new IllegalStateException("No global scrape interval in " + sandboxMetrics.resolve("prometheus/prometheus.yaml"));
             }
-            return config.replace("\nglobal:\n", "\nglobal:\n  scrape_protocols: [OpenMetricsText1.0.0]\n");
+            return config.replace("\nglobal:\n  scrape_interval: 5s\n",
+                    "\nglobal:\n  scrape_interval: 5s\n  scrape_protocols: [OpenMetricsText1.0.0]\n");
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -766,7 +767,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 isDefault: true
                 editable: false
                 jsonData:
-                  timeInterval: 10s
+                  timeInterval: 5s
                   # $$ keeps Grafana from reading ${...} as an environment variable
                   exemplarTraceIdDestinations:
                     - name: trace_id
@@ -781,7 +782,9 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             """.formatted(PROMETHEUS_ALIAS, PROMETHEUS_PORT, sandbox.jaegerUrl().replaceAll("/+$", ""), JAEGER_ALIAS, JAEGER_UI_PORT);
     }
 
-    /** The example dashboard with exemplars on each query of a histogram's buckets, the queries whose samples carry trace IDs (D-230). */
+    /**
+     * The example dashboard with exemplars on each query of a histogram's buckets, the queries whose samples carry trace IDs (D-230).
+     */
     private String dashboardWithExemplars() {
         try {
             ObjectMapper mapper = new ObjectMapper();

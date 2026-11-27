@@ -9,7 +9,7 @@
   "version": 1,
   "editable": true,
   "graphTooltip": 1,
-  "refresh": "10s",
+  "refresh": "5s",
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -67,7 +67,7 @@
           "uid": "${datasource}"
         },
         "expr": "max by (state)(switchyard_mode{state=~\"DRAINING_TO_.*\"}) == 1",
-        "step": "30s",
+        "step": "5s",
         "titleFormat": "{{state}}",
         "useValueForTime": false
       }

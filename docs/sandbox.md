@@ -56,7 +56,7 @@ When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` addre
 | Jaeger UI with the traces of both clusters and the proxy | `http://localhost:8083/` |
 | Proxy management interface, with the status page | `http://localhost:8084/` |
 | LDAP directory that both clusters share, for `ldapsearch` | `ldap://localhost:8085` |
-| Prometheus, with the metrics and the example alerts | `http://localhost:8089/` |
+| Prometheus, with the metrics and the example alerts, scraping every 5 seconds | `http://localhost:8089/` |
 | Grafana with the dashboard "Switchyard" and its exemplars linked to Jaeger; on `localhost` it needs no login, otherwise sign in as `admin` with the admin password above | `http://localhost:8090/` |
 
 ```mermaid
