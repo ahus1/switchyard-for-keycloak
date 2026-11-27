@@ -50,9 +50,9 @@ const active = computed(() => ['blue', 'top', 'green', 'bottom', 'blue'][step.va
 .sy-cycle .node rect { stroke-width: 3; transition: stroke-width 0.4s; }
 .sy-cycle .node.on rect { stroke-width: 5; }
 .sy-cycle .blue rect { fill: var(--sy-blue-tint); stroke: var(--sy-blue); }
-.sy-cycle .blue text { fill: var(--sy-blue); }
-.sy-cycle .green rect { fill: var(--sy-green-tint); stroke: var(--sy-green); }
-.sy-cycle .green text { fill: var(--sy-green); }
+.sy-cycle .blue text { fill: var(--sy-link); }
+.sy-cycle .green rect { fill: var(--sy-green-tint); stroke: var(--sy-green-accent); }
+.sy-cycle .green text { fill: var(--sy-heading); }
 .sy-cycle .drain rect { fill: var(--sy-code-bg); stroke: var(--sy-muted); stroke-dasharray: 8 6; }
 .sy-cycle .drain text { fill: var(--sy-text); font-weight: 500; }
 .sy-cycle .hub { fill: var(--sy-heading); font-size: 26px; text-anchor: middle; font-style: italic; }
