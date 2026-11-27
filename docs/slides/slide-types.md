@@ -330,7 +330,7 @@ Both stay reachable, so a rollback changes nothing here.
 
 <!--
 The code on the left, one to three short points beside it, and the lines they explain highlighted.
-Anchor: Mayer's Spatial Contiguity Principle, the explanation next to what it explains, and his Signaling Principle for the highlights.
+Anchor: Tufte style, where caption, annotation and graphic sit in one place; the highlight points at the lines the note explains.
 Plain code stays on the code slide.
 -->
 

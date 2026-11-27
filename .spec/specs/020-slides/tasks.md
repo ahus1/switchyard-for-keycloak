@@ -43,8 +43,8 @@ Next: T-238; T-237 added the slide types, the gallery `docs/slides/slide-types.m
   Done when: the gallery with each type, exported in both modes, shows the types on the edges and heights of the spec's Style section, measured on the PNGs, with the contrast of 4.5:1 and the pictograms in color, also with the system's emoji fonts hidden.
 
 - [ ] **T-238 The agenda and the shared timeline.**
-  The layout `agenda` in `brand/layouts/`, which lists the deck's sections from the slides' `section` frontmatter with numbered circles and highlights the current one; the timeline moved to `shared/timeline.md`, which the pitch includes (`R-SLD-1`).
-  Done when: the pitch's export is unchanged, compared on the PNGs; the gallery's agenda highlights each of its sections in turn in both modes.
+  The layout `agenda` in `brand/layouts/`, which lists the deck's sections from the slides' `section` frontmatter with numbered circles and highlights the current one; the timeline moved to `shared/timeline.md`, which the pitch includes; Slidev's `section` and `image-right` layouts styled in the theme, each with its slide in the gallery and its line in the slides' README (`R-SLD-1`, `R-SLD-14`).
+  Done when: the pitch's export is unchanged, compared on the PNGs; the gallery's agenda highlights each of its sections in turn in both modes; the section and screenshot slides keep the edges and heights of the other types.
 
 ## Phase C: decks
 
@@ -54,7 +54,7 @@ Next: T-238; T-237 added the slide types, the gallery `docs/slides/slide-types.m
   Done when: the deck passes the review from the five perspectives of the spec's Review section on its export in both modes, the target times add up to between 10 and 20 minutes, the maintainer approves it, and `dev/ci.sh docs slides` passes.
 
 - [ ] **T-240 The conference talk.**
-  `docs/slides/conference.md`, about 15 to 18 slides in three acts with an agenda, the live demo in the sandbox and a screenshot of each of its steps as the fallback, the slide types and pictograms of the plan, speaker notes with the target times, and its line in the slides' README (`R-SLD-3` … `R-SLD-8`, `R-SLD-14`).
+  `docs/slides/conference.md`, about 15 to 18 slides in three acts with an agenda and a section slide opening each act, the live demo in the sandbox and a screenshot of each of its steps as the fallback on `image-right` slides, the slide types and pictograms of the plan, speaker notes with the target times, and its line in the slides' README (`R-SLD-3` … `R-SLD-8`, `R-SLD-14`).
   Prerequisites: T-239.
   Done when: the demo runs from its notes in a fresh sandbox, the deck passes the review from the five perspectives on its export in both modes, the target times add up to 20 minutes or more, the maintainer approves it, and `dev/ci.sh docs slides` passes.
 

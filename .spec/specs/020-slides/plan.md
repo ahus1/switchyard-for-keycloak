@@ -41,7 +41,11 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
   - `sy-bento`, a CSS grid of tiles with `sy-tile` and `sy-tile-wide`, `sy-tile-tall` or `sy-tile-hero` for the spans, rounded corners and one gap on every side; Slidev scales its fixed canvas on a narrow screen, so the grid keeps its columns;
   - `sy-cats`, labeled boxes in a row, the label in the header's small capitals, for categories;
   - `sy-code-note`, a code block with its highlighted lines and a `sy-note` beside it, both tops level; the lines a highlight leaves out keep 4.5:1, and every code block takes the tiles' rule and corners;
+  - Slidev's `layout: section`, an act's opening slide with its question, after the Three-Act Structure;
+  - Slidev's `layout: image-right`, a screenshot with its explanation beside it, after Tufte style, for the demo's fallback;
   - the timeline, the diagram, the cards and the note as they are.
+
+  Slidev's other layouts stay out: `two-cols-header` splits evenly and aligns no rows, which the comparison and annotated code need; `fact` and `quote` add nothing the statement does not, and the decks have no user to quote yet; `iframe` needs the network at the venue.
 
   The tiles and boxes take a neutral tint, `--sy-code-bg`, and a thin rule, in both modes, so blue and green stay with the clusters.
 - A pictogram in a tile, box or list item is a Noto emoji as an SVG component before its label, `<noto-NAME class="sy-icon" />`, sized to the label's text; Slidev's icon plugin resolves it from `@iconify-json/noto` under the Apache License 2.0 and bundles only the icons a deck uses (`D-247`).
@@ -76,7 +80,7 @@ The caveats get one slide, Fit, quieter than the arguments but complete, since d
 - Act 3, the way back: the rollback, the changes that flow back to `BLUE`, the timeline (shared), what is frozen and what Switchyard is not, and where to start.
 
 About 15 to 18 slides with an agenda; the demo takes about 5 minutes of the 20.
-Each act opens with a statement slide, its question, so the acts stand out; what the extension captures is a bento grid with pictograms, such as a bust for users, a key for credentials and a cookie for sessions, and what Switchyard is not is a set of categories.
+Each act opens with a section slide, its question, so the acts stand out; what the extension captures is a bento grid with pictograms, such as a bust for users, a key for credentials and a cookie for sessions, and what Switchyard is not is a set of categories.
 Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid block in the deck or in `shared/` when two decks use it.
 
 ## Elevator pitch

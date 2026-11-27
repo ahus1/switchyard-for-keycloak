@@ -53,7 +53,7 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Cards and notes | The main text with what qualifies it | `sy-cols` with a `sy-card`; `sy-note` below | — |
 | Timeline | Steps in order, with their durations | `sy-timeline` around a numbered list | — |
 | Code | What an operator types | A code block, short and shortened | — |
-| Annotated code | Code that needs a why | `sy-code-note` with a code block whose lines `{1,2}` are highlighted and a `sy-note` | Mayer's Spatial Contiguity and Signaling Principles |
+| Annotated code | Code that needs a why | `sy-code-note` with a code block whose lines `{1,2}` are highlighted and a `sy-note` | Tufte style |
 | Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
 
 A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.

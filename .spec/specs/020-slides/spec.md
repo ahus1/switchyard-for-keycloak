@@ -81,7 +81,7 @@ Taken from the reference deck, which stays current: plain and typographic rather
   - a bento grid, for several items of unequal weight, the most important in the largest tile;
   - categories, as labeled boxes, for items that fall into groups;
   - the timeline, a diagram and code, as the pitch has them;
-  - annotated code, the code beside a note that explains its highlighted lines, after Mayer's Spatial Contiguity and Signaling Principles (user input).
+  - annotated code, the code beside a note that explains its highlighted lines, after Tufte style, where caption, annotation and graphic sit in one place (user input).
 
   The Bento Grid from the Semantic Anchors catalog names the boxes, as AIDA names a structure: tiles of different sizes on one grid, one idea per tile, size carrying the hierarchy.
   Gestalt's proximity and similarity keep the tiles one system, and the anchor's criticism, too much on one screen, becomes a review question.
