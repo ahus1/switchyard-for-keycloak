@@ -63,8 +63,9 @@ T-249 reads the number of sequences from `-Dswitchyard.equivalence.sequences`, a
 
 - [ ] **T-255 The scaling test and the lock.**
   `EventStoreScalingTest`: 3,000 and 30,000 batches, a fixed number of ingests, claims, completions and checks of a hold, a ratio of 5 per call (`R-TST-10`, `D-262`); and a run with the spill's threads on, whose result decides `D-264` in the plan's notes.
+  First, a peer review of the feature's diff against `main` (the store's indexes, the futures and the hold) by a second agent of another model family (user decision), asking for bugs in the chains, the lock and the completion of futures; each finding is fixed, or noted in the plan with the reason it is not.
   Prerequisites: T-254.
-  Done when: the test passes and fails against the reference store, it takes no more than a few seconds or runs in the extended profile, and the plan's notes record the measurement and the decision on the lock.
+  Done when: the peer review's findings are handled, the test passes and fails against the reference store, it takes no more than a few seconds or runs in the extended profile, and the plan's notes record the measurement and the decision on the lock.
 
 - [ ] **T-256 Guides and closing.**
   The operations guide's section on the hold (an event releases it, the span shows the wait), the architecture guide's queue, the testing guide's reference store and scaling test, the code map, the threat model if a flooded queue's cost changes, the roadmap and the release notes, each reviewed against the feature's commits.
