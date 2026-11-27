@@ -19,7 +19,7 @@ Next: T-233.
 
 ## Phase A: tooling and checks
 
-- [ ] **T-233 Node.js pinned and kept current.**
+- [x] **T-233 Node.js pinned and kept current.**
   `.nvmrc` at the root with the newest LTS release, if the pitch builds and exports with it, else the newest 22; the docs job's `setup-node` with `node-version-file: .nvmrc`; `CONTRIBUTING.md` names the file next to the JDK; `tool-updates.sh` checks Node.js from nodejs.org's release index, for a newer release in the pinned line and a newer LTS line, with the cooldown, the search for an open issue, and an issue body that asks to update `.nvmrc` and to build the decks (`D-246`).
   Done when: the pitch builds and exports with the pinned version; `tool-updates.sh` without `--issues` lists Node.js when `.nvmrc` holds an older version and not when it holds the newest; `dev/ci.sh lint` passes, actionlint and shellcheck included.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lists the tools pinned in .github/tools.env that are behind their latest release, and with --issues opens one issue per tool and version (R-DEV-22, D-192).
+# Lists the tools pinned in .github/tools.env, and the Node.js version pinned in .nvmrc, that are behind their latest release, and with --issues opens one issue per tool and version (R-DEV-22, D-192, D-246).
 # A release younger than 7 days is skipped, as Dependabot's cooldown does.
 # Usage: tool-updates.sh [--issues]
 set -euo pipefail
@@ -42,9 +42,39 @@ Update the version in \`.github/tools.env\`, and update the checksum with it, wh
   gh issue create --title "$title" --body "$body" > /dev/null
 }
 
+check_node() {
+  local pinned major index candidate version date age_days title body
+  pinned=$(tr -d '[:space:]' < .nvmrc)
+  pinned=${pinned#v}
+  major=${pinned%%.*}
+  index=$(curl -sSfL https://nodejs.org/dist/index.json)
+  for candidate in \
+    "$(jq -c --arg m "v$major." '[.[] | select(.version | startswith($m))][0]' <<< "$index")" \
+    "$(jq -c --argjson m "$major" '[.[] | select(.lts != false and (.version | ltrimstr("v") | split(".")[0] | tonumber) > $m)][0]' <<< "$index")"; do
+    [ "$candidate" != null ] || continue
+    version=$(jq -r '.version | ltrimstr("v")' <<< "$candidate")
+    date=$(jq -r .date <<< "$candidate")
+    [ "$(printf '%s\n%s\n' "$pinned" "$version" | sort -V | tail -n 1)" = "$version" ] || continue
+    [ "$version" != "$pinned" ] || continue
+    age_days=$(( (now - $(date -d "$date" +%s)) / 86400 ))
+    [ "$age_days" -ge "$cooldown_days" ] || continue
+    echo "Node.js $pinned -> $version"
+    behind=$((behind + 1))
+    $issues || continue
+    title="Update Node.js to $version"
+    if gh issue list --state open --search "in:title \"$title\"" --json title -q '.[].title' | grep -qxF "$title"; then
+      continue
+    fi
+    body="Node.js is pinned at $pinned in \`.nvmrc\`, and [$version](https://nodejs.org/en/blog/release/v$version) has been out for $age_days days.
+Update \`.nvmrc\`, then build and export the decks in \`docs/slides\` with the new version."
+    gh issue create --title "$title" --body "$body" > /dev/null
+  done
+}
+
 check lychee lycheeverse/lychee "$LYCHEE_VERSION" lychee-
 check actionlint rhysd/actionlint "$ACTIONLINT_VERSION" ''
 check minikube kubernetes/minikube "$MINIKUBE_VERSION" ''
 check zizmor zizmorcore/zizmor "$ZIZMOR_VERSION" ''
+check_node
 
 echo "$behind tool(s) behind their latest release"
