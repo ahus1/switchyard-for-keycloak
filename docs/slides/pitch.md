@@ -69,8 +69,8 @@ section: The switch
 - Upgrades between Keycloak 26.6, 26.7 and 26.8, each tested end-to-end
 
 ```bash
-curl -X POST "$PROXY/q/switchyard/cutover?mode=GREEN"   # switch
-curl -X POST "$PROXY/q/switchyard/cutover?mode=BLUE"    # and back
+curl -X POST -d '{"mode":"GREEN"}' "$PROXY/q/switchyard/cutover"   # switch
+curl -X POST -d '{"mode":"BLUE"}'  "$PROXY/q/switchyard/cutover"   # and back
 ```
 
 <!--

@@ -387,8 +387,8 @@ section: Code
 # Code, for what an operator types
 
 ```bash
-curl -X POST "$PROXY/q/switchyard/cutover?mode=GREEN"   # switch
-curl -X POST "$PROXY/q/switchyard/cutover?mode=BLUE"    # and back
+curl -X POST -d '{"mode":"GREEN"}' "$PROXY/q/switchyard/cutover"   # switch
+curl -X POST -d '{"mode":"BLUE"}'  "$PROXY/q/switchyard/cutover"   # and back
 ```
 
 <!--

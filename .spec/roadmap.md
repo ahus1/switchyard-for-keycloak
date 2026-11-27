@@ -13,6 +13,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Milestone 2h, metrics: the items each node sends per type and capture state, also while asleep, and the size of each batch, on Keycloak's metrics endpoint, and the proxy's queue, delivery and replication lag on its management interface, with a dashboard and example alerts ([011](specs/011-metrics/spec.md)).
 - Milestone 2i, queue spill: the queue of the cluster that serves no traffic spills to encrypted files beyond its memory, as scratch space, not persistence, and the writes of a cluster behind its spill are forwarded, parked for a resync or dropped by their kind ([018](specs/018-queue-spill/spec.md)).
 
+- The cutover takes its values in a JSON body, as the capture and purge calls do; release 1.0 removes the query parameters, which log a warning until then (`R-PRX-89`, [022](specs/022-cutover-body/spec.md)).
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 ## Milestone 2, hardening: remaining parts

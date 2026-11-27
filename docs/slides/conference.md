@@ -309,11 +309,11 @@ section: Demo
 <div class="sy-code-note">
 
 ```http
-POST /q/switchyard/capture  {"state":"RECORDING"}
+POST /q/switchyard/capture   {"state":"RECORDING"}
 POST /q/switchyard/preflight
-POST /q/switchyard/cutover?mode=GREEN
-POST /q/switchyard/cutover?mode=BLUE
-POST /q/switchyard/capture  {"state":"SLEEPING"}
+POST /q/switchyard/cutover   {"mode":"GREEN"}
+POST /q/switchyard/cutover   {"mode":"BLUE"}
+POST /q/switchyard/capture   {"state":"SLEEPING"}
 ```
 
 <div class="sy-note">
@@ -329,7 +329,7 @@ The proxy refuses a switch that is not safe.
 All calls go to the proxy's management port, with the shared secret as bearer token; a script or a pipeline runs the upgrade with them.
 Recording starts before the clone, so GREEN catches up on everything that changed since.
 The preflight check runs again with every request that starts a switch, and the proxy answers 409 with the reason if a cluster is not ready, does not record or has a backlog.
-The switch drains for 60 seconds by default; the drain parameter changes it.
+The switch drains for 60 seconds by default; the field drain in the body changes it.
 The rollback is the same call with the other cluster; recording stops once the old cluster is gone.
 The demo's scripts make exactly these calls.
 

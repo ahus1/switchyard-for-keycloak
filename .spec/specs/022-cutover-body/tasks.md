@@ -1,6 +1,6 @@
 # 022 Cutover request in the body: tasks
 
-Status: approved.
+Status: accepted.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the proxy first, then its callers, then the decks and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -12,7 +12,8 @@ The tasks run in the main loop, as they are small and touch the proxy, the scrip
 
 ## Handover
 
-T-244 and T-245 are done. Next: T-246.
+All tasks are done, and the feature is accepted.
+1.0 removes the query parameters (`R-PRX-89`).
 
 ## Tasks
 
@@ -25,7 +26,7 @@ T-244 and T-245 are done. Next: T-246.
   Prerequisites: T-244.
   Done when: the full verify, `dev/ci.sh compose` and `dev/ci.sh slides-media` are green, and the proxy's log of these runs has no deprecation warning.
 
-- [ ] **T-246 The decks and the closing review.**
+- [x] **T-246 The decks and the closing review.**
   The talk's and the pitch's slides of the calls and `docs/slides/slide-types.md` show the body; the review of the living documents against the feature's commits, and the decisions `D-253` and `D-254` in the decision log.
   Prerequisites: T-245.
   Done when: `dev/ci.sh docs slides lint` passes, and the spec, plan and tasks are accepted with all tasks done.
