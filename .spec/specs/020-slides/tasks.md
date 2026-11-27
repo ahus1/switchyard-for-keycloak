@@ -15,7 +15,8 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 ## Handover
 
 The tasks are approved.
-Next: T-240, the conference talk's review from the five perspectives; T-243's workflow ran green on GitHub (run 46030371679).
+T-240's demo ran from its notes in a fresh sandbox, and the maintainer approved the talk.
+Next: T-242, the pitch revisited.
 
 ## Phase A: tooling and checks
 
@@ -58,7 +59,7 @@ Next: T-240, the conference talk's review from the five perspectives; T-243's wo
   Prerequisites: T-234.
   Done when: `dev/ci.sh slides-media` produces the screenshots and the video locally, the workflow does on GitHub once the maintainer agrees to the push, the panels show each phase as a plateau, and `dev/ci.sh lint` passes.
 
-- [ ] **T-240 The conference talk.**
+- [x] **T-240 The conference talk.**
   `docs/slides/conference.md`, about 15 to 18 slides in three acts with an agenda and a section slide opening each act, the live demo in the sandbox and a screenshot of each of its steps as the fallback through the component `Screenshot`, from T-243's artifacts, committed as WebP, the slide types and pictograms of the plan, speaker notes with the target times, and its line in the slides' README (`R-SLD-3` … `R-SLD-8`, `R-SLD-14`).
   Prerequisites: T-239, T-243.
   Done when: the demo runs from its notes in a fresh sandbox, the deck passes the review from the five perspectives on its export in both modes, the target times add up to 20 minutes or more, the maintainer approves it, and `dev/ci.sh docs slides` passes.
