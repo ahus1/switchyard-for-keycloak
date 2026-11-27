@@ -89,4 +89,5 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 - The user-facing docs call the provider JAR from `switchyard-spi` the Switchyard extension, or the extension; the specs keep "SPI" for it.
 - The operations guide describes what operators set and observe, not internal wiring; Keycloak internals belong in the architecture guide.
 - User docs state each limitation in full (what happens, when, what to do), as operators find them only there, but leave out its status (accepted, not planned) and future plans; these stay in `.spec/`.
+- User docs follow Plain Language (ISO 24495) and Every Page is Page One (Mark Baker), the PRFAQ Working Backwards and the README the Inverted Pyramid Style (`D-239`).
 - Comment only code that needs it.

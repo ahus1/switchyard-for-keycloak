@@ -85,6 +85,7 @@ The same components then open a debug port without waiting for a debugger, and t
 ## Documentation checks
 
 Markdown files have one sentence per line.
+The user docs use plain language, as in ISO 24495, and each page, or each section a link leads to, stands on its own, as in Mark Baker's Every Page is Page One: it says whom it serves and what for, sets its context, and links to what a reader may need instead of repeating it.
 The user docs describe the current release: what it does, what users and operators notice, and what to do.
 The operations guide states each known limitation in full: what happens, when, whom it affects and what to do, because operators find them nowhere else; the guide for application owners states those that applications and their users notice.
 They leave out the status of a limitation, such as accepted or not planned, and future plans; those belong to the [known limitations](.spec/known-limitations.md), the [Keycloak follow-ups](.spec/keycloak-follow-ups.md) and the [roadmap](.spec/roadmap.md).
