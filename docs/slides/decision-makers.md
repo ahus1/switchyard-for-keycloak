@@ -278,7 +278,7 @@ recap: true
 <!--
 Back to the answer from the start, with the three arguments that carry it.
 Risk: no maintenance window, and a rollback keeps what users changed on the new version.
-Effort: the team prepares while users keep working; the switch is instant, and the rollback stays open for days.
+Effort: the team prepares while users keep working in their applications; the switch is instant, and the rollback stays open for days.
 Fit: Keycloak 26.6, 26.7 and 26.8, with a freeze on the configuration while both clusters run.
 And each upgrade path is tested every night.
 
