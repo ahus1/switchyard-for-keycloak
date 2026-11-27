@@ -15,7 +15,7 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 ## Handover
 
 The tasks are approved.
-Next: T-243; T-239 added the decision makers' deck, and the `agenda` layout's questions, answers and recap.
+Next: T-240, the conference talk's review from the five perspectives; T-243's workflow ran green on GitHub (run 46030371679).
 
 ## Phase A: tooling and checks
 
@@ -53,7 +53,7 @@ Next: T-243; T-239 added the decision makers' deck, and the `agenda` layout's qu
   Prerequisites: T-234, T-235, T-237, T-238.
   Done when: the deck passes the review from the five perspectives of the spec's Review section on its export in both modes, the target times add up to between 10 and 20 minutes, the maintainer approves it, and `dev/ci.sh docs slides` passes.
 
-- [ ] **T-243 The scenario for the screenshots and the recording.**
+- [x] **T-243 The scenario for the screenshots and the recording.**
   The scenario script, its `dev/ci.sh slides-media` job and the `slides-media` workflow, `workflow_dispatch` only, with the cycle, the screenshots of the demo's steps and of Grafana's panels in both modes, each panel alone through Grafana's `d-solo` view with `theme=light` or `theme=dark` at a fixed size, without the dashboard around it, and the video of the demo as artifacts for 14 days; the developer guide's testing page names the job (`R-SLD-15`, `D-248`).
   Prerequisites: T-234.
   Done when: `dev/ci.sh slides-media` produces the screenshots and the video locally, the workflow does on GitHub once the maintainer agrees to the push, the panels show each phase as a plateau, and `dev/ci.sh lint` passes.
