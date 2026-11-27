@@ -76,6 +76,11 @@ About 15 to 18 slides with an agenda; the demo takes about 5 minutes of the 20.
 Each act opens with a statement slide, its question, so the acts stand out; what the extension captures is a bento grid with emoji pictograms, such as 👤 users, 🔑 credentials and 🍪 sessions, and what Switchyard is not is a set of categories.
 Diagrams come simplified from the architecture guide (`R-SLD-8`), each a Mermaid block in the deck or in `shared/` when two decks use it.
 
+## Elevator pitch
+
+The pitch exists; once the other two decks are done, it is revisited with what their making taught, such as the new slide types, the shared slides they changed and the review questions they added, and changed only where that makes a difference, as the spec's Review section asks (user input).
+It keeps its three minutes and its AIDA structure, and may use pictograms, as its audience allows.
+
 ## Checks
 
 - A `slides` job in `ci.yml`, run only when the new output `slides` of `changes.sh` is true, as the Compose and Kubernetes jobs are: a change under `docs/slides/`, in `docs/logo/`, whose files the theme loads, or in `.nvmrc`; a run by hand and the nightly run set it, like every output (`D-154`).
