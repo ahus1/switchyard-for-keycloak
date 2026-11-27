@@ -2,8 +2,8 @@
   "private": true,
   "description": "Slidev and fonts for the slide decks (020)",
   "scripts": {
-    "dev": "slidev pitch.md",
-    "export": "slidev export pitch.md --output dist/pitch.pdf"
+    "start": "node deck.mjs",
+    "export": "node deck.mjs export"
   },
   "devDependencies": {
     "@fontsource/barlow": "5.3.0",

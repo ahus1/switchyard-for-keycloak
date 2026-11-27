@@ -16,21 +16,22 @@ You need Node.js with npm.
 
 ```bash
 cd docs/slides
-npm ci
-npm run dev
+npm start
 ```
+
+`npm start` lists the decks, asks which one to present, runs `npm ci` the first time and starts Slidev.
+To skip the question, name the deck, and add Slidev's options after it, for example `npm start -- conference --port 3031` to present a second deck next to the first.
 
 The browser opens the deck; press `o` for the overview and open the presenter view with the speaker notes from the menu at the bottom left.
 The moon button in the menu switches between the light mode, for projectors and print, and the dark mode, for dim rooms and screen recordings; the deck starts in the browser's mode.
-`npm run export` writes the PDF to `dist/pitch.pdf`, which git ignores.
-`npm run export -- --dark` writes it in the dark mode.
-For another deck, run `npx slidev <deck>.md` or `npx slidev export <deck>.md --output dist/<deck>.pdf`.
+`npm run export` asks the same way and writes the deck's PDF to `dist/<deck>.pdf`, which git ignores; `npm run export -- pitch --dark` writes `dist/pitch-dark.pdf` in the dark mode.
 
 ## What is where
 
 | Path | Contents |
 | --- | --- |
 | `*.md` | One deck per file |
+| [`deck.mjs`](deck.mjs) | The script behind `npm start` and `npm run export`, which asks for the deck |
 | [`shared/`](shared) | Slides that several decks include with `src:` |
 | [`brand/`](brand) | Switchyard's look as a local Slidev addon: the fonts, the colors, the header and footer, the `agenda` layout, the logo, screenshot and diagram components and the Mermaid theme |
 | [`.markdownlint.jsonc`](.markdownlint.jsonc) | The Markdown rules relaxed for Slidev's syntax, each with its reason |
