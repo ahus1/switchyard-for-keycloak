@@ -33,7 +33,9 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
 
 - An agenda for the 20-minute decks, as the spec's style asks: a layout `agenda` in `brand/layouts/` that lists the deck's sections with numbered circles and highlights the current one, read from the `section` frontmatter of the slides, so the agenda cannot drift from the deck.
   It lists the slides with `agenda: true`, the acts' section slides in the talk and the arguments' first slides in the decision makers' deck, so the header of the slides in between can name their own topic; a deck marks a shared slide in its `src:` front matter, which overrides the shared slide's own.
-  The current one is the next marked slide after the agenda slide, which a deck may repeat before each act.
+  The current one is the next marked slide after the agenda slide, which a deck may repeat before each act; an agenda shown once highlights none, as no act is next.
+  Each act shows the `question` from its marked slide's frontmatter after its name, so the audience knows what each act answers.
+  With `recap: true`, the same layout closes the argument before the call to action: every act done, each with the `answer` from its marked slide's frontmatter in place of its question, so the recap cannot drift from the deck either.
   The pitch needs none, as it has five slides.
 - The timeline moves to `shared/timeline.md`, so the decision makers' deck and the conference talk include it as the pitch does (`R-SLD-1`).
 - New classes only where a deck needs a structure the existing ones do not give; each lands in `brand/styles/index.css` with a line in the slides' README, so the agent who edits a deck finds it.
@@ -67,9 +69,10 @@ It opens one issue for a newer release in the pinned line, and one for a newer L
 6. Effort: the timeline, shared, with who does what, and what stays frozen.
 7. Fit, as categories: when it applies, when it does not, and what Switchyard is not: Keycloak 26.6, 26.7 and 26.8, one database per cluster, the freeze, the proxy as a single point of failure during the window, and the README's Limitations.
 8. Evidence, as a bento grid: the upgrade paths tested end-to-end in the hero tile, the status, a preview, and what is synced in the smaller tiles.
-9. The ask: a rehearsal in a test environment, with the sandbox and the feedback page; the closing cover.
+9. Summary: the recap, the answer again with each argument's answer.
+10. The ask: a rehearsal in a test environment, with the sandbox and the feedback page; the closing cover.
 
-About 9 slides; the first draft shows where in the 10 to 20 minutes it lands, as the spec says.
+About 10 slides; the first draft shows where in the 10 to 20 minutes it lands, as the spec says.
 The caveats get one slide, Fit, quieter than the arguments but complete, since decision makers approve on what they were told.
 
 ## Conference talk

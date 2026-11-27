@@ -15,7 +15,7 @@ A deck's task may propose a slide type beyond those of T-237, as long as a seman
 ## Handover
 
 The tasks are approved.
-Next: T-239; T-238 added the `agenda` and `section` layouts, grouped the gallery into three acts, and moved the timeline to `shared/timeline.md`.
+Next: T-243; T-239 added the decision makers' deck, and the `agenda` layout's questions, answers and recap.
 
 ## Phase A: tooling and checks
 
@@ -48,7 +48,7 @@ Next: T-239; T-238 added the `agenda` and `section` layouts, grouped the gallery
 
 ## Phase C: decks
 
-- [ ] **T-239 The decision makers' deck.**
+- [x] **T-239 The decision makers' deck.**
   `docs/slides/decision-makers.md`, about 9 slides in the Pyramid Principle's order, with the slide types of the plan, no emojis, speaker notes with the target times, and its line in the slides' README (`R-SLD-3` … `R-SLD-8`, `R-SLD-14`).
   Prerequisites: T-234, T-235, T-237, T-238.
   Done when: the deck passes the review from the five perspectives of the spec's Review section on its export in both modes, the target times add up to between 10 and 20 minutes, the maintainer approves it, and `dev/ci.sh docs slides` passes.

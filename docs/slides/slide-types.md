@@ -44,6 +44,8 @@ Anchor: Three-Act Structure.
 layout: section
 agenda: true
 section: Words
+question: How do I say it?
+answer: Lists, statements, numbers and comparisons
 ---
 
 # How do I say it?
@@ -176,6 +178,8 @@ Anchor: Three-Act Structure.
 layout: section
 agenda: true
 section: Grids
+question: How do I show many things at once?
+answer: Tiles, categories, pictograms and steps
 ---
 
 # How do I show many things at once?
@@ -338,7 +342,7 @@ section: Timeline
 
 1. **Wake** Switchyard records every change _seconds_
 2. **Clone** GREEN upgrades a copy _minutes to hours_
-3. **Switch** Traffic moves to GREEN _a minute_
+3. **Switch** Traffic moves to GREEN _an instant_
 
 </div>
 
@@ -363,6 +367,8 @@ Anchor: Three-Act Structure.
 layout: section
 agenda: true
 section: Code and pictures
+question: How do I show the product?
+answer: Code, screenshots and diagrams
 ---
 
 # How do I show the product?
@@ -465,6 +471,20 @@ Anchor: Tufte style.
 ---
 src: ./shared/how-it-works.md
 ---
+
+---
+layout: agenda
+section: Summary
+recap: true
+---
+
+# Three acts, each with its slide types
+
+<!--
+The recap: the agenda again before the call to action, every act done, each with the answer from its slide's answer frontmatter.
+It tells the audience what they were told, so the call to action lands on the argument.
+Anchor: Pyramid Principle.
+-->
 
 ---
 layout: cover

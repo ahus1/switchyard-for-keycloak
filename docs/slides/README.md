@@ -6,6 +6,7 @@ Their rules for content and style are in the [specification](../../.spec/specs/0
 | Deck | Length | Audience |
 | --- | --- | --- |
 | [`pitch.md`](pitch.md) | 3 minutes | Anyone who runs Keycloak, as an elevator pitch |
+| [`decision-makers.md`](decision-makers.md) | 12 minutes, plus questions | Those who approve a Keycloak upgrade: risk, effort, fit and evidence |
 | [`slide-types.md`](slide-types.md) | — | Authors: the gallery of slide types, each with when to use it in its notes |
 
 ## Present a deck
@@ -45,8 +46,9 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 
 | Type | Use | How | Anchor |
 | --- | --- | --- | --- |
-| Agenda | Where the talk stands, before each act or argument | `layout: agenda` and a title; it lists the `section` of each slide with `agenda: true` and fills the circle of the next one; a deck marks a shared slide in its `src:` front matter | Three-Act Structure, Pyramid Principle |
-| Section | An act's opening, its question | `layout: section` with `agenda: true`, `section:` naming the act, the question as the title and one line below | Three-Act Structure |
+| Agenda | Where the talk stands, before each act or argument | `layout: agenda` and a title; it lists the `section` of each slide with `agenda: true`, followed by its `question` if it has one; repeated before each act, it fills the circle of the next one, shown once it fills none; a deck marks a shared slide in its `src:` front matter | Three-Act Structure, Pyramid Principle |
+| Recap | What the audience was told, before the call to action | `layout: agenda` with `recap: true` and the deck's answer as the title; it lists each act with the `answer` from its slide's front matter in place of the question | Pyramid Principle |
+| Section | An act's opening, its question | `layout: section` with `agenda: true`, `section:` naming the act, `question:` and `answer:` for the agenda and the recap, the question as the title and one line below | Three-Act Structure |
 | Bullet list | A few points of equal weight | Markdown list | — |
 | Statement | The one point to remember, or a big number | `layout: statement`, a title and one short line | — |
 | Comparison | Today against Switchyard | `sy-compare` with two `div`s, each a `###` label and a list of the same length | — |
