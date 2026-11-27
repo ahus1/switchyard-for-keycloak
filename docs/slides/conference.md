@@ -304,6 +304,43 @@ The proxy refuses a switch to a cluster that is not ready or has a backlog.
 section: Demo
 ---
 
+# Each step of the upgrade is one call to the proxy
+
+<div class="sy-code-note">
+
+```http
+POST /q/switchyard/capture  {"state":"RECORDING"}
+POST /q/switchyard/preflight
+POST /q/switchyard/cutover?mode=GREEN
+POST /q/switchyard/cutover?mode=BLUE
+POST /q/switchyard/capture  {"state":"SLEEPING"}
+```
+
+<div class="sy-note">
+
+Start recording, check, switch, roll back, and stop recording.
+
+The proxy refuses a switch that is not safe.
+
+</div>
+</div>
+
+<!--
+All calls go to the proxy's management port, with the shared secret as bearer token; a script or a pipeline runs the upgrade with them.
+Recording starts before the clone, so GREEN catches up on everything that changed since.
+The preflight check runs again with every request that starts a switch, and the proxy answers 409 with the reason if a cluster is not ready, does not record or has a backlog.
+The switch drains for 60 seconds by default; the drain parameter changes it.
+The rollback is the same call with the other cluster; recording stops once the old cluster is gone.
+The demo's scripts make exactly these calls.
+
+***
+**By 14:15**
+-->
+
+---
+section: Demo
+---
+
 # Demo: a user stays logged in across the switch
 
 1. Log in to the account console on BLUE
@@ -320,9 +357,6 @@ Before the talk: start the sandbox with dev/sandbox.sh, and open the account con
 4. Change the last name and save.
 5. Run dev/cutover.sh BLUE 0s, then reload: still logged in on BLUE, with the new last name.
 If the demo fails, the next slides show each step.
-
-***
-**By 14:15**
 -->
 
 ---
@@ -469,7 +503,7 @@ Switch back, and keep every change
 <!--
 
 ***
-**By 20:15**
+**By 20:45**
 -->
 
 ---
@@ -558,7 +592,7 @@ Not multi-region: each change reaches the other cluster before the request compl
 Supported: Keycloak 26.6, 26.7 and 26.8, each path tested every night.
 
 ***
-**By 22:45**
+**By 23:15**
 -->
 
 ---
@@ -575,7 +609,7 @@ The idea: two clusters on their own databases, an extension that reports each ch
 The way back: the same switch, with every change kept.
 
 ***
-**By 24:15**
+**By 24:45**
 -->
 
 ---
@@ -597,5 +631,5 @@ The sandbox runs both clusters, the proxy, Prometheus, Grafana and Jaeger on one
 The feedback page lists the questions where your experience decides what Switchyard does next.
 
 ***
-**By 24:45**, end by 25:45
+**By 25:15**, end by 26:15
 -->
