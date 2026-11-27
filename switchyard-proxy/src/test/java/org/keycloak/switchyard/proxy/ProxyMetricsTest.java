@@ -154,6 +154,22 @@ class ProxyMetricsTest {
         assertTrue(second > 0);
     }
 
+    /** The bean passes a method reference that only the meter holds, so a garbage collection must not drop it from the scrape. */
+    @Test
+    void parkedResyncsSurviveAGarbageCollection() throws InterruptedException {
+        MeterRegistry own = new SimpleMeterRegistry();
+        long failed = 7;
+        // a lambda that captures a value is a new object, as the bean's method reference is; one that captures nothing the JVM keeps
+        var metrics = new ProxyMetrics(own, "1.2.3", states, readiness, observed::get, store, config, clock, (cluster, outcome) -> failed);
+        var weak = new java.lang.ref.WeakReference<>(new Object());
+        for (int i = 0; i < 50 && weak.get() != null; i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertEquals(7, own.get("switchyard.parked.resync").tags("source", "GREEN", "outcome", "failed").functionCounter().count());
+        java.lang.ref.Reference.reachabilityFence(metrics);
+    }
+
     @Test
     void droppedItemsFollowTheStore() {
         var dropped = registry.get("switchyard.queue.dropped.items").tag("target", "GREEN").functionCounter();

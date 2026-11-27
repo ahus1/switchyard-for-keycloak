@@ -70,6 +70,8 @@ public class ProxyMetrics {
     private final Map<ClusterName, Map<Boolean, Timer>> lags = new EnumMap<>(ClusterName.class);
     private final Clock clock;
     private final MeterRegistry registry;
+    /** Read through this bean, as a function counter holds its object weakly and nothing else holds the method reference passed in. */
+    private final BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs;
     private final Map<ClusterName, Map<Boolean, Counter>> holds = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> accepted = new EnumMap<>(ClusterName.class);
     private final Map<ClusterName, Counter> rejected = new EnumMap<>(ClusterName.class);
@@ -94,9 +96,10 @@ public class ProxyMetrics {
             BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs) {
         this.clock = clock;
         this.registry = registry;
+        this.resyncs = resyncs;
         registerState(registry, version, states, readiness, observed);
         registerQueues(registry, store, config, clock);
-        registerSpill(registry, store, config, resyncs);
+        registerSpill(registry, store, config);
     }
 
     /** Counts a batch the queue accepted or refused because it was full. */
@@ -189,8 +192,7 @@ public class ProxyMetrics {
         }
     }
 
-    private void registerSpill(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config,
-            BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs) {
+    private void registerSpill(MeterRegistry registry, SwitchyardEventStore store, SwitchyardConfig config) {
         for (ClusterName cluster : ClusterName.values()) {
             String tag = cluster.name();
             Gauge.builder(QUEUE_MEMORY, () -> store.stats(cluster).memoryBytes()).tag("target", tag).baseUnit("bytes")
@@ -210,7 +212,7 @@ public class ProxyMetrics {
             FunctionCounter.builder(PARKED_KEYS_LOST, store, s -> s.stats(cluster).lostKeys()).tag("source", tag)
                     .description("The keys that could not be parked").register(registry);
             for (ParkedKeyResync.Outcome outcome : ParkedKeyResync.Outcome.values()) {
-                FunctionCounter.builder(PARKED_RESYNC, resyncs, r -> r.apply(cluster, outcome)).tag("source", tag)
+                FunctionCounter.builder(PARKED_RESYNC, this, m -> m.resyncs.apply(cluster, outcome)).tag("source", tag)
                         .tag("outcome", outcome.name().toLowerCase(java.util.Locale.ROOT))
                         .description("The resync requests for parked keys, by outcome").register(registry);
             }
