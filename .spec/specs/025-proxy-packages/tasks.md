@@ -14,7 +14,8 @@ The tasks run one after another, as each changes most of the proxy's files; T-27
 
 The tasks are approved.
 T-274 is done: `ProxyCounters` and `CaptureRounds` stand between the capabilities and the root package, and the four records are top-level; `StatusCode`'s Javadoc links `Advice` and `Preflight` by their full names, so the move needs no import from `common` into the root package.
-Next: T-275.
+T-275 is done: `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` replace `ProxyReadiness`, and `/q/health/ready` lists them beside SmallRye's own shutdown check.
+Next: T-276.
 
 ## Tasks
 
@@ -22,7 +23,7 @@ Next: T-275.
   `ProxyCounters` with the eight counting methods, implemented by `ProxyMetrics` and injected by `WriteGate`, `RequestHold`, `Deliverer` and `Ingestion` (`D-293`); `CaptureRounds` with `firstRoundDone()`, implemented by `CaptureMonitor` and injected by `WriteGate`; the top-level records `ObservedCapture`, `Blocker`, `Cutover` and `ForcedCutover` instead of `CaptureMonitor.Observed`, `Advice.Blocker`, `StatusResponse.Cutover` and `StatusResponse.ForcedCutover` (`D-294`).
   Done when: no capability class of the plan's table refers to `ProxyMetrics` or to a nested type of `Advice`, `StatusResponse` or `CaptureMonitor` other than its own, `StatusTest` passes unchanged, and the full verify is green.
 
-- [ ] **T-275 The readiness split.**
+- [x] **T-275 The readiness split.**
   `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` as three `@Readiness` beans with the plan's names instead of `ProxyReadiness`, `CaptureReadiness` with its `TODO` (`D-295`); the docs and the capability files that name `ProxyReadiness`.
   Done when: `LifecycleTest`, `CaptureAdoptionTest` and `ReadinessTest` pass unchanged, `/q/health/ready` lists the three checks, and the full verify is green.
 

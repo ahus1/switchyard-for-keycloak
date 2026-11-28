@@ -8,7 +8,7 @@ These specs keep requirements of other capabilities and stay as they are; where 
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-STA-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
-The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy`: `StateStore`, `FileStateStore`, `InMemoryStateStore` and `StateBeans` (the state file), `Timeline` and `LifecycleRecorder` (the timeline), `StatusResponse`, `StatusCode`, `Advice` and `ClusterVersions` (the status), `ProxyReadiness` (the readiness), and `ManagementRoutes`, which hosts the status JSON, the status page and the endpoints of every capability ([code map](../../docs/development/code-map.md)).
+The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy`: `StateStore`, `FileStateStore`, `InMemoryStateStore` and `StateBeans` (the state file), `Timeline` and `LifecycleRecorder` (the timeline), `StatusResponse`, `StatusCode`, `Advice` and `ClusterVersions` (the status), `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` (the readiness), and `ManagementRoutes`, which hosts the status JSON, the status page and the endpoints of every capability ([code map](../../docs/development/code-map.md)).
 
 ## Goal
 
