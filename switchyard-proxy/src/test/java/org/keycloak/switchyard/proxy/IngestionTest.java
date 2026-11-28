@@ -322,6 +322,40 @@ class IngestionTest {
         }
     }
 
+    /** The advice's backlog before R-PRX-102: the seqIds of every pending and in-flight batch, spilled ones included, without those under synchronous delivery. */
+    private static long backlogFromSeqIds(Harness harness, ClusterName target) {
+        java.util.Set<Long> inFlight = new java.util.HashSet<>(harness.own.inFlightSeqIds(target));
+        inFlight.removeAll(harness.ingestion.synchronousSeqIds());
+        return harness.own.pendingSeqIds(target).size() + inFlight.size();
+    }
+
+    // R-PRX-102: the counts of TargetStats give the same backlog as the seqIds did, spilled batches included
+    @Test
+    void theBacklogCountsPendingInFlightAndSpilledBatchesButNotThoseUnderSynchronousDelivery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
+        try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
+            harness.gate = Promise.promise();
+            for (int i = 0; i < 4; i++) {
+                harness.ingest(ClusterName.BLUE);
+            }
+            await(() -> harness.arrivals.get() >= 1);
+            assertEquals(4, harness.ingestion.backlog(ClusterName.GREEN));
+            assertEquals(backlogFromSeqIds(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
+            assertEquals(0, harness.ingestion.backlog(ClusterName.BLUE));
+            harness.gate.complete();
+            await(() -> harness.delivered(ClusterName.GREEN) == 4);
+            assertEquals(0, harness.ingestion.backlog(ClusterName.GREEN));
+        }
+        try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "100ms")) {
+            harness.gate = Promise.promise();
+            IngestResponse response = harness.ingest(ClusterName.BLUE);
+            assertEquals(java.util.Set.of(response.seqId()), harness.ingestion.synchronousSeqIds());
+            assertEquals(0, harness.ingestion.backlog(ClusterName.GREEN), "a batch under synchronous delivery is no backlog");
+            assertEquals(backlogFromSeqIds(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
+            harness.gate.complete();
+            await(() -> harness.delivered(ClusterName.GREEN) == 1);
+        }
+    }
+
     @Test
     void deliversBeforeItAnswersWhileDraining() throws Exception {
         for (Mode mode : List.of(Mode.DRAINING_TO_GREEN, Mode.DRAINING_TO_BLUE)) {

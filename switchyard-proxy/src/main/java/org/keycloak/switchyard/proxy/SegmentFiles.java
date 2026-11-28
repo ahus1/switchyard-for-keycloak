@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongFunction;
 import javax.crypto.Cipher;
 
+import org.jboss.logging.Logger;
+
 /**
  * The encrypted record files of one target's spill: {@code spill-<target>-<n>.seg}, or for a cluster's parked keys the single file
  * {@code keys-<cluster>.dat} (R-PRX-68, R-PRX-71, D-222, D-225).
@@ -33,6 +35,8 @@ import javax.crypto.Cipher;
  * A new episode of spilling uses a new instance, as {@code CREATE_NEW} refuses an existing file.
  */
 public final class SegmentFiles {
+
+    private static final Logger LOG = Logger.getLogger(SegmentFiles.class);
 
     static final long SEGMENT_BYTES = 64L * 1024 * 1024;
 
@@ -59,6 +63,8 @@ public final class SegmentFiles {
     private final long segmentBytes;
     private final Set<Long> existing = ConcurrentHashMap.newKeySet();
     private final Map<Long, Long> sizes = new ConcurrentHashMap<>();
+    // segments the reader has read to their end whose delete failed; they stay in the counts until a retry succeeds
+    private final Set<Long> undeleted = ConcurrentHashMap.newKeySet();
     private final Cipher writerCipher;
     private final AtomicLong readBytes = new AtomicLong();
 
@@ -158,6 +164,7 @@ public final class SegmentFiles {
     private void moveToNext() throws IOException {
         FileChannel next = aheadChannel != null ? aheadChannel : open(writeSegment + 1);
         aheadChannel = null;
+        retryDeletes();
         writeChannel.close();
         writeChannel = next;
         writeSegment++;
@@ -211,14 +218,29 @@ public final class SegmentFiles {
         return directory.resolve(naming.apply(segment));
     }
 
-    private void deleteQuietly(long segment) {
+    private boolean deleteQuietly(long segment) {
         try {
             Files.deleteIfExists(path(segment));
         } catch (IOException e) {
-            return;
+            return false;
         }
         existing.remove(segment);
         sizes.remove(segment);
+        undeleted.remove(segment);
+        return true;
+    }
+
+    /** Deletes a segment the reader has finished, and keeps it for a retry at the writer's next rollover when the delete fails. */
+    private void deleteRead(long segment) {
+        if (!deleteQuietly(segment) && undeleted.add(segment)) {
+            LOG.warnf("The spill segment %s was read completely but could not be deleted; its bytes stay counted and the delete is retried", naming.apply(segment));
+        }
+    }
+
+    private void retryDeletes() {
+        for (long segment : undeleted) {
+            deleteQuietly(segment);
+        }
     }
 
     private static void closeQuietly(FileChannel channel) {
@@ -264,7 +286,7 @@ public final class SegmentFiles {
                         if (offset >= limit) {
                             closeQuietly(channel);
                             channel = null;
-                            deleteQuietly(segment);
+                            deleteRead(segment);
                             segment++;
                             offset = 0;
                             continue;

@@ -2,7 +2,6 @@
 package org.keycloak.switchyard.proxy;
 
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -96,9 +95,9 @@ public class Ingestion {
      */
     long backlog(ClusterName target) {
         synchronized (claimLock) {
-            Set<Long> inFlight = new HashSet<>(store.inFlightSeqIds(target));
-            inFlight.removeAll(synchronous.keySet());
-            return store.pendingSeqIds(target).size() + inFlight.size();
+            TargetStats stats = store.stats(target);
+            long synchronousToward = synchronous.values().stream().filter(target::equals).count();
+            return Math.max(0, stats.pending() + stats.inFlight() - synchronousToward);
         }
     }
 

@@ -13,8 +13,8 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 
 ## Handover
 
-T-259 is done: a consent carries the client's own grant as `clientGranted`, and the writer resolves the scopes among the realm's client scopes only, as `KeycloakModelUtils.getClientScopeByName` falls back to a client; a resync waits the dispatch timeout.
-Next: T-260, the clocks gate the wake and the cutover, for a Sonnet sub-agent; T-262, T-263 and T-264 may run in parallel with it.
+T-260, T-262, T-263 and T-264 are done: the clocks gate the wake and the cutover at 2 seconds; a proxy without a state file freezes until the first capture reports; forms without a length are read and a disconnected hold frees its slot, while its registration on the batch stays until the batch ends, for T-266's limitation; the advice counts its backlog from `TargetStats`, and the spill keeps a 16 MiB headroom for its read-back.
+Next: T-261, one cutover request at a time and the cleared timeline.
 
 ## Tasks
 
@@ -49,7 +49,7 @@ Next: T-260, the clocks gate the wake and the cutover, for a Sonnet sub-agent; T
   `readForm` over HTTP/2 and chunked HTTP/1.1 (`R-PRX-103`, `D-274`); the hold's cancellation on a closed connection (`R-PRX-98`), and whether the cancellation also removes the batch's registration, for the plan's last risk.
   Done when: the plan's `HoldTest` and `RequestHoldTest` cases pass, and the full verify is green.
 
-- [ ] **T-264 The advice's backlog and the spill's accounting.**
+- [x] **T-264 The advice's backlog and the spill's accounting.**
   `Ingestion.backlog` from `TargetStats` (`R-PRX-102`, `D-275`); the admission's headroom, the reader's refill and the retried deletes (`R-PRX-105`, `D-273`); the architecture guide's section on the spill and the reference's admission.
   Done when: the plan's `AdviceTest`, `IngestionTest`, `SpillTest` and `SegmentFilesTest` cases pass, and the full verify is green.
 

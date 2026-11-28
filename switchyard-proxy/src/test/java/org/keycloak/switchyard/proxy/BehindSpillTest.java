@@ -66,7 +66,7 @@ import org.keycloak.switchyard.proxy.SwitchyardEventStore.Stored;
 class BehindSpillTest {
 
     private static final ClusterName BEHIND = ClusterName.GREEN;
-    private static final Limits THREE = new Limits(300, 100_000, true);
+    private static final Limits THREE = new Limits(300, 16L * 1024 * 1024 + 100_000, true);
     private static final Limits FROM_BEHIND = new Limits(1_000_000, 1_000_000, false, true);
     private static final Limits FROM_SERVED = new Limits(1_000_000, 1_000_000, false, false);
 
@@ -321,8 +321,8 @@ class BehindSpillTest {
         long needed = counted + 100 + SpillCipher.OVERHEAD;
 
         assertEquals(SwitchyardEventStore.Rejection.QUEUE_FULL,
-                store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, needed - 1, true), false).rejection());
-        assertTrue(store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, needed, true), false).accepted());
+                store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, 16L * 1024 * 1024 + needed - 1, true), false).rejection());
+        assertTrue(store.store(batch(ClusterName.BLUE, "x"), 100, new Limits(300, 16L * 1024 * 1024 + needed, true), false).accepted());
     }
 
     @Test
@@ -353,7 +353,7 @@ class BehindSpillTest {
         };
         store.maxHandoffs = 2;
         for (int i = 0; i < 3; i++) {
-            assertTrue(store.store(batch(ClusterName.BLUE, "b" + i), 100, new Limits(100, 100_000, true), false).accepted());
+            assertTrue(store.store(batch(ClusterName.BLUE, "b" + i), 100, new Limits(100, 16L * 1024 * 1024 + 100_000, true), false).accepted());
         }
 
         assertTrue(fromBehind(green(upsert("u1"))).parked());
@@ -418,7 +418,7 @@ class BehindSpillTest {
             for (int i = 0; i < 5; i++) {
                 assertTrue(store.store(itemBatch(ClusterName.GREEN, new SessionLogout("g" + i, "u")), 100, THREE, false).accepted());
             }
-            Limits roomy = new Limits(1_000_000, 1_000_000, true);
+            Limits roomy = new Limits(1_000_000, 17_000_000, true);
             assertEquals(Rejection.WRITER_BEHIND, store.store(itemBatch(ClusterName.BLUE, new SessionLogout("s2", "u")), 1, roomy, true).rejection(),
                     "the draining echo has no room either");
         } finally {

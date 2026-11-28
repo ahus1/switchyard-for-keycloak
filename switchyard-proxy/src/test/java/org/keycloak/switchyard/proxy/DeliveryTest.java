@@ -796,7 +796,7 @@ class DeliveryTest {
     @Test
     void countsTheRetryTimeOfASpilledBatchFromItsFirstAttemptAfterItIsReadBack() throws Exception {
         var clock = new InMemoryEventStoreTest.TestClock();
-        var limits = new SwitchyardEventStore.Limits(100, 10_000, true);
+        var limits = new SwitchyardEventStore.Limits(100, 16L * 1024 * 1024 + 10_000, true);
         var limit = java.time.Duration.ofMinutes(5);
         var timed = new InMemoryEventStore(new InMemorySequencer(), clock, java.nio.file.Files.createDirectory(spillDirectory.resolve("timed")), MAPPER);
         try {

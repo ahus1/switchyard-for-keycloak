@@ -49,7 +49,7 @@ import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
 class ParkedKeyResyncTest {
 
     private static final ClusterName GREEN = ClusterName.GREEN;
-    private static final Limits THREE = new Limits(300, 100_000, true);
+    private static final Limits THREE = new Limits(300, 16L * 1024 * 1024 + 100_000, true);
     private static final Limits FROM_BEHIND = new Limits(1_000_000, 1_000_000, false, true);
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
     private static final List<String> LOG_LINES = new CopyOnWriteArrayList<>();

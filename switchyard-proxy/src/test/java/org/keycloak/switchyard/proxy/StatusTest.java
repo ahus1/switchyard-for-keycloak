@@ -91,7 +91,7 @@ class StatusTest {
     private void spillGreenWithAParkedKey() {
         store.purge(ClusterName.GREEN);
         for (int i = 0; i < 4; i++) {
-            store.store(batch(ClusterName.BLUE, "spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 100_000, true), false);
+            store.store(batch(ClusterName.BLUE, "spill-u" + i), 100, new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true), false);
         }
         store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("parked-u")), 1,
                 new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);

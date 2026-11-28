@@ -464,7 +464,7 @@ class InMemoryEventStoreTest {
         InMemoryEventStore spilling = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir,
                 new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
         try {
-            Limits limits = new Limits(300, 100_000, true);
+            Limits limits = new Limits(300, 16L * 1024 * 1024 + 100_000, true);
             List<Long> same = new ArrayList<>();
             for (int i = 0; i < 6; i++) {
                 same.add(spilling.store(batch(ClusterName.BLUE, "u"), 100, limits, false).seqIdOrThrow());

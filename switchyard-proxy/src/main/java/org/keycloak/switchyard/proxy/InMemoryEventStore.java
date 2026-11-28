@@ -151,6 +151,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private static final Logger LOG = Logger.getLogger(InMemoryEventStore.class);
+    private static final long READ_BACK_HEADROOM = 16L * 1024 * 1024;
 
     /** R-PRX-86: the batches that may wait for a target's writer. */
     static final int MAX_HANDOFFS = 10_000;
@@ -284,7 +285,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             return Stored.parkedAll();
         }
         // admission: all queued bytes, memory and disk, against the limit in force (R-DLV-10)
-        if (countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD : 0) > (maySpill ? limits.maxSize() : limits.memorySize())) {
+        // while the target may spill, one batch of the largest size stays free, so the read-back has room (R-PRX-105, D-273)
+        if (countedBytes(queue) + size + (maySpill ? SpillCipher.OVERHEAD + READ_BACK_HEADROOM : 0) > (maySpill ? limits.maxSize() : limits.memorySize())) {
             queue.rejected++;
             return Stored.rejected(Rejection.QUEUE_FULL);
         }
@@ -1148,7 +1150,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         if (spill.episode != null && !spill.refilling && queue.memoryBytes < spill.memorySize / 2) {
             spill.refilling = true;
             lock.notifyAll();
+        } else if (spill.episode != null && spill.refilling && spill.unread > 0) {
+            lock.notifyAll();
         }
+    }
+
+    /** R-PRX-105: whether the next record fits within the maximum once it is in memory while its segment still counts. */
+    private boolean readBackFits(Queue queue, Spill spill) {
+        Spilled next = spill.spilled.isEmpty() ? null : spill.spilled.values().iterator().next();
+        return next == null || countedBytes(queue) + next.size() <= spill.maxSize;
     }
 
     @Override
@@ -1376,7 +1386,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Episode episode;
             synchronized (lock) {
                 try {
-                    while (!closed && !(spill.episode != null && spill.refilling && spill.unread > 0)) {
+                    while (!closed && !(spill.episode != null && spill.refilling && spill.unread > 0 && readBackFits(queue, spill))) {
                         lock.wait();
                     }
                 } catch (InterruptedException e) {

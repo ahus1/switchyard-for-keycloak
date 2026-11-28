@@ -345,6 +345,8 @@ Each target has a writer thread and a reader thread of its own, `switchyard-spil
 The writer appends each batch as one record, in `seqId` order, without forcing it to disk; a failed write cuts the file back to its last complete record and fails that batch alone.
 It writes segments `spill-<cluster>-<n>.seg` of 64 MiB, and opens the next one before the current one is full, so no write waits for a file's creation.
 The limit counts what the spill takes on disk: each spilled batch as its record, the records read back from a segment not yet deleted, and the files not yet deleted of a spill that has ended.
+A segment's bytes stay in the count until its file is deleted: when a delete fails, the writer retries it at each rollover and logs one `WARN` line per segment.
+While a target may spill, the admission keeps room for one batch of the largest size, 16 MiB, and the reader refills memory only while the count plus the next record stays within `switchyard.queue.max-size`, so the read-back never passes the limit. <!-- D-273 -->
 The writer checks the limit again with the record it has serialised, which can be larger than the batch the extension sent, and fails the write rather than pass it, so the files never take more than `switchyard.queue.max-size`. <!-- D-233 -->
 The reader refills memory, in `seqId` order, once memory falls below half `switchyard.queue.memory-size`, deletes each segment it has read to its end, and switches the target back to memory when it has read everything written.
 

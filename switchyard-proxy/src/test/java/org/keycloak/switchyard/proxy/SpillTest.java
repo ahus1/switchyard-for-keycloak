@@ -44,8 +44,10 @@ import org.keycloak.switchyard.proxy.SwitchyardEventStore.Stored;
 /** The queue's spill in the store, with a memory size of a few batches of 100 bytes (R-PRX-68 … R-PRX-70, R-PRX-78, R-PRX-79, R-PRX-86, R-DLV-10, R-TST-7). */
 class SpillTest {
 
+    /** The room the admission keeps for a read-back while a target may spill (D-273). */
+    private static final long HEADROOM = 16L * 1024 * 1024;
     private static final ClusterName TARGET = ClusterName.GREEN;
-    private static final Limits THREE = new Limits(300, 100_000, true);
+    private static final Limits THREE = new Limits(300, HEADROOM + 100_000, true);
 
     @TempDir
     Path dir;
@@ -158,7 +160,7 @@ class SpillTest {
 
     @Test
     void readsBackOnlyOnceMemoryIsBelowHalfAndThenUpToTheMemorySize() {
-        Limits four = new Limits(400, 100_000, true);
+        Limits four = new Limits(400, HEADROOM + 100_000, true);
         for (int i = 0; i < 8; i++) {
             putOk("u" + i, four);
         }
@@ -173,6 +175,60 @@ class SpillTest {
         await("the refill up to the memory size", () -> stats().memoryBytes() == 400);
         assertEquals(1, stats().spilledBatches());
         assertEquals(100, stats().spilledBytes());
+    }
+
+    // R-PRX-105, D-273: the admission keeps room for a read-back, so memory and files stay within the maximum while the spill is read back
+    @Test
+    void aFullSpillIsReadBackWithoutTheCountedBytesPassingTheMaximum() throws Exception {
+        int size = 1_000_000;
+        long max = HEADROOM + 6L * size;
+        Limits limits = new Limits(2L * size, max, true);
+        int accepted = 0;
+        while (store.store(batch(ClusterName.BLUE, "u" + accepted + "x".repeat(size - 10)), size, limits, false).accepted()) {
+            accepted++;
+        }
+        int total = accepted;
+        assertTrue(total > 3, "the spill holds batches beyond memory");
+        await("the writes", () -> stats().unreadBytes() >= (total - 2L) * size);
+        assertTrue(stats().openBytes() + HEADROOM <= max, "the admission keeps room for one batch of the read-back");
+
+        long highest = stats().openBytes();
+        int delivered = 0;
+        while (delivered < total) {
+            for (QueuedBatch claimed : store.claimNext(TARGET, 2)) {
+                complete(claimed.seqId());
+                delivered++;
+            }
+            // the reader refills in the background, and a refill counts the batches twice until their segment is deleted
+            Thread.sleep(50);
+            highest = Math.max(highest, stats().openBytes());
+        }
+        assertTrue(highest <= max, "the counted bytes reached " + highest + " of " + max);
+    }
+
+    // R-PRX-105: a refill can take more memory than the batches delivered freed, so the reader loads a record only while it fits within the maximum
+    @Test
+    void theReaderLoadsNoSpilledRecordThatWouldTakeTheQueuePastTheMaximum() throws Exception {
+        long mib = 1024 * 1024;
+        long first = 15 * mib;
+        long large = 16 * mib;
+        long max = first + 2 * large + 2 * SpillCipher.OVERHEAD + HEADROOM + 4096;
+        Limits limits = new Limits(30 * mib, max, true);
+        assertTrue(store.store(batch(ClusterName.BLUE, "a" + "x".repeat((int) first - 300)), first, limits, false).accepted());
+        assertTrue(store.store(batch(ClusterName.BLUE, "b" + "x".repeat((int) large - 300)), large, limits, false).accepted());
+        assertTrue(store.store(batch(ClusterName.BLUE, "c" + "x".repeat((int) large - 300)), large, limits, false).accepted());
+        await("the writes", () -> stats().unreadBytes() >= 2 * (large - 300));
+        assertEquals(2, stats().spilledBatches());
+
+        complete(store.claimNext(TARGET, 1).getFirst().seqId());
+        long highest = 0;
+        for (int i = 0; i < 20; i++) {
+            Thread.sleep(25);
+            highest = Math.max(highest, stats().openBytes());
+        }
+        assertTrue(highest <= max, "the counted bytes reached " + highest + " of " + max);
+        deliver(TARGET, 2);
+        assertEquals(0, stats().spilledBatches());
     }
 
     private long bytesOnDisk() throws IOException {
@@ -214,7 +270,7 @@ class SpillTest {
         assertEquals(0, stats().spilledBatches());
         assertTrue(store.store(batch(ClusterName.GREEN, "y"), 100, noSpill, false).accepted(), "each target has its own limit");
 
-        Limits spill = new Limits(300, 700 + 4 * SpillCipher.OVERHEAD, true);
+        Limits spill = new Limits(300, HEADROOM + 700 + 4 * SpillCipher.OVERHEAD, true);
         putOk("s1", spill);
         assertEquals(1, stats().spilledBatches(), "the memory is full, so the batch spills");
         // the call that says the target may not spill is bounded by the memory size, over all queued bytes
@@ -269,8 +325,8 @@ class SpillTest {
     void theWriterWritesNoRecordThatWouldPassTheMaximumEvenWhenAdmissionReservedLess() throws Exception {
         List<FailedBatch> reported = new CopyOnWriteArrayList<>();
         store.onWriteFailed((target, failed) -> reported.add(failed));
-        Limits limits = new Limits(0, 100, true);
-        long seqId = store.store(batch(ClusterName.BLUE, "u"), 1, limits, false).seqIdOrThrow();
+        Limits limits = new Limits(0, HEADROOM + 100, true);
+        long seqId = store.store(batch(ClusterName.BLUE, "u".repeat((int) HEADROOM + 200)), 1, limits, false).seqIdOrThrow();
 
         await("the failure", () -> !reported.isEmpty());
         assertEquals(seqId, reported.getFirst().seqId());
@@ -302,8 +358,8 @@ class SpillTest {
         List<FailedBatch> reported = new CopyOnWriteArrayList<>();
         store.onWriteFailed((target, failed) -> reported.add(failed));
         // the real records are larger than their nominal 100 bytes, so the writes get room, and admission is checked against a tight maximum
-        Limits limits = new Limits(300, 100_000, true);
-        Limits tight = new Limits(300, 500 + 2 * SpillCipher.OVERHEAD, true);
+        Limits limits = new Limits(300, HEADROOM + 100_000, true);
+        Limits tight = new Limits(300, HEADROOM + 500 + 2 * SpillCipher.OVERHEAD, true);
         List<Long> stored = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             stored.add(putOk("u" + i, limits));
@@ -355,8 +411,8 @@ class SpillTest {
         assertEquals(0, stats().spilledBatches());
         assertEquals(0, stats().spilledBytes());
         await("the files deleted", () -> files().isEmpty());
-        long again = putOk("u9", new Limits(100, 100_000, true));
-        long spilledAgain = putOk("u10", new Limits(100, 100_000, true));
+        long again = putOk("u9", new Limits(100, HEADROOM + 100_000, true));
+        long spilledAgain = putOk("u10", new Limits(100, HEADROOM + 100_000, true));
         assertEquals(List.of(again), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
         complete(again);
         await("the next episode reads back", () -> store.claimNext(TARGET, 10).stream().anyMatch(q -> q.seqId() == spilledAgain));
@@ -490,7 +546,7 @@ class SpillTest {
             }
             return channel.write(buffer, position);
         };
-        Limits two = new Limits(200, 100_000, true);
+        Limits two = new Limits(200, HEADROOM + 100_000, true);
         List<Long> expected = new ArrayList<>();
         for (String user : List.of("a", "b", "u")) {
             expected.add(store.store(batch(ClusterName.GREEN, user), 100, two, false).seqIdOrThrow());

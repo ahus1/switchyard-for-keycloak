@@ -123,6 +123,40 @@ class SegmentFilesTest {
         assertEquals(0, files.diskBytes());
     }
 
+    // R-PRX-105: a segment whose delete failed stays counted and the writer retries the delete at its next rollover
+    @Test
+    void aFailedDeleteKeepsTheSegmentCountedAndIsRetriedAtTheNextRollover() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        long record = OVERHEAD + 20;
+        SegmentFiles files = small(3 * record + 8);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            for (int i = 1; i <= 4; i++) {
+                files.append(i, bytes(20, i));
+            }
+            for (int i = 1; i <= 3; i++) {
+                assertEquals(i, reader.next().seqId());
+            }
+            assertTrue(dir.toFile().setWritable(false));
+            try {
+                assumeTrue(!Files.isWritable(dir), "the directory stays writable, as for a superuser");
+                assertEquals(4, reader.next().seqId());
+            } finally {
+                assertTrue(dir.toFile().setWritable(true));
+            }
+            assertTrue(Files.exists(dir.resolve("spill-BLUE-0.seg")));
+            assertEquals(4 * record, files.diskBytes(), "the segment's bytes stay counted while its file exists");
+
+            files.append(5, bytes(20, 5));
+            files.append(6, bytes(20, 6));
+            assertEquals(6 * record, files.diskBytes());
+            files.append(7, bytes(20, 7));
+
+            assertFalse(Files.exists(dir.resolve("spill-BLUE-0.seg")), "the rollover retried the delete");
+            assertEquals(4 * record, files.diskBytes());
+        }
+        files.deleteAll();
+    }
+
     @Test
     void recordLargerThanASegmentGetsASegmentOfItsOwn() throws Exception {
         SegmentFiles files = small(120);

@@ -144,7 +144,7 @@ class PurgeTest {
     void purgesTheSpilledBatchesAndTheParkedKeysAndAnswersWithTheirNumber() throws Exception {
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
-        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
         long first = 0;
         long last = 0;
         for (int i = 0; i < 4; i++) {

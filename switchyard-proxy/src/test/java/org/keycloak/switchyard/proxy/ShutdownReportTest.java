@@ -54,7 +54,7 @@ class ShutdownReportTest {
         try {
             var report = new ShutdownReport(store, new ObjectMapper(), states());
             assertEquals(List.of(), report.spillLines());
-            var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+            var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
             for (int i = 0; i < 5; i++) {
                 store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "u" + i), 100, limits, false);
             }

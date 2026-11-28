@@ -251,7 +251,7 @@ class ProxyMetricsTest {
         var spilling = new InMemoryEventStore(new InMemorySequencer(), clock, dir, new ObjectMapper().findAndRegisterModules());
         var resyncs = new java.util.concurrent.atomic.AtomicLong();
         var spillRegistry = new SimpleMeterRegistry();
-        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
         try {
             new ProxyMetrics(spillRegistry, "1.2.3", states, readiness, observed::get, spilling, config, clock,
                     (cluster, outcome) -> cluster == ClusterName.GREEN && outcome == ParkedKeyResync.Outcome.RETRIED ? resyncs.get() : 0L);
@@ -333,7 +333,7 @@ class ProxyMetricsTest {
     void lostKeysAreCountedPerSourceCluster() {
         var spilling = new InMemoryEventStore(new InMemorySequencer(), clock, dir, new ObjectMapper().findAndRegisterModules());
         var spillRegistry = new SimpleMeterRegistry();
-        var limits = new SwitchyardEventStore.Limits(300, 100_000, true);
+        var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
         try {
             new ProxyMetrics(spillRegistry, "1.2.3", states, readiness, observed::get, spilling, config, clock);
             for (int i = 0; i < 5; i++) {
