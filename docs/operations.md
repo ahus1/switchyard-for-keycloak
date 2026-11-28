@@ -1118,6 +1118,7 @@ Most symptoms are a delay that heals itself; a change is lost only when the prox
 | A user or an administrator reports an error with a reference, such as `(reference 3f9a2c1d)`; `writes.refused` above `0` | The proxy refused a write while Switchyard records, see [The freeze](#the-freeze). | Search the proxy's log for the reference to find the rule; make the edit after Switchyard sleeps, or [on both clusters](#an-urgent-edit-while-switchyard-records) if it is urgent. |
 | Proxy log `Refused an unknown write …` or `Forwarded an unknown write …`; `writes.unknown` not empty | A write to an endpoint that no rule classifies, such as one of your extensions. | Add a rule for it to the [rules file](#the-rules-file) and reload it. |
 | Cutover or capture answers `503`; proxy log `Cutover to … failed` | The proxy cannot write its state file. | See [A full state volume](#a-full-state-volume). |
+| The status shows a mode that names a cluster your users have not been working on | The proxy lost its state file, or started in the wrong initial mode. | See [A proxy that points at the wrong cluster](#a-proxy-that-points-at-the-wrong-cluster). |
 | `delivered` and the other counters back at `0`, or the proxy's log starts anew | The proxy restarted and lost its queue. | See [After a proxy restart](#after-a-proxy-restart). |
 | A Keycloak node of the recording cluster crashed | The batches of its last transactions may be lost without a log line. | See [A Keycloak node that dies](#a-keycloak-node-that-dies). |
 
@@ -1156,6 +1157,16 @@ To restart the migration, start a proxy with the same state file, or a new one i
 
 - while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
 - while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the proxy failed, or give up the rollback.
+
+### A proxy that points at the wrong cluster
+
+If the proxy's mode names a cluster that is not the one your users have been working on, for example after you lost the state file and the proxy started in the default initial mode, do not switch with a cutover.
+A cutover is refused while a cluster sleeps or a node does not record, also with `force`, because users would land on a cluster that lacks their changes. <!-- R-CAP-11 -->
+Instead, decide which cluster holds the current state of your users, and restart the proxy on it:
+
+1. Stop the proxy, and remove its [state file](#the-state-file), or start a new proxy on a new state directory.
+2. Start the proxy with `switchyard.initial-mode` set to `BLUE` or `GREEN`, the cluster that holds the current state, and check the status page.
+3. Continue as after a [crash of the proxy](#after-a-proxy-restart): the restart loses the queue, so clone again or resync the users who changed since.
 
 ### A full state volume
 
