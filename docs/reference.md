@@ -186,7 +186,7 @@ A refused write answers in the format that Keycloak uses for its own errors at t
 
 Dynamic client registration, the UMA protection API and the stream management of SSF answer `{"error":"temporarily_unavailable","error_description":"…"}` with the same text.
 A rule with its own media type and body answers that body, with each `{reference}` in it replaced by the reference.
-The reference stands for the rule, or for the key of an unknown write, and changes when the proxy restarts: search the proxy's log for it to find the rule, and turn on `DEBUG` for the category `org.keycloak.switchyard.proxy.WriteGate` to see each refused request with its method, path and caller.
+The reference stands for the rule, or for the key of an unknown write, and changes when the proxy restarts: search the proxy's log for it to find the rule, and turn on `DEBUG` for the category `org.keycloak.switchyard.proxy.freeze.WriteGate` to see each refused request with its method, path and caller.
 
 ## The rules file
 

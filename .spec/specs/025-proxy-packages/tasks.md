@@ -19,7 +19,8 @@ T-276 is done: `jdeps` on the compiled classes finds no reference that the plann
 T-277 is done: the move is one commit of 101 renames, and its message lists the members made `public` for tests alone; besides package lines, imports and modifiers, only `WriteGateTest`'s log category string follows `WriteGate`.
 The new order of the test classes showed that `StatusTest` left its stopped stub ready for the next test class; a commit before the move waits in its `@AfterAll` until the proxy sees `BLUE` not ready, without changing an assertion.
 T-278 is done: `ArchitectureTest` holds the six rules, and the code map has the section on the proxy's packages that their messages name; temporary classes made each rule fail once, with the importing and the imported class in its message.
-Next: T-279.
+T-279 is done: the operations guide and the reference name the new log categories, the release notes' Upgrading section has its line, and the code homes of the capability files, `configuration.md` included, name their packages; the accepted specs keep the names of their time.
+Next: T-280.
 
 ## Tasks
 
@@ -46,7 +47,7 @@ Next: T-279.
   Prerequisites: T-277.
   Done when: each rule is shown failing once on a temporary edit, reported with its message and then reverted, and the full verify is green.
 
-- [ ] **T-279 The docs of the new packages.**
+- [x] **T-279 The docs of the new packages.**
   The log categories in the operations guide and the reference, the release notes' Upgrading line (`R-DEV-30`); the code homes of the capability files; the citations of moved or renamed classes in the specs and the code comments, from a search for each class name of the plan's table.
   Prerequisites: T-277.
   Done when: no living document names a proxy class by its old category or a removed type, and `dev/ci.sh docs lint` passes.

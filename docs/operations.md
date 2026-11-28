@@ -573,11 +573,11 @@ Set the message with `switchyard.freeze.message`, for example to name a contact 
 The body names no rule, path or code, so a caller cannot learn more about your infrastructure than that a change is paused; the reference leads you to the rule in the proxy's log:
 
 ```text
-INFO  [org.keycloak.switchyard.proxy.WriteGate] (vert.x-eventloop-thread-1) Refused a write with STRUCTURAL_FREEZE by the rule "POST,PUT,PATCH,DELETE /admin/realms/{realm}/clients/**": 3 refused since the last line, reference 3f9a2c1d, caller={"azp":"security-admin-console","sid":"5a7b…","verified":false}
+INFO  [org.keycloak.switchyard.proxy.freeze.WriteGate] (vert.x-eventloop-thread-1) Refused a write with STRUCTURAL_FREEZE by the rule "POST,PUT,PATCH,DELETE /admin/realms/{realm}/clients/**": 3 refused since the last line, reference 3f9a2c1d, caller={"azp":"security-admin-console","sid":"5a7b…","verified":false}
 ```
 
 The proxy logs one line per rule and minute with the count, and the caller of one refusal from the token's unverified claims.
-To see each refused request with its method and path, raise the category `org.keycloak.switchyard.proxy.WriteGate` to `DEBUG`.
+To see each refused request with its method and path, raise the category `org.keycloak.switchyard.proxy.freeze.WriteGate` to `DEBUG`.
 The status JSON counts the refused writes per code since Switchyard last woke under `writes.refused`, and the status page shows the counts.
 
 ### Find unknown writes while Switchyard sleeps
@@ -586,7 +586,7 @@ The built-in rules know Keycloak's own endpoints, not those of your extensions, 
 While Switchyard sleeps, the proxy forwards an unknown write, counts it under its key, its method and path up to the provider's segment, and warns when the cluster did not answer `404` or `405`:
 
 ```text
-WARN  [org.keycloak.switchyard.proxy.WriteGate] (vert.x-eventloop-thread-1) Forwarded an unknown write "POST /admin/realms/{realm}/my-extension/…" while Switchyard sleeps: 12 since the last line, caller={"azp":"my-app","sid":"…","verified":false}; add a rule for it to the rules file before waking Switchyard
+WARN  [org.keycloak.switchyard.proxy.freeze.WriteGate] (vert.x-eventloop-thread-1) Forwarded an unknown write "POST /admin/realms/{realm}/my-extension/…" while Switchyard sleeps: 12 since the last line, caller={"azp":"my-app","sid":"…","verified":false}; add a rule for it to the rules file before waking Switchyard
 ```
 
 So keep the proxy in the traffic path asleep for a while before an upgrade, long enough for your applications' usual writes, and before you wake Switchyard:
@@ -1147,7 +1147,7 @@ After a restart, it keeps its mode, but its queue is empty: a restart loses the 
 On a graceful stop, the proxy logs one `WARN` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
 
 ```text
-WARN  [org.keycloak.switchyard.proxy.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
+WARN  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
 ```
 
 The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the proxy does not read the spill files.
@@ -1227,7 +1227,7 @@ The proxy retries a batch whose delivery fails with an error or a status other t
 When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches` among the latest 100, and logs the body to resync:
 
 ```text
-WARN  [org.keycloak.switchyard.proxy.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
+WARN  [org.keycloak.switchyard.proxy.queue.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
 Resync it once the cluster applies batches again; the later batches of the same users then proceed, and a switch in its closing step no longer waits for the batch.

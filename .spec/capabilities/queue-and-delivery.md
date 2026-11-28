@@ -8,7 +8,8 @@ These specs keep requirements of other capabilities and stay as they are; where 
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
-The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy`: the store's seam `SwitchyardEventStore` and its implementation `InMemoryEventStore` with `QueuedBatch`, `FailedBatch` and `TargetStats`; the delivery in `Deliverer` and `DeliveryWorker`; the spill in `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload` and `SpillCorruptException`; the shutdown's lines in `ShutdownReport`; and the purge's endpoint in `ManagementRoutes` ([code map](../../docs/development/code-map.md)).
+The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.queue`: the store's seam `SwitchyardEventStore` and its implementation `InMemoryEventStore` with `FailedBatch` and `TargetStats`; the delivery in `Deliverer` and `DeliveryWorker`; the spill in `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload` and `SpillCorruptException`, and the resync of parked keys in `ParkedKeyResync`; and the shutdown's lines in `ShutdownReport`.
+`QueuedBatch` sits in `….proxy.common`, and the purge's endpoint in `ManagementRoutes` in the root package ([code map](../../docs/development/code-map.md)).
 `InMemoryEventStore` also applies the rules at ingestion, which [Ingestion and nodes](ingestion-and-nodes.md) holds, and `ParkedKeyResync` is shared with [Apply and resync](apply-and-resync.md).
 
 ## Goal
