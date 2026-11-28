@@ -1,6 +1,6 @@
 # 024 Findings of the security review: tasks
 
-Status: draft.
+Status: accepted.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the spill's summary first, as the shutdown's report and the failed batches build on the store it changes, then the other fixes, and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -14,8 +14,8 @@ The end-to-end change of `FederatedUsersIT` in T-268 runs in the main loop.
 
 ## Handover
 
-The tasks are drafted and wait for review.
-Next: T-267.
+The tasks are accepted.
+Next: T-267, with T-271 and T-272 in parallel.
 
 ## Tasks
 
