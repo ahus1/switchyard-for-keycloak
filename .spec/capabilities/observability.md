@@ -186,8 +186,8 @@ Those that do are under their requirement.
 | `R-MET-7` | `GuardTest` or `RaceGuardIT`, whichever holds the lock already |
 | `R-MET-8` | `ApplyIT` |
 | `R-MET-9`, `R-MET-17`, `R-MET-20` | `ManagementMetricsTest` (proxy, Quarkus test: path on the management port, no secret, no HTTP metrics), `MetricsIT` |
-| `R-MET-10`, `R-MET-11`, `R-MET-12` | `InMemoryEventStoreTest` (fresh mark), `DelivererTest`, `ProxyMetricsTest` |
-| `R-MET-13`, `R-MET-14`, `R-MET-15`, `R-MET-16` | `ProxyMetricsTest`, `RequestHoldTest`, `WriteGateTest` |
+| `R-MET-10`, `R-MET-11`, `R-MET-12` | `InMemoryEventStoreTest` (fresh mark), `DelivererTest`, `QueueMetricsTest` |
+| `R-MET-13`, `R-MET-14`, `R-MET-15`, `R-MET-16` | `StateMetricsTest`, `IngestionMetricsTest`, `RequestHoldTest`, `WriteGateTest` |
 | `R-MET-19` | `SwitchyardMetricsTest` (no-op without a registry) |
 | `R-MET-21`, `R-MET-22`, `R-TST-5` | `MetricsIT`, review in the sandbox |
 | `R-SBX-24`, `R-SBX-25` | `SandboxIT` |

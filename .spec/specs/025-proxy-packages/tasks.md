@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: approved.
+Status: done, awaiting acceptance.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -24,7 +24,8 @@ T-280 is done: `R-DEV-23` … `R-DEV-30` and their decisions `D-291` … `D-297`
 After T-280, the maintainer asked for one metrics class per package instead of `ProxyCounters`; the spec, the plan and `D-293` are revised, and T-281 and T-282 implement and review it.
 The maintainer approved the revision.
 T-281 is done: five metrics classes, one per package, register their meters, `ProxyMetrics` keeps the build info, and `ProxyCounters` is gone; the check of the rendered names moved to `QueueMetricsTest`, as the plan now says; the full verify took 6:06 with 584 proxy tests.
-Next: T-282.
+T-282 is done: the code map lists each metrics class in its package and names `CaptureRounds` as the example of an interface in `common`, the verification table of `observability.md` names each meter class's test, and `R-DEV-23` and `D-293` in the developer guide follow the revision; no living document names `ProxyCounters`, and the release notes need no line, as the metric names do not change.
+Next: the maintainer's acceptance.
 Open questions: none.
 
 ## Tasks
@@ -68,7 +69,7 @@ Open questions: none.
   Prerequisites: T-280.
   Done when: no main class refers to `ProxyCounters`, `ArchitectureTest` passes unchanged, `ManagementMetricsTest` passes unchanged, the proxy's test count is the 584 of T-278, and the full verify is green.
 
-- [ ] **T-282 Closing review of the revision.**
+- [x] **T-282 Closing review of the revision.**
   The code map's table and its example of an interface in `common`; the verification table of `observability.md`; `R-DEV-23` and `D-293` as folded into `developer-guide.md`; a search for `ProxyCounters` and `ProxyMetrics` in the living documents.
   Prerequisites: T-281.
   Done when: no living document names `ProxyCounters`, `dev/ci.sh docs lint` passes, and the spec, plan and tasks are done and awaiting acceptance.

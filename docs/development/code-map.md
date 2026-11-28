@@ -16,8 +16,8 @@ The [architecture guide](../architecture.md) explains the concepts; this page sa
 | | `….spi.apply` | The endpoint that applies a peer's batch, and one writer per kind of data, with the echo-loop guard. |
 | | `….spi.resync` | The admin endpoint that resends batches Keycloak could not send. |
 | | `src/stub/java` | Interfaces of newer Keycloak versions that the extension compiles against and leaves out of its JAR. |
-| `switchyard-proxy` | `org.keycloak.switchyard.proxy` | What reads or wires every capability: the management routes, the preflight check, the status response and its advice, the bean producers, the recorder of the lifecycle and the meters in `ProxyMetrics`. [The proxy's packages](#the-proxys-packages) lists the classes of each package and the imports allowed between them. |
-| | `….proxy.common` | What several capabilities use: the options, the HTTP clients, the readiness of the clusters, the sequencer's interface, the bearer secrets, tracing, and the interfaces `ProxyCounters` and `CaptureRounds` through which the capabilities reach the root package. |
+| `switchyard-proxy` | `org.keycloak.switchyard.proxy` | What reads or wires every capability: the management routes, the preflight check, the status response and its advice, the bean producers, the recorder of the lifecycle and the build info meter in `ProxyMetrics`; each capability package registers its own meters in a metrics class, such as `QueueMetrics`. [The proxy's packages](#the-proxys-packages) lists the classes of each package and the imports allowed between them. |
+| | `….proxy.common` | What several capabilities use: the options, the HTTP clients, the readiness of the clusters, the sequencer's interface, the bearer secrets, tracing, and the interface `CaptureRounds` through which `freeze` reaches `CaptureMonitor` in `ingestion`. |
 | | `….proxy.state` | The persisted state and its timeline, and the readiness check that the state is read. |
 | | `….proxy.queue` | The queue, its delivery to each cluster in order, and its spill: the indexes, chains and ended futures in `InMemoryEventStore`, the files in `SegmentFiles`, their encryption in `SpillCipher`, a record's plaintext in `SpillPayload`, the directory in `SpillDirectory` and the resync of parked keys in `ParkedKeyResync`. |
 | | `….proxy.freeze` | The write gate that enforces the freeze, with the built-in and the operator's rules. |
@@ -37,16 +37,17 @@ A capability's readiness check sits in its package, and each test sits in the pa
 
 | Package | Classes | May import |
 |---|---|---|
-| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, `ProxyCounters`, `CaptureRounds`, `ObservedCapture`, `Blocker` | no other package of the proxy |
-| `state` | `StateStore`, `FileStateStore`, `InMemoryStateStore`, `Timeline`, `StateReadiness` | `common` |
-| `queue` | `SwitchyardEventStore`, `InMemoryEventStore`, `Deliverer`, `DeliveryWorker`, `FailedBatch`, `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload`, `SpillCorruptException`, `ShutdownReport`, `TargetStats`, `ParkedKeyResync` | `common`, `state` |
-| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules` | `common`, `state` |
-| `routing` | `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun`, `Cutover`, `ForcedCutover`, `RoutingReadiness` | `common`, `state`, `queue`, `freeze` |
-| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, `CaptureReadiness` | `common`, `state`, `queue`, `freeze`, `routing` |
+| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, `CaptureRounds`, `ObservedCapture`, `Blocker` | no other package of the proxy |
+| `state` | `StateStore`, `FileStateStore`, `InMemoryStateStore`, `Timeline`, `StateReadiness`, `StateMetrics` | `common` |
+| `queue` | `SwitchyardEventStore`, `InMemoryEventStore`, `Deliverer`, `DeliveryWorker`, `FailedBatch`, `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload`, `SpillCorruptException`, `ShutdownReport`, `TargetStats`, `ParkedKeyResync`, `QueueMetrics` | `common`, `state` |
+| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, `FreezeMetrics` | `common`, `state` |
+| `routing` | `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun`, `Cutover`, `ForcedCutover`, `RoutingReadiness`, `RoutingMetrics` | `common`, `state`, `queue`, `freeze` |
+| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, `CaptureReadiness`, `IngestionMetrics` | `common`, `state`, `queue`, `freeze`, `routing` |
 | the root package | `ManagementRoutes`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, `ProxyMetrics` | every package |
 
 No capability imports the root package, and the capability packages have no cycles.
-When a capability needs something of the root package, such as a meter, an interface in `common` stands between them, as `ProxyCounters` does for `ProxyMetrics`.
+A capability's meters sit in its package's metrics class, which its classes inject to count.
+When a package needs something from a package that the order puts after it, an interface in `common` stands between them, as `CaptureRounds` does for `CaptureMonitor`.
 `ArchitectureTest` in the proxy's root test package checks these rules, and its message names the importing and the imported class.
 
 When a change needs an import that the table does not allow, ask the maintainer, with the classes and the reason, whether the code moves or the rule changes.
