@@ -139,8 +139,15 @@ Changes that happen while the proxy is unreachable, or while its queue is full b
 The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue, in memory and on disk; a graceful stop logs how many batches each cluster loses, and then the administrator clones the database again or resyncs the users who changed.
 
 **What are we deliberately not doing yet?**
-Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
-Comparing tokens or HTTP responses between versions is a later extension; the design leaves room for it but does not build it.
+Switchyard switches all users at once, and leaves these directions for later:
+
+- Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
+- Canary routing: the proxy sends chosen users, applications or sessions to the new version before the switch, while everyone else stays on the old one.
+  Application teams try the new version with real logins, and return to the old one without logging in again if something breaks.
+- Comparing the two versions: the proxy sends the same requests to both clusters and compares the tokens and responses they return.
+  A claim that a mapper now fills differently, or an error that changed, shows up before any user meets it; the design leaves room for it.
+
+The [roadmap](../.spec/roadmap.md#not-scheduled) lists these with what they would cost.
 
 **When can I download a release?**
 Now: the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) hold each version's extension and proxy, with their checksums and SBOMs ([007 spec](../.spec/specs/007-release/spec.md)).

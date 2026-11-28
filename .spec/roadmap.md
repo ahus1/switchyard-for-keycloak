@@ -43,8 +43,11 @@ Milestones:
 - Superseded snapshots skipped in the queue, so it holds less and a target catches up faster after a spill ([018](specs/018-queue-spill/spec.md)): a `SESSION_SYNC` or `USER_UPSERT` is a full snapshot, and a later one of the same session in the same form, or of the same user, read under the race guard, supersedes the earlier ones for the same target.
   At ingest, the proxy drops the earlier snapshot from a queued batch not yet in delivery, as `R-PRX-24` does for logouts, so the memory fills later; on reading back from the spill, it skips a snapshot older than the latest queued for that session or user, kept in a map in memory of about 100 bytes per session or user, so a session refreshed every 5 minutes for 2 hours is delivered once instead of about 25 times; the spill's disk does not shrink, as segments are only appended.
   It needs a check that applying a snapshot loses nothing that an intermediate one carried, such as a removed client session, and a counter of superseded items for 011's metrics; a buffer of the last batches helps little, as a session's updates are minutes apart (user input).
-- Phase 2, differential token and HTTP analysis.
-  Leave room for it, but do not implement it.
+- Phase 2, differential token and HTTP analysis: before the switch, the proxy shows where the new version behaves differently for the deployment's own realms, clients and mappers, so an operator finds a changed claim, a changed default or a changed error response before a user does.
+  For token analysis, the proxy compares the claims of the tokens that both clusters issue for the same user and client, and ignores those that always differ, such as `iat`, `exp`, `jti` and the signature; for HTTP analysis, it sends a copy of a request to the cluster that does not serve and compares the responses, which it does not return to anyone.
+  A copy may only go to requests that change nothing, such as userinfo, introspection and discovery, as the standby cluster gets its state through replication alone, and a login or a token request would create a session there.
+  It complements canary routing: the comparison finds differences without involving users, and a canary lets chosen users find what a comparison cannot, such as a broken page in an application.
+  Leave room for it, but do not implement it (`C-13`, user input).
 
 Enhancements:
 
