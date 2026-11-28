@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -144,7 +145,18 @@ public interface StateStore {
 
         State cleared(Instant now, String by) {
             var entry = new Timeline.Entry(now, Timeline.Kind.CLEARED, null, null, by, null, null);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, new Timeline(List.of(entry), 0));
+            List<Timeline.Entry> kept = new ArrayList<>(List.of(entry));
+            if (mode.draining()) {
+                List<Timeline.Entry> entries = timeline.entries();
+                for (int i = entries.size() - 1; i >= 0; i--) {
+                    Timeline.Entry previous = entries.get(i);
+                    if (previous.kind() == Timeline.Kind.MODE || previous.kind() == Timeline.Kind.DEADLINE) {
+                        kept.add(previous);
+                        break;
+                    }
+                }
+            }
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, new Timeline(kept, 0));
         }
     }
 

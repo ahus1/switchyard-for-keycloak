@@ -691,17 +691,17 @@ public class ManagementRoutes {
 
     private void cutover(RoutingContext ctx) {
         synchronized (cutoverRun.stateChange()) {
-            changeMode(ctx, false);
+            changeMode(ctx, null);
         }
     }
 
-    /** @param entered the request waited in the entry step and now applies; it checks the refusals again and skips the entry step */
-    private void changeMode(RoutingContext ctx, boolean entered) {
+    /** @param entered the mode the request saw when it entered the entry step, or {@code null} for a request that did not wait; a request that waited applies only to that mode, checks the refusals again and skips the entry step */
+    private void changeMode(RoutingContext ctx, Mode entered) {
         Instant requestedAt = cutoverRun.now();
         String caller = caller(ctx);
         CutoverRequest request;
         try {
-            request = cutoverRequest(ctx, caller, !entered);
+            request = cutoverRequest(ctx, caller, entered == null);
         } catch (IllegalArgumentException e) {
             reject(ctx, e.getMessage());
             return;
@@ -716,10 +716,19 @@ public class ManagementRoutes {
         Mode current = modes.current().mode();
         boolean starts = !current.draining();
         Refusal refusal = new Refusal(ctx, "Cutover", caller, current + " -> " + next);
+        if (entered == null && cutoverRun.entering() != null) {
+            refusal.conflict(StatusCode.ENTRY_STEP_RUNNING, "the entry step of another cutover request toward " + cutoverRun.entering() + " is running",
+                    "wait for that request to finish, read the status, then request again");
+            return;
+        }
+        if (entered != null && entered != current) {
+            refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + current, "read the status and request again");
+            return;
+        }
+        Preflight.Result preflightResult = starts && CutoverCheck.ALLOWED.getOrDefault(current, Set.of()).contains(next) ? preflight.run() : null;
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
                 c -> CutoverCheck.backlogSpilled(store.stats(c), parkedKeyResync.running(c)));
-        boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
-        if (starts && allowed && refuseBlockingChecks(refusal, preflight.run())) {
+        if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {
             return;
         }
         if (!refusals.isEmpty()) {
@@ -747,7 +756,7 @@ public class ManagementRoutes {
             }
             return;
         }
-        if (starts && !force && !entered && enterEntryStep(ctx, refusal, caller, next, requestedAt)) {
+        if (starts && !force && entered == null && enterEntryStep(ctx, refusal, caller, current, next, requestedAt)) {
             return;
         }
         Mode result;
@@ -808,13 +817,8 @@ public class ManagementRoutes {
      * and otherwise waits without blocking until the batches queued now are applied or failed, then applies the request again.
      * Returns whether the request is answered or waits; call it under {@link CutoverRun#stateChange()}.
      */
-    private boolean enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode next, Instant requestedAt) {
+    private boolean enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode current, Mode next, Instant requestedAt) {
         ClusterName target = Routing.defaultCluster(next);
-        if (cutoverRun.entering() != null) {
-            refusal.conflict(StatusCode.ENTRY_STEP_RUNNING, "the entry step of another cutover request toward " + cutoverRun.entering() + " is running",
-                    "wait for that request to finish, read the status, then request again");
-            return true;
-        }
         Set<Long> queued = cutoverRun.pendingBatches(target).stream().map(QueuedBatch::seqId).collect(Collectors.toSet());
         if (queued.isEmpty()) {
             return false;
@@ -836,15 +840,20 @@ public class ManagementRoutes {
             vertx.cancelTimer(timer);
             vertx.<Void>executeBlocking(() -> {
                 synchronized (cutoverRun.stateChange()) {
-                    cutoverRun.endEntry();
                     if (gone) {
+                        cutoverRun.endEntry();
                         LOG.warnf("Cutover by %s to %s abandoned: the caller closed the connection during the entry step", caller, next);
                     } else if (remaining > 0) {
+                        cutoverRun.endEntry();
                         refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
                                 + " batches queued for " + target + " at the request were not applied within " + cutoverRun.entryLimit().toSeconds() + " seconds",
                                 "read the status for the queue and the failed batches of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
                     } else {
-                        changeMode(ctx, true);
+                        try {
+                            changeMode(ctx, current);
+                        } finally {
+                            cutoverRun.endEntry();
+                        }
                     }
                 }
                 return null;

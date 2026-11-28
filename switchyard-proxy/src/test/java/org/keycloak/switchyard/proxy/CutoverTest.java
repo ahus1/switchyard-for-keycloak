@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -76,6 +78,9 @@ class CutoverTest {
         volatile Promise<Void> gate;
         volatile CaptureState capture = CaptureState.RECORDING;
         volatile boolean acceptsCapture = true;
+        volatile Promise<Void> preflightGate;
+        volatile Runnable onPreflight;
+        final AtomicInteger preflights = new AtomicInteger();
 
         Stub(Vertx vertx, ClusterName name, int port) throws Exception {
             this.name = name;
@@ -85,7 +90,17 @@ class CutoverTest {
                     return;
                 }
                 if (request.path().equals("/realms/master/switchyard/preflight")) {
-                    request.response().setStatusCode(204).end();
+                    preflights.incrementAndGet();
+                    Runnable hook = onPreflight;
+                    if (hook != null) {
+                        hook.run();
+                    }
+                    Promise<Void> held = preflightGate;
+                    if (held == null) {
+                        request.response().setStatusCode(204).end();
+                    } else {
+                        held.future().onSuccess(v -> request.response().setStatusCode(204).end());
+                    }
                     return;
                 }
                 request.body().onSuccess(body -> {
@@ -557,6 +572,130 @@ class CutoverTest {
 
     private HttpResponse<String> forced(Mode mode, String drain) throws Exception {
         return cutoverBody("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain + "\",\"force\":true}");
+    }
+
+    private CompletableFuture<HttpResponse<String>> cutoverAsync(String body) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return cutoverBody(body);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    // R-PRX-101
+    @Test
+    void aForcedRequestDuringAnEntryStepIsRefusedAndARequestWhoseModeChangedMeanwhileIsRefused() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            queueHeldBatch();
+            var waiting = cutoverAsync("{\"mode\":\"GREEN\"}");
+            await(() -> cutoverRun.entering() == ClusterName.GREEN);
+            Refusals.assertRefusal(forced(Mode.GREEN, "0s"), 409, StatusCode.ENTRY_STEP_RUNNING, "entry step", "request again");
+            assertEquals(Mode.BLUE, modes.current().mode());
+
+            assertTrue(modes.compareAndSet(Mode.BLUE, Mode.GREEN, "test"));
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+            Refusals.assertRefusal(waiting.get(5, TimeUnit.SECONDS), 409, StatusCode.MODE_CHANGED_CONCURRENTLY, "now GREEN", "request again");
+            assertEquals(Mode.GREEN, modes.current().mode());
+            assertNull(cutoverRun.entering());
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.tryComplete();
+        }
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+    }
+
+    // R-DLV-19
+    @Test
+    void aBatchIngestedDuringThePreflightAfterTheEntryStepIsDeliveredBeforeItIsAnswered() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        Promise<Void> gate = Promise.promise();
+        Promise<Void> second = Promise.promise();
+        Promise<Void> preflightGate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            queueHeldBatch();
+            var waiting = cutoverAsync("{\"mode\":\"GREEN\"}");
+            await(() -> cutoverRun.entering() == ClusterName.GREEN);
+            int before = STUBS.get(ClusterName.BLUE).preflights.get();
+            STUBS.values().forEach(stub -> stub.preflightGate = preflightGate);
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+            await(() -> STUBS.get(ClusterName.BLUE).preflights.get() > before);
+            assertEquals(ClusterName.GREEN, cutoverRun.entering());
+
+            STUBS.get(ClusterName.GREEN).gate = second;
+            var ingested = ingestion.ingest(batchFrom(ClusterName.BLUE), 100);
+            assertFalse(ingested.isComplete());
+            assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+            STUBS.get(ClusterName.GREEN).gate = null;
+            second.complete();
+            await(ingested::isComplete);
+            assertEquals(DeliveryOutcome.APPLIED, ingested.result().outcome());
+            preflightGate.complete();
+            assertEquals(200, waiting.get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(Mode.DRAINING_TO_GREEN, modes.current().mode());
+        } finally {
+            STUBS.values().forEach(stub -> stub.preflightGate = null);
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.tryComplete();
+            second.tryComplete();
+            preflightGate.tryComplete();
+        }
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
+    }
+
+    // R-PRX-104
+    @Test
+    void aClusterThatBecomesNotReadyDuringThePreflightRefusesTheCutover() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        var green = STUBS.get(ClusterName.GREEN);
+        Promise<Void> preflightGate = Promise.promise();
+        green.onPreflight = () -> {
+            green.ready = false;
+            green.preflightGate = preflightGate;
+            vertx.setTimer(300, id -> preflightGate.complete());
+        };
+        try {
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLUSTER_NOT_READY, "GREEN", "request again");
+            assertEquals(Mode.BLUE, modes.current().mode());
+        } finally {
+            green.onPreflight = null;
+            green.preflightGate = null;
+            setReady(true, true);
+        }
+    }
+
+    // R-STA-24
+    @Test
+    void clearingTheTimelineDuringAForcedDrainKeepsTheDrainForcedAndShownAndTheClosingStepSkipsThePendingBatches() throws Exception {
+        setMode(Mode.BLUE);
+        setReady(true, true);
+        Promise<Void> gate = Promise.promise();
+        STUBS.get(ClusterName.GREEN).gate = gate;
+        try {
+            queueHeldBatch();
+            assertEquals(200, forced(Mode.GREEN, "2s").statusCode());
+            assertTrue(modes.current().forced());
+            modes.clearTimeline("test");
+            assertTrue(modes.current().forced());
+            assertEquals(List.of(Timeline.Kind.CLEARED, Timeline.Kind.MODE), kinds());
+            assertEquals(1L, modes.current().timeline().entries().get(1).forcedPending());
+            await(() -> modes.current().mode() == Mode.GREEN);
+            assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+        } finally {
+            STUBS.get(ClusterName.GREEN).gate = null;
+            gate.complete();
+        }
+        await(() -> store.stats(ClusterName.GREEN).inFlight() == 0 && store.stats(ClusterName.GREEN).pending() == 0);
     }
 
     @Test

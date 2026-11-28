@@ -14,7 +14,8 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 ## Handover
 
 T-260, T-262, T-263 and T-264 are done: the clocks gate the wake and the cutover at 2 seconds; a proxy without a state file freezes until the first capture reports; forms without a length are read and a disconnected hold frees its slot, while its registration on the batch stays until the batch ends, for T-266's limitation; the advice counts its backlog from `TargetStats`, and the spill keeps a 16 MiB headroom for its read-back.
-Next: T-261, one cutover request at a time and the cleared timeline.
+T-261 is done: one cutover request at a time, and a cleared timeline keeps the drain's entry.
+Next: T-265, the missing tests.
 
 ## Tasks
 
@@ -36,7 +37,7 @@ Next: T-261, one cutover request at a time and the cleared timeline.
   `Preflight.CLOCK_TOLERANCE_MILLIS` at 2 seconds, `refuseBlockingChecks` with `CLOCK_DIFFERS`, and the advice's blocker (`R-PRE-17`, `D-276`); the reference's code and the operations guide.
   Done when: the plan's `PreflightTest`, `CutoverTest` and `AdviceTest` cases for `R-PRE-17` pass, and the full verify is green.
 
-- [ ] **T-261 One cutover request at a time, and the cleared timeline.**
+- [x] **T-261 One cutover request at a time, and the cleared timeline.**
   The refusals `ENTRY_STEP_RUNNING` and `MODE_CHANGED_CONCURRENTLY`, the order of `changeMode` and `endEntry`, and the preflight before the refusals (`R-PRX-101`, `R-DLV-19`, `R-PRX-104`, `D-271`); `State.cleared` keeps the drain's entry (`R-STA-24`, `D-272`); the reference's code.
   Prerequisites: T-260, as both change `ManagementRoutes.changeMode`.
   Done when: the plan's `CutoverTest` cases for `R-PRX-101`, `R-DLV-19`, `R-PRX-104` and `R-STA-24` pass, and the full verify is green.
