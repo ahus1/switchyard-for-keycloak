@@ -31,6 +31,7 @@ import org.keycloak.switchyard.common.ClusterName;
  * or does not answer, with the delivery's backoff between attempts (R-CAP-8, R-CAP-9, D-78).
  * It reports each answer to the {@link ReadinessMonitor} (R-DLV-11).
  * While the desired state is unknown, it pushes nothing and adopts the state from the reports (R-PRX-29).
+ * It tells when the first round of reports is done, which a proxy without a state file waits for (R-PRX-100).
  */
 @ApplicationScoped
 @Startup
@@ -56,6 +57,8 @@ public class CaptureMonitor {
         int failures;
         // whether the cluster has stored the proxy's own state since the proxy started
         boolean pushed;
+        // whether the first read has answered or failed and the adoption it led to has run
+        volatile boolean firstReportDone;
     }
 
     private final Vertx vertx;
@@ -117,6 +120,14 @@ public class CaptureMonitor {
         return clusters.get(cluster).observed;
     }
 
+    /**
+     * Whether every cluster has answered or failed its first capture report and the proxy has adopted what it learned, so a proxy
+     * that started without a state file knows whether any cluster records (R-PRX-100, D-270).
+     */
+    public boolean firstRoundDone() {
+        return clusters.values().stream().allMatch(cluster -> cluster.firstReportDone);
+    }
+
     /** Sends the desired capture state to both clusters at once and completes when both have answered or failed; it never fails. */
     Future<Void> pushAll() {
         return Future.all(Arrays.stream(ClusterName.values()).map(name -> {
@@ -139,7 +150,9 @@ public class CaptureMonitor {
         }
         exchange(name, push ? desired : null).onComplete(result -> {
             if (desired == null) {
-                adopt();
+                adopt().onComplete(done -> clusters.get(name).firstReportDone = true);
+            } else {
+                clusters.get(name).firstReportDone = true;
             }
             if (!closed) {
                 vertx.setTimer(Math.max(1, config.readiness().interval().toMillis()), id -> tick(name));
@@ -251,7 +264,7 @@ public class CaptureMonitor {
      * Adopts RECORDING as soon as a cluster reports it, and SLEEPING once every cluster has answered and none records, so a cluster
      * that records and starts later is never put to sleep by an early answer of the other one (R-PRX-29).
      */
-    private void adopt() {
+    private Future<Void> adopt() {
         boolean all = true;
         boolean recording = false;
         for (ClusterName name : ClusterName.values()) {
@@ -260,10 +273,10 @@ public class CaptureMonitor {
             recording |= report != null && report.record().state() == CaptureState.RECORDING;
         }
         if (!recording && !all) {
-            return;
+            return Future.succeededFuture();
         }
         CaptureState adopted = recording ? CaptureState.RECORDING : CaptureState.SLEEPING;
-        vertx.executeBlocking(() -> {
+        return vertx.executeBlocking(() -> {
             try {
                 if (states.adoptCapture(adopted, "adoption", operatorRules == null ? null : operatorRules.hash().orElse(null))) {
                     LOG.infof("Adopted the capture state %s from the reports of the clusters", adopted);
@@ -272,6 +285,6 @@ public class CaptureMonitor {
                 LOG.warnf("Cannot write the adopted capture state %s, the proxy retries: %s", adopted, e.getMessage());
             }
             return null;
-        }, false);
+        }, false).<Void>mapEmpty().otherwiseEmpty();
     }
 }

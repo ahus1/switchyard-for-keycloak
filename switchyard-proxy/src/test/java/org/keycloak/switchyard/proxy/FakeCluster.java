@@ -22,6 +22,8 @@ final class FakeCluster {
     volatile CaptureState state;
     volatile boolean stored;
     volatile boolean acceptsCapture = true;
+    /** The capture endpoint answers once this completes. */
+    volatile CompletableFuture<Void> hold = CompletableFuture.completedFuture(null);
     final List<CaptureState> posts = new CopyOnWriteArrayList<>();
     final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
     volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
@@ -71,9 +73,9 @@ final class FakeCluster {
                     }
                 }
                 String record = stored ? "{\"state\":\"" + state + "\",\"storedAt\":1}" : "{\"state\":\"" + state + "\"}";
-                request.response().putHeader("Content-Type", "application/json").end(
-                        "{\"cluster\":\"" + name + "\",\"record\":" + record + ",\"stored\":" + stored
-                                + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000}");
+                String answer = "{\"cluster\":\"" + name + "\",\"record\":" + record + ",\"stored\":" + stored
+                        + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000}";
+                hold.thenRun(() -> request.response().putHeader("Content-Type", "application/json").end(answer));
             });
         }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }

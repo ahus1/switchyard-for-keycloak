@@ -46,6 +46,9 @@ public class WriteGate {
     StateStore modes;
 
     @Inject
+    CaptureMonitor captures;
+
+    @Inject
     WriteStats stats;
 
     @Inject
@@ -132,7 +135,9 @@ public class WriteGate {
         if (forms.isEmpty()) {
             return Future.succeededFuture();
         }
-        boolean recording = modes.current().capture() == CaptureState.RECORDING;
+        CaptureState capture = modes.current().capture();
+        // without a state file, the freeze holds until the first round of reports has told whether a cluster records (R-PRX-100)
+        boolean recording = capture == CaptureState.RECORDING || capture == null && !captures.firstRoundDone();
         WriteRules.Rule frozen = null;
         WriteRules.Rule membersCandidate = null;
         String unknown = null;

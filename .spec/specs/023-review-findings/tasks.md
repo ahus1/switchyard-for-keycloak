@@ -41,7 +41,7 @@ Next: T-260, the clocks gate the wake and the cutover, for a Sonnet sub-agent; T
   Prerequisites: T-260, as both change `ManagementRoutes.changeMode`.
   Done when: the plan's `CutoverTest` cases for `R-PRX-101`, `R-DLV-19`, `R-PRX-104` and `R-STA-24` pass, and the full verify is green.
 
-- [ ] **T-262 The startup freeze.**
+- [x] **T-262 The startup freeze.**
   `CaptureMonitor`'s first round, `WriteGate` and `ProxyReadiness` without a state file (`R-PRX-100`, `D-270`); the architecture guide's section on the freeze and the reference's readiness.
   Done when: the plan's `CaptureAdoptionTest` and `WriteGateTest` cases pass, and the full verify is green.
 
