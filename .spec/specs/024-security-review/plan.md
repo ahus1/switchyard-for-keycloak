@@ -70,7 +70,7 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - `StatusTest`: `failedBatchesOmitted` appears and the verdict holds while only omitted batches are open.
 - `ShutdownReportTest` (`R-DLV-9`, `R-PRX-52`): one line per target that counts the batches in memory, in delivery and spilled with their range, age and parked keys, and no line that names a batch, a user or a resync body.
 - `FederatedUsersIT`: the restart's test checks that the shutdown line of `GREEN` counts the queued and the in-flight batch, and resyncs the user by its ID, as the remedy says.
-- The tests that called `pendingSeqIds` or `inFlightSeqIds` (`D-281`): `PurgeTest`, `InMemoryEventStoreTest` and `DeliveryTest` check `open(target)` and `stats(target)` instead; `IngestionTest` counts the backlog from the stats; `EventStoreEquivalenceTest` picks its batches from the oracle's own methods and compares `open` and the stats, as it does already.
+- The tests that called `pendingSeqIds` or `inFlightSeqIds` (`D-281`): `PurgeTest`, `InMemoryEventStoreTest` and `DeliveryTest` check `open(target)` and `stats(target)` instead; `IngestionTest` counts the backlog from the stats; `EventStoreEquivalenceTest` tracks the `seqId`s it claimed, drops them on complete and release, and picks a batch in flight from them and a pending one from the rest of the oracle's `open`, both within `open`, as a purge, a logout or a sleep removes batches; it compares `open` and the stats, as it does already.
 - `EventStoreEquivalenceTest`: its random steps include more than 100 failures and the clearing.
 - `DeliveryTest` (`R-PRX-108`): the backoff doubles with each failed attempt of a batch, from the count the claimed batch carries, and a new batch starts at the initial backoff; the review of `Deliverer`, which holds no map per batch.
 - `InMemoryEventStoreTest` (`R-PRX-108`): `release` counts the failed attempts in the claimed batch, and a purge, a logout that empties the batch and a sleep leave no entry behind.
@@ -96,7 +96,7 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - **D-280** A spill record's header carries the batch's size and its time of acceptance next to its `seqId`, in plain text and authenticated as the encryption's associated data.
   Why: the reader reads them without decrypting the record; they tell no more than the record's length and the file's times already do.
   Alternative: in the encrypted payload, rejected as the peek would then read and decrypt the whole record.
-- **D-281** The store drops `pendingSeqIds` and `inFlightSeqIds`; the oracle `InMemoryEventStoreReference` keeps both as its own methods.
+- **D-281** The store drops `pendingSeqIds` and `inFlightSeqIds`; so does the oracle `InMemoryEventStoreReference`, as the equivalence test tracks its claims itself.
   Why: no main code calls `pendingSeqIds`, and the shutdown's report, the only caller of `inFlightSeqIds`, no longer lists batches (`D-286`); the tests can check `open` and the stats instead, and listing the spilled batches needs the per-batch data that `R-PRX-106` removes or a read of the files (user input).
   Alternative: listing only the batches in memory and those handed to the writer, rejected as a partial list misleads its next caller.
 - **D-282** The list of failed batches keeps the order in which they failed and drops the earliest failure when it is full.
