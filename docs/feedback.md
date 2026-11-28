@@ -31,6 +31,11 @@ Tell us:
 - whether you keep the rollback for hours or for days after a switch, and what makes you sure you won't need it;
 - which edits you could not postpone for that long, so we know which kind to capture first: clients, for example a new application, a changed redirect URI or a rotated client secret, or roles and groups, for example access granted to a new team, or another kind such as identity providers or authentication flows.
 
+## Does the clock check refuse on clocks you keep in sync?
+
+The proxy refuses to wake Switchyard or start a cutover while a Keycloak node's clock differs from its own by more than 2 seconds, as a cluster then refuses batches that it would apply too late (see the [preconditions](operations.md#preconditions)). <!-- D-276 -->
+Tell us whether the check refused while your clocks were in sync with NTP, for example on virtual machines that pause, and by how much they differed.
+
 ## Do the dashboard and the alerts fit how you run an upgrade?
 
 The combined dashboard has the data source and the target as variables, and the example alerts have thresholds that are starting points, such as 60 seconds for the oldest queued batch and 1% of the sends timing out (roadmap: [metrics](../.spec/roadmap.md#done), [011](../.spec/specs/011-metrics/spec.md)).

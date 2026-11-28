@@ -19,6 +19,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - A developer guide for contributors without the history ([014](specs/014-developer-guide/spec.md)).
 - Slides as code for developer relations: a 3-minute elevator pitch, a 13-minute deck for decision makers and a 26-minute conference talk with a live demo, in the logo's style, built and exported in CI ([020](specs/020-slides/spec.md)).
 - The cutover takes its values in a JSON body, as the capture and purge calls do; release 1.0 removes the query parameters, which log a warning until then (`R-PRX-89`, [022](specs/022-cutover-body/spec.md)).
+- The findings of a code review: the target applies one user's batches in the proxy's order, a snapshot clears what the source cleared, the clocks gate the wake and the cutover, and one cutover request runs at a time ([023](specs/023-review-findings/spec.md)).
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 ## Milestone 2, hardening: remaining parts

@@ -27,7 +27,8 @@ When you hit a new one, add it here in the same change.
 - **Symptom:** with several nodes per cluster, `GREEN` ends with a different user or session than `BLUE`, rarely and only under concurrency.
 - **Cause:** two nodes commit changes to the same user or session, and their batches reach the proxy in a different order than the commits.
 - **Resolution:** a race guard after commit locks the user's and the sessions' rows, without waiting, before it sends the batch, so batches leave in commit order; a user without a stored row is locked through its federated row ([spike](../spike-multi-node-race.md), `D-37`, `D-38`, `D-99`).
-  The extended profile's multi-node test repeats the race.
+  The apply on the target locks the same rows first and refuses a batch past the time in its `Switchyard-Apply-By` header, so a retried batch cannot overwrite a later one (`D-265`).
+  The extended profile's multi-node test repeats the race, and checks that `GREEN` ends with the value that `BLUE` committed last (`D-277`).
 
 ## A cloned cluster joins the original
 
@@ -46,3 +47,10 @@ When you hit a new one, add it here in the same change.
 - **Symptom:** a test that holds a row of the target's database to build a backlog, as `holdInDatabase` does, sees a device approval or a CIBA callback applied at once, so the request it wants held is not.
 - **Cause:** single-use records live in Infinispan, so their apply takes no row lock in the database.
 - **Resolution:** pause the target's container for less than the hold timeout instead, as `FlowsIT`'s holds do with `KeycloakNode.pause()`; the delivery and the readiness check wait, and resume when it is unpaused.
+
+## A used refresh token works again within the same second
+
+- **Symptom:** with refresh token rotation and `refreshTokenMaxReuse` 0, a test that expects a used refresh token to be refused sees it accepted, now and then.
+- **Cause:** Keycloak refuses a used token only when it was issued before the client session's last refresh, and compares both in whole seconds; within the same second it takes the used token for the current one and accepts it.
+- **Resolution:** wait for the next second before the refresh that replaces a token the test later expects to be refused, as `FlowsIT.rotatedRefreshTokensSurviveASwitchAndARollback` does.
+  A refused reuse also detaches the client's session, so a test that checks a refusal and then refreshes the same session needs a second sign-in.
