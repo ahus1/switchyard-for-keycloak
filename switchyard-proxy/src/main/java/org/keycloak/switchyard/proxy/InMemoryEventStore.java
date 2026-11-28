@@ -307,6 +307,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             supersede(origin, logouts);
         }
         SwitchyardBatch stored = dropSuperseded(origin, queue, incoming);
+        if (stored.items().isEmpty() && !incoming.items().isEmpty()) {
+            // R-PRX-25, R-PRX-84: a batch that lost its last item to a logout takes neither a seqId nor a delivery
+            if (split != null) {
+                applySplit(origin, batch, split, logged);
+            }
+            return Stored.parkedAll();
+        }
         long seqId = sequencer.next();
         Set<String> keys = keys(incoming);
         if (toSpill) {

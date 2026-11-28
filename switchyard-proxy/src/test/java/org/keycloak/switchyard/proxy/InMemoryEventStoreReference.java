@@ -266,6 +266,12 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             supersede(origin, logouts);
         }
         SwitchyardBatch stored = dropSuperseded(origin, queue, incoming);
+        if (stored.items().isEmpty() && !incoming.items().isEmpty()) {
+            if (split != null) {
+                applySplit(origin, batch, split, logged);
+            }
+            return Stored.parkedAll();
+        }
         long seqId = sequencer.next();
         Set<String> keys = keys(incoming);
         if (toSpill) {

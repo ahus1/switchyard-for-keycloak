@@ -43,7 +43,7 @@ import org.keycloak.switchyard.proxy.SwitchyardEventStore.Limits;
  * <li>R-PRX-90 and R-PRX-94: a batch that loses its last item to a logout stays queued and empty in the reference and is delivered, and the store ends it
  * at once; {@link #endEmptied} ends exactly those batches in the reference too,
  * right after the ingest that emptied them and without counting them as delivered, so nothing else is left out of the comparison.
- * A batch that arrives empty after the drops of R-PRX-25 is queued by both and is not touched.
+ * A batch that arrives empty after the drops of R-PRX-25 is not queued by either (R-PRX-84), and neither takes a seqId for it.
  * <li>D-263: {@code fresh} (R-MET-11) is true when the ready set holds a batch or a batch is in backoff, and the reference also counts a batch that
  * waits behind one in delivery through another key, so it marks fewer batches fresh; {@link #fresh} accepts exactly a reference's {@code false}
  * against the store's {@code true}, and nothing else.

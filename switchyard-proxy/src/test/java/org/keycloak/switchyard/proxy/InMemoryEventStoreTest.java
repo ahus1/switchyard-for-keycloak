@@ -716,9 +716,12 @@ class InMemoryEventStoreTest {
         assertEquals(items(snapshot), itemsOf(ClusterName.BLUE, claimed));
         assertEquals(0, store.stats(ClusterName.BLUE).droppedItems());
 
-        long late = store.store(itemBatch(ClusterName.GREEN, snapshot));
-        assertEquals(items(), itemsOf(ClusterName.BLUE, late));
+        assertTrue(ingest(itemBatch(ClusterName.GREEN, snapshot)).parked());
         assertEquals(1, store.stats(ClusterName.BLUE).droppedItems());
+    }
+
+    private SwitchyardEventStore.Stored ingest(SwitchyardBatch batch) {
+        return store.store(batch, 0, SwitchyardEventStore.Limits.inMemory(Long.MAX_VALUE), false);
     }
 
     @Test
@@ -773,14 +776,13 @@ class InMemoryEventStoreTest {
     }
 
     @Test
-    void aBatchWithAllItemsDroppedStaysQueuedEmptyWithItsSeqIdAndKeys() {
+    void aBatchWithAllItemsDroppedAtIngestTakesNoSeqIdAndIsNotQueued() {
         long logout = store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s1", "u")));
-        long dropped = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
 
-        assertEquals(items(), itemsOf(ClusterName.GREEN, dropped));
+        assertTrue(ingest(itemBatch(ClusterName.BLUE, sync("s1", "u", false))).parked());
+
         assertEquals(Set.of(logout), Set.copyOf(ids(store.claimNext(ClusterName.BLUE, 5))));
-        assertEquals(List.of(), ids(store.claimNext(ClusterName.GREEN, 5)).stream().filter(id -> id != dropped).toList());
-        assertEquals(1, store.stats(ClusterName.GREEN).pending() + store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(List.of(), ids(store.open(ClusterName.GREEN)));
         assertEquals(1, store.stats(ClusterName.GREEN).droppedItems());
     }
 
@@ -881,8 +883,9 @@ class InMemoryEventStoreTest {
         long later = store.store(itemBatch(ClusterName.BLUE, victim, sync("s9", "w", false)));
 
         assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, later), "a logout in delivery still drops");
-        long emptied = store.store(itemBatch(ClusterName.BLUE, victim));
-        assertEquals(items(), itemsOf(ClusterName.GREEN, emptied), "a batch emptied at ingest stays queued (R-PRX-26)");
+        SwitchyardEventStore.Stored emptied = ingest(itemBatch(ClusterName.BLUE, victim));
+        assertTrue(emptied.parked(), "a batch emptied at ingest takes no seqId and is not queued (R-PRX-25, R-PRX-84)");
+        assertEquals(1, ids(store.open(ClusterName.GREEN)).size());
         assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
         store.complete(claimed, DeliveryOutcome.APPLIED, null);
         long afterEnd = store.store(itemBatch(ClusterName.BLUE, victim));

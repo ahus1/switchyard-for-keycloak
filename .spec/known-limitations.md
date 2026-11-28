@@ -108,6 +108,9 @@ Operators plan around a constraint or do extra work.
   The proxy holds requests only while draining; then a batch toward a cluster that is down waits until the cluster returns, as the retry time counts only while it is ready (`R-DLV-17`), and clients that retry and disconnect meanwhile add one registration each, so the proxy's memory grows with their requests.
   If the cluster stays down, operators roll back to end the drain: the proxy then holds no new requests, and the registrations go once the batch is delivered or, with the cluster not ready, purged, which the proxy refuses while draining (`R-PRX-38`).
   - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as a registration takes a few dozen bytes and Java's `CompletionStage` offers no way to remove one; revisit if the proxy's memory grows while a target is down.
+- **L-43** A batch whose only key is a single-use key, such as a used action token or authorization code, that times out during its apply can still commit after the proxy gave up and delivered a later batch of the same key, because the apply checks its deadline once before the work and locks only the rows of users and sessions (`R-DLV-18`, `D-265`).
+  The batches of that key can then apply out of `seqId` order.
+  - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as the window is the time between the check and the commit of a batch that already ran past its timeout; revisit if single-use records need a row lock of their own.
 
 ## Removed
 
