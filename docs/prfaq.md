@@ -147,18 +147,8 @@ Now: Switchyard 0.1.0 is out, with the extension, the proxy, their checksums and
 While the repository is private, the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) are visible to preview users with read access to it; the [operations guide](operations.md#download) says how to verify the files.
 
 **What has been delivered so far?**
-Each milestone's spec lists its acceptance criteria, and every requirement has an automated test on real Keycloak containers with two different minor versions:
-
-- Milestone 1, the walking skeleton: a session survives the switch and the rollback ([001](../.spec/specs/001-walking-skeleton/spec.md)).
-- Milestone 2a: every replicated feature of a user, offline sessions, and resync of what could not be sent ([002](../.spec/specs/002-single-upgrade/spec.md)).
-- Milestone 2b: several nodes per cluster, the race guard, and flows that span the switch, also with Keycloak's `stateless` feature ([003](../.spec/specs/003-multi-node/spec.md)).
-- Milestone 2c: sleeping and waking, a restarted proxy that keeps its mode, and tracing ([004](../.spec/specs/004-operating/spec.md)).
-- Milestone 2d: credential writes without events, service-account sessions, and stored events ([005](../.spec/specs/005-completeness/spec.md)).
-- Milestone 2e: users of a user federation without import, capture through the wrapped user provider, verifiable credentials, and end-to-end encryption of queued items ([006](../.spec/specs/006-federated-users/spec.md)).
-- Milestone 2f: the proxy enforces the freeze on structural edits and UMA permissions while Switchyard records, with rules for custom endpoints ([015](../.spec/specs/015-security-gaps/spec.md)).
-- Milestone 2g: the proxy sends the forwarding headers of Keycloak's `--proxy-headers` type, `Forwarded` or `X-Forwarded-*`, and holds device and CIBA polls, requests with a bearer token, and admin and SCIM requests for a user while it drains ([013](../.spec/specs/013-completeness/spec.md)).
-- Milestone 2h: metrics of what each node sends, also while Switchyard sleeps, so operators size the queue before they wake it, and of the proxy's queue, delivery and replication lag, with a Grafana dashboard and example alerts ([011](../.spec/specs/011-metrics/spec.md)).
-- Milestone 2i: the queue for the cluster that serves no traffic spills to encrypted files on the proxy's disk, so it bridges a build of that cluster that takes hours ([018](../.spec/specs/018-queue-spill/spec.md)).
-- Queue complexity: the proxy's queue stays fast with tens of thousands of batches in memory, and a held request goes on as soon as the batches it waits for are applied, with a trace span that shows what it waited for ([019](../.spec/specs/019-queue-complexity/spec.md)).
-- Hardening for first-time operators, on-call SREs and security reviewers: a preflight check, reports from each node, a timeline of every switch, a switch in one request with a forced form for emergencies, and SAML logouts that continue on the other cluster ([009](../.spec/specs/009-hardening/spec.md)).
-- Releases: CI on every supported upgrade path, a nightly build, and releases with checksums and SBOMs ([007](../.spec/specs/007-release/spec.md)).
+Switchyard is ready for a first trial migration in a test environment: it keeps users and sessions in sync between two clusters of several nodes each, and switches traffic between them and back while users keep their sessions.
+Each spec lists its acceptance criteria, and the automated tests run them on real Keycloak containers with two different minor versions.
+It is not ready for production yet: it has not run under a load test, and no one has tried it on a copy of their own deployment.
+The next step is a first user who runs a migration with it in a test or staging environment and reports what happened.
+The [roadmap](../.spec/roadmap.md#done) lists what is done and what may come next, and the [feedback page](feedback.md) the questions that a first migration would answer.
