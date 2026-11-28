@@ -1,6 +1,8 @@
 # 020 Slides: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [slides capability](../../capabilities/slides.md); this plan is history.
 
 This plan covers what the [spec](spec.md) leaves to build after the exploration: the decision makers' deck, the conference talk, the checks in CI, the license and the living review questions.
 It changes no code of Switchyard's modules.

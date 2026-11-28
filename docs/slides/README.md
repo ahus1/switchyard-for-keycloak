@@ -1,7 +1,7 @@
 # Switchyard's slide decks
 
-The decks are Markdown files for [Slidev](https://sli.dev/), so they change like the rest of the docs.
-Their rules for content and style are in the [specification](../../.spec/specs/020-slides/spec.md).
+The decks are Markdown files for [Slidev](https://sli.dev/), so they change like the rest of the docs. <!-- R-SLD-1, R-SLD-10 -->
+Their rules for content and style are in the [slides capability](../../.spec/capabilities/slides.md); this page says how to follow them.
 
 | Deck | Length | Audience |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ A slide with `section:` in its front matter gets the header and the footer; the 
 ## Slide types
 
 Pick the type that fits the slide's idea; [`slide-types.md`](slide-types.md) shows each in both modes.
-A new type needs a semantic anchor and joins the theme, the gallery and this list in the same change.
+A new type needs a semantic anchor and joins the theme, the gallery and this list in the same change, as the [capability's Style section](../../.spec/capabilities/slides.md#style) says. <!-- R-SLD-14 -->
 
 | Type | Use | How | Anchor |
 | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Cycle of the switch | BLUE to GREEN and back, step by step | `<SwitchCycle />` with `clicks: 4` in the slide's front matter; each click moves one step; an exception to Mermaid | — |
 | Proxy's queue | One batch numbered and delivered in order; the queue spilling to disk | `<ProxyQueue />` and `<ProxySpill />`, the second growing the first; exceptions to Mermaid | — |
 
-A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates: at most one per tile, group or item, never in a title, and none in the decision makers' deck, which the docs job checks.
+A pictogram is a Noto emoji as an SVG, `<noto-NAME class="sy-icon" />`, before the label it illustrates; the [capability](../../.spec/capabilities/slides.md#style) says where emojis are allowed, and the docs job checks the decision makers' deck for them. <!-- R-SLD-14 -->
 Find the names on [icones.js.org](https://icones.js.org/collection/noto); the build bundles only those a deck uses.
 
 A screenshot is one panel, not a dashboard, in `public/screenshots/` as two files, `NAME-light.webp` and `NAME-dark.webp`; `Screenshot` takes `NAME.webp` and shows the file of the deck's mode, framed like the tiles; `bare` leaves the frame out for an image that has its own, such as a Grafana panel.
@@ -78,7 +78,7 @@ The alt text says what the panel shows, for a screen reader.
 
 - One sentence per line, as in the other docs.
 - Keep the font size the same on every slide; shorten the text instead.
-- Put what the speaker says in the notes, an HTML comment at the end of the slide.
+- Put what the speaker says in the notes, an HTML comment at the end of the slide. <!-- R-SLD-7 -->
 - End the notes of each section's first slide with a rule (`***`) and the time by which the speaker should reach it, such as `**By 4:30**`; the last slide adds the end time.
 - Run `dev/ci.sh docs` before you commit; it checks the decks' Markdown and links like the other docs.
 - Run `dev/ci.sh slides` after a change of a deck or the theme; it builds each deck and exports it in both modes, as CI does.
@@ -122,7 +122,7 @@ When a review finds a gap the questions miss, add its question here.
   - Does each emoji stand next to the word it illustrates, does the slide read the same without it, and does the deck's audience allow it?
   - Does a chart's range and scale show the value its caption cites, rather than letting an earlier peak flatten it?
 - **Presenter**:
-  - Does the last time mark in the speaker notes match the deck's length, and do the title, the footer, the spec and this README state the same length?
+  - Does the last time mark in the speaker notes match the deck's length in the table above, which the title and the footer repeat, and does it stay within the capability's target length for the deck?
   - Can a presenter who has not followed the history give the deck from the notes alone?
   - Do the notes answer the objections a premortem predicts, such as Keycloak's rolling updates, the proxy as a single point of failure, and whether a rollback is a downgrade?
   - Does each step the demo slide promises have its fallback screenshot, such as the change on GREEN that the rollback keeps?

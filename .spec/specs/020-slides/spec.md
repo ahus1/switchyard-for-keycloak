@@ -1,6 +1,8 @@
 # 020 Slides
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [slides capability](../../capabilities/slides.md); this spec is history, with the exploration and its findings.
 
 ## Goal
 

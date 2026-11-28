@@ -1,6 +1,8 @@
 # 020 Slides: tasks
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [slides capability](../../capabilities/slides.md); these tasks are history.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the tooling and checks first, so each deck is built, exported and checked from its first commit, then the theme, the two decks and the closing.
 A task is done when its "Done when" items hold and `dev/ci.sh docs lint` passes, and `dev/ci.sh slides` too once T-234 is done, with the runtime reported; no task changes Switchyard's modules, so the Maven verify is not needed.

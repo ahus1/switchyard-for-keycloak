@@ -1,0 +1,134 @@
+# Slides
+
+Status: living; pilot of the living specs (`D-278`).
+
+This is the current contract of Switchyard's slides.
+It started as the [020 spec](../specs/020-slides/spec.md), which is now frozen history with the exploration and its findings; a change to the slides' requirements edits this file, and its feature adds only a delta, as the [recipe](../../docs/development/recipes/new-requirement.md) says.
+A requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SLD-n`)", and none of these means it is live.
+
+## Goal
+
+Developer relations presents Switchyard from a set of decks kept as code in this repository: a 3-minute elevator pitch, a deck for decision makers and a conference talk (user input).
+The decks take their facts from the user docs, so a release that changes a fact changes the slides in the same review, and an AI agent edits them like any other text file.
+The style is minimal and clean, like the talk [Delegate authentication and a lot more to Keycloak with OpenID Connect](https://files.speakerdeck.com/presentations/17be5266e8ac482199ab542ffe41888e/2025-08-17-keycloak-delegating-the-chores-of-authenticating-users-froscon.pdf), and picks up the logo's design and colors.
+
+The slides change no code of Switchyard.
+The tool and the theme come from an exploration whose findings are in the 020 spec (`D-240`).
+
+Personas: the community evangelist, who presents the decks; the audiences are anyone at a booth, decision makers who approve an upgrade's approach, and a technical conference audience such as administrators, on-call SREs and Keycloak maintainers.
+
+## Scope
+
+In scope:
+
+- Three decks: the elevator pitch, the decision makers' deck and the conference talk (user input).
+- Their theme, their speaker notes and their build into a PDF and a web page.
+- A check in CI that the decks build.
+
+Out of scope:
+
+- Decks for operations, for Keycloak's internals and for security; they follow in a spec of their own if the three decks in scope show they are needed, or fold into the conference talk (user input).
+- Recorded talks, videos and blog posts; the silent recording of the demo, the fallback of `R-SLD-15`, is in scope.
+- The demo kit of [010](../specs/010-public/spec.md); a deck links to the sandbox and shows screenshots as the fallback for a failed demo.
+
+## Decks
+
+| Deck | Target length | Audience | Content | Structure |
+|---|---|---|---|---|
+| Elevator pitch | 3 minutes, about 5 slides | Anyone, such as at a booth or before a longer talk | The problem of upgrading Keycloak without downtime, what Switchyard does, the rollback, an upgrade's timeline, where to start | AIDA Model |
+| Decision makers | 10 to 20 minutes (user input) | Decision makers: architects with a CIO, CTO or VP | The problem, how Switchyard solves it, whether it applies to them, and the risk and the effort compared with today's upgrade: a scheduled downtime with its paperwork, and no fallback but a restore that loses data | Pyramid Principle |
+| Conference talk | 20 minutes or more | Conference audience, more technical | The idea, the technical concepts such as the two clusters, the replicated changes, the queues and the switch, a live demo of a user staying logged in across the switch and the rollback, where to start | Three-Act Structure |
+
+The structure is a semantic anchor from the [Semantic Anchors catalog](https://llm-coding.github.io/Semantic-Anchors/): a known name that gives an author, a reviewer and an AI agent the same outline, so each deck names one, and only one, as two structures pull against each other (user input).
+The elevator pitch follows AIDA: the title slide draws attention, the problem raises interest, how it works, the switch and the timeline build the desire, and the sandbox is the action.
+The decision makers' deck puts the conclusion first, as the Pyramid Principle does, since decision makers want the outcome before the reasons; the conference talk tells a story in three acts: today's upgrade, Switchyard's idea and the demo, and the rollback.
+
+The decision makers' deck comes first, as the maintainer decided: adoption starts with their approval, and its message, that Switchyard lowers today's risk rather than adding one, frames the other decks.
+It runs 10 to 20 minutes, as the maintainer confirmed: decision makers want the outcome, not the mechanics; the first draft shows where in that range the content lands.
+Each deck follows its own structure, as the maintainer decided, since each audience needs a different one; this replaces the earlier decision that the three decks share one structure.
+A deck reuses another deck's slide where it fits its structure, such as how it works, so the facts stay in one place.
+The decision makers' deck is finished first; the conference talk follows.
+
+## Requirements
+
+- **R-SLD-1** THE decks SHALL be Markdown files under `docs/slides/`, one per deck, with slides that several decks share kept once and included by each.
+- **R-SLD-2** THE build SHALL turn each deck into a PDF in 16:9 and a web page with a presenter view, and SHALL work offline, with its fonts and images in the repository, so a talk runs on a conference network.
+- **R-SLD-3** WHEN a fact on a slide is in the user docs, THE slide SHALL state it as the docs do, and a change of that fact in the docs SHALL update the slides in the same commit, as for the release notes.
+- **R-SLD-4** THE slides SHALL show no spec IDs, as the user docs do (`R-DOC-15`).
+- **R-SLD-5** EACH deck SHALL stand on its own: it SHALL assume the audience has read nothing about Switchyard before, not even the README, SHALL explain each term it uses, and SHALL end with where to read next, as the audience reads the docs after the talk, if at all (user input).
+- **R-SLD-6** EACH deck SHALL name its audience on the title slide, state the pain in the problem's headline rather than describe today's process, back its claims with what the docs and the CI show, such as the tested upgrade paths, show the call that switches where it promises one, keep the caveats visible but quieter than the benefits, and invite feedback through `docs/feedback.md` on its last slide (user input).
+- **R-SLD-7** EACH slide SHALL carry speaker notes with what to say, and each deck its target time per section, so a devrel presenter can give it without the history.
+- **R-SLD-8** THE diagrams SHALL be Mermaid in the deck, or a theme component where Mermaid's layout loses the diagram's point, such as a cycle or a queue whose order is the message (user input), simplified from the user docs' diagrams, as the architecture guide's diagram is too detailed to read on a slide; a change of a docs diagram SHALL be checked against the slides' versions in the same review.
+- **R-SLD-9** WHEN a change touches the slides, THE CI SHALL build each deck's web page, export its PDF in both modes and keep them as an artifact of the run, and SHALL fail on a broken build or export; its `docs` job SHALL fail on a broken link or a spec ID on a slide (user input).
+- **R-SLD-10** THE docs job's Markdown lint and link check SHALL cover `docs/slides/` like the other docs, by default, so the slides keep the docs' common format, which also keeps them easy for an AI agent to read and edit; a rule that conflicts with the slides' syntax MAY be relaxed for `docs/slides/` only, with the reason next to the exception (user input).
+- **R-SLD-11** THE distribution and the release SHALL NOT contain the decks, for now: `StageDist.java` excludes `docs/slides/` as it does `docs/logo/` and `docs/development/` (user input).
+- **R-SLD-12** THE PDFs and web pages of the decks SHALL eventually be published on Switchyard's website, once it exists (user input).
+- **R-SLD-13** THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
+- **R-SLD-14** THE theme SHALL offer the slide types of the Style section as layouts or `sy-` classes, and EACH deck SHALL use emojis only as its audience allows: none for decision makers, and elsewhere as pictograms next to the word they illustrate, never in place of it (user input).
+- **R-SLD-15** THE screenshots of the demo's steps and of the Grafana dashboard, and a recording of the demo, SHALL come from a scripted scenario in the sandbox, which a CI job runs on demand and whose output it keeps as artifacts, so they can be made again when the product, the dashboard or the story changes (user input).
+
+## Style
+
+Taken from the reference deck, which stays current: plain and typographic rather than decorated, with each slide's type chosen by its idea, so a deck does not read as a run of bullet lists (user input).
+
+- A white page, the title of the slide in color, a small label of the section above it, and a thin rule below the header.
+- A footer in small grey text with the license, CC BY 4.0, the name Switchyard for Keycloak unless the deck's title names Switchyard, the deck's title and the slide's number.
+- One left edge and one right edge, equally far from the slide's sides, for the header, the title, the text and the footer; the markers of a list sit on it, not in the margin, and a diagram scales to fill the space below the title, centered both ways (user input).
+  The first line of text below the title starts at the same height on every slide, whether it is a bullet, a paragraph or a column, and a paragraph there is text, not a subtitle (user input).
+- A title slide with the full logo (`docs/logo/switchyard.svg`), and only the symbol (`docs/logo/switchyard-mark.svg`) in a corner of the other slides, so the heading leads and the header stays balanced; the footer names the deck.
+  The last slide mirrors the title slide: the full logo, then the call to action and the link, without header or footer, so the deck ends as it starts and the logo does not weigh down the bottom of a content slide (user input).
+  On the title slide, the logo is at least as wide as the text beneath it, which keeps to one or two short lines, so the logo leads (user input).
+- An agenda with numbered circles that highlights the current section.
+- Few words per slide, a diagram or a screenshot where it explains more, and one idea per slide.
+- Slide types beyond the bullet list, each for one kind of idea, so a deck does not read as a run of bullet lists (user input).
+  The [slides' README](../../docs/slides/README.md#slide-types) lists the types with their use, markup and anchor, and the gallery deck shows each rendered, so an author sees the types before choosing one (user input).
+  Each type is grounded in a semantic anchor from the catalog, one the decks already name or another, and a proposed type names it; the type then joins the theme, the gallery and the README with its anchor (user input).
+  Boxes differ by label, size and position, not by color, since blue and green mark only the clusters.
+- Emojis as pictograms, with care and depending on the audience (user input): none in the decision makers' deck, where they read as unserious; at most one per tile, category or list item in the pitch and the conference talk, next to the label it illustrates, never in a title and never in place of a word, so a slide reads the same without them and a screen reader does not break up a sentence.
+  The pictograms come from a pinned package as images in the build, not from a font of the system or a remote one, so a pictogram looks the same on every machine and in the PDF.
+- The logo's colors:
+  - slate `#363f4d` for text;
+  - green `#0cb87f` for accents, with `#07875d` for text on white, as the logo does in its light scheme;
+  - blue `#0f81eb`.
+  Blue and green also mark the clusters `BLUE` and `GREEN` in every diagram, and nothing else.
+- An open-licensed sans-serif font, and an open-licensed monospace font for code, both kept in the repository, so code looks the same on every machine.
+- Contrast of at least 4.5:1 for text (WCAG AA) and text no smaller than about 18 pt on a projector.
+
+A light and a dark mode, as the maintainer decided: light for projectors and printed PDFs, dark for dim rooms and screen recordings.
+The logo already follows both schemes, the green for text is `#0cb87f` on dark, and the contrast rule applies to both modes.
+
+## Review
+
+The elevator pitch reached its shape through rounds of review from several perspectives, each of which found what the others missed (user input).
+A deck is reviewed from each of them before it is accepted, on slides rendered in both modes, as the live preview can be stale, and the export too after a change of the theme until Vite's cache in `node_modules/.vite` is cleared.
+A review names its anchor for each finding, ranks the findings by the difference they make, and changes only those that make one, so the deck does not churn (user input).
+Each deck's wording follows Plain Language (ISO 24495), as the user docs do, and the perspectives check against semantic anchors of the same catalog: the Curse of Knowledge for the facts, the Premortem for the caveats, and the Gestalt Principles, Tufte Style, the Bento Grid and WCAG 2.2 AA for the design (user input).
+The questions started with what the pitch's reviews asked; each review that finds a gap they miss adds its question.
+
+The questions live in the [slides' README](../../docs/slides/README.md#review-a-deck), kept current like the developer guide; this section keeps why they exist.
+
+## Verification
+
+The decks have no automated test of their content, as the docs have none (`C-15`); the Review section is their test.
+
+| Requirement | Verified by |
+|---|---|
+| `R-SLD-1` | Review: each deck is a Markdown file; shared slides included with `src:` |
+| `R-SLD-2` | The `slides` job: the web build and the PDF export in both modes; the review looks at the artifact |
+| `R-SLD-3` | Review, Facts perspective; the slides' README asks a docs change to check the slides |
+| `R-SLD-4` | `CheckIds.java` over `docs/slides/` |
+| `R-SLD-5`, `R-SLD-6`, `R-SLD-7` | Review, Message, Facts and Presenter perspectives |
+| `R-SLD-8` | Review, Facts and Design perspectives |
+| `R-SLD-9` | The `slides` job: `slidev build` and `slidev export`; the docs job: lychee and `CheckIds.java` |
+| `R-SLD-10` | The docs job's markdownlint and lychee over `docs/slides/` |
+| `R-SLD-11` | `StageDist.java` excludes `docs/slides/`; the Compose job checks the ZIP |
+| `R-SLD-12` | Deferred to [010](../specs/010-public/spec.md) |
+| `R-SLD-13` | Review: the footer, the README and `docs/slides/LICENSE.md` |
+| `R-SLD-14` | The check for emojis in the decision makers' deck; review, Design perspective, on the slide types rendered in both modes |
+| `R-SLD-15` | The `slides-media` workflow, run on demand: its artifacts hold each demo step and each chosen panel in both modes, and the video |
+
+## History
+
+- The [020 spec](../specs/020-slides/spec.md) holds the exploration of Slidev and Marp and its findings, the [plan](../specs/020-slides/plan.md) how the decks, the theme and the CI jobs were built, and the [tasks](../specs/020-slides/tasks.md) the order of the work.
+- The decisions are `D-239` to `D-251` in the [decision log](../decisions.md).
+- A change to the slides adds its requirements to its own spec as a delta against this file, and the feature's last task folds it in here.

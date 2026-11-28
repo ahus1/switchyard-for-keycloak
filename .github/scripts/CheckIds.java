@@ -88,6 +88,7 @@ public class CheckIds {
         checkUserDocs(errors);
         checkSlides(errors);
         checkTasks(errors);
+        checkFrozen(errors);
         checkAgentsSize(errors);
 
         errors.forEach(System.err::println);
@@ -136,6 +137,41 @@ public class CheckIds {
                 }
                 if (!accepted && !status.contains("draft") && !handover) {
                     errors.add(tasks + ": in implementation without a '## Handover' section with a 'Next:' line (R-DEV-10)");
+                }
+            }
+        }
+    }
+
+    /** A frozen spec names the capability file that took over its requirements, and that file defines each of them (D-278). */
+    private static void checkFrozen(List<String> errors) throws IOException {
+        Pattern capability = Pattern.compile("\\(\\.\\./\\.\\./capabilities/([\\w-]+\\.md)\\)");
+        try (Stream<Path> dirs = Files.list(SPECS)) {
+            for (Path spec : dirs.map(dir -> dir.resolve("spec.md")).filter(Files::exists).sorted().toList()) {
+                if (!status(spec).contains("frozen")) {
+                    continue;
+                }
+                Matcher link = capability.matcher(Files.readString(spec));
+                if (!link.find()) {
+                    errors.add(spec + ": frozen, but it links no capability file, such as ../../capabilities/slides.md (D-278)");
+                    continue;
+                }
+                Path file = Path.of(".spec", "capabilities", link.group(1));
+                if (!Files.exists(file)) {
+                    errors.add(spec + ": frozen, but " + file + " does not exist (D-278)");
+                    continue;
+                }
+                List<String> defined = new ArrayList<>();
+                for (String line : Files.readAllLines(file)) {
+                    String id = definedId(file, line);
+                    if (id != null) {
+                        defined.add(id);
+                    }
+                }
+                for (String line : Files.readAllLines(spec)) {
+                    String id = definedId(spec, line);
+                    if (id != null && !defined.contains(id)) {
+                        errors.add(spec + ": " + id + " is not defined in " + file + " (D-278)");
+                    }
                 }
             }
         }
@@ -249,7 +285,8 @@ public class CheckIds {
             for (int i = 0; i < lines.size(); i++) {
                 String line = lines.get(i);
                 String where = file + ":" + (i + 1) + ": ";
-                Matcher matcher = id.matcher(line);
+                // The README is a user doc: an ID may stay in an HTML comment (R-DOC-15)
+                Matcher matcher = id.matcher(deck ? line : line.replaceAll("<!--.*?-->", ""));
                 while (matcher.find()) {
                     errors.add(where + matcher.group(1) + " in a slide or its speaker notes; name it in words (R-SLD-4, D-243)");
                 }

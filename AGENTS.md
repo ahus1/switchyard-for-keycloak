@@ -13,6 +13,7 @@ The specifications are the source of truth, and the code follows them.
 - `docs/architecture.md`: how Switchyard works inside Keycloak and the proxy, with Keycloak's internals; `docs/operations.md`: what operators set and observe.
 - `.spec/constitution.md`: the non-negotiable rules (`C-*`).
 - `.spec/specs/NNN-<feature>/`: a feature's `spec.md` (requirements `R-*`, assumptions `A-*`), `plan.md` (decisions `D-*`, the requirement → test mapping) and `tasks.md` (tasks `T-*`).
+- `.spec/capabilities/<area>.md`: the living requirements of an area whose features are marked `frozen`; read and change them there, never in a frozen feature (`D-278`).
 - `.spec/decisions.md`: the decision log (`D-*`), deviations (`DV-*`) and constitution amendments (`CA-*`), each with why, the alternatives rejected and when to revisit it.
 - `.spec/known-limitations.md` (`L-*`), `.spec/keycloak-follow-ups.md` (`KF-*`) and `.spec/personas.md`, which a spec names and a review checks a change against.
 - `.spec/roadmap.md`: the milestones and later ideas.

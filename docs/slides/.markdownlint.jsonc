@@ -1,5 +1,5 @@
 {
-  // the slides are Slidev Markdown, see .spec/specs/020-slides/spec.md
+  // the slides are Slidev Markdown, see .spec/capabilities/slides.md
   // this file replaces the config in .markdownlint-cli2.jsonc for docs/slides/, so it repeats what applies here
   // long sentences stay on one line
   "MD013": false,
