@@ -34,8 +34,10 @@ After T-285, the maintainer asked to shorten the tests' runtime within this feat
 Before the revision, `4c3c039` turned off OpenTelemetry's metric export in `HoldTest.Profile`, which took 5 seconds off the stop of its application (quarkusio/quarkus#56352).
 The maintainer approved the third revision.
 T-286 is done: three merges, 16 profiles instead of 19, the proxy's 581 tests in 1:15 instead of 1:26 for the module; `PreflightTest`'s `reset()` waits until a readiness poll has read the stubs' version, through the injected `ClusterVersions` as its other waits use beans, since after `ManagementLogTest` the version that test left raced the first request; `MarkerTest.Own` stays, as no management endpoint resets the desired capture state to unknown.
-T-287 is done: `NodeReporterTest` and `SwitchyardTest` failed once each against a temporary version 0.0.1, then passed; the extension has 105 tests in 8.7 s for the module instead of 4.3 s for its tests, and the end-to-end suite 114 in 3:56 instead of 4:30, `PreflightIT` in 3.4 s instead of 24.7 s.
-Next: T-288.
+T-287 is done: `NodeReporterTest` and `SwitchyardTest` failed once each against a temporary version 0.0.1, then passed; the extension has 105 tests, and the end-to-end suite 114 in 3:56 instead of 4:30, `PreflightIT` in 3.4 s instead of 24.7 s.
+T-288 is done: the case takes 0.25 s instead of about 6.6 s, its assertions unchanged.
+One full verify covered T-286 … T-288: green in 5:25.
+Next: T-284.
 Open questions: none.
 
 ## Tasks
@@ -106,7 +108,7 @@ Open questions: none.
   Prerequisites: T-285.
   Done when: each new test is shown failing once against a temporary edit of the version, reported and then reverted, the extension has 105 tests and the end-to-end suite 114, their runtime is reported before and after, and the full verify is green.
 
-- [ ] **T-288 The failed writes of `SpillTest` through the write hook.**
+- [x] **T-288 The failed writes of `SpillTest` through the write hook.**
   `theBatchesWhoseWriteFailedAreKeptInTheBoundedListOfFailedBatches` with small batches and a failing `channelWrite`, its assertions unchanged (`R-TST-20`, `D-300`).
   Prerequisites: T-285.
   Done when: the case takes less than a second, `SpillTest` passes, and the full verify is green.

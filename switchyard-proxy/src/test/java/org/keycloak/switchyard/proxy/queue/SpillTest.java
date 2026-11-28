@@ -396,11 +396,14 @@ class SpillTest {
     void theBatchesWhoseWriteFailedAreKeptInTheBoundedListOfFailedBatches() throws Exception {
         List<FailedBatch> reported = new CopyOnWriteArrayList<>();
         store.onWriteFailed((target, failed) -> reported.add(failed));
-        Limits limits = new Limits(0, HEADROOM + SpillCipher.OVERHEAD + 200, true);
-        var tooLarge = batch(ClusterName.BLUE, "u".repeat((int) HEADROOM + 1000));
+        store.channelWrite = (channel, buffer, position) -> {
+            throw new IOException("No space left on device");
+        };
+        Limits limits = new Limits(0, HEADROOM + 100_000, true);
+        var small = batch(ClusterName.BLUE, "u");
         for (int i = 0; i < 105; i++) {
             int expected = i + 1;
-            store.store(tooLarge, 1, limits, false).seqIdOrThrow();
+            store.store(small, 1, limits, false).seqIdOrThrow();
             await("the failure " + expected, () -> reported.size() == expected);
         }
 
