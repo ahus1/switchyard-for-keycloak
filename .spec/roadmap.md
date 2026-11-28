@@ -21,6 +21,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - The cutover takes its values in a JSON body, as the capture and purge calls do; release 1.0 removes the query parameters, which log a warning until then (`R-PRX-89`, [022](specs/022-cutover-body/spec.md)).
 - The findings of a code review: the target applies one user's batches in the proxy's order, a snapshot clears what the source cleared, the clocks gate the wake and the cutover, and one cutover request runs at a time ([023](specs/023-review-findings/spec.md)).
 - The findings of a security review: the proxy's memory stays bounded by its options during a long spill, many failed batches and nodes that restart under new names, and its shutdown counts the batches it loses instead of listing them ([024](specs/024-security-review/spec.md)).
+- Proxy packages by capability: the proxy's classes sit in one package per capability, so the code shows the boundaries of `.spec/capabilities/`, and a test refuses an import between them that the code map does not allow ([025](specs/025-proxy-packages/spec.md)).
 The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 ## Milestone 2, hardening: remaining parts
@@ -35,7 +36,6 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
-- Proxy packages by capability: the proxy's classes move from one package into one per capability, so the code shows the boundaries of `.spec/capabilities/`, without a change of behaviour ([025](specs/025-proxy-packages/spec.md), a draft).
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
 - A `SIMULATING` capture state, a dress rehearsal of `RECORDING`: the extension captures, encrypts and sends its batches as it does while recording, and the proxy accepts and discards them, so an operator measures the real bytes, the added latency of each send, the race guard's wait and the fit of the dispatch timeout before the first wake, instead of deriving the bytes from the counts of the metrics ([011](specs/011-metrics/spec.md)).

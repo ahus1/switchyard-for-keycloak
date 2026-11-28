@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: approved.
+Status: done, awaiting acceptance.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -20,7 +20,9 @@ T-277 is done: the move is one commit of 101 renames, and its message lists the 
 The new order of the test classes showed that `StatusTest` left its stopped stub ready for the next test class; a commit before the move waits in its `@AfterAll` until the proxy sees `BLUE` not ready, without changing an assertion.
 T-278 is done: `ArchitectureTest` holds the six rules, and the code map has the section on the proxy's packages that their messages name; temporary classes made each rule fail once, with the importing and the imported class in its message.
 T-279 is done: the operations guide and the reference name the new log categories, the release notes' Upgrading section has its line, and the code homes of the capability files, `configuration.md` included, name their packages; the accepted specs keep the names of their time.
-Next: T-280.
+T-280 is done: `R-DEV-23` … `R-DEV-30` and their decisions `D-291` … `D-297` are folded into the developer guide's capability file, under the requirements they shaped, so the decision log needs no row; the roadmap lists the feature as done, and the testing page says where the proxy's tests sit and why a test that starts a ready fake cluster waits in its `@AfterAll`.
+Next: the maintainer's acceptance.
+Open questions: none.
 
 ## Tasks
 
@@ -52,7 +54,7 @@ Next: T-280.
   Prerequisites: T-277.
   Done when: no living document names a proxy class by its old category or a removed type, and `dev/ci.sh docs lint` passes.
 
-- [ ] **T-280 Closing review.**
+- [x] **T-280 Closing review.**
   `R-DEV-23` … `R-DEV-30` and their decisions folded into `developer-guide.md` and `decisions.md`; the review of the living documents against the feature's commits, including `AGENTS.md`, `CONTRIBUTING.md` and the developer guide.
   Prerequisites: T-274 … T-279.
   Done when: `dev/ci.sh docs lint` passes, and the spec, plan and tasks are accepted with all tasks done.

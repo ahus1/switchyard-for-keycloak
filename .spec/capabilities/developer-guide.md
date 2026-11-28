@@ -16,7 +16,7 @@ Personas: the [contributor without the history](../personas.md#contributor-witho
 
 ## Scope
 
-The code lives in `docs/development/` (the developer guide), `CONTRIBUTING.md` and `AGENTS.md`, with the tooling in `dev/ci.sh`, `.github/scripts/`, `.github/tools.env` and `.github/workflows/`.
+The code lives in `docs/development/` (the developer guide), `CONTRIBUTING.md` and `AGENTS.md`, with the tooling in `dev/ci.sh`, `.github/scripts/`, `.github/tools.env` and `.github/workflows/`, and the check of the proxy's packages in its `ArchitectureTest`.
 
 In scope:
 
@@ -25,6 +25,7 @@ In scope:
 - A script per CI job, which `ci.yml` and a local script both call.
 - The next free ID of each kind from `CheckIds.java`.
 - A rule for handing over work between sessions and contributors.
+- The proxy's packages, one per capability, and the test that keeps the imports between them ([025](../specs/025-proxy-packages/spec.md)).
 
 Out of scope:
 
@@ -90,6 +91,40 @@ Out of scope:
 - **R-DEV-9** WHEN `CheckIds.java` passes, THE check SHALL print the next free number of each kind of ID, such as `D-`, `L-`, `A-` and `KF-`, and of each requirement prefix.
   Why: the next free number counts every occurrence of an ID, not only its definition, so retired and withdrawn IDs are never handed out again (`D-191`).
 
+### Proxy packages
+
+- **R-DEV-23** THE proxy's main classes SHALL sit in these packages below `org.keycloak.switchyard.proxy`:
+  - `common`, for the classes that several capabilities use and that import no other package of the proxy;
+  - one package per capability file: `routing` (routing and cutover), `freeze` (write freeze), `queue` (queue and delivery), `state` (state and status) and `ingestion` (ingestion and nodes);
+  - the root package `org.keycloak.switchyard.proxy` itself, for the classes that read or wire every capability, such as the management routes, the preflight check, the status response, the advice, the bean producers and the metrics' gauges; a readiness check of one capability sits in that capability's package.
+
+  Why the readiness splits into one check per capability (`D-295`): SmallRye Health is ready only when every check is, so the status of `/q/health/ready` does not change, and no class of the root package needs to read three capabilities for it (user input).
+- **R-DEV-24** THE imports between the proxy's packages SHALL follow these rules:
+  - `common` imports no other package of the proxy;
+  - a capability package imports `common` and the capability packages that the code map lists for it, and never the root package;
+  - the root package imports any package.
+
+  Why one direction, `state`, then `queue` and `freeze`, then `routing`, then `ingestion` (`D-292`): it is the order the code already had once the restructurings removed the imports into the root package and the two cycles through `CaptureMonitor`; a fixed order gives a cycle check that holds.
+  Rejected: allowing each import that existed, which keeps cycles; one package for `state` and `ingestion`, which the order makes unnecessary.
+  Revisit: when a change needs an import against the order (`R-DEV-26`).
+  The capabilities count through the interface `ProxyCounters` in `common`, which `ProxyMetrics` implements (`D-293`), so the metrics keep their names and their registration at start in one class.
+  Rejected: one counter bean per capability, which spreads the registration over five beans; `ProxyMetrics` in `common`, which would import every capability for its gauges.
+  The cycles through `CaptureMonitor` and the imports of the root package's nested records end by moving each record to the package that builds it or to `common`, and by the interface `CaptureRounds` in `common` (`D-294`), since each import hung on one record or one method (user input).
+  Rejected: an interface for `CutoverRun.entering()`, which the record's move makes unnecessary.
+- **R-DEV-25** WHEN the proxy's tests run, an ArchUnit test SHALL fail on an import that `R-DEV-24` does not allow and on a cycle between the capability packages, naming the importing and the imported class and pointing to the code map's rules for the proxy's packages.
+  Why ArchUnit's core library with ordinary JUnit tests (`D-291`): one test-scoped dependency, and the rules run in surefire like every other test, without depending on the engine's support of JUnit 6.
+  Rejected: a rule in `CheckIds.java` over the import lines, which misses references through fully qualified names and has no cycle check; `archunit-junit5`, for its engine.
+  Revisit: if the rules grow beyond one class.
+- **R-DEV-26** WHEN a change needs an import that `R-DEV-24` does not allow, THE contributor SHALL ask the maintainer, with the classes and the reason, whether the code moves or the rule changes, and SHALL neither weaken the test nor move the code to pass it without that answer (user input).
+- **R-DEV-27** Each test class of the proxy SHALL sit in the package of the class it tests; the test support that tests of several packages use SHALL sit in the root test package.
+  Why `@QuarkusTest` classes too (`D-296`): a contributor finds a capability's tests beside its code, and most tests reach package-private members of their capability.
+  Rejected: keeping every `@QuarkusTest` in the root package, which leaves most tests away from their code.
+- **R-DEV-28** THE move SHALL keep the proxy's behaviour, options, endpoints, metric names and span names, and the status of each health endpoint; the unit and integration tests SHALL pass with no change but their packages, their imports and the moved types they name.
+  Why the restructurings came first, in the one package, and the move in a commit of its own (`D-297`): each step is green on its own, and git's rename detection follows each file's history through the move.
+- **R-DEV-29** `docs/development/code-map.md` SHALL show the proxy's packages, the classes of each, the imports allowed between the capability packages, and the rule of `R-DEV-26`; the rule goes there and not into `AGENTS.md`, as the failing test of `R-DEV-25` leads an agent to it when it needs it (user input).
+  The section names classes, unlike `R-DEV-13`, because the rules of `R-DEV-24` apply to classes.
+- **R-DEV-30** WHEN the move renames a log category, THE operations guide and the reference SHALL name the new category, and the release notes SHALL say in one line under Upgrading that the proxy's log categories now include the capability's package (user input: Switchyard is in Milestone 2 and not yet used in production).
+
 ### Upkeep
 
 - **R-DEV-11** WHEN a feature's tasks are done, THE feature's last task SHALL review the living documents against the feature's commits before the feature is accepted: the release notes, the PRFAQ, the architecture and operations guides, the reference, the threat model, the known limitations, the roadmap, the personas, the developer guide and `AGENTS.md`, and update what the feature changed.
@@ -129,10 +164,15 @@ Those that do are under their requirement.
 | `R-DEV-22` | `tool-updates.sh` run locally with one version in `tools.env` lowered on a temporary edit lists that tool, and with the file as committed lists none or the ones really behind; the workflow run on demand opens the issue once and not again on a second run; zizmor on the workflow |
 | `R-DEV-9`, `R-DEV-16`, `R-DEV-20`, `R-DEV-21`, `R-DEV-10` | `CheckIds.java` on the repository; each check shown to fail once on a temporary edit: an open box under `accepted`, all boxes ticked under `approved`, a missing handover, `AGENTS.md` over the budget |
 | `R-DEV-11`, `R-DEV-19` | The last task of each feature reviews the living documents; review of each feature's `tasks.md` |
+| `R-DEV-23`, `R-DEV-24`, `R-DEV-25`, `R-DEV-27` | `ArchitectureTest` in the proxy; each rule shown to fail once on a temporary class, such as an import of `ManagementRoutes` from `state`, with a message that names both classes and the code map |
+| `R-DEV-26`, `R-DEV-29` | Review of the code map's section on the proxy's packages |
+| `R-DEV-28` | The full verify with the proxy's tests unchanged but for their packages and imports; `git show --stat -M` of the move lists each file as a rename |
+| `R-DEV-30` | Review of the operations guide, the reference and the release notes |
 
 ## History
 
 - The [014 spec](../specs/014-developer-guide/spec.md) holds the review's decisions, the [plan](../specs/014-developer-guide/plan.md) the pages, the scripts per CI job, the pinned tools and the checks of `CheckIds.java` as they were built, and the [tasks](../specs/014-developer-guide/tasks.md) the order of the work; the 014 spec is frozen.
 - The decisions are `D-186` to `D-192` in the [decision log](../decisions.md).
 - [015](../specs/015-security-gaps/spec.md) refers to the recipe of `R-DEV-2` for a new Keycloak minor release in `R-TST-3`, without changing it.
+- [025](../specs/025-proxy-packages/spec.md) added the proxy's packages and their check (`R-DEV-23` to `R-DEV-30`); its decisions are `D-291` to `D-297`, folded in above.
 - A change to the developer guide's requirements adds them to its own spec as a delta against this file, and the feature's last task folds them in here.
