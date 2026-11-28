@@ -53,21 +53,6 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     }
 
     /**
-     * A switch in progress: {@code step} is {@code DRAIN} or {@code CLOSING}, {@code deadline} the end of the drain, absent for a drain without one,
-     * {@code millisLeft} the time left of the drain, absent in the closing step, {@code requestsInFlight} the public requests in flight to {@code from},
-     * and {@code pendingBatches} the batches queued toward {@code to}.
-     * {@code codes} are {@code DRAINING}, or {@code CLOSING} with the reasons it waits: {@code REQUESTS_IN_FLIGHT}, {@code PENDING_BATCHES} and {@code NOT_READY}.
-     */
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Cutover(ClusterName from, ClusterName to, String step, Instant deadline, Long millisLeft, long requestsInFlight,
-            long pendingBatches, List<StatusCode> codes) {
-    }
-
-    /** A forced cutover: when and by whom, the target cluster, the batches pending toward it then and the resync body for their users and sessions (L-32). */
-    public record ForcedCutover(Instant at, String by, ClusterName to, long pendingBatches, ResyncRequest resync) {
-    }
-
-    /**
      * What a cluster reports on its capture endpoint (R-STA-1); {@code reachable} tells whether the last attempt succeeded,
      * and the report fields are present only while it does.
      */

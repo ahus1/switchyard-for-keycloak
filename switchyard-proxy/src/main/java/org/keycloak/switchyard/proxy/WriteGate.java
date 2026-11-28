@@ -46,13 +46,13 @@ public class WriteGate {
     StateStore modes;
 
     @Inject
-    CaptureMonitor captures;
+    CaptureRounds captures;
 
     @Inject
     WriteStats stats;
 
     @Inject
-    ProxyMetrics metrics;
+    ProxyCounters metrics;
 
     @Inject
     OperatorRules operatorRules;

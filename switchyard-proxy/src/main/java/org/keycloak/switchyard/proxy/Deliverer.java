@@ -47,7 +47,7 @@ public class Deliverer {
     private final ObjectMapper mapper;
     private final ClusterVersions versions;
     private final Tracing tracing;
-    private final ProxyMetrics metrics;
+    private final ProxyCounters metrics;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog failureLog = new RateLimitedLog(LOG);
@@ -56,7 +56,7 @@ public class Deliverer {
 
     @Inject
     public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions, Tracing tracing,
-            ProxyMetrics metrics) {
+            ProxyCounters metrics) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;

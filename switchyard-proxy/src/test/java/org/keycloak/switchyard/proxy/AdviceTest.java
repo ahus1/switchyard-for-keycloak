@@ -28,7 +28,7 @@ class AdviceTest {
     private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
         var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L), true, 5L, REFRESH);
         var stats = new TargetStats(pending, 0, 0, failed, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
-        return new Advice.ClusterInput(ready, new CaptureMonitor.Observed(report, ready, null), stats, pending);
+        return new Advice.ClusterInput(ready, new ObservedCapture(report, ready, null), stats, pending);
     }
 
     private static Advice.ClusterInput healthy() {
@@ -78,7 +78,7 @@ class AdviceTest {
         assertTrue(purge.command().contains("{\"target\":\"BLUE\"}") && purge.command().endsWith("/q/switchyard/queue/purge\""));
         var remove = step(steps, StatusCode.REMOVE_PROXY);
         assertEquals(slept.plus(Duration.ofMinutes(30)), remove.notBefore());
-        assertEquals(List.of(new Advice.Blocker(StatusCode.PENDING_BATCHES, ClusterName.BLUE)), remove.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.PENDING_BATCHES, ClusterName.BLUE)), remove.blockedBy());
         assertNull(remove.command());
     }
 
@@ -103,7 +103,7 @@ class AdviceTest {
         assertNull(waiting.command());
 
         var asleep = step(advice(state, cluster(true, CaptureState.SLEEPING, 0, 0, 0), cluster(false, null, 0, 0, 0)), StatusCode.CLONE_DATABASE);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.BLUE)), asleep.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.BLUE)), asleep.blockedBy());
 
         var unknown = step(advice(state(Mode.BLUE, CaptureState.RECORDING, null), cluster(true, CaptureState.RECORDING, 0, 0, 0),
                 cluster(false, null, 0, 0, 0)), StatusCode.CLONE_DATABASE);
@@ -114,10 +114,10 @@ class AdviceTest {
     void aNodeWhoseClockDiffersBlocksTheWakeAndTheSwitch() {
         var skewed = new Advice.ClusterInput(true, healthy().observed(), healthy().stats(), 0, List.of(), false, 0, false, true);
         var wake = step(advice(state(Mode.BLUE, CaptureState.SLEEPING, null), healthy(), skewed), StatusCode.WAKE);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)), wake.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)), wake.blockedBy());
         assertEquals("Wake Switchyard before an upgrade. Not yet: the clock of a node of GREEN differs from the proxy's.", Advice.sentence(wake, c -> 0, NOW));
         var sw = step(advice(state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1))), healthy(), skewed), StatusCode.SWITCH);
-        assertTrue(sw.blockedBy().contains(new Advice.Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)));
+        assertTrue(sw.blockedBy().contains(new Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)));
     }
 
     @Test
@@ -138,13 +138,13 @@ class AdviceTest {
         var backlog = step(advice(state, healthy(), cluster(true, CaptureState.RECORDING, 4, 0, 0)), StatusCode.SWITCH);
         assertEquals(List.of(), backlog.blockedBy());
         var down = step(advice(state, healthy(), cluster(false, null, 0, 0, 0)), StatusCode.SWITCH);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.blockedBy());
         assertTrue(Advice.sentence(down, c -> 0, NOW).contains("Not yet: GREEN is not ready."));
         var asleep = step(advice(state, healthy(), cluster(true, CaptureState.SLEEPING, 0, 0, 0)), StatusCode.SWITCH);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.GREEN)), asleep.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, ClusterName.GREEN)), asleep.blockedBy());
         assertTrue(Advice.sentence(asleep, c -> 0, NOW).contains("Not yet: GREEN does not record."));
         var failed = step(advice(state, healthy(), cluster(true, CaptureState.RECORDING, 0, 2, 0)), StatusCode.SWITCH);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), failed.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), failed.blockedBy());
         assertTrue(Advice.sentence(failed, c -> 0, NOW).contains("Not yet: batches for GREEN failed."));
     }
 
@@ -175,7 +175,7 @@ class AdviceTest {
         var queued = advice(state, cluster(true, CaptureState.RECORDING, 2, 0, 0), cluster(true, CaptureState.RECORDING, 1, 0, 0));
         assertTrue(queued.stream().allMatch(s -> s.blockedBy().isEmpty()), "the closing step waits for the queue, so the drain's end needs no refusal");
         var down = advice(state, healthy(), cluster(false, null, 0, 0, 0));
-        assertEquals(List.of(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.get(0).blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)), down.get(0).blockedBy());
         assertTrue(down.get(1).blockedBy().isEmpty());
     }
 
@@ -191,7 +191,7 @@ class AdviceTest {
         var busy = withRequests(healthy(), 2);
         var waiting = step(advice(closing, busy, cluster(true, CaptureState.RECORDING, 3, 0, 0)), StatusCode.FINISH_SWITCH);
         assertNull(waiting.command());
-        assertEquals(List.of(new Advice.Blocker(StatusCode.REQUESTS_IN_FLIGHT, ClusterName.BLUE), new Advice.Blocker(StatusCode.PENDING_BATCHES, ClusterName.GREEN)),
+        assertEquals(List.of(new Blocker(StatusCode.REQUESTS_IN_FLIGHT, ClusterName.BLUE), new Blocker(StatusCode.PENDING_BATCHES, ClusterName.GREEN)),
                 waiting.blockedBy());
         assertEquals("The drain ended and the switch to GREEN finishes by itself once the requests in flight and the queued batches are done."
                 + " Not yet: requests are in flight to BLUE, 3 batches are queued for GREEN.", Advice.sentence(waiting, c -> 3, NOW));
@@ -224,14 +224,14 @@ class AdviceTest {
         var omittedOnly = new TargetStats(0, 0, 0, 107, 7, 7, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
         var open = new Advice.ClusterInput(true, healthy().observed(), omittedOnly, 0);
         assertEquals(ClusterName.GREEN, advice(state, healthy(), open).get(0).cluster());
-        assertEquals(List.of(new Advice.Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), step(advice(state, healthy(), open), StatusCode.SWITCH).blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), step(advice(state, healthy(), open), StatusCode.SWITCH).blockedBy());
     }
 
     @Test
     void wakingWhileDrainingIsBlocked() {
         var steps = advice(state(Mode.DRAINING_TO_BLUE, CaptureState.SLEEPING, NOW.minusSeconds(1)), healthy(), healthy());
         assertEquals(List.of(StatusCode.WAKE), codes(steps));
-        assertEquals(List.of(new Advice.Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null)), steps.get(0).blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null)), steps.get(0).blockedBy());
         assertTrue(Advice.sentence(steps.get(0), c -> 0, NOW).contains("Not yet: a switch is draining."));
     }
 
@@ -278,7 +278,7 @@ class AdviceTest {
 
         var partial = step(advice(state, withNodes(healthy(), nodes(true, 1, List.of("n2"), false)), green), StatusCode.CLONE_DATABASE);
         assertNull(partial.notBefore());
-        assertEquals(List.of(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.BLUE)), partial.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.BLUE)), partial.blockedBy());
         assertEquals("Clone the database of BLUE and start the other cluster on it, once all its nodes record. Not yet: not all nodes of BLUE record.",
                 Advice.sentence(partial, c -> 0, NOW));
 
@@ -286,7 +286,7 @@ class AdviceTest {
         assertTrue(all.blockedBy().isEmpty() && all.doableAt(NOW));
 
         var split = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), true)), green), StatusCode.CLONE_DATABASE);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), split.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), split.blockedBy());
         assertTrue(Advice.sentence(split, c -> 0, NOW).endsWith("Not yet: the cache cluster of BLUE is split."));
 
         var noViews = step(advice(state, withNodes(healthy(), nodes(false, 1, List.of(), false)), green), StatusCode.CLONE_DATABASE);
@@ -298,9 +298,9 @@ class AdviceTest {
     void aSplitCacheClusterOfEitherClusterBlocksTheSwitchAdviceOnly() {
         var state = state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1)));
         var sw = step(advice(state, healthy(), withNodes(healthy(), nodes(true, 2, List.of(), true))), StatusCode.SWITCH);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.GREEN)), sw.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.SPLIT_VIEW, ClusterName.GREEN)), sw.blockedBy());
         var blueSplit = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), true)), healthy()), StatusCode.SWITCH);
-        assertEquals(List.of(new Advice.Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), blueSplit.blockedBy());
+        assertEquals(List.of(new Blocker(StatusCode.SPLIT_VIEW, ClusterName.BLUE)), blueSplit.blockedBy());
         assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(),
                 c -> List.of(nodes(true, 2, List.of(), true))));
     }
@@ -309,7 +309,7 @@ class AdviceTest {
     void aCutoverIsRefusedWhileAMemberDoesNotRecordOrReport() {
         var refusals = CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(),
                 c -> c == ClusterName.GREEN ? List.of(nodes(true, 1, List.of("n2"), false)) : List.of(nodes(true, 1, List.of(), false)));
-        assertEquals(List.of(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.GREEN)), refusals);
+        assertEquals(List.of(new Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.GREEN)), refusals);
         assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> List.of()));
         assertEquals(List.of(), CutoverCheck.refusals(Mode.DRAINING_TO_GREEN, Mode.BLUE, c -> true, c -> healthy().observed(),
                 c -> List.of(nodes(true, 1, List.of("n2"), false))));

@@ -31,8 +31,8 @@ final class CutoverCheck {
     }
 
     /** As below, for a proxy whose targets do not spill. */
-    static List<Advice.Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
-            Function<ClusterName, CaptureMonitor.Observed> captures,
+    static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
+            Function<ClusterName, ObservedCapture> captures,
             Function<ClusterName, List<CacheClusterSummary>> nodes) {
         return refusals(current, requested, ready, captures, nodes, c -> false);
     }
@@ -43,37 +43,37 @@ final class CutoverCheck {
     }
 
     /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
-    static List<Advice.Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
-            Function<ClusterName, CaptureMonitor.Observed> captures,
+    static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
+            Function<ClusterName, ObservedCapture> captures,
             Function<ClusterName, List<CacheClusterSummary>> nodes, Predicate<ClusterName> backlogSpilled) {
-        var refusals = new ArrayList<Advice.Blocker>();
+        var refusals = new ArrayList<Blocker>();
         if (!ALLOWED.getOrDefault(current, Set.of()).contains(requested)) {
-            return List.of(new Advice.Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
+            return List.of(new Blocker(StatusCode.TRANSITION_NOT_ALLOWED, null));
         }
         boolean starts = !current.draining();
         if (starts) {
             for (ClusterName cluster : ClusterName.values()) {
                 if (backlogSpilled.test(cluster)) {
-                    refusals.add(new Advice.Blocker(StatusCode.BACKLOG_SPILLED, cluster));
+                    refusals.add(new Blocker(StatusCode.BACKLOG_SPILLED, cluster));
                 }
             }
             for (ClusterName cluster : ClusterName.values()) {
-                CaptureMonitor.Observed observed = captures.apply(cluster);
+                ObservedCapture observed = captures.apply(cluster);
                 if (!observed.reachable()) {
-                    refusals.add(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, cluster));
+                    refusals.add(new Blocker(StatusCode.CLUSTER_NOT_READY, cluster));
                 } else if (!observed.recording()) {
-                    refusals.add(new Advice.Blocker(StatusCode.CLUSTER_NOT_RECORDING, cluster));
+                    refusals.add(new Blocker(StatusCode.CLUSTER_NOT_RECORDING, cluster));
                 }
             }
             for (ClusterName cluster : ClusterName.values()) {
                 if (nodes.apply(cluster).stream().anyMatch(CacheClusterSummary::hasNodesNotRecording)) {
-                    refusals.add(new Advice.Blocker(StatusCode.NODE_NOT_RECORDING, cluster));
+                    refusals.add(new Blocker(StatusCode.NODE_NOT_RECORDING, cluster));
                 }
             }
         }
         ClusterName target = Routing.defaultCluster(requested);
         if (!ready.test(target)) {
-            refusals.add(new Advice.Blocker(StatusCode.CLUSTER_NOT_READY, target));
+            refusals.add(new Blocker(StatusCode.CLUSTER_NOT_READY, target));
         }
         return refusals.stream().distinct().toList();
     }

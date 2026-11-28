@@ -123,8 +123,8 @@ public enum StatusCode {
     PREFLIGHT_UNREADABLE(Kind.CHECK);
 
     /**
-     * What a code tells; an advice code names a step the operator can take next, see {@link Advice} (D-174),
-     * and a check code names a preflight check, see {@link Preflight}; a check also uses the state and refusal codes of the same condition.
+     * What a code tells; an advice code names a step the operator can take next, see {@link org.keycloak.switchyard.proxy.Advice} (D-174),
+     * and a check code names a preflight check, see {@link org.keycloak.switchyard.proxy.Preflight}; a check also uses the state and refusal codes of the same condition.
      */
     public enum Kind { STATE, REFUSAL, ADVICE, CHECK }
 

@@ -30,7 +30,7 @@ import org.keycloak.switchyard.common.ItemKind;
  */
 @Startup
 @ApplicationScoped
-public class ProxyMetrics {
+public class ProxyMetrics implements ProxyCounters {
 
     static final String BUILD_INFO = "switchyard.build.info";
     static final String MODE = "switchyard.mode";
@@ -87,12 +87,12 @@ public class ProxyMetrics {
     }
 
     ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
-            Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
+            Function<ClusterName, ObservedCapture> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock) {
         this(registry, version, states, readiness, observed, store, config, clock, (cluster, outcome) -> 0L);
     }
 
     ProxyMetrics(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
-            Function<ClusterName, CaptureMonitor.Observed> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock,
+            Function<ClusterName, ObservedCapture> observed, SwitchyardEventStore store, SwitchyardConfig config, Clock clock,
             BiFunction<ClusterName, ParkedKeyResync.Outcome, Long> resyncs) {
         this.clock = clock;
         this.registry = registry;
@@ -103,22 +103,26 @@ public class ProxyMetrics {
     }
 
     /** Counts a batch the queue accepted or refused because it was full. */
-    void received(ClusterName target, boolean accepted) {
+    @Override
+    public void received(ClusterName target, boolean accepted) {
         (accepted ? this.accepted : rejected).get(target).increment();
     }
 
     /** Counts a batch from a cluster behind its spill whose items the queue parked or dropped all, so that it took no {@code seqId} (R-PRX-84, R-MET-10). */
-    void receivedParked(ClusterName target) {
+    @Override
+    public void receivedParked(ClusterName target) {
         parked.get(target).increment();
     }
 
     /** Counts a delivery attempt: {@code APPLIED} as delivered, {@code QUEUED} as retried and {@code FAILED} as failed. */
-    void attempt(ClusterName target, DeliveryOutcome outcome) {
+    @Override
+    public void attempt(ClusterName target, DeliveryOutcome outcome) {
         attempts.get(target).get(outcome).increment();
     }
 
     /** Records the replication lag of a batch applied at the target, when it found no batch waiting at its acceptance (R-MET-11, D-217). */
-    void replicated(ClusterName target, QueuedBatch queued) {
+    @Override
+    public void replicated(ClusterName target, QueuedBatch queued) {
         if (queued.fresh()) {
             Duration lag = Duration.between(queued.acceptedAt(), clock.instant());
             lags.get(target).get(queued.draining()).record(lag.isNegative() ? Duration.ZERO : lag);
@@ -126,24 +130,28 @@ public class ProxyMetrics {
     }
 
     /** Counts a held request that ended with the batch applied ({@code released}) or with the hold timeout. */
-    void held(ClusterName target, boolean timedOut) {
+    @Override
+    public void held(ClusterName target, boolean timedOut) {
         holds.get(target).get(timedOut).increment();
     }
 
     /** Counts a refused write by the name of the rule that refused it, or the bounded key of an unknown write (R-MET-15, R-MET-16). */
-    void writeRefused(String rule) {
+    @Override
+    public void writeRefused(String rule) {
         Counter.builder(WRITES_REFUSED).tag("rule", rule).description("Writes refused during the freeze, by rule or by the key of an unknown write")
                 .register(registry).increment();
     }
 
     /** Counts an unknown write forwarded while Switchyard sleeps, by its bounded key (R-MET-16). */
-    void writeUnknown(String key) {
+    @Override
+    public void writeUnknown(String key) {
         Counter.builder(WRITES_UNKNOWN).tag("key", key).description("Unknown writes forwarded while Switchyard sleeps, by key")
                 .register(registry).increment();
     }
 
     /** Adds the time a delivery held its slot. */
-    void slotUsed(ClusterName target, long nanos) {
+    @Override
+    public void slotUsed(ClusterName target, long nanos) {
         slotSeconds.get(target).increment(nanos / 1e9);
     }
 
@@ -250,7 +258,7 @@ public class ProxyMetrics {
     }
 
     private static void registerState(MeterRegistry registry, String version, StateStore states, ReadinessMonitor readiness,
-            Function<ClusterName, CaptureMonitor.Observed> observed) {
+            Function<ClusterName, ObservedCapture> observed) {
         Gauge.builder(BUILD_INFO, () -> 1).tag("version", version)
                 .description("The version of the Switchyard proxy").register(registry);
         for (Mode mode : Mode.values()) {
@@ -275,7 +283,7 @@ public class ProxyMetrics {
         }
     }
 
-    private static String capture(CaptureMonitor.Observed observed) {
+    private static String capture(ObservedCapture observed) {
         if (!observed.reachable() || observed.report() == null || observed.report().record() == null) {
             return UNKNOWN;
         }

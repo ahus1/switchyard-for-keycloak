@@ -43,7 +43,7 @@ public class Ingestion {
     private final SwitchyardConfig config;
     private final StateStore modes;
     private final Tracing tracing;
-    private final ProxyMetrics metrics;
+    private final ProxyCounters metrics;
     private final SpillDirectory spill;
     private final Object claimLock;
     /** The batches under synchronous delivery (R-DLV-8) per target: from the moment the batch is stored until its delivery attempt ends, as {@code backlog} needs only the count (D-290). */
@@ -53,7 +53,7 @@ public class Ingestion {
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
             Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
-            ProxyMetrics metrics, SpillDirectory spill) {
+            ProxyCounters metrics, SpillDirectory spill) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;

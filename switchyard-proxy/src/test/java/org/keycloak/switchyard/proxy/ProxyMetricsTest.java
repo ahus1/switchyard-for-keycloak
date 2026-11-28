@@ -37,7 +37,7 @@ class ProxyMetricsTest {
     private final MeterRegistry registry = new SimpleMeterRegistry();
     private final InMemoryStateStore states = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
     private final ReadinessMonitor readiness = new ReadinessMonitor();
-    private final Map<ClusterName, CaptureMonitor.Observed> observed = new EnumMap<>(ClusterName.class);
+    private final Map<ClusterName, ObservedCapture> observed = new EnumMap<>(ClusterName.class);
 
     private final InMemoryEventStoreTest.TestClock clock = new InMemoryEventStoreTest.TestClock();
     private final InMemoryEventStore store = new InMemoryEventStore(new InMemorySequencer(), clock);
@@ -54,13 +54,13 @@ class ProxyMetricsTest {
     /** The proxy's meters over an empty state, for the tests of the classes that count. */
     static ProxyMetrics create(MeterRegistry registry, SwitchyardConfig config, SwitchyardEventStore store) {
         return new ProxyMetrics(registry, "test", new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(),
-                cluster -> new CaptureMonitor.Observed(null, false, "not yet"), store, config, Clock.systemUTC());
+                cluster -> new ObservedCapture(null, false, "not yet"), store, config, Clock.systemUTC());
     }
 
     @BeforeEach
     void register() {
         for (ClusterName cluster : ClusterName.values()) {
-            observed.put(cluster, new CaptureMonitor.Observed(null, false, "not yet"));
+            observed.put(cluster, new ObservedCapture(null, false, "not yet"));
         }
         metrics = new ProxyMetrics(registry, "1.2.3", states, readiness, observed::get, store, config, clock);
     }
@@ -69,8 +69,8 @@ class ProxyMetricsTest {
         return registry.get(name).tags(tags).gauge().value();
     }
 
-    private static CaptureMonitor.Observed reported(ClusterName cluster, CaptureState state) {
-        return new CaptureMonitor.Observed(new CaptureReport(cluster, new CaptureRecord(state, null), true, 0L, 1000L), true, null);
+    private static ObservedCapture reported(ClusterName cluster, CaptureState state) {
+        return new ObservedCapture(new CaptureReport(cluster, new CaptureRecord(state, null), true, 0L, 1000L), true, null);
     }
 
     @Test
@@ -124,7 +124,7 @@ class ProxyMetricsTest {
         assertEquals(0, value("switchyard.cluster.capture", "cluster", "BLUE", "state", "SLEEPING"));
         assertEquals(0, value("switchyard.cluster.capture", "cluster", "BLUE", "state", "UNKNOWN"));
         assertEquals(1, value("switchyard.cluster.capture", "cluster", "GREEN", "state", "SLEEPING"));
-        observed.put(ClusterName.BLUE, new CaptureMonitor.Observed(observed.get(ClusterName.BLUE).report(), false, "down"));
+        observed.put(ClusterName.BLUE, new ObservedCapture(observed.get(ClusterName.BLUE).report(), false, "down"));
         assertEquals(1, value("switchyard.cluster.capture", "cluster", "BLUE", "state", "UNKNOWN"));
         assertEquals(0, value("switchyard.cluster.capture", "cluster", "BLUE", "state", "RECORDING"));
     }

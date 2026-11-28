@@ -100,7 +100,7 @@ public class CutoverRun {
     private final Object routing = new Object();
     private final Map<ClusterName, Long> inFlight = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
-    private volatile StatusResponse.ForcedCutover forcedCutover;
+    private volatile ForcedCutover forcedCutover;
     private volatile ClusterName entering;
     private volatile Duration entryLimit = ENTRY_LIMIT;
     private ScheduledExecutorService ticker;
@@ -182,7 +182,7 @@ public class CutoverRun {
     void recordForced(String by, ClusterName target, List<QueuedBatch> pending) {
         var items = pending.stream().flatMap(queued -> queued.batch().items().stream()).toList();
         ResyncRequest resync = BatchSummary.of(null, null, items).resync();
-        forcedCutover = new StatusResponse.ForcedCutover(clock.instant(), by, target, pending.size(), resync);
+        forcedCutover = new ForcedCutover(clock.instant(), by, target, pending.size(), resync);
         String body;
         try {
             body = MAPPER.writeValueAsString(resync);
@@ -243,7 +243,7 @@ public class CutoverRun {
         forcedCutover = null;
     }
 
-    StatusResponse.ForcedCutover forcedCutover() {
+    ForcedCutover forcedCutover() {
         return forcedCutover;
     }
 
@@ -275,7 +275,7 @@ public class CutoverRun {
     }
 
     /** The cutover in progress for the status, or {@code null} while the mode is {@code BLUE} or {@code GREEN}. */
-    StatusResponse.Cutover view(StateStore.State state, Instant now) {
+    Cutover view(StateStore.State state, Instant now) {
         if (!state.mode().draining()) {
             return null;
         }
@@ -291,7 +291,7 @@ public class CutoverRun {
         } else {
             codes.add(StatusCode.DRAINING);
         }
-        return new StatusResponse.Cutover(target.peer(), target, closing ? "CLOSING" : "DRAIN", deadline,
+        return new Cutover(target.peer(), target, closing ? "CLOSING" : "DRAIN", deadline,
                 deadline == null || closing ? null : Duration.between(now, deadline).toMillis(), requests, stats.pending() + stats.inFlight(), codes);
     }
 

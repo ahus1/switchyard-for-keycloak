@@ -55,7 +55,7 @@ public class RequestHold {
     SwitchyardEventStore store;
 
     @Inject
-    ProxyMetrics metrics;
+    ProxyCounters metrics;
 
     @Inject
     Tracing tracing;

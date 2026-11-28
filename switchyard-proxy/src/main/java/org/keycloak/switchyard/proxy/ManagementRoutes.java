@@ -345,7 +345,7 @@ public class ManagementRoutes {
         var spillNotes = new StringBuilder();
         Verdict overall = new Verdict(Level.OK);
         for (ClusterName cluster : ClusterName.values()) {
-            CaptureMonitor.Observed observed = captures.observed(cluster);
+            ObservedCapture observed = captures.observed(cluster);
             String reported = observed.report() == null ? "unknown"
                     : observed.reachable() ? observed.report().record().state().name() : "unreachable";
             TargetStats stats = store.stats(cluster);
@@ -529,7 +529,7 @@ public class ManagementRoutes {
      */
     private Verdict verdict(ClusterName cluster) {
         var current = modes.current();
-        CaptureMonitor.Observed observed = captures.observed(cluster);
+        ObservedCapture observed = captures.observed(cluster);
         long pending = store.stats(cluster).pending();
         var codes = new ArrayList<StatusCode>();
         var reasons = new ArrayList<String>();
@@ -907,7 +907,7 @@ public class ManagementRoutes {
     }
 
     private StatusResponse.Capture captureStatus(ClusterName cluster) {
-        CaptureMonitor.Observed observed = captures.observed(cluster);
+        ObservedCapture observed = captures.observed(cluster);
         CaptureReport report = observed.report();
         if (report == null || !observed.reachable()) {
             return new StatusResponse.Capture(false, null, null, null, null);

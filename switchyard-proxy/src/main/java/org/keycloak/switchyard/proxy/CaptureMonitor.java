@@ -35,22 +35,13 @@ import org.keycloak.switchyard.common.ClusterName;
  */
 @ApplicationScoped
 @Startup
-public class CaptureMonitor {
+public class CaptureMonitor implements CaptureRounds {
 
     private static final Logger LOG = Logger.getLogger(CaptureMonitor.class);
     private static final String PATH = "/realms/master/switchyard/capture";
 
-    /**
-     * The last report that a cluster answered with, whether its last read succeeded and, when it did not, why, in words an operator can act on.
-     */
-    public record Observed(CaptureReport report, boolean reachable, String problem) {
-        public boolean recording() {
-            return reachable && report != null && report.record() != null && report.record().state() == CaptureState.RECORDING;
-        }
-    }
-
     private static final class Cluster {
-        volatile Observed observed = new Observed(null, false, "it has not answered on its capture endpoint yet");
+        volatile ObservedCapture observed = new ObservedCapture(null, false, "it has not answered on its capture endpoint yet");
         // System.nanoTime() may be negative, so a due push is not marked by a zero deadline
         boolean backingOff;
         long nextPushAt;
@@ -116,7 +107,7 @@ public class CaptureMonitor {
         client.close();
     }
 
-    public Observed observed(ClusterName cluster) {
+    public ObservedCapture observed(ClusterName cluster) {
         return clusters.get(cluster).observed;
     }
 
@@ -124,6 +115,7 @@ public class CaptureMonitor {
      * Whether every cluster has answered or failed its first capture report and the proxy has adopted what it learned, so a proxy
      * that started without a state file knows whether any cluster records (R-PRX-100, D-270).
      */
+    @Override
     public boolean firstRoundDone() {
         return clusters.values().stream().allMatch(cluster -> cluster.firstReportDone);
     }
@@ -178,7 +170,7 @@ public class CaptureMonitor {
 
     private boolean due(ClusterName name, CaptureState desired) {
         Cluster cluster = clusters.get(name);
-        Observed observed = cluster.observed;
+        ObservedCapture observed = cluster.observed;
         boolean differs = !observed.reachable() || observed.report() == null || observed.report().record().state() != desired;
         synchronized (cluster) {
             return differs && (!cluster.backingOff || System.nanoTime() - cluster.nextPushAt >= 0);
@@ -223,13 +215,13 @@ public class CaptureMonitor {
                             + "; the extension's version may not match the proxy's";
                 }
             }
-            Observed before = cluster.observed;
+            ObservedCapture before = cluster.observed;
             boolean answered = report != null;
             if (answered) {
                 versions.record(name, result.result()::getHeader);
             }
             readiness.update(name, answered);
-            cluster.observed = new Observed(answered ? report : before.report(), answered, problem);
+            cluster.observed = new ObservedCapture(answered ? report : before.report(), answered, problem);
             if (answered != before.reachable()) {
                 LOG.infof("Cluster %s %s", name, answered ? "answers on its capture endpoint" : "does not answer on its capture endpoint: " + error);
             } else if (!answered) {

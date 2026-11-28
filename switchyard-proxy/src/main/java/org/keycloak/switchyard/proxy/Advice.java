@@ -28,35 +28,30 @@ public final class Advice {
     static final String PREFLIGHT_COMMAND = curl("-X POST ", "/q/switchyard/preflight");
 
     /** What the proxy knows of one cluster. */
-    record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+    record ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
             boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers) {
-        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch, long requestsInFlight, boolean resyncRunning) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, false);
         }
 
-        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch, long requestsInFlight) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, false);
         }
 
-        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, 0);
         }
 
-        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes) {
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes) {
             this(ready, observed, stats, backlog, nodes, false);
         }
 
-        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog) {
+        ClusterInput(boolean ready, ObservedCapture observed, TargetStats stats, long backlog) {
             this(ready, observed, stats, backlog, List.of());
         }
-    }
-
-    /** What blocks a step: a state or refusal code and the cluster it concerns, null when it concerns none. */
-    @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record Blocker(StatusCode code, ClusterName cluster) {
     }
 
     /**
