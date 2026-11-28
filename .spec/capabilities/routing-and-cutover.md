@@ -1,10 +1,10 @@
 # Routing and cutover
 
-Status: living; moved from the specs 001 to 004, 009, 013 and 022 (`D-278`).
+Status: living; moved from the specs 001 to 004, 009, 013, 022 and 023 (`D-278`).
 
 This is the current contract of how the Switchyard proxy routes public traffic and switches it between `BLUE` and `GREEN`: the routing by mode, the login markers, the forwarded headers, the block of the extension's paths, the hold of a request while draining, and the cutover with its endpoint, its transitions, the entry step, the drain, the closing step and `force`.
 Its code home is the module `switchyard-proxy`, package `org.keycloak.switchyard.proxy`: `PublicRoutes`, `Routing`, `Mode`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun` and `HttpClients`, with `KeycloakPath` shared with the freeze and the cutover endpoint in `ManagementRoutes` ([code map](../../docs/development/code-map.md)).
-It collects the routing and cutover requirements (`R-PRX-*`, and `R-DLV-12` and `R-DLV-13` of the entry step) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [018](../specs/018-queue-spill/spec.md) and [022](../specs/022-cutover-body/spec.md), as they hold now, with the latest restatement of each.
+It collects the routing and cutover requirements (`R-PRX-*`, and `R-DLV-12`, `R-DLV-13` and `R-DLV-19` of the entry step) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [018](../specs/018-queue-spill/spec.md), [022](../specs/022-cutover-body/spec.md) and [023](../specs/023-review-findings/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -29,7 +29,6 @@ Out of scope:
 - The ingestion of batches, the readiness of a cluster and the logout rules at ingestion (`R-ING-*`, `R-DLV-11`, `R-PRX-24` … `R-PRX-27`), which [Ingestion and nodes](ingestion-and-nodes.md) holds.
 - The capture state and the refusal of a cutover while a node does not record (`R-CAP-11`), which [Capture](capture.md) holds, and the preflight check's blocks (`R-PRE-2`, `R-PRE-17`), which [Preflight and hardening](preflight-and-hardening.md) holds, as it holds the SAML logout across a switch (`R-SML-2`).
 - The options of the proxy (`R-CFG-*`), which [Configuration](configuration.md) holds.
-- The requirements of [023](../specs/023-review-findings/spec.md) that change the cutover and the routing, `R-PRX-101` (one cutover at a time in the entry step), `R-PRX-103` (a form without `Content-Length`), `R-PRX-104` (readiness checked again after the preflight) and `R-DLV-19` (delivery before the answer until the drain), with their decisions `D-271` and `D-274` and the assumption `A-80`; they fold in here in a later step.
 - A canary that routes chosen traffic to the other cluster (`D-129`), and signed markers (`D-132`), both ideas without a milestone.
 
 ## Requirements
@@ -43,8 +42,12 @@ Out of scope:
   The proxy reads the mode once per request, when it routes the request and counts it as in flight to the chosen cluster in one step (`R-PRX-44`).
 - **R-PRX-16** THE proxy SHALL, on a best-effort basis, handle requests without blocking the Vert.x event loop or holding a worker thread while it waits for an upstream, a delivery before the answer (`R-DLV-8`) or a retry backoff, and SHALL stream public request and response bodies without buffering them.
   The exceptions are form bodies up to `switchyard.token-body-limit`, 64 KiB by default: those of token requests, to read and remove the code marker (`R-PRX-6`) and for the hold, and while draining those of revocation, introspection and logout requests, for the hold (`R-PRX-20`), and those of requests to a realm's SAML endpoint, to route a `LogoutResponse` (`R-PRX-23`).
-  A larger body is streamed unchanged, routed by the mode and not held.
+  A larger body is streamed unchanged, routed by the mode and not held; a form without `Content-Length` is read as `R-PRX-103` states.
   Rewriting `AUTH_SESSION_ID` cookies and `Location` headers (`R-PRX-3` … `R-PRX-5`) touches headers only.
+- **R-PRX-103** WHEN a token request, or while draining a revocation, introspection, logout or SAML request, has a form body without `Content-Length`, THE proxy SHALL read the form up to the size limit of the token body, as it does for a form with a length, and stream the body untouched only once the limit is passed.
+  Such a form comes over HTTP/2 or as chunked HTTP/1.1; the proxy reads what arrives up to `switchyard.token-body-limit`, and past it forwards what it read followed by the rest of the stream, and skips the marker and the hold as for a larger form with a length (`R-PRX-16`).
+  Why (`D-274`): HTTP/2 and chunked requests need no length, so refusing them would break clients, and streaming them skipped the hold and left the code marker on the code of a token request; browsers send a length (`A-80`), so a form without one mostly comes from a scripted client.
+  Rejected: refusing a form without a length; streaming it unread.
 - **R-PRX-9** THE proxy SHALL expose no Switchyard endpoint on the public listener; its endpoints are on the management interface (`C-11`).
 - **R-PRX-17** WHEN the peer of a public connection is a trusted proxy, THE proxy SHALL take the client from the received headers of the type that `switchyard.proxy-headers` sets (`R-CFG-15`), `forwarded` or `xforwarded`:
   - the address is the first `for` or `X-Forwarded-For` value, walking from right to left, that is not a trusted proxy, or the leftmost one if all are;
@@ -169,6 +172,10 @@ The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-8`) apply to e
 - **R-PRX-12** (restated, 018) IF a cutover request names a disallowed transition, such as the mode the proxy is in, would route regular traffic to a cluster that is not ready, or, when it starts a cutover, meets a refusal of `R-STA-10`, `R-PRE-17`, `R-CAP-11` or `R-DLV-13`, THEN THE proxy SHALL respond `409` with the reason, the code (`R-STA-15`) and the next step (`R-STA-14`), and keep the current mode; AND IF it starts a cutover while a target has spilled batches, parked keys or a resync of them in progress, THEN THE proxy SHALL respond `409` with the code `BACKLOG_SPILLED`, naming the target, its spilled batches and its parked keys, also for a forced request.
   The refusals of a request that starts a cutover are checked before the entry step; a request during the drain is refused only for a target that is not ready, as the closing step waits for the queue.
   Why `BACKLOG_SPILLED`: the drain needs the keys and the items of every queued batch, which the spill does not keep in memory, so every rule of the drain, the hold (`R-PRX-19`) and the echo of logouts (`R-PRX-27`), meets only batches in memory; and a switch never leaves the cluster that served the users without the other cluster's changes; the operator waits until the spill is read back and the keys resynced, as the cutover already waits for a backlog.
+- **R-PRX-101** WHILE a cutover request waits in its entry step, THE proxy SHALL refuse every other cutover request, forced or not, with `409` and the code `ENTRY_STEP_RUNNING`; WHEN a request leaves its entry step and the mode changed meanwhile, THE proxy SHALL refuse it with `409` and the code `MODE_CHANGED_CONCURRENTLY`.
+  The entry step lasts from its start until the request has changed the mode, or has been refused or abandoned, so it covers the preflight and the refusals that the request checks again after the wait (`R-DLV-19`, `R-PRX-104`); the check comes before a request's own preflight and refusals.
+  A request whose change of the mode loses to another change in the state store is refused with `MODE_CHANGED_CONCURRENTLY` as well.
+  Why (`D-271`): one cutover request at a time from the start of its entry step to its mode change, and a request that waited applies only to the mode it saw, as a forced request that overtook a waiting one changed the state that the waiting one had checked, which then applied against the changed mode and could clear the force.
 
 ### The entry step
 
@@ -177,6 +184,10 @@ The hold's timeout, its maximum (`R-PRX-21`) and its span (`R-TRC-8`) apply to e
   The entry step is memory only, as no mode keeps it (`D-173`); IF the caller closes the connection, THEN the proxy abandons the request, logs a `WARN` line and keeps the mode.
 - **R-DLV-13** IF a batch queued toward the target is older than 10 seconds at the request, by the time the proxy accepted it, or the batches queued at the request are not applied within 10 seconds, THEN THE proxy SHALL return to answering after queueing, keep the active cluster's mode, refuse the cutover with `409` naming the pending count, with the code `BACKLOG_TOO_OLD` or `BACKLOG`, and record the attempt in the timeline.
   Why: a queue that old shows a target that is behind rather than one that keeps up under load.
+- **R-DLV-19** THE proxy SHALL keep delivering each new batch before it answers until the mode has changed to the draining mode, also while the switch's preflight runs after the entry step (`R-DLV-12`).
+  The request that leaves its entry step changes the mode before the entry step ends, so a batch accepted between the end of the wait and the mode change is not answered before it is delivered.
+- **R-PRX-104** WHEN a cutover's preflight has run, THE proxy SHALL check the clusters' readiness and capture states again before it changes the mode.
+  The proxy runs the preflight first and computes the refusals of `R-PRX-12` after it, so a cluster that becomes not ready, or a node that stops recording, during the preflight refuses the cutover; a request that waited in its entry step runs both again after the wait.
 
 ### The drain and the closing step
 
@@ -230,6 +241,7 @@ Those that do are under their requirement.
 - **A-72** Keycloak 26.6.4, 26.7.5 and 26.8.2 store a device authorization under `dc.<device_code>`, without the realm (`OAuth2DeviceCodeModel.createKey`), and the code is random; a CIBA request under `dc.<id>`, where the ID is the `jti` of the request, while the poll's `auth_req_id` is that request encrypted under the realm's AES key (`CIBAAuthenticationRequest.serialize`), so the proxy cannot derive the record's key from a CIBA poll.
 - **A-73** In Keycloak 26.6.4, 26.7.5 and 26.8.2, the admin API names a user as `users/{id}` under `/admin/realms/{realm}/`, and so do the admin extensions that name one, such as `ui-ext/effective-roles/users/{id}`, `ui-ext/role-mapping-delete/users/{id}` and `attack-detection/brute-force/users/{id}`, while the admin API v2 has only clients (`AdminApi` in 26.8.2) or is missing (26.6.4).
 - **A-78** No script sent both a body and the query parameters to the cutover before 022; the proxy ignored the cutover's body then, so a script that sent one did so by accident.
+- **A-80** Browsers send `Content-Length` with a form, also over HTTP/2, so a form without a length (`R-PRX-103`) comes from scripted clients rather than from users' browsers.
 
 ## Verification
 
@@ -248,6 +260,8 @@ Those that do are under their requirement.
 | `R-PRX-10` … `R-PRX-14`, `R-PRX-42` … `R-PRX-46` | `CutoverTest`, `DrainingIT` |
 | `R-PRX-44`, `A-63` | `DrainingIT`, on each supported version |
 | `R-DLV-12`, `R-DLV-13` | `IngestionTest`, `CutoverTest`, `DrainingIT` |
+| `R-PRX-101`, `R-DLV-19`, `R-PRX-104` | `CutoverTest` (a forced request during an entry step is refused; a request whose mode changed during its entry step is refused; a batch ingested during the preflight after the entry step is delivered before it is answered; a cluster that becomes not ready during the preflight refuses the cutover) |
+| `R-PRX-103` | `HoldTest` (a token request over HTTP/2 without a length is held and its marker stripped; a form past the limit arrives whole) |
 | `R-PRX-87` … `R-PRX-89` | `CutoverTest` |
 | `R-PRX-90` | `AdviceTest`, `ManagementLogTest` |
 
@@ -261,4 +275,4 @@ Those that do are under their requirement.
 - [013](../specs/013-completeness/spec.md) added the `X-Forwarded-*` headers (`R-PRX-61` to `R-PRX-63`) and the holds of device and CIBA polls, admin paths and bearer tokens (`R-PRX-64` to `R-PRX-67`), with `D-210` and `D-212`.
 - [018](../specs/018-queue-spill/spec.md) restated `R-PRX-12` with the refusal `BACKLOG_SPILLED`.
 - [022](../specs/022-cutover-body/spec.md) moved the cutover's values into a JSON body (`R-PRX-87` to `R-PRX-90`) and restated `R-PRX-10`, with `D-253` and `D-254`.
-- [023](../specs/023-review-findings/spec.md) added `R-PRX-101`, `R-PRX-103`, `R-PRX-104` and `R-DLV-19`, which are not folded in yet.
+- [023](../specs/023-review-findings/spec.md) allowed one cutover request at a time through the entry step and checked the clusters again after the preflight (`R-PRX-101`, `R-PRX-104`), kept delivering before the answer until the drain (`R-DLV-19`), and read forms without a length (`R-PRX-103`), with `D-271`, `D-274` and `A-80`.

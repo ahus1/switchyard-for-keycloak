@@ -173,6 +173,7 @@ Those that do are under their requirement.
 
 ## Assumptions
 
+- **A-37** Keycloak's `TracingProvider` (`server-spi-private`) gives the SPI the span of the current request when tracing is enabled, and a no-op span otherwise, in 26.6.4 and 26.8.2, with the same methods in 26.7.5; the SPI's `Tracing` reads it per Keycloak session (`D-76`).
 - **A-74** Keycloak's `http_server_requests_seconds` histogram and its `uri` tag are the same across the supported minors, and the tag usually has no realm ID.
 - **A-75** The sandbox's Keycloak nodes start with `--metrics-enabled=true` and expose the management port `9000` on the network of the environment, with the aliases `kc-blue` and `kc-green`, as does the proxy with `switchyard-proxy`, all over plain HTTP; `--http-metrics-histograms-enabled` is a start option, not a build option.
 

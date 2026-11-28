@@ -309,6 +309,8 @@ Those that do are under their requirement.
 
 ## Assumptions
 
+- **A-2** Persistent user sessions (the default in Keycloak 26) are enabled on both clusters.
+  The operations guide tells operators to keep online sessions in the database during the migration window: with sessions only in memory, the clone holds no online sessions, and an administrator's removal of one session names no user, so the race guard does not protect the session.
 - **A-3** Success events reach event listeners inline, in the request's transaction; only error events run in a separate transaction by default (`EventBuilder` in 26.8.2).
   `R-SPI-1` … `R-SPI-3` capture only success events.
 - **A-9** The plan implements the user locks of `R-SPI-13` with a fixed number of lock stripes selected by user ID, so memory stays bounded; a stripe collision only adds contention.
@@ -328,6 +330,8 @@ Those that do are under their requirement.
 - **A-26** `UserCacheSession` sends its invalidations from its `commit()`, after the database commit, with one call to `session.getProvider(ClusterProvider.class).notify(…)` on the node that made the change (`UserCacheSession` and `CacheManager` in 26.8.2); this holds for the embedded and the external Infinispan, so a provider of higher order can wrap it as in `A-25`.
   It also sends them after a rollback, which is harmless, because the SPI reads the current state.
   It applied to the withdrawn `R-SPI-37` and `R-SPI-38`.
+- **A-27** (withdrawn) A periodic user federation sync invalidates each user it changes by ID, not the whole realm; verified for LDAP in 26.6.4 (`LDAPStorageProviderFactory` evicts each updated or removed user from the user cache), and `R-SPI-39` covers the other case.
+  Withdrawn in 006: the SPI no longer reads the user cache's invalidations (`D-100`, which superseded `D-34` and `D-57`); a sync's changes to imported users go through the wrapped user provider and its user models, which capture them like any other write (`R-SPI-56`, `R-SPI-58`), and removing or unlinking the imported users of a user federation is frozen (`CA-14`).
 - **A-29** The guard's lock waits behind Keycloak's own writes to the same user row, including its deletes, so a snapshot read under the guard includes every change that committed before it.
 - **A-30** Two kinds of single-use records matter only on the cluster that wrote them (`OAuth2CodeParser` and `AbstractRefreshTokenProvider` in 26.8.2):
   - `code:` records hold an authorization code's data; the code marker routes its redemption to the issuing cluster while draining (`R-PRX-7`), and a cluster without the record rejects the code, so not replicating it allows no replay;

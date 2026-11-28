@@ -2,9 +2,9 @@
 
 Status: living; moved from the specs 001, 004, 006, 008, 009, 013, 015, 018, 019, 022 and 023 (`D-278`).
 
-This is the current contract of the places where people try Switchyard and where its tests run: the developer sandbox and its helper scripts, the container environment that the sandbox and the end-to-end tests share, the rules every test follows, the tests that later features asked for, and the Docker Compose example with its smoke test.
-Its code home is `dev/` (the sandbox's scripts and the helper scripts), the module `switchyard-e2e` (the shared environment and `SandboxMain` in `src/main`, the end-to-end tests, the `*IT` classes, in `src/test`), the module `switchyard-e2e-providers`, `examples/compose/` with `examples/smoke-test.sh`, `docs/sandbox.md`, and the developer guide's page [Testing](../../docs/development/testing.md).
-It collects the requirements `R-SBX-*`, `R-TST-*` and `R-CMP-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md) and [023](../specs/023-review-findings/spec.md), as they hold now, with the latest restatement of each.
+This is the current contract of the places where people try Switchyard and where its tests run: the developer sandbox and its helper scripts, the container environment that the sandbox and the end-to-end tests share, the rules every test follows, the tests that later features asked for, the Docker Compose example with its smoke test, and the Kubernetes example.
+Its code home is `dev/` (the sandbox's scripts and the helper scripts), the module `switchyard-e2e` (the shared environment and `SandboxMain` in `src/main`, the end-to-end tests, the `*IT` classes, in `src/test`), the module `switchyard-e2e-providers`, `examples/compose/` with `examples/smoke-test.sh`, `examples/kubernetes/`, `docs/sandbox.md`, and the developer guide's page [Testing](../../docs/development/testing.md).
+It collects the requirements `R-SBX-*`, `R-TST-*`, `R-CMP-*` and `R-K8S-*` of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [022](../specs/022-cutover-body/spec.md) and [023](../specs/023-review-findings/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SBX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -26,12 +26,14 @@ In scope:
 - The environment that the sandbox and the end-to-end tests share, and the rules of the tests: the kinds of tests, the shared environment, waiting without fixed sleeps, the extended profile.
 - The tests that a feature's spec asked for as requirements of their own (`R-TST-*`).
 - The Docker Compose example, its guide and its smoke test.
+- The Kubernetes example, its manifests and the smoke test that CI runs against it.
 
 Out of scope:
 
 - The sandbox's debug ports and progress lines, which [CI and release](ci-and-release.md#around-the-release-contributing-and-the-sandbox) holds (`R-SBX-13`, `R-SBX-14`).
 - Prometheus and Grafana in the sandbox and the checks of the metrics' names, which [Observability](observability.md#around-the-metrics-sandbox-tests-and-documentation) holds (`R-SBX-24`, `R-SBX-25`, `R-TST-5`, `R-TST-6`).
-- The CI workflows, the jobs that run the tests and the matrix of upgrade paths, which [CI and release](ci-and-release.md) holds; the Kubernetes example and its CI job (`R-K8S-*`, [008](../specs/008-adoption/spec.md)).
+- The CI workflows, the jobs that run the tests and the matrix of upgrade paths, which [CI and release](ci-and-release.md) holds; this file holds only what the smoke tests of the examples check and when CI runs them (`R-CMP-4`, `R-K8S-2`).
+- The operations guide's Kubernetes notes, which [User docs](docs.md#operations-guide-kubernetes-notes) holds (`R-DOC-28`).
 - The local runner `dev/ci.sh`, which the [developer guide](developer-guide.md) holds.
 - The end-to-end scenarios of the walking skeleton (`R-E2E-1`, `R-E2E-2`), which stay in [001](../specs/001-walking-skeleton/spec.md#end-to-end-scenario).
 - The scenario script for the slides' screenshots and video, which [Slides](slides.md) holds.
@@ -162,6 +164,19 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
   Rejected: reusing the Java login code of the end-to-end tests.
   Revisit: if the script grows past a page.
 
+### Kubernetes example
+
+- **R-K8S-1** THE Kubernetes notes SHALL link to their manifests in `examples/kubernetes/` instead of copying them.
+  The example holds the Keycloak Operator, one for both clusters, at the version of `GREEN` (`A-61`), PostgreSQL, `BLUE` and `GREEN` as `Keycloak` custom resources with the extension, the Job that clones `BLUE`'s database for `GREEN`, and the proxy, with its guide `examples/kubernetes/README.md` next to them; the notes themselves are `R-DOC-28` in [User docs](docs.md#operations-guide-kubernetes-notes).
+  Why: the manifests are plain YAML with Kustomize, so `kubectl` applies them without another tool (`D-162`).
+  Rejected: a Helm chart; revisit when operators ask for one.
+- **R-K8S-2** (restated) WHEN the nightly workflow runs (`R-CI-9`), a push or pull request changes the manifests, the Compose example's setup, the smoke test or the CI workflow, a pull request has the label `full-ci`, or a maintainer starts the CI by hand, THE CI SHALL apply the manifests of `R-K8S-1` on a single-node minikube with the images of the current build, and run the smoke test of `R-CMP-4` against them as a Job inside the cluster, with the proxy Service's in-cluster DNS name as the public hostname, Keycloak's `--hostname` and the name in the proxy's certificate.
+  Restated from 008, which named kind: since 009 the job runs on minikube with the Docker driver, from its release binary pinned by checksum, and loads the images with `minikube image load`, because minikube's hostpath provisioner accepts the `ReadWriteMany` claim of `R-K8S-3` on a single node and kind's does not (`D-170`); a developer runs `examples/kubernetes/ci.sh` on a minikube profile.
+  When the CI runs it follows `D-169` in [CI and release](ci-and-release.md#decisions); a change to the pinned tools runs it too.
+- **R-K8S-3** THE Kubernetes example SHALL replace the proxy with a rolling update instead of `Recreate`, with a `ReadWriteMany` state volume that both instances mount, and probe the proxy's health endpoints instead of its management port.
+  The proxy is a `Deployment` with one replica, `maxSurge: 1` and `maxUnavailable: 0`, a `ReadWriteMany` claim for the state directory, and startup, readiness and liveness probes on `/q/health/started`, `/q/health/ready` and `/q/health/live` of the management port over HTTPS.
+  A rolling update replaces the proxy only while Switchyard sleeps (`D-60`, in [State and status](state-and-status.md#decisions)).
+
 ## Decisions
 
 Decisions that shape no single requirement.
@@ -186,7 +201,7 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - `D-48` `StatelessIT` runs `GREEN` 26.8.2 with `stateless` and captures there after the switch, with `BLUE` 26.6.4 applying.
   Why: no third Keycloak version, and the fallback apply of `D-40` gets covered; applying into a stateless cluster stays untested.
 - `D-49` `FlowsIT` changes a user without an event through a login with a recovery code on `BLUE`, and stalls `GREEN`'s apply with a row lock held from the test.
-  Why: login-time credential changes are the security-relevant changes without events, and the tests need neither test-only providers nor an LDAP server; `A-27` is verified in the Keycloak source.
+  Why: login-time credential changes are the security-relevant changes without events, and the tests need neither test-only providers nor an LDAP server; `A-27` is verified in the Keycloak source (withdrawn since, in [Capture](capture.md#assumptions)).
 - `D-81` `OperatingIT` runs the 2c scenario in the shared environment and restarts the proxy by copying its state file into a new container on the same host ports.
   Why: the scenario needs a clone and a cutover, which the shared environment has, and the clusters' `--hostname` names the proxy's host port.
   Rejected: an environment of its own; a Docker restart, which may assign new host ports.
@@ -216,6 +231,9 @@ The test environments and the sandbox wake Switchyard through the proxy right af
   The exact patch versions are pinned in the plan.
 - **A-10** Developers who prefer not to use a Java launcher only need Docker or Podman and a JDK, which the build needs anyway; the scripts hide the Maven wrapper invocation.
 - **A-62** A review of each page against its persona (`R-DOC-13`) is enough to check the docs; apart from `R-CI-19`, `R-CMP-4` and `R-K8S-2`, the docs have no automated test (`C-15`).
+- **A-61** One Keycloak Operator on the CI's single-node cluster can manage `BLUE` and `GREEN` on two Keycloak versions within CI's resources; the plan verifies it, and falls back to one Operator per namespace.
+  It holds for the example on the default upgrade path without the fallback (008's task); the single-node cluster is minikube since 009 (`D-170`), not kind as 008 wrote, and needs about 8 GB of memory locally.
+  The Keycloak Operator supports one Keycloak version per Operator, so the example's guide advises an Operator per version in production.
 
 ## Verification
 
@@ -242,6 +260,7 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-10` | `EventStoreScalingTest` |
 | `R-TST-11` … `R-TST-17` | the tests themselves: `DrainingIT`, `MultiNodeIT`, `FlowsIT`, `SpillIT` or `SpillTest`, `EventStoreEquivalenceTest` and `RequestHoldTest`, `ApplyIT`; each task showed the test failing against a change that the test is meant to catch, such as removing the fix or the waiter's `cancel` |
 | `R-CMP-1` … `R-CMP-4` | the `compose` job, nightly and on a pull request that changes the example, and the guide's steps by hand |
+| `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 
 ## History
 
@@ -250,8 +269,8 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [004](../specs/004-operating/spec.md) added the scripts to sleep, wake and purge (`R-SBX-10`), with `D-81`; [005](../specs/005-completeness/spec.md) added `D-95`.
 - [006](../specs/006-federated-users/spec.md) added the generated encryption key and the LDAP directory (`R-SBX-11`, `R-SBX-12`), with `D-118` to `D-121`.
 - [007](../specs/007-release/spec.md) added the debug ports and the progress lines (`R-SBX-13`, `R-SBX-14`), which [CI and release](ci-and-release.md) holds.
-- [008](../specs/008-adoption/spec.md) added the Compose example (`R-CMP-1` to `R-CMP-4`) and the sandbox's `rebuild-green`, console, passwords, theme, helper scripts and guide (`R-SBX-15` to `R-SBX-21`, withdrawing `R-SBX-20`), with `D-160` to `D-166`.
-- [009](../specs/009-hardening/spec.md) added `R-TST-1` and restated `R-SBX-10` with the preflight check.
+- [008](../specs/008-adoption/spec.md) added the Compose example (`R-CMP-1` to `R-CMP-4`), the Kubernetes example (`R-K8S-1`, `R-K8S-2`, `A-61`) and the sandbox's `rebuild-green`, console, passwords, theme, helper scripts and guide (`R-SBX-15` to `R-SBX-21`, withdrawing `R-SBX-20`), with `D-160` to `D-166`.
+- [009](../specs/009-hardening/spec.md) added `R-TST-1` and the proxy's rolling update in the Kubernetes example (`R-K8S-3`), moved the example's CI job from kind to minikube (`D-170`), and restated `R-SBX-10` with the preflight check.
 - [011](../specs/011-metrics/spec.md) added Prometheus and Grafana and the checks of the metrics' names (`R-SBX-24`, `R-SBX-25`, `R-TST-5`, `R-TST-6`), which [Observability](observability.md) holds.
 - [013](../specs/013-completeness/spec.md) added `R-TST-4`, with `D-211`.
 - [015](../specs/015-security-gaps/spec.md) added the sandbox's rules file and its reload script (`R-SBX-22`, `R-SBX-23`) and `R-TST-2` and `R-TST-3`, with `D-201`.

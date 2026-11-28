@@ -206,9 +206,14 @@ Those that do are under their requirement.
 
 ## Assumptions
 
+- **A-11** Any consistent copy of the `BLUE` database can be the starting point of `GREEN`: `pg_dump` and `pg_restore` as in the tests, a storage or cloud snapshot, or a promoted streaming replica.
+  The copy is taken after every `BLUE` node records, and the operations guide names a promoted read replica as the usual production clone, with `BLUE`'s JGroups discovery rows and certificate removed before `GREEN` starts.
 - **A-15** The clone keeps component IDs, so a federation link names the same user federation provider on both clusters.
 - **A-17** An administrator reaches the resync endpoint through the proxy, which routes it to the active cluster; that is the cluster that logged the failed dispatch, as long as no switch happened since (`R-RSY-3`).
 - **A-18** Keycloak stores an organization membership as a membership of the organization's internal group, with the membership type as metadata, and organization groups are groups of the organization type (`JpaOrganizationProvider` in 26.8.2).
+- **A-19** The configuration of organizations does not change during a migration window (`C-14`, `CA-3`): the organizations themselves, their settings, domains, identity provider links and groups.
+  It still holds, and the proxy now enforces it: its write freeze refuses these admin writes while Switchyard records, and passes memberships, which are user data ([Write freeze](write-freeze.md#classifying-writes)).
+- **A-43** `Event`, `AdminEvent`, `EventType` and `OperationType` are the same in 26.6.4 and 26.8.2, and in 26.7.5 of the supported range; a later version may add event types, which `R-APL-21` covers.
 - **A-45** Keycloak's event store can find a stored event by its realm and time but not by its ID (`EventQuery`, `AdminEventQuery`, verified in 26.6.4 and 26.8.2), so a resync names each event with its time, and the SPI filters the events of that realm and time by ID.
 - **A-48** The ID of a user without import names the same user on both clusters: it has the form `f:<component ID>:<external ID>`, the clone keeps component IDs (`A-15`), and both clusters reach the same user federation backend, for example the same LDAP directory, which the operator keeps so for the migration window.
 

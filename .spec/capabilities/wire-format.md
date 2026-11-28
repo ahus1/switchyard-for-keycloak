@@ -111,6 +111,8 @@ Those that do are under their requirement.
 
 ## Assumptions
 
+- **A-7** The project may become an official Keycloak project, so it uses the Maven group ID `org.keycloak.switchyard` and the Java base package `org.keycloak.switchyard` (`D-2`).
+  It holds for all modules; the project's name is Switchyard for Keycloak where readers first meet it (`D-252`).
 - **A-39** While Milestone 2 runs, the SPI and the proxy come from the same build, so the wire contract changes without backward compatibility (`D-70`).
 
 ## Verification

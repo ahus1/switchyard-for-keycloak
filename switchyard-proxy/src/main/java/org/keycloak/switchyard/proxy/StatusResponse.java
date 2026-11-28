@@ -13,7 +13,7 @@ import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.ResyncRequest;
 
 /**
- * Body of {@code GET /q/switchyard/status} (R-STA-1, R-STA-2); it never carries item contents.
+ * Body of {@code GET /q/switchyard/status} (R-STA-1); it never carries item contents.
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
  * {@code cutover} describes the drain or the closing step in progress and is absent otherwise (R-PRX-42, R-PRX-45).

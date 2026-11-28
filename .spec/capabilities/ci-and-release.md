@@ -40,7 +40,7 @@ Out of scope:
 - A support policy for older Switchyard releases; it is too early for one.
 - Build provenance attestations, which GitHub creates in a private repository only with Enterprise Cloud; they wait until the repository is public (`D-152`, [010](../specs/010-public/spec.md)).
 - The daily, automatic respin, because a private repository pays for each CI minute (`D-139`, [010](../specs/010-public/spec.md)).
-- The smoke tests of the Compose and Kubernetes examples, which CI runs as jobs of its own (`R-CMP-4`, `R-K8S-2` in [008](../specs/008-adoption/spec.md)).
+- The smoke tests of the Compose and Kubernetes examples, which CI runs as jobs of its own (`R-CMP-4`, `R-K8S-2` in [Sandbox and tests](sandbox-and-tests.md)).
 - The local runner `dev/ci.sh` and the weekly check of the pinned tools, which belong to the developer guide ([014](../specs/014-developer-guide/spec.md)); this file names the jobs they run.
 
 ## Terms
