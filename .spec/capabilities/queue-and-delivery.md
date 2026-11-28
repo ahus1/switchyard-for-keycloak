@@ -3,7 +3,7 @@
 Status: living; a capability file of the living specs (`D-278`).
 
 This is the current contract of how the Switchyard proxy keeps the batches it accepted for each target cluster and delivers them: the queue per target, its order by user, session and single-use key, its limit, its indexes and the futures that holds wait on, the spill of a target's queue to disk, the delivery with its retries and its log lines, the purge, and what a shutdown loses.
-It collects the requirements `R-DLV-*` and `R-PRX-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md) and [023](../specs/023-review-findings/spec.md) that concern the queue and the delivery, as they hold now.
+It collects the requirements `R-DLV-*` and `R-PRX-*` of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [009](../specs/009-hardening/spec.md), [018](../specs/018-queue-spill/spec.md), [019](../specs/019-queue-complexity/spec.md), [023](../specs/023-review-findings/spec.md) and [024](../specs/024-security-review/spec.md) that concern the queue and the delivery, as they hold now.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -22,17 +22,16 @@ Personas: the [administrator](../personas.md#administrator-new-to-switchyard), w
 
 ## Scope
 
-In scope: the per-target queue and its order, the delivery to the apply endpoint with its answers, retries, maximum retry time and log lines, the delivery's connection pool, the queue's limit, the purge, the lines a graceful shutdown logs for what it loses, the spill of a target's queue to segment files and the key file of parked keys, and the queue's indexes, running counts and futures.
+In scope: the per-target queue and its order, the delivery to the apply endpoint with its answers, retries, maximum retry time and log lines, the delivery's connection pool, the queue's limit, what the proxy keeps in memory of a batch that left the queue, the purge, the clearing of the failed batches, the line a graceful shutdown logs for what it loses, the spill of a target's queue to segment files and the key file of parked keys with the summary of the spill the proxy keeps in memory, and the queue's indexes, running counts and futures.
 
 Out of scope:
 
 - The ingestion endpoint, the `seqId`, the readiness of a cluster (`R-DLV-11`), and the rules applied when a batch is ingested: the logout rules, the echo of logouts and the parking of a cluster behind its spill (`R-ING-*`, `R-PRX-24`, `R-PRX-25`, `R-PRX-27`, `R-PRX-82` … `R-PRX-84`), which [Ingestion and nodes](ingestion-and-nodes.md) holds.
 - The cutover's entry step and closing step, which deliver before answering (`R-DLV-12`, `R-DLV-13`, `R-DLV-19`, `R-PRX-44`, `R-PRX-45`), the hold of public requests while draining (`R-PRX-19` … `R-PRX-22`, `R-PRX-64` … `R-PRX-67`), the refusal of a cutover with a spill (`R-PRX-12`), and the maximum lifetime of a pooled connection (`R-PRX-48`), which [Routing and cutover](routing-and-cutover.md) holds.
-- The status JSON and page, the spill's state in them (`R-STA-23`) and the advice, which [State and status](state-and-status.md) holds.
+- The status JSON and page, the spill's state in them (`R-STA-23`), the bounded list of failed batches (`R-STA-25`) and the advice, which [State and status](state-and-status.md) holds.
 - The options `switchyard.queue.*` and `switchyard.delivery.*` (`R-CFG-16`), which [Configuration](configuration.md) holds, and the preflight's check of the spill's space (`R-PRE-16`), which [Preflight and hardening](preflight-and-hardening.md) holds.
 - The apply on the target, its fence with `Switchyard-Apply-By` (`D-265`), and the resync of parked keys (`R-RSY-7` … `R-RSY-9`), which [Apply and resync](apply-and-resync.md) holds.
 - The queue's metrics and traces (`R-MET-10` … `R-MET-13`, `R-MET-23`, `R-MET-24`, `R-TRC-7`, `R-TRC-8`), which [Observability](observability.md) holds.
-- The purge as [024](../specs/024-security-review/spec.md) restates it, with the bounded list of failed batches (`R-PRX-106`, `R-PRX-107`, `R-STA-25`), a draft.
 
 ## Requirements
 
@@ -52,6 +51,11 @@ Out of scope:
 - **R-PRX-36** THE proxy SHALL not discard queued batches when the capture state or the mode changes, or while their target cluster is unreachable or gone; it removes a batch only when the target acknowledges it, when `R-PRX-24` drops it, when `R-DLV-5` gives it up after the maximum retry time and counts it as failed, or on an explicit purge (`R-PRX-37`).
   (As restated by 009; the 004 text had no maximum retry time.)
   The ends that 018 and 019 added are the same kind: a batch whose write to the spill fails (`R-PRX-79`), the batches lost with an unreadable spill (`R-PRX-80`), and a batch that the logout rules emptied (`R-PRX-94`); a rejection with `422` counts as an answer of the target (`R-DLV-4`).
+- **R-PRX-108** WHEN a batch leaves its target's queue, in any way, such as applied, failed, purged, emptied by a logout, ended by a sleep or lost with its spill, THE proxy SHALL keep nothing of it in memory but its counters and, for a failed batch, its entry in the list of failed batches (`R-STA-25`); the number of its failed attempts, which sets its backoff (`R-DLV-5`), SHALL leave with it.
+  Why: data per batch outside the queue needs a removal on each way out, and a new way out forgets it; the delivery kept the failed attempts in a map of its own that only a `204`, a `422` or the expiry cleared, so a purged, emptied or dropped batch left its count behind.
+  The store's entry counts the failed attempts of its batch, and the claimed batch carries the count to the delivery, which keeps the backoff's policy (`D-287`).
+  Why: the entry already leaves the queue on every way out, so the count needs no removal of its own.
+  Rejected: removing the delivery's map entry on the purge, the logout, the sleep and the lost spill, as each new way out would need one more removal.
 
 ### Delivery
 
@@ -82,39 +86,53 @@ Out of scope:
 ### The queue's limit and what a shutdown loses
 
 - **R-DLV-10** IF a batch would take the bytes of the batches still queued or being delivered for a target cluster beyond its limit in force, THEN THE PROXY SHALL not store it, respond `503` with the reason, count each rejected batch as `rejected` for that target in the status, and log one `WARN` line when the target's queue becomes full and one `INFO` line when it accepts batches again; the SPI's line of `R-SPI-25` is the only log line per rejected batch (`D-30`).
-  (As restated by 018; the 002 text had one limit, the configured maximum, for the batches' JSON in memory.)
-  The bytes are those of the batches' ingested JSON in memory and those the spill takes on disk, its records with the 44 bytes each adds, the records read back from segments not yet deleted, and the key file; the proxy SHALL write no record to the spill that would take them beyond the limit, whatever it reserved at admission, and fails such a write as a write to a full disk (`R-PRX-79`), so the files never take more than `switchyard.queue.max-size` (`D-233`).
+  (As restated by 018; the 002 text had one limit, the configured maximum, for the batches' JSON in memory; 024 restated the rationale of the lost batches for the shutdown's counts.)
+  The bytes are those of the batches' ingested JSON in memory and those the spill takes on disk, its records with the 64 bytes each adds, the records read back from segments not yet deleted, and the key file; the proxy SHALL write no record to the spill that would take them beyond the limit, whatever it reserved at admission, and fails such a write as a write to a full disk (`R-PRX-79`), so the files never take more than `switchyard.queue.max-size` (`D-233`).
   The limit in force is `switchyard.queue.max-size`, `2G` by default, for the unserved cluster while the spill is on; and `switchyard.queue.memory-size`, `64M` by default, for the serving cluster, for both targets while draining, as neither spills then, and for both when the spill is off (`R-PRX-75`).
-  While a target may spill, the admission also keeps room for one batch of the largest size, 16 MiB, plus a record's 44 bytes, so it rejects a batch that much before `switchyard.queue.max-size` (`D-273`).
+  While a target may spill, the admission also keeps room for one batch of the largest size, 16 MiB, plus a record's 64 bytes, so it rejects a batch that much before `switchyard.queue.max-size` (`D-273`).
   Why the reserve: the reader must refill memory before a segment can be deleted, and a reservation at the admission costs operators under 1% of a 2 GiB volume; `R-PRX-105` states the bound during the read-back.
   Why a bound in bytes and a refusal (`D-30`): an unbounded queue ends in an out-of-memory error, and the restarted proxy loses every queued batch and starts in its initial mode, so the administrator has to restart the migration; refusing new batches keeps the order of the stored ones.
-  Each lost batch is logged with its resync body by exactly one side, the one that held it: the extension for a batch the proxy refused (`R-SPI-25`), the proxy for a batch it gave up or discarded at shutdown (`R-DLV-5`, `R-DLV-9`); the proxy logs only when a queue becomes full and when it has room again, as two lines per batch would confuse administrators.
+  Each lost batch is logged with its resync body by exactly one side, the one that held it: the extension for a batch the proxy refused (`R-SPI-25`), the proxy for a batch it gave up (`R-DLV-5`); the batches a shutdown discards are counted per target (`R-DLV-9`); the proxy logs only when a queue becomes full and when it has room again, as two lines per batch would confuse administrators.
   Rejected: evicting old batches to make room for new ones.
   Why two limits: a bound of `switchyard.queue.max-size` in memory would let the default `2G` reach the heap; the serving cluster's queue refuses batches at `64M`, as before the spill.
-- **R-DLV-9** WHEN the proxy shuts down gracefully, THE PROXY SHALL log, for each batch still in memory or being delivered, a `WARN` line with its `seqId`, its source and target cluster, the identifiers of `R-SPI-25` and the request body of a resync that covers every user, session, revoked token and stored event of the batch, without credential material, single-use keys, notes, or the details, IP addresses or representations of stored events; and for each target with spill files or parked keys, without reading the files, one `WARN` line with the number of spilled batches, their bytes, the range of their `seqId` values, the time the oldest was queued, the number of parked keys, and the remedy: a new clone of the cluster's database or a resync of the users who changed since then (`L-4`); then it SHALL delete the spill files and the key file.
-  (As restated by 018; 002 added it for users and sessions, 003 added revoked tokens and left out single-use keys and notes, 005 added stored events, and 018 the spill's line.)
-  The proxy also logs one `WARN` line with the number of batches it discarded, when it discarded any.
-  Why one line for the spill: `switchyard.queue.memory-size` bounds the batches in memory, so their lines stay few, while a spill holds thousands of batches whose lines the rate limit would cut and nobody would replay one by one.
+- **R-DLV-9** WHEN the proxy shuts down gracefully, THE PROXY SHALL log, for each target with batches in memory, in delivery or in the spill, or with parked keys, one `WARN` line with the number of batches in memory, of those in delivery and of those spilled, their bytes, the range of their `seqId` values, the time the oldest was queued, the number of parked keys, and the remedy: a new clone of the cluster's database or a resync of the users who changed since then (`L-4`), without reading the spill files; then it SHALL delete the spill files and the key file.
+  (As restated by 024; 002 added it for users and sessions, 003 added revoked tokens and left out single-use keys and notes, 005 added stored events, and 018 the spill's line; until 024, the proxy logged a line with the resync body of each batch in memory or in delivery.)
+  A batch in delivery may have arrived; the remedy covers it as well.
+  Why counters only (`D-286`): a line per batch needs a list of the batches that `R-PRX-106` removes for the spill, a full queue in memory would write tens of thousands of lines, and a crash loses the same batches without any line, so operators need the remedy of a crash anyway.
+  Rejected: a line with the resync body per batch in memory, as before, which gave an exact resync after a graceful stop only.
+  Revisit: if operators cannot find the users to resync after a graceful stop while `GREEN` serves.
+  The store keeps no list of `seqId`s for the report, and neither does the oracle of `EventStoreEquivalenceTest`, which tracks its claims itself (`D-281`).
+  Why: no main code read the pending `seqId`s, and the report was the only reader of those in delivery; listing the spilled batches needs the data per batch that `R-PRX-106` removes, or a read of the files.
+  Rejected: listing only the batches in memory and those handed to the writer, as a partial list misleads its next caller.
+  The remedy does not cover the parked keys, the changes that a cluster behind its spill made itself: a resync from that cluster would send its stale state and could overwrite newer changes of the serving cluster, so the operations guide advises not to change that cluster directly while it is behind its spill (024's closing review).
 
-### Purge
+### Purge and the failed batches
 
-- **R-PRX-37** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, delete its spill files and the key file, log an `INFO` line with the number of batches, their `seqId` range and the number of parked keys, and respond with the same.
-  (As restated by 018; the 004 text logged a `WARN` and had no spill; [024](../specs/024-security-review/spec.md), a draft, restates it again to empty the list of failed batches.)
+- **R-PRX-37** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, delete its spill files and the key file, empty its list of failed batches and its omitted count (`R-STA-25`), log an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and respond with the same.
+  (As restated by 024; the 004 text logged a `WARN` and had no spill, which 018 added.)
   The body is `{"target":"BLUE"}` or `{"target":"GREEN"}`; a missing or unknown target answers `400`.
   Why `INFO`: the operator asked for the purge and its answer reports the same, so the line records an action and asks for none.
   Why no resync bodies for the keys: a purge or a lost spill leaves that cluster without the other cluster's changes, so the operator clones it again from the serving cluster or resyncs it from there (`L-4`), which replaces the changes the keys stood for anyway; a resync from that cluster would send stale state.
+  Why it empties the list of failed batches: a purge precedes a new clone of that cluster, which holds the changes of its failed batches, so they need no resync.
 - **R-PRX-38** IF a purge is requested while the mode is draining, for the cluster that the mode routes to, or for a cluster that is ready (`R-DLV-1`), THEN THE PROXY SHALL reject it with `409` and the reason, with the codes `PURGE_WHILE_DRAINING`, `PURGE_ROUTED_TARGET` or `PURGE_READY_TARGET`.
   The readiness is the `ReadinessMonitor`'s last tick (`D-83`).
   Why: the purge is an escape hatch for a cluster that will not return, for example when the queue of a stopped `BLUE` fills up before its clone starts; a cluster that answers ready still serves or may serve users, and the purged batches would be missing there for good.
   Rejected: no check, so an operator could purge a running rollback target by mistake; a check that the cluster is unreachable, so a cluster that is up but fails its readiness, for example because its database is down, could not be purged; a confirmation parameter, which an operator sends by habit; a fresh readiness probe per purge, slower with the same answer.
   Accepted risk: a cluster that is starting, such as a fresh clone before it is ready, can be purged, which drops the batches it needs since waking; the operations guide warns against it.
   Revisit: when operators report a purge they needed while the cluster was ready, or a purge that dropped a starting clone's batches.
+- **R-PRX-107** WHEN the proxy receives an authenticated `POST /q/switchyard/queue/failed/clear` whose body names a target cluster, THE proxy SHALL empty that cluster's list of failed batches and its omitted count, keep `failed`, log an `INFO` line with the caller's address and the number of batches cleared, and respond with the same.
+  The body is that of the purge, and a missing or unknown target answers `400`.
+  Why: once the operator has resynced the failed batches or decided not to, the status and its verdict show what is still open, without a restart that loses the queue.
+  The clearing is refused in no mode, and answers `200` with `0` when nothing is open (`D-285`).
+  Why: it changes no queue, delivery or route, only what the status reports.
+  Rejected: a resync that clears the failed batches it covers, as whether a resync covers a batch, and whether the target applied it, is not reliable to tell, so the operator clears them.
 
 ### Spill
 
 - **R-PRX-68** WHILE the mode is `BLUE` or `GREEN`, WHEN the batches in memory for the unserved cluster pass `switchyard.queue.memory-size`, as their JSON bytes, THE proxy SHALL append each further batch for that target as one record to the target's current segment file, without forcing it to disk, and keep appending until it has read every segment back; then it SHALL delete them and queue in memory again.
-  A record is the batch's `seqId` and the length of the rest as two `long` values, in clear, followed by the nonce, the batch's trace context (`R-TRC-7`) and the batch serialised again as the JSON of the wire format, both encrypted (`R-PRX-76`), and the tag; the proxy serialises the batch it holds after parsing and after the rules of `R-PRX-24` and `R-PRX-25`, as it does not keep the bytes it received, and parses the record again when it reads it back.
-  The files are binary, not JSON lines, so a record adds only 44 bytes to the batch's JSON: 16 for the two `long` values, 12 for the nonce and 16 for the tag, and no encoding of the encrypted bytes; the items' bodies stay encrypted end to end and keep their own encoding inside the JSON.
+  A record is a header in clear, with the batch's `seqId`, its size, its time of acceptance and the length of the rest, followed by the nonce, the batch's trace context (`R-TRC-7`) and the batch serialised again as the JSON of the wire format, both encrypted (`R-PRX-76`), and the tag; the proxy serialises the batch it holds after parsing and after the rules of `R-PRX-24` and `R-PRX-25`, as it does not keep the bytes it received, and parses the record again when it reads it back.
+  The files are binary, not JSON lines, so a record adds only 64 bytes to the batch's JSON: 36 for the header, 12 for the nonce and 16 for the tag, and no encoding of the encrypted bytes; the items' bodies stay encrypted end to end and keep their own encoding inside the JSON.
+  (024 added the size and the time of acceptance to the header, `R-PRX-106`; the 018 header held the `seqId` and the length, and a record added 44 bytes.)
   The segments, of 64 MiB each, and the disk bound are `R-PRX-71`.
   Why a spill (`D-131`, `D-206`): operators size storage for a queue more readily than heap, so memory stays fixed and only the disk grows while a cluster is away, which is mostly planned work: the new cluster is built, its database cloned and migrated, or the old one stopped and kept for a rollback; disk is cheaper than heap, appending and reading in order needs no search, and the bodies stay encrypted with a key the proxy never holds (`D-97`).
   Why an overflow of memory only (`D-206`): the goal is to save memory and to make the sizing simple, one option in bytes for the heap and one for the disk; the proxy empties the files when it starts, so a restart, graceful or not, loses the queue as before (`L-4`), which drops the save at a graceful stop, the read-back at startup, `seqId` values above the spilled ones and a torn last record.
@@ -140,6 +158,16 @@ Out of scope:
   Rejected: answering once the record is written, so a failed write reaches the extension and its log, as a disk slower than the dispatch timeout then logs a resync body although the proxy delivers the batch.
 - **R-PRX-70** THE proxy SHALL read records back into memory only once the batches in memory for the target fall below half of `switchyard.queue.memory-size`, and then up to it, SHALL read only up to the end of the last completed write, which the writer publishes in memory, so it never meets a partial record, and SHALL switch back to memory only under the queue's lock, after it read every record written, so no batch passes another.
   Why half: refilling after each delivered batch would read one record at a time; a fixed low-water mark needs no option.
+- **R-PRX-106** WHILE a target's queue spills, THE proxy SHALL keep in memory a summary of the spill, not data per spilled batch, and keep in each batch's record what the read-back and the accounting need, such as its size and its time of acceptance, so the heap that the spill takes does not grow with the number of spilled batches.
+  The status's counts of `R-STA-23`, the oldest batch's age, and the purge's number of batches and `seqId` range (`R-PRX-37`) SHALL stay exact.
+  Why: the proxy kept a few hundred bytes of heap for each spilled batch, so a long spill of small batches could exhaust the heap that the spill exists to save.
+  Rejected: a bound on the number of spilled batches, a second limit that operators would size, while the data in memory is not needed.
+  The spill keeps counters, the metadata of its first unread record and of the record after it when the writer wrote it second, and the reader peeks at the next record's header (`D-279`).
+  Why: the counts, the oldest batch, the purge's range and the read-back's bound need only the first unread record and the totals; the record after it covers the one race, a record written between the reader's peek and its lock.
+  Rejected: a summary per segment, as it still needs the first unread record within its segment and adds state; reading the next record ahead whole, as it holds a batch of up to 16 MiB outside the queue's accounting; peeking under the lock, as a slow disk would then block the ingestion.
+  The header of a record carries the batch's size and its time of acceptance next to its `seqId`, in clear and authenticated as the encryption's associated data (`R-PRX-68`, `R-PRX-76`, `D-280`).
+  Why: the reader reads them without decrypting the record, and they tell no more than the record's length and the file's times already do; the header grew by 20 bytes, which the queue's maximum counts, 1% for refresh batches of 2 KB.
+  Rejected: the size and the time in the encrypted payload, as the peek would then read and decrypt the whole record.
 - **R-PRX-105** THE proxy SHALL keep a target's queue in memory and its spill files together within `switchyard.queue.max-size` also while it reads the spill back, and keep a segment's bytes in the count until its file is deleted, retrying a delete that failed.
   The reader refills memory only while the queue's counted bytes plus the next record stay within the maximum, and the reserve that the admission keeps while a target may spill leaves room for one batch of the largest size (`R-DLV-10`, `D-273`).
   A segment whose delete fails stays in the count and among the segments to delete; the writer retries the delete at each rollover to a new segment, and the proxy logs one `WARN` line per such segment.
@@ -154,7 +182,8 @@ Out of scope:
   Why: a disk that fills while the other cluster is built refuses batches, which costs a resync, and operators expect that least; the check is a hint, not a refusal, as other files may share the volume and free space changes; the preflight checks it again later (`R-PRE-16`).
 - **R-PRX-75** WHERE the operator sets `switchyard.queue.spill-directory` to an empty value, THE proxy SHALL NOT spill, SHALL bound the queue by `switchyard.queue.memory-size` and ignore `switchyard.queue.max-size`, and SHALL log at its start which of the two it uses.
   Why: an operator with no disk, or one who prefers the loss and the resync to the disk, runs the queue in memory as before the spill.
-- **R-PRX-76** THE proxy SHALL encrypt and authenticate each record of a spill file with AES-GCM under a random key it generates once per process and keeps only in memory, never written or configured, with a nonce from a counter that never repeats under that key, and the batch's `seqId` as the associated data, so a record cannot be swapped for another.
+- **R-PRX-76** THE proxy SHALL encrypt and authenticate each record of a spill file with AES-GCM under a random key it generates once per process and keeps only in memory, never written or configured, with a nonce from a counter that never repeats under that key, and the record's header with the batch's `seqId` as the associated data, so a record cannot be swapped for another and its header cannot be changed.
+  (024 extended the associated data from the `seqId` to the whole header, `D-280`.)
   The key is AES-256, generated at the process's first spill or parked key and shared by both targets and the key files; the nonce is 4 random bytes chosen with the key and an 8-byte counter that all of them share (`D-225`).
   Why encrypt: the bodies are already encrypted end to end (`D-97`), but the clear fields of a spill of gigabytes are a bulk record of which users signed in to which clients and when, which can reach volume snapshots, backups or a reused disk; as the proxy empties the files when it starts, a key that lives as long as the process suffices, so there is nothing to configure, rotate or store, and a copied volume or the files left by a crash stay unreadable.
   Why a counter: it never repeats under one key, while random 96-bit nonces would need a bound on the number of records; the random prefix keeps two processes on a copied volume apart, though their keys differ anyway.
@@ -224,11 +253,17 @@ Those that do are under their requirement.
 - `D-264` The store keeps its one lock for both targets until a measurement shows a cost.
   Why: with the indexes, each critical section is short, and a lock per target changes the operations that reach the other target's queue.
   Revisit: after the scaling test and a run with the spill's threads.
+- `D-284` The oracle of `EventStoreEquivalenceTest` takes the bound of the failed batches and their clearing (`R-STA-25`, `R-PRX-107`).
+  Why: they change what the store returns, not how it indexes, and the oracle compares behaviour (`D-261`).
+- `D-290` The proxy drops the state and the methods that only tests read: the map of batches under synchronous delivery became a count per target, and the store's `hasOpen` went; the oracle keeps its own as a private method of its `blocking`.
+  Why: the same rule as `D-281`, found by a scan for main methods that only tests call; the map was bounded by the batches in flight, so this simplifies and fixes no growth.
+  Kept: the extension's counters of failed dispatches and guard timeouts, which its debug log reads, and accessors and hooks of a line each.
 
 ## Assumptions
 
 - **A-77** The spill directory's disk writes and reads faster than the proxy ingests batches, so the reader catches up once the target takes batches again.
 - **A-79** The indexes' memory, a few hundred bytes per batch and per key, is not counted in `switchyard.queue.memory-size`, which counts the batches' JSON bytes; it follows the number of batches in memory, so it stays small beside the batches at the default and is no concern at the small values that tests set.
+- **A-81** The spill is scratch space that a restart of the proxy discards (`D-206`), so the format of its records may change without a migration.
 
 ## Verification
 
@@ -236,7 +271,7 @@ Those that do are under their requirement.
 |---|---|
 | `R-DLV-1` … `R-DLV-8` | `DeliveryTest`, `InMemoryEventStoreTest`; `R-DLV-2` and `R-DLV-5` with shared user IDs, session IDs and single-use key hashes |
 | `R-DLV-5`, `R-DLV-15`, `R-DLV-16` | `DeliveryTest` (the maximum retry time counted only while ready, the rate limit, the resync body), `DrainingIT` step 7 |
-| `R-DLV-9` | `ShutdownReportTest` |
+| `R-DLV-9` | `ShutdownReportTest` (the counts per target and no line per batch), `FederatedUsersIT` (the line counts the discarded batches and a resync by the user's ID restores the password on `GREEN`) |
 | `R-DLV-10` | `InMemoryEventStoreTest` (a batch that would pass the limit), `DeliveryTest`, `SpillTest` (the limits in force per target, the writer's bound on the files) |
 | `R-DLV-14` | `DeliveryTest` (as many deliveries in flight as the concurrency) |
 | `R-DLV-17`, `R-PRX-78` | `SpillTest` (order across memory, spill and back; claims), `DeliveryTest` (the retry time of a read-back batch) |
@@ -247,8 +282,11 @@ Those that do are under their requirement.
 | `R-PRX-69`, `R-PRX-86` | `SpillTest` (the writer's thread, the answer at the hand-off, a failed write counted as failed with its resync body, the 10,000 bound with a blocked writer), `IngestionTest` (the answer at the hand-off) |
 | `R-PRX-72` … `R-PRX-75`, `R-PRX-81` | `SpillStartTest` (an unwritable directory refuses the start, leftover files deleted with the line, the free-space warning, the spill off) |
 | `R-PRX-85` | `BehindSpillTest` (the key file and lost keys) |
+| `R-PRX-106` | `SpillTest` (exact counts, oldest batch and purge range while spilling and reading back, and the peek's race), `SegmentFilesTest` (the peek and the authenticated header) |
 | `R-PRX-105` | `SpillTest` (a full spill reads back without the counted bytes passing the maximum), `SegmentFilesTest` (a failed delete keeps the bytes counted and is retried) |
-| `R-PRX-37` for the spill | `PurgeTest` |
+| `R-PRX-37` for the spill and the failed batches | `PurgeTest`, `ManagementLogTest` (the log line) |
+| `R-PRX-107` | `FailedClearTest` (the token, the refusals, the answer, the log line and the verdict after the clearing) |
+| `R-PRX-108` | `DeliveryTest` (the backoff from the count the claimed batch carries), `InMemoryEventStoreTest` (the count, and nothing left after a purge or a logout that empties the batch) |
 | `R-PRX-91`, `R-PRX-92`, `R-PRX-94`, `R-PRX-99` | `InMemoryEventStoreTest`, `EventStoreEquivalenceTest` |
 | `R-PRX-93` | `EventStoreEquivalenceTest` (logouts), `InMemoryEventStoreTest` |
 | `R-PRX-95` … `R-PRX-98` | `InMemoryEventStoreTest`, `RequestHoldTest`, `DeliveryTest` |
@@ -266,3 +304,4 @@ Those that do are under their requirement.
 - [018](../specs/018-queue-spill/spec.md) added the spill (`R-PRX-68` to `R-PRX-81`, `R-PRX-85`, `R-PRX-86`, `R-DLV-17`) and restated `R-DLV-9`, `R-DLV-10` and `R-PRX-37`, with `D-131`, `D-206`, `D-222`, `D-224`, `D-225` and `D-233`.
 - [019](../specs/019-queue-complexity/spec.md) added the indexes and the futures (`R-PRX-91` to `R-PRX-99`), with `D-256` to `D-260` and `D-264`.
 - [023](../specs/023-review-findings/spec.md) added the fence of a timed-out apply and the bound during the read-back (`R-DLV-18`, `R-PRX-105`), and restated `R-PRX-26` and `R-PRX-71`, with `D-273`; the apply's side of the fence is `D-265` in [Apply and resync](apply-and-resync.md).
+- [024](../specs/024-security-review/spec.md) added the summary of the spill, the clearing of the failed batches and the batch that leaves nothing behind (`R-PRX-106` to `R-PRX-108`), and restated `R-DLV-9`, `R-DLV-10` and `R-PRX-37` for the shutdown's counts and the bounded list of failed batches, with `D-279` to `D-281`, `D-284` to `D-287` and `D-290`.

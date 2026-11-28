@@ -14,6 +14,8 @@ Switchyard's CI tests the [supported upgrade paths](operations.md#supported-vers
 Today a restart of the proxy loses the changes queued for the other cluster until you resync them, and you [size the queue](operations.md#size-the-queue) for the time the clone and the start of the new cluster take (see the [known limitations](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-4 -->
 The queue spills to local files beyond its memory, so a long build of the new cluster costs disk instead of memory, but the files do not survive a restart.
 Tell us whether a queue that survives a restart matters for you, how long your clone and the start of the new cluster take, and whether the defaults, `64M` in memory and `2G` in all, fit that time.
+A graceful stop logs how many batches each cluster loses and the time the oldest was queued, but not which users they changed. <!-- R-DLV-9, D-286 -->
+If you had to resync after a stop while `GREEN` served, tell us whether you found the users who changed since then, and how.
 
 ## Would you try a new version on part of the traffic first?
 

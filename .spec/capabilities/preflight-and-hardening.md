@@ -5,7 +5,7 @@ Status: living; moved from the specs 009, 015, 018 and 023 (`D-278`).
 This is the current contract of what Switchyard checks before it is trusted with traffic, and of the log lines that protect it: the preflight check with its verdicts, its codes and the facts that a cluster's database holds, the checks that block a wake or a cutover, the audit lines and the failed authentication, the rate-limited and escaped log lines of refused and unknown writes and of a cluster behind its spill, and the SAML coverage of the hardening.
 Its code home is the proxy's `Preflight` (the checks and their codes), `NodeReports` (the per-node facts), `ManagementRoutes` (the refusals that the blocking checks cause and the audit lines), `RateLimitedLog`, `BearerCaller`, `WriteGate` and `WriteStats` (the lines about refused and unknown writes) and `InMemoryEventStore` (the lines of a cluster behind its spill) in `switchyard-proxy`; the extension's preflight endpoint in `ApplyResource`, with `DatabaseFactsReader`, its line about a failed authentication and `RateLimit` in `switchyard-spi`; and `DatabaseFacts`, `NodeReport` and `LogValues` in `switchyard-common` ([code map](../../docs/development/code-map.md)).
 The [threat model](../../docs/threat-model.md) holds the threats these requirements mitigate, chiefly `TM-7` (abuse of the management interface), `TM-13` (credential material in logs and status), `TM-17` (the status page without credentials) and `TM-22` (what a refused write tells its caller).
-It collects the preflight requirements (`R-PRE-*`) and the logging requirements (`R-LOG-*`) of [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md) and [023](../specs/023-review-findings/spec.md), as they hold now, and `R-SML-1` and `R-SML-2` of 009.
+It collects the preflight requirements (`R-PRE-*`) and the logging requirements (`R-LOG-*`) of [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md) and [024](../specs/024-security-review/spec.md), as they hold now, and `R-SML-1` and `R-SML-2` of 009.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRE-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -90,7 +90,8 @@ Out of scope:
 
 ### Audit and authentication (proxy, extension)
 
-- **R-LOG-1** WHEN a cutover, sleep, wake, capture change, purge or clearing of the timeline succeeds or is refused, THE proxy SHALL log the caller's address with the old and the new state.
+- **R-LOG-1** WHEN a cutover, sleep, wake, capture change, purge, clearing of the timeline or clearing of the failed batches succeeds or is refused, THE proxy SHALL log the caller's address with the old and the new state.
+  (As restated by 024, which added the clearing of the failed batches, `R-PRX-107`.)
 - **R-LOG-2** WHEN a request to the proxy's management interface or to the extension's endpoints fails authentication, THE receiver SHALL log a `WARN` line with the caller's address, at most once per address in an interval that the plan sets.
   The interval is one minute (`D-178`).
 - **R-LOG-3** WHEN the extension's proxy URL or the proxy's cluster URLs use `http` rather than `https`, THE component SHALL log a `WARN` line at startup.
@@ -151,7 +152,7 @@ Those that do are under their requirement.
 | `R-PRE-10` … `R-PRE-15` | `PreflightTest` (each warning and next step), `PreflightIT` (the workflow fields, the providers and an SSF poll receiver from real nodes) |
 | `R-PRE-16` | `PreflightTest` (`SPILL_SPACE_LOW`: below, enough, the files counted as space, an unreadable free space, the spill off), `SpillStartTest` |
 | `R-PRE-17` | `PreflightTest` (a node 3 seconds off fails the check, one 1 second off passes), `PreflightTest` and `CutoverTest` (the wake and the start of a cutover refused with `CLOCK_DIFFERS`), `AdviceTest` |
-| `R-LOG-1` … `R-LOG-3` | `ManagementLogTest`, `ApplyIT` (the extension's line for a wrong secret) |
+| `R-LOG-1` … `R-LOG-3` | `ManagementLogTest`, `FailedClearTest` (the caller's address in the clearing's line), `ApplyIT` (the extension's line for a wrong secret) |
 | `R-LOG-4` … `R-LOG-7` | `RateLimitedLogTest`, `WriteGateTest` (no warning after `404` or `405`, the key cap, the caller in the line), `BearerCallerTest`, `LogValuesTest`, `ApplyIT` (the endpoint named, not a path with an encoded line break), `ManagementLogTest` (the version header quoted) |
 | `R-LOG-8` | `WriteGateTest` (the same reference for the same rule and another for another rule, the reference in the log line, the line at `DEBUG` per refusal) |
 | `R-LOG-9` | `BehindSpillTest` (the log lines), `InMemoryEventStoreTest` (`USER_DELETE` rules) |
@@ -163,3 +164,4 @@ Those that do are under their requirement.
 - [015](../specs/015-security-gaps/spec.md) added the workflow fields and the warnings about unknown writes, custom endpoints, SSF streams and user-managed access (`R-PRE-10` to `R-PRE-15`), and the lines about refused and unknown writes (`R-LOG-4` to `R-LOG-8`), with `D-196`, `D-197`, `D-203`, `D-205` and `CA-24`.
 - [018](../specs/018-queue-spill/spec.md) added the spill's space check (`R-PRE-16`, `D-234`) and the lines of a cluster behind its spill (`R-LOG-9`).
 - [023](../specs/023-review-findings/spec.md) added the clock gate (`R-PRE-17`, `D-276`), amending `DV-2`.
+- [024](../specs/024-security-review/spec.md) restated `R-LOG-1` for the clearing of the failed batches.

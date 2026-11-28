@@ -3,7 +3,7 @@
 Status: living; a capability file of the living specs (`D-278`).
 
 This is the current contract of what the proxy keeps about itself and what it tells operators: its state file, its start, readiness and shutdown, the status JSON and the status page, the verdicts, the advice, the codes of states, advice and refusals, the versions it reports and the timeline of changes.
-It collects the requirements `R-STA-*` and the `R-PRX-*` of the proxy's state and lifecycle of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md) and [023](../specs/023-review-findings/spec.md), as they hold now, with the latest restatement of each.
+It collects the requirements `R-STA-*` and the `R-PRX-*` of the proxy's state and lifecycle of [001](../specs/001-walking-skeleton/spec.md), [004](../specs/004-operating/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md), [023](../specs/023-review-findings/spec.md) and [024](../specs/024-security-review/spec.md), as they hold now, with the latest restatement of each.
 These specs keep requirements of other capabilities and stay as they are; where a later spec restated a requirement, this file holds the latest text.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-STA-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -19,18 +19,17 @@ Personas: the [administrator](../personas.md#administrator-new-to-switchyard), w
 
 ## Scope
 
-In scope: the state file and the state store, the initial mode, the start without a state file, the health endpoints and the graceful stop, the warnings at start and stop, the status JSON and its schema version, the status page with its refresh, logo, verdicts, counters and advice, the option that puts the page behind the secret, the codes of states, advice and refusals, the versions of the proxy and the clusters with the refusal on a mismatch, and the timeline.
+In scope: the state file and the state store, the initial mode, the start without a state file, the health endpoints and the graceful stop, the warnings at start and stop, the status JSON and its schema version, the bounded list of failed batches, the removal of the reports of gone nodes, the status page with its refresh, logo, verdicts, counters and advice, the option that puts the page behind the secret, the codes of states, advice and refusals, the versions of the proxy and the clusters with the refusal on a mismatch, and the timeline.
 
 Out of scope:
 
 - The cutover, its drain, its closing step and the transitions between modes, which [Routing and cutover](routing-and-cutover.md) holds; the timeline here records them.
 - The queue, its counts, its spill and its purge, which [Queue and delivery](queue-and-delivery.md) holds; the status here shows them.
-- The capture state, its adoption and the per-node reports, which [Capture](capture.md) holds (`R-CAP-*`); the status here shows them.
+- The capture state, its adoption and the per-node reports, which [Capture](capture.md) holds (`R-CAP-*`); the status here shows them, and removes the reports of gone nodes (`R-STA-26`).
 - The preflight check and its codes, which [Preflight and hardening](preflight-and-hardening.md) holds; the status page here shows its last result.
 - The classification and refusal of public writes, which [Write freeze](write-freeze.md) holds; the status here counts them.
 - The options of the state file and the status page, which [Configuration](configuration.md) holds (`R-CFG-7`).
 - The metrics, which [Observability](observability.md) holds.
-- `R-STA-25` of [024](../specs/024-security-review/spec.md), a bounded list of failed batches, which is a draft.
 
 ## Requirements
 
@@ -67,7 +66,8 @@ Out of scope:
   Why 5 and 20 seconds (`D-177`): a Kubernetes Service drops the endpoint before the proxy stops accepting, and the requests in flight finish within Kubernetes' default grace period of 30 seconds; the `dev` and `test` profiles set the delay to `0s`.
   Rejected: no delay, which drops requests during a rolling update; longer values, which need a longer grace period.
   Revisit: if other load balancers need more.
-- **R-PRX-52** THE proxy SHALL log a `WARN` line WHEN it shuts down while a cluster records or a queue is not empty, naming the pending batches it loses (`R-DLV-9`); WHEN it starts with a state file whose desired capture state is `RECORDING`, saying that this is expected only after a restart of the single instance; and WHEN the capture state that the nodes report after its start differs from its state file's, naming the cluster, the nodes and both states, until it has pushed its own state.
+- **R-PRX-52** THE proxy SHALL log a `WARN` line WHEN it shuts down while a cluster records or a queue is not empty, counting the batches it loses per target (`R-DLV-9`); WHEN it starts with a state file whose desired capture state is `RECORDING`, saying that this is expected only after a restart of the single instance; and WHEN the capture state that the nodes report after its start differs from its state file's, naming the cluster, the nodes and both states, until it has pushed its own state.
+  (As restated by 024; the 009 text named the pending batches it loses.)
   Why warnings only: a restart of the single instance while recording, for example after a crash, is legitimate, and the proxy cannot tell it from a second instance (`D-60`).
 
 ### Status JSON
@@ -94,6 +94,17 @@ Out of scope:
   Rejected: persisting them in the state file.
   Revisit: if operators need the counts across restarts for a report.
 - **R-STA-23** THE status, the failed batches and the resync SHALL count and act on spilled batches as on those in memory, and the status page and its JSON SHALL show per target whether it spills, its spilled batches and their bytes, whether its cluster is behind its spill, its parked keys and whether a resync of them runs, so an operator without a metrics stack sees what `BACKLOG_SPILLED` waits for.
+- **R-STA-25** THE proxy SHALL keep per target cluster the 100 latest failed batches since the list was last cleared, list them in the status JSON's `failedBatches`, and count the failed batches it left out of the list since then in `failedBatchesOmitted`; `failed` SHALL keep counting every failed batch since the proxy started, and the verdict `FAILED_BATCHES` SHALL hold while the list or the omitted count is not empty.
+  Why a bound: the list grew with every failed batch until the proxy restarted, so a cluster that rejected batches for hours could exhaust the heap; a purge (`R-PRX-37`) and the clearing (`R-PRX-107`) empty it.
+  Why 100: enough examples for the operator to find the cause, as for the timeline's 100 entries; the log holds a `WARN` line with the resync body of each failed batch.
+  The list keeps the order in which the batches failed and drops the earliest failure when it is full (`D-282`).
+  Why: the latest are the latest to fail, and the proxy's log shows them in that order; the list was in `seqId` order before.
+  The verdict, the advice and the status page's problem note use the open failed batches, the list plus the omitted count, which the queue's statistics carry as `failedOpen`; `failed`, the timeline's counters and the metrics keep counting every failed batch since the start (`D-283`).
+  Why: once cleared, the batches are handled and should not keep the verdict, while the totals stay for the record.
+  Out of scope: keeping the failed batches across a restart of the proxy, as its queue is not kept either (`L-4`).
+- **R-STA-26** WHEN a node's report arrives, THE proxy SHALL remove the reports of its cluster's nodes that the status shows as gone, by the rules of the status (`R-CAP-16`), so the reports it keeps do not grow with the nodes that restarted under new names while no one reads the status; reading the status, the preflight check or the advice SHALL not change the reports.
+  Why on arrival (`D-288`): nodes report at each capture refresh interval, so the removal runs often without a timer of its own, and a read that changes state surprises.
+  Rejected: a timer that sweeps the reports, as the reports already arrive at that pace; a cap on the reports, as it could drop a live node's report.
 
 ### Status page
 
@@ -198,6 +209,8 @@ Those that do are under their requirement.
 | `R-STA-11` | `AdviceTest` (the advice per state), `StatusPageTest` |
 | `R-STA-14`, `R-STA-15` | `ReferencePageTest` (the codes against the reference page), the refusal tests of each endpoint |
 | `R-STA-16`, `R-STA-17` | `StateFileTest` (timeline, its limit and clearing), `FileStateStoreTest`, `OperatingIT` |
+| `R-STA-25` | `InMemoryEventStoreTest` (the bound, the order, the omitted count and the total from each source), `StatusTest` (the field and the verdict), `AdviceTest`, `EventStoreEquivalenceTest` |
+| `R-STA-26` | `NodeReportsTest` (the removal on a report, and a summary that changes nothing) |
 | `R-STA-24` | `CutoverTest` (after clearing the timeline during a forced drain, the closing step still skips the pending batches, and the timeline shows the drain) |
 | `R-STA-21`, `R-STA-22` | `StateFileTest`, `FileStateStoreTest` (new kinds, `running`), `RulesReloadTest` (hash entry), `LifecycleTest` (start and stop entries only while recording or draining) |
 
@@ -210,3 +223,4 @@ Those that do are under their requirement.
 - [015](../specs/015-security-gaps/spec.md) added the writes in the status, the rules' and the lifecycle's timeline entries (`R-STA-18` to `R-STA-22`), with `D-199` and `D-200`.
 - [018](../specs/018-queue-spill/spec.md) added the spill in the status (`R-STA-23`).
 - [023](../specs/023-review-findings/spec.md) added the freeze and the readiness at a start without a state file, the advice from the running counts and the forced drain kept across a clearing of the timeline (`R-PRX-100`, `R-PRX-102`, `R-STA-24`), with `D-270`, `D-272` and `D-275`.
+- [024](../specs/024-security-review/spec.md) added the bounded list of failed batches and the removal of the reports of gone nodes (`R-STA-25`, `R-STA-26`), and restated `R-PRX-52` for the shutdown's counts, with `D-282`, `D-283` and `D-288`.

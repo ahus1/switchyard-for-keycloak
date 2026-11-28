@@ -3,7 +3,7 @@
 Status: living; moved from the specs 002 to 006, 008, 009, 013, 015 and 018 (`D-278`).
 
 This is the current contract of the user-facing documentation: `README.md`, `SECURITY.md` and the pages in `docs/` that operators, application owners, security reviewers and evaluators read, apart from the spike reports.
-It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md) and [018](../specs/018-queue-spill/spec.md), restated as the docs hold them now.
+It collects the documentation requirements of [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [008](../specs/008-adoption/spec.md), [009](../specs/009-hardening/spec.md), [013](../specs/013-completeness/spec.md), [015](../specs/015-security-gaps/spec.md), [018](../specs/018-queue-spill/spec.md) and [024](../specs/024-security-review/spec.md), restated as the docs hold them now.
 Those specs stay as they are, with a note that names what moved.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-DOC-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in a comment of the docs still resolves.
@@ -69,7 +69,11 @@ Out of scope:
 - **R-DOC-35** THE operations guide SHALL say how to set the extension's dispatch timeout and the proxy's forward timeout when a cluster is far from the proxy, as in a switchover between regions: in modes `BLUE` and `GREEN` the dispatch timeout has to exceed the round trip between a node and the proxy and the wait for the race guard's lock; while draining and in the closing and entry steps, it also has to exceed the forward timeout, for each cluster.
 - **R-DOC-51** (restated) THE operations guide SHALL say how to size the queue and the disk for the spill, and where the files go: the sizes per MB of logins, refreshes, logouts and user changes, about 250,000 logins or 500,000 refreshes per GB, so the default `2G` bridges about 2 hours at 10 logins and 100 refreshes per second; that only the unserved cluster spills and `switchyard.queue.max-size` bounds memory and files together, so a volume of that size suffices; and the kind of volume to use; the Kubernetes example SHALL give the spill a volume of its own.
   It no longer adds 128 MiB for two segments and about 2% for the records' headers, as `switchyard.queue.max-size` counts what the files take on disk (`D-233`).
-- **R-DOC-52** THE operations guide SHALL say how to size the proxy's heap from `switchyard.queue.memory-size` per target, plus about 40 MB per target for the batches that wait for the writer (`R-PRX-86`), and how to check it with the JVM's metrics.
+- **R-DOC-52** THE operations guide SHALL say how to size the proxy's heap from about 1.6 times `switchyard.queue.memory-size` per target, for the batches in memory with the objects and indexes that hold them, plus about 40 MB per target for the batches that wait for the writer (`R-PRX-86`), and how to check it with the JVM's metrics.
+  (As restated by 024; the 018 text sized the heap from `switchyard.queue.memory-size` alone.)
+  Why 1.6 (`D-289`): measured with 20,000 refresh batches each, 1.31 times for batches of 2.5 KB and 1.57 times for 0.8 KB, smaller batches costing more per byte; with the defaults, about 290 MB for both queues.
+  The limit keeps counting the batches' JSON, as its size is known at ingestion and spilling, while the heap of the objects is an estimate that changes with the JVM and the batch's shape.
+  Rejected: counting an estimate of the heap against the limit, as it changes what operators sized as the queue's limit.
 
 ### Operations guide: install and configuration
 
@@ -188,3 +192,4 @@ Those that do are under their requirement.
 - [020](../specs/020-slides/spec.md) named the docs' semantic anchors (`D-239`) and the project's name (`D-252`).
 - The move into this file restated `R-DOC-5`, `R-DOC-14`, `R-DOC-18`, `R-DOC-21`, `R-DOC-28`, `R-DOC-29`, `R-DOC-31` and `R-DOC-51` to what the docs say now, and `R-DOC-2` for the routing table that the architecture guide holds.
   Two disagreements were open and are closed: the README's `L-4` needs no mention of the spill (`R-DOC-57`), and the operations guide now says a sleeping cluster keeps no capture record (`R-DOC-17`).
+- [024](../specs/024-security-review/spec.md) restated `R-DOC-52` for the heap of the batches in memory, with `D-289`.

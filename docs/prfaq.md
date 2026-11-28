@@ -136,7 +136,7 @@ The files only save memory: a restart of the proxy still loses the queue.
 Ignoring the operational preconditions, especially key rotation and structural edits.
 The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
 Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
-The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue; from Milestone 3, a graceful stop delivers or saves it, and only a crash loses it.
+The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue, in memory and on disk; a graceful stop logs how many batches each cluster loses, and then the administrator clones the database again or resyncs the users who changed.
 
 **What are we deliberately not doing yet?**
 Rolling updates of the proxy and several proxy instances during the migration window are not planned: you replace the proxy, or run several instances, while Switchyard sleeps.
