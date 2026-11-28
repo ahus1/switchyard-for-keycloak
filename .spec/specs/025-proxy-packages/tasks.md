@@ -29,7 +29,8 @@ After T-282, the maintainer asked that `CaptureMonitor` tell the state store whe
 With it, the maintainer agreed to one layered rule in `ArchitectureTest`; the plan and `D-292` say so, and T-285 builds it before T-284.
 The maintainer approved the second revision.
 T-283 is done: `CaptureMonitor` tells the state store once every cluster has reported, the store keeps the flag in memory only, `WriteGate` decides from one snapshot of the state, and `FreezeReadiness` in `freeze` replaces `CaptureReadiness`; `/q/health/ready` lists "write freeze decided", and the full verify took 6:06 with 585 proxy tests.
-Next: T-285.
+T-285 is done: one `layeredArchitecture()` rule with `ensureAllClassesAreContainedInArchitecture()` replaces the rules of the packages, the imports and the cycles; temporary classes showed it failing once for an import into the root package, from `common`, against the order and for a class outside the packages, each message naming both classes and the code map; the full verify took 6:15 with 581 proxy tests.
+Next: T-284.
 Open questions: none.
 
 ## Tasks
@@ -84,7 +85,7 @@ Open questions: none.
   Prerequisites: T-282.
   Done when: no class refers to `CaptureRounds` or `CaptureReadiness`, `CaptureAdoptionTest`, `LifecycleTest` and `ArchitectureTest` pass unchanged, `/q/health/ready` lists "write freeze decided", the proxy's test count is 585, and the full verify is green.
 
-- [ ] **T-285 The layered rule.**
+- [x] **T-285 The layered rule.**
   `ArchitectureTest` with one `layeredArchitecture()` rule instead of the rules of the packages, the imports and the cycles, as the plan's tests say; the rule of the tests' packages unchanged (`D-292`).
   Prerequisites: T-283.
   Done when: the layered rule is shown failing once on a temporary edit for each kind of import it refuses, an import into the root package, an import from `common`, an import against the order and a class outside the packages, each reported with its message and then reverted, the proxy's test count is 581, and the full verify is green.
