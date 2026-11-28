@@ -105,8 +105,8 @@ Operators plan around a constraint or do extra work.
   The user stays signed in to Keycloak on the new cluster, and the applications not yet reached keep their sessions until the user signs out again.
   - Source: [009 spec](specs/009-hardening/spec.md); status: accepted, as for an open login, because only a logout longer than the drain is affected; revisit with the replication of authentication sessions (`D-133`).
 - **L-42** A held request that ends before the batch it waits for, because its hold timed out or its client disconnected, frees its slot of `switchyard.hold.max-requests` at once, but leaves a small empty registration on the batch until the batch is delivered, fails after `switchyard.delivery.max-retry-time` or is purged (`R-PRX-98`).
-  While a batch toward a cluster that is down keeps failing, clients that retry and disconnect add one registration each, so the proxy's memory grows with their requests until the batch ends.
-  Operators keep the default maximum retry time, or purge the queue of a cluster that stays down.
+  The proxy holds requests only while draining; then a batch toward a cluster that is down waits until the cluster returns, as the retry time counts only while it is ready (`R-DLV-17`), and clients that retry and disconnect meanwhile add one registration each, so the proxy's memory grows with their requests.
+  If the cluster stays down, operators roll back to end the drain: the proxy then holds no new requests, and the registrations go once the batch is delivered or, with the cluster not ready, purged, which the proxy refuses while draining (`R-PRX-38`).
   - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as a registration takes a few dozen bytes and Java's `CompletionStage` offers no way to remove one; revisit if the proxy's memory grows while a target is down.
 
 ## Removed

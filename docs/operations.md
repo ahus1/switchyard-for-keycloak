@@ -796,7 +796,9 @@ This covers:
 - Requests that name neither a user nor a session in one of these ways, such as the steps of a login, and form bodies larger than `switchyard.token-body-limit`, are not held.
 - The proxy does not verify the IDs it holds by, so a request that names someone else's user only waits, at most the hold timeout, and is answered as without the hold.
 - In `BLUE` and `GREEN`, the proxy holds nothing.
-- A held request whose hold times out or whose client disconnects frees its place at once, but the proxy keeps a few dozen bytes for it until the batch it waited for is delivered, fails after `switchyard.delivery.max-retry-time` or is purged; while a cluster is down, clients that retry and disconnect add to this, so purge the queue of a cluster that stays down. <!-- L-42 -->
+- A held request whose hold times out or whose client disconnects frees its place at once, but the proxy keeps a few dozen bytes for it until the batch it waited for is delivered, fails after `switchyard.delivery.max-retry-time` or is purged.
+  While draining, a batch toward a cluster that is down waits until the cluster returns, as the retry time counts only while the cluster is ready, so clients that retry and disconnect meanwhile add to this.
+  If the cluster stays down, roll back to end the drain: the proxy then holds no new requests, and you can purge the queue of the cluster that is not ready. <!-- L-42 -->
 
 A hold adds at most the hold timeout to a request.
 Raise the timeout if the status shows `holdTimeouts`, for example while the drained-to cluster applies slowly; raise the limit if it shows `holdOverflows`.
