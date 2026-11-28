@@ -9,7 +9,7 @@ It uses the same container environment as the end-to-end tests (`SwitchyardEnvir
 - JDK 21 or later, with `JAVA_HOME` set.
 - A Docker or Podman socket that Testcontainers can reach; for Podman, see the [Testcontainers documentation](https://java.testcontainers.org/supported_docker_environment/).
 - `curl` for the helper scripts, and optionally `jq`, which indents the output of `dev/status.sh`.
-- Free ports 8080 to 8085 on `localhost`.
+- Free ports 8080 to 8085, 8089 and 8090 on `localhost`, and 8086 to 8088 with `--debug`.
 - For the walkthrough with a user from LDAP: `ldapsearch`, from the OpenLDAP client tools, and an authenticator app on your phone.
 
 The Maven wrapper provides Maven.

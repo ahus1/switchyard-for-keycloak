@@ -92,7 +92,7 @@ Out of scope:
   Why `INFO`: a reload asks nothing of an administrator, and the line shows when and why a rule opened a write that lets the clusters drift (user input).
   The reload answers `RULES_INVALID` and `RULES_FILE_NOT_SET` as codes of their own, so a script can tell a bad file from a missing option (`D-202`, `D-175`).
   Rejected: one code for both (`D-202`).
-- **R-CFG-14** THE proxy SHALL take the message of a refusal from the option `switchyard.freeze.message`, defaulting to "This change is paused while Keycloak is being upgraded; try again later or contact your administrator.", so an operator can name a contact or a time.
+- **R-CFG-14** THE proxy SHALL take the message of a refusal from the option `switchyard.freeze.message`, defaulting to "This change is paused while Keycloak is being upgraded; try again later or contact your administrator", so an operator can name a contact or a time.
   Where the message goes, and why a refusal's body holds only it and a reference, is the freeze's (`R-PRX-59`, `D-205`).
 
 ## Decisions

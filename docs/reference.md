@@ -438,7 +438,7 @@ The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is
 | `switchyard_queue_batches` | gauge | batches | `target` | The batches in the target's queue, waiting or in delivery. |
 | `switchyard_queue_bytes` | gauge | bytes | `target` | The bytes the queue takes, as it counts them against its limit: the JSON size of the batches in memory and the bytes of the spill files. |
 | `switchyard_queue_oldest_age_seconds` | gauge | seconds | `target` | The age of the oldest queued batch, `0` when the queue is empty. |
-| `switchyard_queue_limit_bytes` | gauge | bytes | `target` | The queue's limit, `switchyard.queue.max-size`. |
+| `switchyard_queue_limit_bytes` | gauge | bytes | `target` | The queue's limit in force, from `switchyard.queue.max-size`. |
 | `switchyard_queue_received_total` | counter | batches | `target`, `outcome` | Batches the queue received: `accepted`, `rejected` because it was full, or `parked`, when the queue parked or dropped all items of a batch from a cluster behind its spill. |
 | `switchyard_queue_memory_bytes` | gauge | bytes | `target` | The JSON size of the batches in the target's memory, which counts against `switchyard.queue.memory-size`. |
 | `switchyard_queue_memory_limit_bytes` | gauge | bytes | `target` | The limit of the memory, `switchyard.queue.memory-size`. |
