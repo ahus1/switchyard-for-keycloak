@@ -1,6 +1,8 @@
 # 022 Cutover request in the body
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [routing and cutover](../../capabilities/routing-and-cutover.md) and [sandbox and tests](../../capabilities/sandbox-and-tests.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

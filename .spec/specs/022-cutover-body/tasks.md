@@ -1,6 +1,6 @@
 # 022 Cutover request in the body: tasks
 
-Status: accepted.
+Status: accepted; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the proxy first, then its callers, then the decks and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.

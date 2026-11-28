@@ -1,8 +1,8 @@
 # 019 Queue complexity
 
-Status: accepted.
+Status: accepted; frozen.
 
-The metrics and the trace requirements (`R-MET-11`, `R-TRC-5`, `R-TRC-8`) now live in the [observability capability](../../capabilities/observability.md).
+The requirements now live in the [observability](../../capabilities/observability.md), [queue and delivery](../../capabilities/queue-and-delivery.md) and [sandbox and tests](../../capabilities/sandbox-and-tests.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

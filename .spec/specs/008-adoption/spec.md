@@ -1,7 +1,8 @@
 # 008 Adoption
 
-Status: accepted.
-The reference page's check (`R-CI-19`) and the amendment of `R-REL-3` now live in the [CI and release capability](../../capabilities/ci-and-release.md).
+Status: accepted; frozen.
+
+The requirements now live in the [apply and resync](../../capabilities/apply-and-resync.md), [CI and release](../../capabilities/ci-and-release.md), [user docs](../../capabilities/docs.md), [ingestion and nodes](../../capabilities/ingestion-and-nodes.md), [sandbox and tests](../../capabilities/sandbox-and-tests.md) and [state and status](../../capabilities/state-and-status.md) capabilities; this spec is history, with the review's decisions.
 `A-61` holds for the example on the default upgrade path, though the Keycloak Operator supports one Keycloak version per Operator, so the Kubernetes guide advises an Operator per version in production.
 `R-DOC-17` is met except that a sleeping cluster still keeps its capture record, which [009](../009-hardening/spec.md) removes.
 

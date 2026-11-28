@@ -1,6 +1,8 @@
 # 013 Completeness
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [routing and cutover](../../capabilities/routing-and-cutover.md) and [sandbox and tests](../../capabilities/sandbox-and-tests.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

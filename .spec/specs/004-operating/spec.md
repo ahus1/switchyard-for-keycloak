@@ -1,8 +1,8 @@
 # 004 Operating between upgrades (Milestone 2c)
 
-Status: accepted.
+Status: accepted; frozen.
 
-The tracing requirements (`R-TRC-1` to `R-TRC-6`) now live in the [observability capability](../../capabilities/observability.md).
+The requirements now live in the [apply and resync](../../capabilities/apply-and-resync.md), [capture](../../capabilities/capture.md), [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [observability](../../capabilities/observability.md), [queue and delivery](../../capabilities/queue-and-delivery.md), [routing and cutover](../../capabilities/routing-and-cutover.md), [sandbox and tests](../../capabilities/sandbox-and-tests.md), [state and status](../../capabilities/state-and-status.md) and [wire format](../../capabilities/wire-format.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

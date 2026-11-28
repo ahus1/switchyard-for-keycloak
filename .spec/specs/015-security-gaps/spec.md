@@ -1,6 +1,8 @@
 # 015 Security gaps
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [preflight and hardening](../../capabilities/preflight-and-hardening.md), [sandbox and tests](../../capabilities/sandbox-and-tests.md), [state and status](../../capabilities/state-and-status.md) and [write freeze](../../capabilities/write-freeze.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # 019 Queue complexity: tasks
 
-Status: accepted; all tasks done.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then the reference and the equivalence test, which guard every later change, then the indexes, the counts, the logout rules, the hold, its span, the scaling test and the closing.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.

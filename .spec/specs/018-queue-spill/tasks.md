@@ -1,6 +1,6 @@
 # 018 Queue spill: tasks
 
-Status: accepted; all tasks done.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, since their results shape the option that turns the spill off and the alert's threshold, then the common types and the extension, the proxy, the dashboards and the sandbox, the end-to-end test and the documentation.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.

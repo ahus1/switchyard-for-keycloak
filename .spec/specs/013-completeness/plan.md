@@ -1,6 +1,6 @@
 # 013 Fitting into existing setups: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [015 plan](../015-security-gaps/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-210` and are in [decisions.md](../../decisions.md).

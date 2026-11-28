@@ -1,6 +1,8 @@
 # 006 Federated users and closing gaps (Milestone 2e)
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [apply and resync](../../capabilities/apply-and-resync.md), [capture](../../capabilities/capture.md), [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [ingestion and nodes](../../capabilities/ingestion-and-nodes.md), [sandbox and tests](../../capabilities/sandbox-and-tests.md) and [wire format](../../capabilities/wire-format.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

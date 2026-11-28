@@ -1,6 +1,6 @@
 # 019 Queue complexity: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [018 plan](../018-queue-spill/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-256`; they are in [decisions.md](../../decisions.md).

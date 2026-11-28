@@ -1,6 +1,8 @@
 # 003 Correct with many nodes and every flow (Milestone 2b)
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [apply and resync](../../capabilities/apply-and-resync.md), [capture](../../capabilities/capture.md), [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [ingestion and nodes](../../capabilities/ingestion-and-nodes.md), [queue and delivery](../../capabilities/queue-and-delivery.md), [routing and cutover](../../capabilities/routing-and-cutover.md) and [wire format](../../capabilities/wire-format.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

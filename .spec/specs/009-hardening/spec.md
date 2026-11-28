@@ -1,6 +1,8 @@
 # 009 Hardening
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [apply and resync](../../capabilities/apply-and-resync.md), [capture](../../capabilities/capture.md), [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [preflight and hardening](../../capabilities/preflight-and-hardening.md), [queue and delivery](../../capabilities/queue-and-delivery.md), [routing and cutover](../../capabilities/routing-and-cutover.md), [sandbox and tests](../../capabilities/sandbox-and-tests.md) and [state and status](../../capabilities/state-and-status.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

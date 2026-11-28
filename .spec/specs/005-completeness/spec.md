@@ -1,6 +1,8 @@
 # 005 Completeness (Milestone 2d)
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [apply and resync](../../capabilities/apply-and-resync.md), [capture](../../capabilities/capture.md), [configuration](../../capabilities/configuration.md), [user docs](../../capabilities/docs.md), [queue and delivery](../../capabilities/queue-and-delivery.md) and [wire format](../../capabilities/wire-format.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # 009 Hardening: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md) and builds on the [008 plan](../008-adoption/plan.md), whose decisions stay in force unless this plan names a change.
 Decisions continue at `D-171` and go into [decisions.md](../../decisions.md) once accepted, with `CA-22` and `DV-2`.

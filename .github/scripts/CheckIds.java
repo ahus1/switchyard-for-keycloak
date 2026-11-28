@@ -46,7 +46,7 @@ import java.util.stream.StreamSupport;
  */
 public class CheckIds {
 
-    private static final String ID = "((?:C|R|D|DV|CA|A|L|KF|TM)-(?:[A-Z]+-)?\\d+)";
+    private static final String ID = "((?:C|R|D|DV|CA|A|L|KF|TM)-(?:[A-Z][A-Z0-9]*-)?\\d+)";
 
     private static final List<Pattern> DEFINITIONS = List.of(
             Pattern.compile("^\\s*- \\*\\*" + ID + "\\*\\*"),
@@ -142,7 +142,7 @@ public class CheckIds {
         }
     }
 
-    /** A frozen spec names the capability file that took over its requirements, and that file defines each of them (D-278). */
+    /** A frozen spec names the capability file that took over its requirements, and that file defines each requirement and assumption of the spec; limitations and decisions have registers of their own (D-278). */
     private static void checkFrozen(List<String> errors) throws IOException {
         Pattern capability = Pattern.compile("\\(\\.\\./\\.\\./capabilities/([\\w-]+\\.md)\\)");
         try (Stream<Path> dirs = Files.list(SPECS)) {
@@ -179,7 +179,7 @@ public class CheckIds {
                 }
                 for (String line : Files.readAllLines(spec)) {
                     String id = definedId(spec, line);
-                    if (id != null && !defined.contains(id)) {
+                    if (id != null && (id.startsWith("R-") || id.startsWith("A-")) && !defined.contains(id)) {
                         errors.add(spec + ": " + id + " is not defined in " + files + " (D-278)");
                     }
                 }

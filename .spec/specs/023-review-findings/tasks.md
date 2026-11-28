@@ -1,6 +1,6 @@
 # 023 Findings of the code review: tasks
 
-Status: accepted; all tasks done.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the extension's fixes first, then the proxy's, then the missing tests and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.

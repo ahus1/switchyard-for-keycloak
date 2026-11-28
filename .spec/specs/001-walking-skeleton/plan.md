@@ -1,6 +1,6 @@
 # 001 Walking skeleton: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Decisions are numbered `D-*` here and collected in [decisions.md](../../decisions.md).
