@@ -1,6 +1,8 @@
 # 011 Metrics
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [observability capability](../../capabilities/observability.md); this spec is history, with the review's decisions.
 
 ## Goal
 

@@ -2,6 +2,8 @@
 
 Status: accepted.
 
+The metrics and the trace requirements (`R-MET-10`, `R-MET-23` to `R-MET-26`, `R-TRC-7`) now live in the [observability capability](../../capabilities/observability.md).
+
 ## Goal
 
 While one cluster takes no batches for hours, its queue costs disk instead of heap: the proxy spills the target's queue to local files from the former Milestone 3 (`D-131`, `D-206`).

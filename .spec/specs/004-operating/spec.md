@@ -2,6 +2,8 @@
 
 Status: accepted.
 
+The tracing requirements (`R-TRC-1` to `R-TRC-6`) now live in the [observability capability](../../capabilities/observability.md).
+
 ## Goal
 
 Let an operator install Switchyard once and leave it in place between upgrades, without overhead while no upgrade runs, and make its cost visible while one runs.

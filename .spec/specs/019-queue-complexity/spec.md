@@ -2,6 +2,8 @@
 
 Status: accepted.
 
+The metrics and the trace requirements (`R-MET-11`, `R-TRC-5`, `R-TRC-8`) now live in the [observability capability](../../capabilities/observability.md).
+
 ## Goal
 
 The proxy's queue costs the same per batch whether it holds ten batches or the tens of thousands that `switchyard.queue.memory-size` admits, so a long backlog drains in linear time and the hold of a draining switch does not stall the event loop.
