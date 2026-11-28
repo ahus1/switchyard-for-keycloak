@@ -52,6 +52,9 @@ Unchanged.
   The count leaves with the entry on every way out, and a batch read back from the spill starts at zero, as a spilled batch was never sent.
 - **The node reports** (`R-STA-26`, `D-288`): `NodeReports.put` runs the removal that `summary` runs now, for the reporting node's cluster, with the same rules: a silent node without a cache cluster while another node of its cluster reports; the silent nodes of a cache cluster that no reporting node's database lists; and a silent node that no reporting member's view of its cache cluster names.
   `summary` computes the same groups and skips the nodes those rules remove, without changing the map, so a status read between two reports shows what the next report would leave; the log line of a removal stays in `put`.
+- **Test-only state** (`D-290`): `Ingestion` counts the batches under synchronous delivery per target instead of keeping their `seqId`s in a map, as `backlog` needs only the count; `synchronousSeqIds` goes.
+  The count rises where the map gained an entry and falls once where it lost it, on the claim that did not happen or at the end of the attempt.
+  `SwitchyardEventStore.hasOpen` goes, as only tests call it; they call `blocking(target, keys).isPresent()`.
 - `InMemoryEventStoreReference`, the oracle of `EventStoreEquivalenceTest`, takes the failed list's bound, the clearing and the purge's clearing (`D-284`).
 
 ## switchyard-e2e and tests
@@ -72,6 +75,7 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - `FederatedUsersIT`: the restart's test checks that the shutdown line of `GREEN` counts the queued and the in-flight batch, and resyncs the user by its ID, as the remedy says.
 - The tests that called `pendingSeqIds` or `inFlightSeqIds` (`D-281`): `PurgeTest`, `InMemoryEventStoreTest` and `DeliveryTest` check `open(target)` and `stats(target)` instead; `IngestionTest` counts the backlog from the stats; `EventStoreEquivalenceTest` tracks the `seqId`s it claimed, drops them on complete and release, and picks a batch in flight from them and a pending one from the rest of the oracle's `open`, both within `open`, as a purge, a logout or a sleep removes batches; it compares `open` and the stats, as it does already.
 - `EventStoreEquivalenceTest`: its random steps include more than 100 failures and the clearing.
+- The tests that called `synchronousSeqIds` or `hasOpen` (`D-290`): `IngestionTest`, `DeliveryTest` and `SpillTest` check `backlog` and `blocking` instead; `EventStoreEquivalenceTest` compares `blocking(…).isPresent()` and the oracle keeps its `hasOpen` as a method of its own.
 - `DeliveryTest` (`R-PRX-108`): the backoff doubles with each failed attempt of a batch, from the count the claimed batch carries, and a new batch starts at the initial backoff; the review of `Deliverer`, which holds no map per batch.
 - `InMemoryEventStoreTest` (`R-PRX-108`): `release` counts the failed attempts in the claimed batch, and a purge, a logout that empties the batch and a sleep leave no entry behind.
 - `NodeReportsTest` (`R-STA-26`): a node that restarted under a new name and went silent is removed by the next report of its cluster without a call of `summary`; `summary` called twice in a row changes no report and returns the same.
@@ -120,6 +124,9 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - **D-289** The heap's sizing counts about 1.6 times `switchyard.queue.memory-size`, and the limit keeps counting the batches' JSON.
   Why: the JSON's size is known at ingestion and spilling, while the heap of the objects is an estimate that changes with the JVM and the batch's shape; measured with 20,000 refresh batches each, 1.31 times for batches of 2.5 KB and 1.57 times for 0.8 KB.
   Alternative: counting an estimate of the heap against the limit, rejected as it changes what operators sized as the queue's limit.
+- **D-290** The proxy drops the state and the methods that only tests read: the map of batches under synchronous delivery becomes a count per target, and the store's `hasOpen` goes.
+  Why: the same rule as `D-281`, found by a scan for main methods that only tests call (user input); the map was bounded by the batches in flight, so this simplifies, it fixes no growth.
+  Kept: the extension's counters of failed dispatches and guard timeouts, which its debug log reads, and accessors and hooks of a line each.
 
 ## Requirement → verification mapping
 
