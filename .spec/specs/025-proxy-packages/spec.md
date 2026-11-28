@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: draft; for review.
+Status: approved.
 
 ## Goal
 
