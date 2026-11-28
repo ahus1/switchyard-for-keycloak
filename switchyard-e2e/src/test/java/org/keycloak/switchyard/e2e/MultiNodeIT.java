@@ -161,7 +161,12 @@ class MultiNodeIT {
     }
 
     /** One user or session that a run touched, and the actions of the run. */
-    private record Run(String userId, Runnable onFirst, Runnable onSecond) {
+    /** {@code firstNames}, when not empty, are the distinct values the racing writes set; both writes must then succeed (R-TST-12). */
+    private record Run(String userId, Runnable onFirst, Runnable onSecond, List<String> firstNames) {
+
+        Run(String userId, Runnable onFirst, Runnable onSecond) {
+            this(userId, onFirst, onSecond, List.of());
+        }
     }
 
     private interface Scenario {
@@ -184,8 +189,9 @@ class MultiNodeIT {
         for (Map.Entry<String, Scenario> scenario : scenarios.entrySet()) {
             Result result = run(scenario.getKey(), scenario.getValue(), runs);
             report.append(result.report());
-            if (result.differing() > 0 || result.failed() > 0) {
-                failures.add(scenario.getKey() + ": " + result.differing() + " runs with differences, " + result.failed() + " failed batches");
+            if (result.differing() > 0 || result.failed() > 0 || result.failedWrites() > 0 || result.otherValues() > 0) {
+                failures.add(scenario.getKey() + ": " + result.differing() + " runs with differences, " + result.failed() + " failed batches, "
+                        + result.failedWrites() + " failed writes, " + result.otherValues() + " runs with a value no write set");
             }
         }
         System.out.println(report);
@@ -195,22 +201,27 @@ class MultiNodeIT {
         assertFalse(SEVERAL_MEMBERS.matcher(environment.greenNode().logs()).find(), "GREEN joined BLUE's Infinispan cluster");
     }
 
-    private record Result(int differing, long failed, String report) {
+    private record Result(int differing, long failed, int failedWrites, int otherValues, String report) {
     }
 
     private Result run(String name, Scenario scenario, int runs) {
         long failedBefore = failed();
-        List<String> users = new ArrayList<>();
+        List<Run> done = new ArrayList<>();
         Map<String, Integer> outcomes = new TreeMap<>();
+        int failedWrites = 0;
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < runs; i++) {
                 Run run = scenario.prepare();
-                users.add(run.userId());
+                done.add(run);
                 CountDownLatch latch = new CountDownLatch(1);
                 Future<String> a = executor.submit(() -> outcome(latch, run.onFirst()));
                 Future<String> b = executor.submit(() -> outcome(latch, run.onSecond()));
                 latch.countDown();
-                outcomes.merge("first " + a.get() + ", second " + b.get(), 1, Integer::sum);
+                String outcome = "first " + a.get() + ", second " + b.get();
+                outcomes.merge(outcome, 1, Integer::sum);
+                if (!run.firstNames().isEmpty() && !outcome.equals("first ok, second ok")) {
+                    failedWrites++;
+                }
             }
         } catch (Exception e) {
             throw new IllegalStateException(name, e);
@@ -219,8 +230,14 @@ class MultiNodeIT {
 
         Map<String, Integer> differences = new TreeMap<>();
         int differing = 0;
+        int otherValues = 0;
         List<String> examples = new ArrayList<>();
-        for (String userId : users) {
+        for (Run run : done) {
+            String userId = run.userId();
+            // BLUE's database holds the write that committed last; GREEN must end with the same, so the order of the batches matches the commits
+            if (!run.firstNames().isEmpty() && !run.firstNames().contains(first.admin().get(REALM_PATH + "/users/" + userId).path("firstName").asText())) {
+                otherValues++;
+            }
             Map<String, String> blue = state(first, userId);
             Map<String, String> green = state(environment.greenNode(), userId);
             boolean differs = false;
@@ -240,11 +257,12 @@ class MultiNodeIT {
         long failed = failed() - failedBefore;
         StringBuilder out = new StringBuilder("\n").append(name).append('\n');
         out.append("  runs: ").append(runs).append(", runs with differences: ").append(differing)
-                .append(", failed batches: ").append(failed).append('\n');
+                .append(", failed batches: ").append(failed).append(", failed writes: ").append(failedWrites)
+                .append(", runs with a value no write set: ").append(otherValues).append('\n');
         out.append("  differences by kind: ").append(differences.isEmpty() ? "none" : differences).append('\n');
         out.append("  outcomes: ").append(outcomes).append('\n');
         examples.forEach(example -> out.append("  example: ").append(example).append('\n'));
-        return new Result(differing, failed, out.toString());
+        return new Result(differing, failed, failedWrites, otherValues, out.toString());
     }
 
     private static String outcome(CountDownLatch latch, Runnable action) throws InterruptedException {
@@ -263,18 +281,21 @@ class MultiNodeIT {
         String path = REALM_PATH + "/users/" + userId;
         ObjectNode onFirst = user(first, path);
         ObjectNode onSecond = user(second, path);
-        onFirst.put("firstName", "First-" + UUID.randomUUID());
-        onSecond.put("lastName", "Second-" + UUID.randomUUID());
-        return new Run(userId, () -> first.admin().put(path, onFirst), () -> second.admin().put(path, onSecond));
+        String firstName = "First-" + UUID.randomUUID();
+        String secondName = "Second-" + UUID.randomUUID();
+        onFirst.put("firstName", firstName);
+        onSecond.put("firstName", secondName);
+        return new Run(userId, () -> first.admin().put(path, onFirst), () -> second.admin().put(path, onSecond), List.of(firstName, secondName));
     }
 
     private Run passwordAndProfile() {
         String userId = createUser().id();
         String path = REALM_PATH + "/users/" + userId;
         ObjectNode onSecond = user(second, path);
-        onSecond.put("firstName", "Second-" + UUID.randomUUID());
+        String secondName = "Second-" + UUID.randomUUID();
+        onSecond.put("firstName", secondName);
         Map<String, Object> password = Map.of("type", "password", "value", "pw-" + UUID.randomUUID(), "temporary", false);
-        return new Run(userId, () -> first.admin().put(path + "/reset-password", password), () -> second.admin().put(path, onSecond));
+        return new Run(userId, () -> first.admin().put(path + "/reset-password", password), () -> second.admin().put(path, onSecond), List.of(secondName));
     }
 
     private Run refreshOnBoth() {

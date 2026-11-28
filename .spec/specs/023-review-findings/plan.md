@@ -66,7 +66,7 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
 - `ApplyIT` (`R-TST-17`): checks the known event right after the mixed batch, and the target's send counter before and after.
 - `ApplyIT` (`R-DLV-18`): holds the user's row with a database lock past a batch's `Switchyard-Apply-By`, checks that the batch answers `503` at its time and changes nothing, releases the lock, and checks that the user's next batch applies and that a batch past its time is refused at once.
 - `DrainingIT` (`R-TST-11`): holds the late batch's apply with a lock on the user's row, as `aHeldDispatchOfARequestToBlueDelaysTheSwitch` does, and checks that the mode stays draining until the lock is released.
-- `MultiNodeIT` (`R-TST-12`): the profile writes must succeed, each write sets a distinct value, and the final state on both clusters equals the value of the write with the highest `seqId`, which the test reads from the proxy's ingest answers.
+- `MultiNodeIT` (`R-TST-12`, `D-277`): the profile writes must succeed, both racing writes set the same field to distinct values, the value on BLUE must be one of them, and GREEN must end with it.
 - `FlowsIT` (`R-TST-13`, `R-TST-14`): a new test switches and rolls back with rotation on and `refreshTokenMaxReuse` 0, checking that the latest token works on each cluster and a used one is refused; the logout race accepts only the refusal `invalid_grant` and checks that at least one race produced a refresh batch, through the proxy's ingest counter.
 - `SpillIT` or `SpillTest` (`R-TST-15`): each batch applies once and in order per user through the read-back.
   The task uses what the extension already shows about each applied batch, such as its log line; if nothing does, it checks the order in `SpillTest` with a recording `Deliverer` instead.
@@ -114,6 +114,9 @@ Well-specified with fast tests; Sonnet sub-agents may take these tasks, in paral
   Why: the fence of `D-265` holds only while the clocks agree within its 5 seconds, and a refusal before the migration is cheaper than failed batches during it; 2 seconds leave 3 for drift between two reports, which NTP keeps far below (user input).
   Alternatives: marking the node or its cluster not ready, rejected as it would stop the deliveries to a cluster that is otherwise healthy, and the target's `503` already refuses each late batch.
   Revisit if operators report refusals on clocks that NTP keeps in sync, such as on virtual machines that pause.
+- **D-277** The multi-node race test takes BLUE's database as the oracle for the order of the racing writes: BLUE ends with the write that committed last, and GREEN must end with the same value.
+  Why: the test cannot see the `seqId`s, as the extension logs none and the extended profile runs without tracing, and a batch that reaches the proxy out of commit order makes GREEN differ from BLUE, which the check catches as well (user input).
+  Alternative: logging the `seqId` of the proxy's answer in the extension's debug line and reading it in the test, rejected as it changes the extension for a test and adds nothing the comparison misses.
 
 ## Requirement → verification mapping
 

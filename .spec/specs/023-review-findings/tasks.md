@@ -15,7 +15,8 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 
 T-260, T-262, T-263 and T-264 are done: the clocks gate the wake and the cutover at 2 seconds; a proxy without a state file freezes until the first capture reports; forms without a length are read and a disconnected hold frees its slot, while its registration on the batch stays until the batch ends, for T-266's limitation; the advice counts its backlog from `TargetStats`, and the spill keeps a 16 MiB headroom for its read-back.
 T-261 is done: one cutover request at a time, and a cleared timeline keeps the drain's entry.
-Next: T-265, the missing tests.
+T-265 is done: each new test failed once against the change it guards; the multi-node race test takes BLUE's database as its oracle instead of the `seqId`s (`D-277`).
+Next: T-266, the closing review.
 
 ## Tasks
 
@@ -54,12 +55,12 @@ Next: T-265, the missing tests.
   `Ingestion.backlog` from `TargetStats` (`R-PRX-102`, `D-275`); the admission's headroom, the reader's refill and the retried deletes (`R-PRX-105`, `D-273`); the architecture guide's section on the spill and the reference's admission.
   Done when: the plan's `AdviceTest`, `IngestionTest`, `SpillTest` and `SegmentFilesTest` cases pass, and the full verify is green.
 
-- [ ] **T-265 The missing tests.**
+- [x] **T-265 The missing tests.**
   `DrainingIT`, `MultiNodeIT`, `FlowsIT`, the read-back's order, `EventStoreEquivalenceTest`, `RequestHoldTest` and `ApplyIT` as the plan lists them (`R-TST-11` … `R-TST-17`).
   Prerequisites: T-257, for the order of applies that `R-TST-12` and `R-TST-15` check.
   Done when: each new test passes, failed once against the change it is meant to catch, and the full verify is green.
 
 - [ ] **T-266 Closing review.**
-  The decisions `D-265` … `D-276` and the amendment of `DV-2` in the decision log; the review of the living documents against the feature's commits, including a limitation for the hold's registrations if T-263 did not remove them, and `docs/feedback.md` for the clocks' tolerance.
+  The decisions `D-265` … `D-277` and the amendment of `DV-2` in the decision log; the review of the living documents against the feature's commits, including a limitation for the hold's registrations if T-263 did not remove them, and `docs/feedback.md` for the clocks' tolerance.
   Prerequisites: T-257 … T-265.
   Done when: `dev/ci.sh docs lint` passes, and the spec, plan and tasks are accepted with all tasks done.

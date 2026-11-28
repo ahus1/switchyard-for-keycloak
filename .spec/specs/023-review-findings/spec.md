@@ -80,7 +80,7 @@ Out of scope:
 ### Tests
 
 - **R-TST-11** The closing step's end-to-end test SHALL hold the late batch's apply and show that the switch waits for it, not only that the session arrives afterwards.
-- **R-TST-12** The multi-node race test SHALL fail when a write it races fails, and check that the clusters' order matches the `seqId` order of distinct values.
+- **R-TST-12** The multi-node race test SHALL fail when a write it races fails, and check that the racing writes set distinct values and the target ends with the value the source committed last.
 - **R-TST-13** An end-to-end test SHALL switch and roll back with refresh token rotation on and no reuse, and check on each cluster that the latest token works and a used token is refused.
 - **R-TST-14** The logout race test SHALL check that the competing refresh produced a batch, and accept only the expected refusal of the token.
 - **R-TST-15** The spill test SHALL check that each batch applies once and in order per key through the read-back, not only that the clusters converge.
