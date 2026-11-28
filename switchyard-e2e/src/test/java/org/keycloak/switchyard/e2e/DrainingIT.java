@@ -157,6 +157,48 @@ class DrainingIT {
         }
     }
 
+    /** R-TST-11: the closing step waits for the late batch's apply on GREEN, not only for its delivery to start. */
+    @Test
+    void aHeldApplyOfALateBatchDelaysTheSwitch() throws Exception {
+        ProxyNode proxy = environment.proxy();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(environment.blueNode());
+        Browser browser = new Browser(proxy.publicUrl(), proxy.publicUrl());
+        browser.openLoginForm();
+        awaitDelivered();
+
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        CompletableFuture<String> lock = null;
+        try {
+            lock = holdInDatabase(environment::queryGreenDatabase,
+                    "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR UPDATE", "30.5");
+            String code = Browser.codeOf(browser.submitLoginForm(user.username(), user.password()));
+            assertTrue(code.endsWith("~sy-blue"), "BLUE completes the login that it started: " + code);
+            String sid = Browser.claims(new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret)
+                    .get("refresh_token").asText()).get("sid").asText();
+
+            proxy.cutover("GREEN", Duration.ZERO);
+            Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
+            long until = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+            while (System.nanoTime() < until) {
+                assertEquals("DRAINING_TO_GREEN", proxy.status().get("mode").asText(), "the switch waits for the held apply");
+                Thread.sleep(100);
+            }
+            assertNull(session(environment.greenNode(), user.id(), sid), "the held apply has not reached GREEN yet");
+
+            releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
+            lock = null;
+            proxy.awaitMode("GREEN");
+            assertNotNull(session(environment.greenNode(), user.id(), sid), "the late batch applied on GREEN before the switch");
+        } finally {
+            if (lock != null) {
+                releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
+            }
+            awaitDelivered();
+            proxy.cutover("BLUE");
+        }
+    }
+
     // scenario step 6: under a steady load of logins in mode BLUE, a request for GREEN enters the drain after the entry step, without a refusal (R-DLV-12)
     @Test
     void aRequestUnderASteadyLoadEntersTheDrainWithoutARefusal() throws Exception {

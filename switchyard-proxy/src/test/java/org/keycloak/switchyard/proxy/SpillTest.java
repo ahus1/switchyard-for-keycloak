@@ -135,6 +135,40 @@ class SpillTest {
         assertEquals(0, stats().spilledBatches());
     }
 
+    // R-TST-15
+    @Test
+    void eachBatchOfAUserIsDeliveredOnceAndInOrderThroughTheReadBack() {
+        String[] users = {"ua", "ub", "uc", "ud"};
+        Map<Long, String> userOf = new HashMap<>();
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            String user = users[(i * 3 + i / 4) % users.length];
+            long seqId = putOk(user, THREE);
+            userOf.put(seqId, user);
+            stored.add(seqId);
+        }
+        assertEquals(13, stats().spilledBatches());
+
+        List<Long> delivered = new ArrayList<>();
+        Awaitility.await().pollInSameThread().pollInterval(Duration.ofMillis(1)).untilAsserted(() -> {
+            List<QueuedBatch> round = store.claimNext(TARGET, 16);
+            List<String> inRound = round.stream().map(q -> userOf.get(q.seqId())).toList();
+            assertEquals(inRound.stream().distinct().toList(), inRound, "a user's next batch waits until the one before it is applied");
+            round.forEach(q -> {
+                delivered.add(q.seqId());
+                complete(q.seqId());
+            });
+            assertTrue(delivered.size() >= 16, () -> "delivered " + delivered);
+        });
+
+        assertEquals(16, delivered.size(), "no batch is delivered twice");
+        assertEquals(stored, delivered.stream().sorted().toList(), "every stored batch is delivered");
+        for (String user : users) {
+            List<Long> expected = stored.stream().filter(id -> userOf.get(id).equals(user)).toList();
+            assertEquals(expected, delivered.stream().filter(id -> userOf.get(id).equals(user)).toList(), "the order of " + user);
+        }
+    }
+
     // R-TRC-7
     @Test
     void aBatchReadBackKeepsTheTraceContextOfItsIngest() {

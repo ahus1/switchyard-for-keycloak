@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletionStage;
 
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
@@ -110,6 +111,7 @@ class EventStoreEquivalenceTest {
     void runSequence(long seed) {
         random = new Random(seed);
         clock = new TestClock();
+        holds.clear();
         reference = new InMemoryEventStoreReference(new InMemorySequencer(), clock);
         store = new InMemoryEventStore(new InMemorySequencer(), clock);
         for (int step = 0; step < STEPS; step++) {
@@ -253,9 +255,45 @@ class EventStoreEquivalenceTest {
             assertEquals(reference.stats(target), store.stats(target), what + " stats " + target);
             Set<String> keys = new TreeSet<>();
             for (int i = 0; i < 3; i++) {
-                keys.add(random.nextBoolean() ? USERS[random.nextInt(USERS.length)] : random.nextBoolean() ? SESSIONS[random.nextInt(SESSIONS.length)] : KEYS[random.nextInt(KEYS.length)]);
+                keys.add(random.nextBoolean() ? "u:" + USERS[random.nextInt(USERS.length)] : random.nextBoolean() ? "s:" + SESSIONS[random.nextInt(SESSIONS.length)]
+                        : random.nextInt(5) == 0 ? "r:realm" : "k:" + KEYS[random.nextInt(KEYS.length)]);
             }
             assertEquals(reference.hasOpen(target, keys), store.hasOpen(target, keys), what + " hasOpen " + target + " " + keys);
+            Optional<CompletionStage<Void>> blocking = store.blocking(target, keys);
+            assertEquals(reference.blocking(target, keys).isPresent(), blocking.isPresent(), what + " blocking " + target + " " + keys);
+            blocking.ifPresent(stage -> {
+                long latest = store.open(target).stream().filter(q -> holdKeys(q.batch()).stream().anyMatch(keys::contains)).mapToLong(QueuedBatch::seqId).max().orElseThrow();
+                holds.add(new Hold(target, keys, stage, latest));
+            });
         }
+        releases(what);
+    }
+
+    record Hold(ClusterName target, Set<String> keys, CompletionStage<Void> stage, long latest) {
+    }
+
+    final List<Hold> holds = new ArrayList<>();
+
+    /** A hold's stage is complete exactly when the latest batch that held its keys, when the hold began, has left the queue. */
+    void releases(String what) {
+        holds.removeIf(hold -> {
+            boolean ended = reference.open(hold.target()).stream().noneMatch(q -> q.seqId() == hold.latest());
+            assertEquals(ended, hold.stage().toCompletableFuture().isDone(), what + " release of " + hold.target() + " " + hold.keys() + " at " + hold.latest());
+            return ended;
+        });
+    }
+
+    /** The keys as the proxy builds them: {@code u:}, {@code s:} and {@code k:} prefixes, and {@code r:<realm>} for a batch with single-use keys. */
+    static Set<String> holdKeys(SwitchyardBatch batch) {
+        Set<String> keys = new TreeSet<>();
+        batch.userIds().forEach(id -> keys.add("u:" + id));
+        if (batch.sessionIds() != null) {
+            batch.sessionIds().forEach(id -> keys.add("s:" + id));
+        }
+        if (batch.singleUseKeys() != null && !batch.singleUseKeys().isEmpty()) {
+            batch.singleUseKeys().forEach(hash -> keys.add("k:" + hash));
+            keys.add("r:" + batch.realm());
+        }
+        return keys;
     }
 }

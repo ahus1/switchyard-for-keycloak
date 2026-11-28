@@ -12,6 +12,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.clients;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.remainingRecoveryCodes;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.scrape;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.time.Duration;
@@ -90,6 +91,58 @@ class FlowsIT {
         for (KeycloakNode node : List.of(environment.blueNode(), environment.greenNode())) {
             node.admin().put(SharedEnvironment.REALM_PATH, Map.of("revokeRefreshToken", enabled, "refreshTokenMaxReuse", 0));
         }
+    }
+
+    /**
+     * R-TST-13: with refresh token rotation on and no reuse, the latest token works on each cluster after a switch and a rollback, and a token
+     * used on the other cluster is refused there; a second sign-in shows the refusal on GREEN, as a refused reuse detaches the client's session.
+     */
+    @Test
+    void rotatedRefreshTokensSurviveASwitchAndARollback() throws InterruptedException {
+        ProxyNode proxy = environment.proxy();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(environment.blueNode());
+        Browser chain = new Browser(environment.publicUrl(), environment.publicUrl());
+        Browser other = new Browser(environment.publicUrl(), environment.publicUrl());
+        rotateRefreshTokens(true);
+        try {
+            String first = chain.login(user.username(), user.password(), clientSecret).get("refresh_token").asText();
+            String second = chain.refresh(first, clientSecret).get("refresh_token").asText();
+            String otherFirst = other.login(user.username(), user.password(), clientSecret).get("refresh_token").asText();
+            nextSecond();
+            other.refresh(otherFirst, clientSecret);
+            awaitDelivered();
+
+            proxy.cutover("GREEN");
+            String third = chain.refresh(second, clientSecret).get("refresh_token").asText();
+            reuseRefused(other, otherFirst, clientSecret, environment.greenNode(), user, "the token used on BLUE, on GREEN");
+            awaitDelivered();
+
+            proxy.cutover("BLUE");
+            nextSecond();
+            assertNotNull(chain.refresh(third, clientSecret).get("refresh_token"), "the latest token on BLUE");
+            reuseRefused(chain, second, clientSecret, environment.blueNode(), user, "the token used on GREEN, on BLUE");
+        } finally {
+            awaitDelivered();
+            if (!"BLUE".equals(proxy.status().get("mode").asText())) {
+                proxy.cutover("BLUE");
+            }
+            rotateRefreshTokens(false);
+        }
+    }
+
+    // Keycloak takes a used token for the current one when it was issued in the second of the client session's last refresh
+    private static void nextSecond() throws InterruptedException {
+        Thread.sleep(1100);
+    }
+
+    // Keycloak refuses a reuse beyond the allowed reuse with invalid_grant and detaches the client's session, which tells it from other refusals
+    private static void reuseRefused(Browser browser, String refreshToken, String clientSecret, KeycloakNode node, TestUser user, String what) {
+        String sid = Browser.claims(refreshToken).get("sid").asText();
+        assertEquals(List.of(SwitchyardEnvironment.CLIENT_ID), clients(node, user.id(), sid), what + ": the client session before");
+        IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> browser.refresh(refreshToken, clientSecret), what);
+        assertTrue(refusal.getMessage().startsWith("Token request returned 400") && refusal.getMessage().contains("invalid_grant"), what + ": " + refusal.getMessage());
+        assertEquals(List.of(), clients(node, user.id(), sid), what + ": the client session after");
     }
 
     /** Step 2: a device authorization started on {@code BLUE} is approved and redeemed on {@code GREEN} while draining (R-SPI-34, R-APL-17). */
@@ -208,20 +261,24 @@ class FlowsIT {
         }
         awaitDelivered();
 
+        String syncs = "switchyard_capture_items_total{state=\"RECORDING\",type=\"SESSION_SYNC\"";
+        double syncsBefore = scrape(green, syncs);
         proxy.cutover("GREEN", Duration.ofMinutes(10));
         try {
             for (Login login : logins) {
                 CompletableFuture<Void> refresh = CompletableFuture.runAsync(() -> {
                     try {
                         browser(green).refresh(login.refreshToken(), clientSecret);
-                    } catch (RuntimeException e) {
-                        // the logout may reach GREEN first, which then rejects the token
+                    } catch (IllegalStateException e) {
+                        // the logout may reach GREEN first, which then rejects the token, and only so (R-TST-14)
+                        assertTrue(e.getMessage().startsWith("Token request returned 400") && e.getMessage().contains("invalid_grant"), e.getMessage());
                     }
                 });
                 CompletableFuture<Void> logout = CompletableFuture.runAsync(() -> browser(blue).logout(login.refreshToken(), clientSecret));
                 CompletableFuture.allOf(refresh, logout).join();
             }
             awaitDelivered();
+            assertTrue(scrape(green, syncs) > syncsBefore, "at least one refresh on GREEN won its race and sent its batch");
             for (Login login : logins) {
                 assertNull(session(blue, user.id(), login.sid()), "the session " + login.sid() + " on BLUE");
                 assertNull(session(green, user.id(), login.sid()), "the session " + login.sid() + " on GREEN");

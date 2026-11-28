@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.e2e;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -301,5 +303,24 @@ final class SharedEnvironment {
         var unused = database.apply("SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(" + seconds + ")%' AND pid <> pg_backend_pid()");
         // the cancelled statement fails psql, which rolls the transaction back
         lock.exceptionally(error -> "").join();
+    }
+
+    // Keycloak's metrics endpoint in the Prometheus format, which adds _total to a counter's name
+    static double scrape(KeycloakNode node, String prefix) {
+        try {
+            HttpResponse<String> response = APPLY_HTTP.send(HttpRequest.newBuilder(URI.create(node.managementUrl() + "/metrics")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            // a sample may end with an exemplar, " # {span_id=...} ...", whose braces are not the labels
+            return response.body().lines().filter(line -> line.startsWith(prefix))
+                    .map(line -> line.contains(" # ") ? line.substring(0, line.indexOf(" # ")) : line)
+                    .map(line -> line.contains("}") ? line.substring(line.indexOf('}') + 1) : line.substring(prefix.length()))
+                    .mapToDouble(value -> Double.parseDouble(value.trim().split(" ")[0])).sum();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

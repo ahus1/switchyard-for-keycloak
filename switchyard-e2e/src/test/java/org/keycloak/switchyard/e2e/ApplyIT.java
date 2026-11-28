@@ -15,6 +15,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.offlineSession;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.post;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.releaseInDatabase;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.scrape;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -711,8 +712,14 @@ class ApplyIT {
         double userBefore = skippedEvents("user");
         double adminBefore = skippedEvents("admin");
         double appliedBefore = appliedBatches("applied");
+        String sends = "switchyard_capture_send_seconds_count";
+        double sendsBefore = scrape(target, sends);
 
         assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(unknownType, known, unknownOperation)).statusCode());
+        // R-TST-17: the known event applies with the mixed batch, not only with the batch below
+        JsonNode mixed = events(target, userId);
+        assertEquals(1, mixed.size(), mixed.toString());
+        assertEquals(known.event().id(), mixed.get(0).get("id").asText());
         assertEquals(204, apply(target, environment.secrets().switchyardSecret(), batch(known)).statusCode(), "applying twice");
 
         JsonNode events = events(target, userId);
@@ -723,6 +730,8 @@ class ApplyIT {
         assertEquals(adminBefore + 1, skippedEvents("admin"));
         // R-MET-8: at least, as the proxy may deliver other batches meanwhile
         assertTrue(appliedBatches("applied") >= appliedBefore + 2);
+        // R-TST-17: the target captures nothing from the applies, as nothing else writes to it in this class
+        assertEquals(sendsBefore, scrape(target, sends), "the target's sends");
         String logs = target.logs();
         assertTrue(logs.contains("Skipped the stored user event " + unknownType.event().id() + " of the unknown type FUTURE_LOGIN from Keycloak 26.6.4"),
                 "the WARN line");
@@ -735,25 +744,6 @@ class ApplyIT {
 
     private static double appliedBatches(String outcome) {
         return scrape(target, "switchyard_apply_batches_total{outcome=\"" + outcome + "\"");
-    }
-
-    // Keycloak's metrics endpoint in the Prometheus format, which adds _total to a counter's name
-    private static double scrape(KeycloakNode node, String prefix) {
-        try {
-            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(node.managementUrl() + "/metrics")).build(),
-                    HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, response.statusCode());
-            // a sample may end with an exemplar, " # {span_id=...} ...", whose braces are not the labels
-            return response.body().lines().filter(line -> line.startsWith(prefix))
-                    .map(line -> line.contains(" # ") ? line.substring(0, line.indexOf(" # ")) : line)
-                    .map(line -> line.contains("}") ? line.substring(line.indexOf('}') + 1) : line.substring(prefix.length()))
-                    .mapToDouble(value -> Double.parseDouble(value.trim().split(" ")[0])).sum();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
     }
 
     private static SwitchyardBatch batch(SwitchyardPayload... items) {

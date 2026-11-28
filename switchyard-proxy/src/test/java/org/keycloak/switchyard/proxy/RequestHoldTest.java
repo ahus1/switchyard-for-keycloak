@@ -4,6 +4,9 @@ package org.keycloak.switchyard.proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Base64;
@@ -11,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -19,6 +23,7 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import org.junit.jupiter.api.AfterAll;
@@ -146,6 +151,8 @@ class RequestHoldTest {
         long seqId = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
         store.claimNext(ClusterName.GREEN, 1);
         RequestHold hold = hold("10");
+        AtomicInteger scheduled = new AtomicInteger();
+        hold.vertx = recordingVertx(scheduled);
 
         wait(hold.await(ClusterName.GREEN, Set.of("u:a")));
         store.complete(seqId, DeliveryOutcome.APPLIED, null);
@@ -154,6 +161,32 @@ class RequestHoldTest {
         assertEquals(1, held("GREEN", "timeout"));
         assertEquals(0, held("GREEN", "released"));
         assertEquals(0, hold.current(ClusterName.GREEN));
+        assertEquals(0, scheduled.get(), "the timed-out waiter's action must not run when its batch ends");
+    }
+
+    /** A Vert.x whose contexts count the tasks handed to them, which only a waiter's action does here. */
+    private static Vertx recordingVertx(AtomicInteger scheduled) {
+        return (Vertx) Proxy.newProxyInstance(Vertx.class.getClassLoader(), new Class<?>[] {Vertx.class}, (proxy, method, args) -> {
+            Object result = invoke(method, vertx, args);
+            if (method.getName().equals("getOrCreateContext")) {
+                Context real = (Context) result;
+                return Proxy.newProxyInstance(Context.class.getClassLoader(), new Class<?>[] {Context.class}, (p, m, a) -> {
+                    if (m.getName().equals("runOnContext")) {
+                        scheduled.incrementAndGet();
+                    }
+                    return invoke(m, real, a);
+                });
+            }
+            return result;
+        });
+    }
+
+    private static Object invoke(Method method, Object target, Object[] args) throws Throwable {
+        try {
+            return method.invoke(target, args);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
     }
 
     @Test
