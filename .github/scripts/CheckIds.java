@@ -151,26 +151,36 @@ public class CheckIds {
                     continue;
                 }
                 Matcher link = capability.matcher(Files.readString(spec));
-                if (!link.find()) {
+                List<Path> files = new ArrayList<>();
+                while (link.find()) {
+                    files.add(Path.of(".spec", "capabilities", link.group(1)));
+                }
+                if (files.isEmpty()) {
                     errors.add(spec + ": frozen, but it links no capability file, such as ../../capabilities/slides.md (D-278)");
                     continue;
                 }
-                Path file = Path.of(".spec", "capabilities", link.group(1));
-                if (!Files.exists(file)) {
-                    errors.add(spec + ": frozen, but " + file + " does not exist (D-278)");
-                    continue;
-                }
                 List<String> defined = new ArrayList<>();
-                for (String line : Files.readAllLines(file)) {
-                    String id = definedId(file, line);
-                    if (id != null) {
-                        defined.add(id);
+                boolean missing = false;
+                for (Path file : files) {
+                    if (!Files.exists(file)) {
+                        errors.add(spec + ": frozen, but " + file + " does not exist (D-278)");
+                        missing = true;
+                        continue;
                     }
+                    for (String line : Files.readAllLines(file)) {
+                        String id = definedId(file, line);
+                        if (id != null) {
+                            defined.add(id);
+                        }
+                    }
+                }
+                if (missing) {
+                    continue;
                 }
                 for (String line : Files.readAllLines(spec)) {
                     String id = definedId(spec, line);
                     if (id != null && !defined.contains(id)) {
-                        errors.add(spec + ": " + id + " is not defined in " + file + " (D-278)");
+                        errors.add(spec + ": " + id + " is not defined in " + files + " (D-278)");
                     }
                 }
             }
