@@ -85,6 +85,10 @@ Ideas:
   The cost: Keycloak stores state, not operations, so each item needs the changes in the capture or a value per cluster, and a read, merge and write on apply under the row lock (`D-99`).
 - A small load script for the sandbox, `dev/Load.java`, run with `java` as a single file: it logs users in and out, or refreshes their tokens, through the proxy at a given rate per second, and prints the rate, the errors and the 50th and 99th percentiles of the latency, so a contributor sees the spill, the delivery and the hold under steady traffic (user input).
   It uses about ten users of the sandbox by default, as the hold and the per-key ordering serialize one user's requests, and `--users 1` shows that worst case; the load driver of `keycloak-benchmark` remains the tool for real load tests.
+- Queue options sized as heap, so the number an operator sets is the heap the proxy uses, without the operations guide's 1.6 times the JSON plus 40 MB per cluster (`R-DOC-52`), and a check at start against the JVM's maximum heap (user input).
+  The batches waiting for the spill's writer need room of their own, as the memory of a cluster that spills stays full while it takes no batches; today they are bounded by 10,000 batches (`R-PRX-86`), not by bytes, while a batch may have up to 16 MB.
+  Unknown: how much room the writer needs, as 018 measured stalls of up to 215 ms, a backlog of about 70 KB at the guide's example rate; whether a large window in memory helps a cluster that spills, as only `switchyard.delivery.concurrency` batches are in flight; and how long a cluster that does not spill should ride out an outage with its `switchyard.queue.memory-size`.
+  Gauges of the largest bytes in memory and waiting for the writer per target, read in the sandbox's load runs and from early users, would give the numbers first; whether it becomes a feature of its own or a step of the queue's capability is open.
 - The public repository's ideas ([010](specs/010-public/spec.md)).
 
 ## Not planned
