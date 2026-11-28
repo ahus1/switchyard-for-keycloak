@@ -208,6 +208,39 @@ class InMemoryEventStoreTest {
     }
 
     @Test
+    void releaseCountsTheFailedAttemptsInTheClaimedBatchAndANewBatchStartsAtZero() {
+        long a = store.store(batch(ClusterName.BLUE, "a"));
+        assertEquals(0, store.claimNext(ClusterName.GREEN, 1).get(0).failedAttempts());
+        store.release(a, Duration.ZERO, "boom");
+        assertEquals(1, store.claim(ClusterName.GREEN, a).orElseThrow().failedAttempts());
+        store.release(a, Duration.ZERO, "boom");
+        assertEquals(2, store.open(ClusterName.GREEN).get(0).failedAttempts());
+        assertEquals(2, store.claim(ClusterName.GREEN, a).orElseThrow().failedAttempts());
+
+        long b = store.store(batch(ClusterName.BLUE, "b"));
+        assertEquals(0, store.claim(ClusterName.GREEN, b).orElseThrow().failedAttempts());
+    }
+
+    @Test
+    void aBatchWithFailedAttemptsLeavesNoEntryBehindWhenItIsPurgedOrEmptiedByALogout() {
+        long purged = store.store(itemBatch(ClusterName.BLUE, sync("s1", "u", false)));
+        store.claimNext(ClusterName.GREEN, 1);
+        store.release(purged, Duration.ofHours(1), "down");
+        long emptied = store.store(itemBatch(ClusterName.BLUE, sync("s2", "v", false)));
+        store.claim(ClusterName.GREEN, emptied);
+        store.release(emptied, Duration.ofHours(1), "down");
+
+        store.store(itemBatch(ClusterName.GREEN, new SessionLogout("s2", "v")));
+
+        assertEquals(List.of(purged), ids(store.open(ClusterName.GREEN)));
+        assertTrue(store.claim(ClusterName.GREEN, emptied).isEmpty());
+        assertEquals(1, store.purge(ClusterName.GREEN).count());
+        assertEquals(List.of(), store.open(ClusterName.GREEN));
+        assertTrue(store.claim(ClusterName.GREEN, purged).isEmpty());
+        assertTrue(store.blocking(ClusterName.GREEN, Set.of("u:u", "u:v")).isEmpty());
+    }
+
+    @Test
     void purgeRemovesThePendingBatchesAndLeavesThoseInDeliveryAlone() {
         long inDelivery = store.store(batch(ClusterName.BLUE, "a"), 10, Limits.inMemory(100), false).seqIdOrThrow();
         long backedOff = store.store(batch(ClusterName.BLUE, "b"), 10, Limits.inMemory(100), false).seqIdOrThrow();
@@ -296,10 +329,10 @@ class InMemoryEventStoreTest {
     void realmHoldKeyIsNamedOnlyByBatchesWithSingleUseKeysOfThatRealm() {
         store.store(realmKeyBatch("other", "u1", "h1"));
         store.store(realmKeyBatch("r", "u2"));
-        assertFalse(store.hasOpen(ClusterName.GREEN, Set.of("r:r")));
+        assertFalse(store.blocking(ClusterName.GREEN, Set.of("r:r")).isPresent());
 
         store.store(realmKeyBatch("r", "u3", "h2"));
-        assertTrue(store.hasOpen(ClusterName.GREEN, Set.of("r:r")));
+        assertTrue(store.blocking(ClusterName.GREEN, Set.of("r:r")).isPresent());
     }
 
     @Test
@@ -313,8 +346,8 @@ class InMemoryEventStoreTest {
     @Test
     void deviceCodeHoldKeyEqualsTheKeyOfItsBatch() {
         store.store(realmKeyBatch("r", "u1", SingleUseKeys.hash("dc.abc")));
-        assertTrue(store.hasOpen(ClusterName.GREEN, RequestHold.formKeys("device_code=abc", "r")));
-        assertFalse(store.hasOpen(ClusterName.GREEN, RequestHold.formKeys("device_code=abd", "r")));
+        assertTrue(store.blocking(ClusterName.GREEN, RequestHold.formKeys("device_code=abc", "r")).isPresent());
+        assertFalse(store.blocking(ClusterName.GREEN, RequestHold.formKeys("device_code=abd", "r")).isPresent());
     }
 
     @Test
@@ -858,8 +891,8 @@ class InMemoryEventStoreTest {
         assertEquals(0, stats.delivered());
         assertEquals(List.of(behind, unrelated), ids(store.claimNext(ClusterName.GREEN, 5)), "the emptied batch is not delivered, and the next one is ready");
         assertFalse(ids(store.open(ClusterName.GREEN)).contains(emptied));
-        assertFalse(store.hasOpen(ClusterName.GREEN, Set.of("s:s1")));
-        assertTrue(store.hasOpen(ClusterName.GREEN, Set.of("u:u")));
+        assertFalse(store.blocking(ClusterName.GREEN, Set.of("s:s1")).isPresent());
+        assertTrue(store.blocking(ClusterName.GREEN, Set.of("u:u")).isPresent());
         assertEquals(List.of(), store.failed(ClusterName.GREEN));
     }
 

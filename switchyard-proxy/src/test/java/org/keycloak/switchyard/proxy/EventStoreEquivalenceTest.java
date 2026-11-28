@@ -309,7 +309,6 @@ class EventStoreEquivalenceTest {
                 keys.add(random.nextBoolean() ? "u:" + USERS[random.nextInt(USERS.length)] : random.nextBoolean() ? "s:" + SESSIONS[random.nextInt(SESSIONS.length)]
                         : random.nextInt(5) == 0 ? "r:realm" : "k:" + KEYS[random.nextInt(KEYS.length)]);
             }
-            assertEquals(reference.hasOpen(target, keys), store.hasOpen(target, keys), what + " hasOpen " + target + " " + keys);
             Optional<CompletionStage<Void>> blocking = store.blocking(target, keys);
             assertEquals(reference.blocking(target, keys).isPresent(), blocking.isPresent(), what + " blocking " + target + " " + keys);
             blocking.ifPresent(stage -> {

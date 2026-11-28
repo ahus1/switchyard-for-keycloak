@@ -86,6 +86,8 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final Instant acceptedAt;
         Instant countedUntil;
         Duration failedFor = Duration.ZERO;
+        /** The failed delivery attempts of the batch, which the claimed batch carries to the backoff (R-PRX-108). */
+        int failedAttempts;
         boolean fresh;
         boolean draining;
         /** The user and session keys of the logouts and deletions the entry holds, which the queue's {@code logouts} lists it under; the pruning keeps them. */
@@ -104,7 +106,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
 
         QueuedBatch view() {
-            return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining);
+            return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining, failedAttempts);
         }
     }
 
@@ -1019,6 +1021,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             Queue queue = queueOfClaimed(seqId);
             Entry entry = queue.open.get(seqId);
             entry.claimed = false;
+            entry.failedAttempts++;
             queue.inFlightCount--;
             queue.inFlightBytes -= entry.size;
             queue.pendingCount++;

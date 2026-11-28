@@ -155,6 +155,7 @@ class DeliveryTest {
     java.nio.file.Path spillDirectory;
 
     private InMemoryEventStore store;
+    private final List<Long> releaseBackoffs = new CopyOnWriteArrayList<>();
     private ReadinessMonitor readiness;
     private CaptureMonitor captureMonitor;
     private Deliverer deliverer;
@@ -180,6 +181,7 @@ class DeliveryTest {
         blueStub = new Stub();
         greenStub = new Stub();
         LOG_LINES.clear();
+        releaseBackoffs.clear();
         DELIVERER_LOGGER.addHandler(LOG_HANDLER);
         start(Map.of());
     }
@@ -214,7 +216,7 @@ class DeliveryTest {
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
         registry = new SimpleMeterRegistry();
         metrics = ProxyMetricsTest.create(registry, config, store);
-        deliverer = new Deliverer(vertx, config, store, MAPPER, new ClusterVersions(), tracing, metrics);
+        deliverer = new Deliverer(vertx, config, recording(store), MAPPER, new ClusterVersions(), tracing, metrics);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
         ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);
         captureMonitor.start();
@@ -230,6 +232,21 @@ class DeliveryTest {
         deliverer.close();
         blueStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         greenStub.server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    /** The store, passing every call on and recording the backoff of each {@code release}. */
+    private SwitchyardEventStore recording(InMemoryEventStore delegate) {
+        return (SwitchyardEventStore) java.lang.reflect.Proxy.newProxyInstance(SwitchyardEventStore.class.getClassLoader(), new Class<?>[] {SwitchyardEventStore.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("release")) {
+                        releaseBackoffs.add(((Duration) args[1]).toMillis());
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 
     private static SwitchyardBatch batch(ClusterName source, String user, String label) {
@@ -450,7 +467,7 @@ class DeliveryTest {
 
         assertEquals(DeliveryOutcome.APPLIED, response.outcome());
         assertEquals(1, store.stats(ClusterName.GREEN).delivered());
-        assertTrue(ingestion.synchronousSeqIds().isEmpty());
+        assertEquals(0, ingestion.backlog(ClusterName.GREEN));
     }
 
     @Test
@@ -694,6 +711,24 @@ class DeliveryTest {
     }
 
     @Test
+    void theBackoffDoublesWithEachFailedAttemptOfABatchAndANewBatchStartsAtTheInitialBackoff() throws Exception {
+        restart(Map.of("switchyard.delivery.max-backoff", "1s"));
+        releaseBackoffs.clear();
+        greenStub.ready = true;
+        AtomicInteger first = new AtomicInteger();
+        AtomicInteger second = new AtomicInteger();
+        greenStub.auto = label -> label.equals("a1") ? (first.incrementAndGet() <= 3 ? 500 : 204) : (second.incrementAndGet() <= 1 ? 500 : 204);
+        await("readiness", () -> readiness.isReady(ClusterName.GREEN));
+
+        toGreen("a", "a1");
+        await("a1 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 1);
+        toGreen("b", "b1");
+        await("b1 delivered", () -> store.stats(ClusterName.GREEN).delivered() == 2);
+
+        assertEquals(List.of(BACKOFF_MS, 2 * BACKOFF_MS, 4 * BACKOFF_MS, BACKOFF_MS), releaseBackoffs);
+    }
+
+    @Test
     void aBlockedTargetDoesNotBlockTheOther() throws Exception {
         greenStub.ready = true;
         greenStub.auto = label -> 500;
@@ -719,12 +754,12 @@ class DeliveryTest {
 
         assertEquals(DeliveryOutcome.QUEUED, response.outcome());
         assertEquals(1, greenStub.arrivalsOf("slow"));
-        assertEquals(java.util.Set.of(response.seqId()), ingestion.synchronousSeqIds());
         assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(0, ingestion.backlog(ClusterName.GREEN), "a batch under synchronous delivery is no backlog");
 
         greenStub.gate("slow").complete(204);
         await("the delivery to finish on its own", () -> store.stats(ClusterName.GREEN).delivered() == 1);
-        await("tracking to end", () -> ingestion.synchronousSeqIds().isEmpty());
+        assertEquals(0, ingestion.backlog(ClusterName.GREEN));
         assertEquals(1, greenStub.arrivalsOf("slow"));
     }
 
@@ -738,7 +773,7 @@ class DeliveryTest {
         IngestResponse second = get(toGreen("u", "second"));
 
         assertEquals(DeliveryOutcome.QUEUED, second.outcome());
-        assertFalse(ingestion.synchronousSeqIds().contains(second.seqId()));
+        assertEquals(1, ingestion.backlog(ClusterName.GREEN), "the queued second batch is backlog");
         greenStub.gate("first").complete(204);
         await("second to follow", () -> greenStub.arrivals.contains("second"));
         greenStub.gate("second").complete(204);

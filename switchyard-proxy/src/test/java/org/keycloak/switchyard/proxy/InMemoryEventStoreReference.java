@@ -84,6 +84,8 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         final Instant acceptedAt;
         Instant countedUntil;
         Duration failedFor = Duration.ZERO;
+        /** The failed delivery attempts of the batch, which the claimed batch carries to the backoff (R-PRX-108). */
+        int failedAttempts;
         boolean fresh;
         boolean draining;
 
@@ -106,7 +108,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         }
 
         QueuedBatch view() {
-            return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining);
+            return new QueuedBatch(seqId, batch, context, acceptedAt, fresh, draining, failedAttempts);
         }
     }
 
@@ -836,6 +838,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             Queue queue = queueOfClaimed(seqId);
             Entry entry = queue.open.get(seqId);
             entry.claimed = false;
+            entry.failedAttempts++;
             Instant now = clock.instant();
             entry.notBefore = now.plus(backoff);
             if (entry.countedUntil == null) {
@@ -891,8 +894,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         return hasOpen(target, keys) ? java.util.Optional.of(new java.util.concurrent.CompletableFuture<>()) : java.util.Optional.empty();
     }
 
-    @Override
-    public boolean hasOpen(ClusterName target, Set<String> keys) {
+    private boolean hasOpen(ClusterName target, Set<String> keys) {
         synchronized (lock) {
             Queue queue = queues.get(target);
             return queue.open.values().stream().anyMatch(e -> e.holds(keys))

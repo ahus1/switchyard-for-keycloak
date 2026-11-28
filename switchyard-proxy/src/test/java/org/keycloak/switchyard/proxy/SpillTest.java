@@ -302,7 +302,7 @@ class SpillTest {
         await("the read back", () -> stats().spilledBatches() == 0);
 
         assertEquals(List.of(f3), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList(), "a2 waits for a1");
-        assertTrue(store.hasOpen(TARGET, java.util.Set.of("u:a")));
+        assertTrue(store.blocking(TARGET, java.util.Set.of("u:a")).isPresent());
         complete(a1);
         assertEquals(List.of(a2), store.claimNext(TARGET, 10).stream().map(QueuedBatch::seqId).toList());
     }

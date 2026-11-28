@@ -221,9 +221,9 @@ class ProxyMetricsTest {
         var rendered = new ProxyMetrics(prometheus, "1.2.3", states, readiness, observed::get, store, config, clock);
         var now = clock.instant();
         var batch = batch("a", "a1");
-        rendered.replicated(ClusterName.GREEN, new QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), now.minusMillis(300), true, false));
-        rendered.replicated(ClusterName.GREEN, new QueuedBatch(2, batch, io.opentelemetry.context.Context.root(), now.minusMillis(20), true, true));
-        rendered.replicated(ClusterName.GREEN, new QueuedBatch(3, batch, io.opentelemetry.context.Context.root(), now.minusMillis(5000), false, false));
+        rendered.replicated(ClusterName.GREEN, new QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), now.minusMillis(300), true, false, 0));
+        rendered.replicated(ClusterName.GREEN, new QueuedBatch(2, batch, io.opentelemetry.context.Context.root(), now.minusMillis(20), true, true, 0));
+        rendered.replicated(ClusterName.GREEN, new QueuedBatch(3, batch, io.opentelemetry.context.Context.root(), now.minusMillis(5000), false, false, 0));
 
         var idle = prometheus.get("switchyard.replication.lag").tags("target", "GREEN", "draining", "false").timer();
         var draining = prometheus.get("switchyard.replication.lag").tags("target", "GREEN", "draining", "true").timer();

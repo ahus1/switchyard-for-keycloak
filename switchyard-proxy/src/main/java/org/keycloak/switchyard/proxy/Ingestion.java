@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.opentelemetry.context.Context;
 import io.vertx.core.Future;
@@ -45,7 +46,8 @@ public class Ingestion {
     private final ProxyMetrics metrics;
     private final SpillDirectory spill;
     private final Object claimLock;
-    private final Map<Long, ClusterName> synchronous = new ConcurrentHashMap<>();
+    /** The batches under synchronous delivery (R-DLV-8) per target: from the moment the batch is stored until its delivery attempt ends, as {@code backlog} needs only the count (D-290). */
+    private final Map<ClusterName, AtomicInteger> synchronous = new EnumMap<>(ClusterName.class);
     private final Set<ClusterName> full = EnumSet.noneOf(ClusterName.class);
 
     @Inject
@@ -64,6 +66,9 @@ public class Ingestion {
         this.metrics = metrics;
         this.spill = spill;
         this.claimLock = deliverer.claimLock();
+        for (ClusterName cluster : ClusterName.values()) {
+            synchronous.put(cluster, new AtomicInteger());
+        }
     }
 
     /** The unserved cluster of a stable mode, the only one that may spill (R-PRX-68, D-223). */
@@ -78,25 +83,13 @@ public class Ingestion {
     }
 
     /**
-     * The {@code seqId}s of batches under synchronous delivery (R-DLV-8): from the moment the batch is stored until its delivery attempt ends,
-     * including an attempt that outlived the forward timeout.
-     * The status counts them apart from the batches queued behind a failed attempt.
-     * A batch whose attempt failed is no longer in the set, as it is then queued like any other.
-     */
-    public Set<Long> synchronousSeqIds() {
-        synchronized (claimLock) {
-            return Set.copyOf(synchronous.keySet());
-        }
-    }
-
-    /**
      * The batches queued for {@code target} that count as backlog in the advice: every pending batch and every in-flight batch not under synchronous delivery.
      * A pending batch always counts, also one whose synchronous attempt failed and is not yet out of the set.
      */
     long backlog(ClusterName target) {
         synchronized (claimLock) {
             TargetStats stats = store.stats(target);
-            long synchronousToward = synchronous.values().stream().filter(target::equals).count();
+            int synchronousToward = synchronous.get(target).get();
             return Math.max(0, stats.pending() + stats.inFlight() - synchronousToward);
         }
     }
@@ -158,7 +151,7 @@ public class Ingestion {
             seqId = stored.seqId();
             tracing.setSeqId(traced, seqId);
             if (beforeAnswer) {
-                synchronous.put(seqId, target);
+                synchronous.get(target).incrementAndGet();
             }
             if (beforeAnswer && readiness.isReady(target) && deliverer.acquireSlots(target, 1) == 1) {
                 claimed = store.claim(target, seqId);
@@ -166,8 +159,8 @@ public class Ingestion {
                     deliverer.releaseSlots(target, 1);
                 }
             }
-            if (claimed.isEmpty()) {
-                synchronous.remove(seqId);
+            if (beforeAnswer && claimed.isEmpty()) {
+                synchronous.get(target).decrementAndGet();
             }
         }
         if (claimed.isEmpty()) {
@@ -185,7 +178,7 @@ public class Ingestion {
                     }
                 });
         deliverer.send(target, claimed.get()).onSuccess(outcome -> {
-            synchronous.remove(seqId);
+            synchronous.get(target).decrementAndGet();
             vertx.cancelTimer(timer);
             if (promise.tryComplete(new IngestResponse(seqId, outcome))) {
                 tracing.endIngest(traced, outcome.name().toLowerCase(Locale.ROOT));

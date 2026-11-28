@@ -20,7 +20,9 @@ T-267 is done: the spill keeps counters and the headers of its first two unread 
 T-271 is done: a node's report removes the stale reports of its cluster, and reading the status changes nothing.
 T-268 is done: the shutdown logs one line per cluster with counts, and the store no longer lists `seqId`s.
 T-269 is done: each cluster keeps its latest 100 failed batches, and `POST /q/switchyard/queue/failed/clear` or a purge clears them; `TargetStats` also carries `failedOpen`, the open count that the verdict and the advice read, which the plan does not name, so T-273 folds it into `D-283`.
-Next: T-270.
+T-270 is done: the store's entry counts the failed attempts of its batch, `Deliverer` keeps no map per batch, and `Ingestion` counts the synchronous deliveries per target; `hasOpen` stays only as the oracle's private method, which its `blocking` uses.
+The maintainer decided that the shutdown line keeps its remedy for parked keys, as a resync from the cluster behind its spill could overwrite the serving cluster's newer changes; instead, the operations guide advises not to change that cluster directly while it is behind its spill.
+Next: T-273.
 
 ## Tasks
 
@@ -38,7 +40,7 @@ Next: T-270.
   Prerequisites: T-268, as both change the store and its oracle.
   Done when: the plan's `InMemoryEventStoreTest`, `PurgeTest`, `FailedClearTest`, `AdviceTest`, `StatusTest` and `EventStoreEquivalenceTest` cases for `R-STA-25`, `R-PRX-107` and `R-PRX-37` pass, and the full verify is green.
 
-- [ ] **T-270 The failed attempts in the entry, and the state that only tests read.**
+- [x] **T-270 The failed attempts in the entry, and the state that only tests read.**
   `Entry`'s count of failed attempts, `release` that adds one, `QueuedBatch.failedAttempts`, and `Deliverer`'s backoff from it without its map (`R-PRX-108`, `D-287`); `Ingestion`'s count per target instead of `synchronous`, without `synchronousSeqIds`, and `SwitchyardEventStore` without `hasOpen` (`D-290`); the release notes' Fixes line.
   Prerequisites: T-269, as both change the store.
   Done when: the plan's `DeliveryTest` and `InMemoryEventStoreTest` cases for `R-PRX-108` pass, `Deliverer` holds no map per batch, no code calls the dropped methods, and the full verify is green.

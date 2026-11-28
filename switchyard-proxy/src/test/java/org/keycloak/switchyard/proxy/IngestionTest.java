@@ -2,7 +2,6 @@
 package org.keycloak.switchyard.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -325,7 +324,7 @@ class IngestionTest {
 
                 assertEquals(DeliveryOutcome.QUEUED, response.outcome(), mode.name());
                 assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "the answer must not wait for the target");
-                assertTrue(harness.ingestion.synchronousSeqIds().isEmpty());
+                assertEquals(1, harness.ingestion.backlog(mode == Mode.BLUE ? ClusterName.GREEN : ClusterName.BLUE), "a batch answered before its delivery is backlog");
                 await(() -> harness.arrivals.get() == 1);
                 harness.gate.complete();
                 ClusterName target = mode == Mode.BLUE ? ClusterName.GREEN : ClusterName.BLUE;
@@ -334,13 +333,6 @@ class IngestionTest {
         }
     }
 
-    /** The advice's backlog from the stats: the batches in memory and the spilled ones, without those under synchronous delivery, which are in flight (R-PRX-102). */
-    private static long backlogFromStats(Harness harness, ClusterName target) {
-        var stats = harness.own.stats(target);
-        return stats.pending() + stats.inFlight() - harness.ingestion.synchronousSeqIds().size();
-    }
-
-    // R-PRX-102: the counts of TargetStats give the same backlog as the seqIds did, spilled batches included
     @Test
     void theBacklogCountsPendingInFlightAndSpilledBatchesButNotThoseUnderSynchronousDelivery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path spillDir) throws Exception {
         try (Harness harness = new Harness(Mode.BLUE, "10s", spillDir)) {
@@ -350,7 +342,7 @@ class IngestionTest {
             }
             await(() -> harness.arrivals.get() >= 1);
             assertEquals(4, harness.ingestion.backlog(ClusterName.GREEN));
-            assertEquals(backlogFromStats(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
+            assertEquals(4, harness.own.stats(ClusterName.GREEN).pending() + harness.own.stats(ClusterName.GREEN).inFlight());
             assertEquals(0, harness.ingestion.backlog(ClusterName.BLUE));
             harness.gate.complete();
             await(() -> harness.delivered(ClusterName.GREEN) == 4);
@@ -358,10 +350,9 @@ class IngestionTest {
         }
         try (Harness harness = new Harness(Mode.DRAINING_TO_GREEN, "100ms")) {
             harness.gate = Promise.promise();
-            IngestResponse response = harness.ingest(ClusterName.BLUE);
-            assertEquals(java.util.Set.of(response.seqId()), harness.ingestion.synchronousSeqIds());
+            harness.ingest(ClusterName.BLUE);
+            assertEquals(1, harness.own.stats(ClusterName.GREEN).inFlight());
             assertEquals(0, harness.ingestion.backlog(ClusterName.GREEN), "a batch under synchronous delivery is no backlog");
-            assertEquals(backlogFromStats(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
             harness.gate.complete();
             await(() -> harness.delivered(ClusterName.GREEN) == 1);
         }
@@ -390,7 +381,7 @@ class IngestionTest {
 
             assertEquals(DeliveryOutcome.QUEUED, response.outcome());
             assertEquals(1, harness.arrivals.get());
-            assertEquals(java.util.Set.of(response.seqId()), harness.ingestion.synchronousSeqIds());
+            assertEquals(0, harness.ingestion.backlog(ClusterName.GREEN), "the attempt that outlived the forward timeout is still under synchronous delivery");
             harness.gate.complete();
             await(() -> harness.delivered(ClusterName.GREEN) == 1);
         }
@@ -406,7 +397,7 @@ class IngestionTest {
                 harness.gate = Promise.promise();
                 IngestResponse other = harness.ingest(ClusterName.GREEN);
                 assertEquals(DeliveryOutcome.QUEUED, other.outcome());
-                assertFalse(harness.ingestion.synchronousSeqIds().contains(other.seqId()));
+                assertEquals(1, harness.ingestion.backlog(ClusterName.BLUE), "a batch queued behind the step is no synchronous delivery");
                 harness.gate.complete();
                 await(() -> harness.delivered(ClusterName.BLUE) == 1);
             } finally {

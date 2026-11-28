@@ -12,6 +12,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
  * @param acceptedAt when the proxy accepted the batch
  * @param fresh      whether the batch found no batch of its target waiting when the proxy accepted it, so its replication lag counts (R-MET-11, D-217)
  * @param draining   whether a switch was draining when the proxy accepted the batch
+ * @param failedAttempts how many delivery attempts of the batch failed so far, from which the delivery computes the backoff (R-PRX-108, D-287); zero for a batch read back from the spill
  */
-public record QueuedBatch(long seqId, SwitchyardBatch batch, Context context, Instant acceptedAt, boolean fresh, boolean draining) {
+public record QueuedBatch(long seqId, SwitchyardBatch batch, Context context, Instant acceptedAt, boolean fresh, boolean draining, int failedAttempts) {
 }

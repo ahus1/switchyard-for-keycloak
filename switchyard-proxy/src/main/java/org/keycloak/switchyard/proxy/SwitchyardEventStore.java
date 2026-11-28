@@ -241,11 +241,6 @@ public interface SwitchyardEventStore {
         return List.of();
     }
 
-    /** Whether a pending or in-flight batch of the target has any of the {@code keys} (D-25, R-PRX-19). */
-    default boolean hasOpen(ClusterName target, Set<String> keys) {
-        return blocking(target, keys).isPresent();
-    }
-
     /**
      * Removes the target's pending batches, backed-off ones included, those in its spill too, and leaves those in flight alone (R-PRX-37).
      * It also drops the parked keys of the target's cluster and its key file, resets the spill's accounting and clears its loss; the target's writer deletes the files,

@@ -7,7 +7,6 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -51,7 +50,6 @@ public class Deliverer {
     private final ProxyMetrics metrics;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
-    private final Map<Long, Integer> attempts = new ConcurrentHashMap<>();
     private final RateLimitedLog failureLog = new RateLimitedLog(LOG);
     private final Object claimLock = new Object();
     private final List<Consumer<ClusterName>> finishedListeners = new CopyOnWriteArrayList<>();
@@ -167,7 +165,6 @@ public class Deliverer {
                 try (Scope ignored = span.makeCurrent()) {
                     metrics.replicated(target, queued);
                 }
-                attempts.remove(seqId);
                 outcome = DeliveryOutcome.APPLIED;
                 spanOutcome = "applied";
             } else if (response != null && response.statusCode() == 422) {
@@ -175,12 +172,11 @@ public class Deliverer {
                 LOG.warnf("Cluster %s rejected batch %s (seqId %d): %s; to resync, send %s", target, queued.batch().batchId(), seqId, reason,
                         resyncBody(queued));
                 store.complete(seqId, DeliveryOutcome.FAILED, reason);
-                attempts.remove(seqId);
                 outcome = DeliveryOutcome.FAILED;
                 spanOutcome = "failed";
             } else {
                 String error = response != null ? "HTTP " + response.statusCode() : String.valueOf(cause);
-                Duration backoff = backoff(attempts.merge(seqId, 1, Integer::sum));
+                Duration backoff = backoff(queued.failedAttempts() + 1);
                 String kind = response != null ? String.valueOf(response.statusCode()) : errorKind(cause);
                 if (!failureLog.warn(target + " " + kind, "Delivery to cluster %s failed with %s (seqId %d), retrying in %d ms", target, kind, seqId, backoff.toMillis())) {
                     LOG.debugf("Delivery of seqId %d to %s failed, retrying in %s: %s", seqId, target, backoff, error);
@@ -205,7 +201,6 @@ public class Deliverer {
     /** Gives up the target's batches that failed for longer than the maximum retry time, and logs each with its resync body (R-DLV-5). */
     void expire(ClusterName target, boolean ready) {
         for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
-            attempts.remove(batch.seqId());
             metrics.attempt(target, DeliveryOutcome.FAILED);
             LOG.warnf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; to resync, send %s",
                     batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
