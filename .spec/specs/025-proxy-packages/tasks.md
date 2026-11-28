@@ -26,6 +26,7 @@ The maintainer approved the revision.
 T-281 is done: five metrics classes, one per package, register their meters, `ProxyMetrics` keeps the build info, and `ProxyCounters` is gone; the check of the rendered names moved to `QueueMetricsTest`, as the plan now says; the full verify took 6:06 with 584 proxy tests.
 T-282 is done: the code map lists each metrics class in its package and names `CaptureRounds` as the example of an interface in `common`, the verification table of `observability.md` names each meter class's test, and `R-DEV-23` and `D-293` in the developer guide follow the revision; no living document names `ProxyCounters`, and the release notes need no line, as the metric names do not change.
 After T-282, the maintainer asked that `CaptureMonitor` tell the state store when the first round of capture reports is done and that the freeze own its readiness check; the spec, the plan, `D-294` and `D-295` are revised, and T-283 and T-284 implement and review it.
+With it, the maintainer agreed to one layered rule in `ArchitectureTest`; the plan and `D-292` say so, and T-285 builds it before T-284.
 The maintainer approved the second revision.
 Next: T-283.
 Open questions: none.
@@ -82,7 +83,12 @@ Open questions: none.
   Prerequisites: T-282.
   Done when: no class refers to `CaptureRounds` or `CaptureReadiness`, `CaptureAdoptionTest`, `LifecycleTest` and `ArchitectureTest` pass unchanged, `/q/health/ready` lists "write freeze decided", the proxy's test count is 585, and the full verify is green.
 
-- [ ] **T-284 Closing review of the second revision.**
-  The documents of the plan's documentation for the first round in the state; a search for `CaptureRounds`, `CaptureReadiness` and "first capture reports in" in the living documents.
+- [ ] **T-285 The layered rule.**
+  `ArchitectureTest` with one `layeredArchitecture()` rule instead of the rules of the packages, the imports and the cycles, as the plan's tests say; the rule of the tests' packages unchanged (`D-292`).
   Prerequisites: T-283.
+  Done when: the layered rule is shown failing once on a temporary edit for each kind of import it refuses, an import into the root package, an import from `common`, an import against the order and a class outside the packages, each reported with its message and then reverted, the proxy's test count is 581, and the full verify is green.
+
+- [ ] **T-284 Closing review of the second revision.**
+  The documents of the plan's documentation for the first round in the state, and the code map's and the developer guide's descriptions of `ArchitectureTest`'s rules; a search for `CaptureRounds`, `CaptureReadiness` and "first capture reports in" in the living documents.
+  Prerequisites: T-283, T-285.
   Done when: no living document names `CaptureRounds` or `CaptureReadiness`, `dev/ci.sh docs lint` passes, and the spec, plan and tasks are done and awaiting acceptance.
