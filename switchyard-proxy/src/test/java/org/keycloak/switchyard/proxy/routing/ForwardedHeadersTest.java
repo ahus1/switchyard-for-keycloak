@@ -17,7 +17,6 @@ import java.util.concurrent.TimeUnit;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
@@ -28,7 +27,7 @@ import org.junit.jupiter.api.Test;
 
 /** The {@code X-Forwarded-*} headers that the proxy sends to a cluster (R-PRX-61, R-PRX-62); {@link RoutingTest} covers {@code Forwarded}. */
 @QuarkusTest
-@TestProfile(ForwardedHeadersTest.Xforwarded.class)
+@TestProfile(XForwardedRoutingTest.Profile.class)
 class ForwardedHeadersTest {
 
     private static final List<Map<String, String>> seen = new CopyOnWriteArrayList<>();
@@ -108,12 +107,5 @@ class ForwardedHeadersTest {
         assertEquals("http", headers.get("X-Forwarded-Proto"));
         assertEquals("localhost:" + publicUrl.getPort(), headers.get("X-Forwarded-Host"));
         assertNull(headers.get("X-Forwarded-Prefix"));
-    }
-
-    public static class Xforwarded implements QuarkusTestProfile {
-        @Override
-        public Map<String, String> getConfigOverrides() {
-            return Map.of("switchyard.proxy-headers", "xforwarded");
-        }
     }
 }

@@ -29,7 +29,6 @@ import java.util.stream.Collectors;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import jakarta.inject.Inject;
@@ -49,6 +48,7 @@ import org.keycloak.switchyard.proxy.Preflight.ClusterFacts;
 import org.keycloak.switchyard.proxy.Preflight.Inputs;
 import org.keycloak.switchyard.proxy.Preflight.Status;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
+import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
@@ -63,25 +63,14 @@ import org.keycloak.switchyard.proxy.state.StateStore;
  * and the refusals of a version mismatch on a wake, a cutover and a batch (R-STA-10, R-PRE-1).
  */
 @QuarkusTest
-@TestProfile(PreflightTest.Profile.class)
+@TestProfile(ManagementLogTest.Profile.class)
 class PreflightTest {
 
-    private static final int BLUE_PORT = 19111;
-    private static final int GREEN_PORT = 19112;
+    private static final int BLUE_PORT = 19097;
+    private static final int GREEN_PORT = 19098;
     private static final String PROXY = "1.0.0";
     private static final Instant NOW = Instant.parse("2026-01-01T12:00:00Z");
     private static final List<String> TESTED = List.of("26.6", "26.7", "26.8");
-
-    public static class Profile implements QuarkusTestProfile {
-        @Override
-        public Map<String, String> getConfigOverrides() {
-            return Map.of(
-                    "switchyard.initial-mode", "BLUE",
-                    "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
-                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.readiness.interval", "20ms");
-        }
-    }
 
     // the checks as pure functions
 
@@ -490,6 +479,9 @@ class PreflightTest {
     ReadinessMonitor readiness;
 
     @Inject
+    ClusterVersions clusterVersions;
+
+    @Inject
     CaptureMonitor captures;
 
     @Inject
@@ -545,6 +537,9 @@ class PreflightTest {
         modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test");
         STUBS.get(ClusterName.BLUE).version = proxyVersion;
         greenNodeRuns(proxyVersion);
+        // another test of the same profile may have left a version that a readiness poll still has to replace
+        await("the clusters' versions to be read").pollInterval(Duration.ofMillis(5))
+                .until(() -> proxyVersion.equals(clusterVersions.switchyard(ClusterName.BLUE)) && proxyVersion.equals(clusterVersions.switchyard(ClusterName.GREEN)));
     }
 
     private SwitchyardBatch batch() {

@@ -13,7 +13,6 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
@@ -23,7 +22,6 @@ import java.util.logging.LogRecord;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import jakarta.inject.Inject;
@@ -40,20 +38,11 @@ import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 
 /** The clearing of failed batches (R-PRX-107, R-LOG-1, R-STA-25, D-285). */
 @QuarkusTest
-@TestProfile(FailedClearTest.Profile.class)
+@TestProfile(PurgeTest.Profile.class)
 class FailedClearTest {
 
-    private static final int GREEN_PORT = 19121;
+    private static final int GREEN_PORT = 19093;
     private static final String SECRET = "Bearer test-secret-at-least-32-bytes-long";
-
-    public static class Profile implements QuarkusTestProfile {
-        @Override
-        public Map<String, String> getConfigOverrides() {
-            return Map.of("switchyard.initial-mode", "BLUE",
-                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
-                    "switchyard.readiness.interval", "20ms");
-        }
-    }
 
     private static Vertx vertx;
 

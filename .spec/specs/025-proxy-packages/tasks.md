@@ -33,7 +33,8 @@ T-285 is done: one `layeredArchitecture()` rule with `ensureAllClassesAreContain
 After T-285, the maintainer asked to shorten the tests' runtime within this feature: the merge of the test profiles, the end-to-end case of another release moved to the proxy's and the extension's tests, and the slow case of `SpillTest`; the spec gains `R-TST-18` … `R-TST-20`, the plan its section on the test runtime with `D-298` … `D-300`, and T-286 … T-288 implement it before T-284.
 Before the revision, `4c3c039` turned off OpenTelemetry's metric export in `HoldTest.Profile`, which took 5 seconds off the stop of its application (quarkusio/quarkus#56352).
 The maintainer approved the third revision.
-Next: T-286.
+T-286 is done: three merges, 16 profiles instead of 19, the proxy's 581 tests in 1:15 instead of 1:26 for the module; `PreflightTest`'s `reset()` waits until a readiness poll has read the stubs' version, through the injected `ClusterVersions` as its other waits use beans, since after `ManagementLogTest` the version that test left raced the first request; `MarkerTest.Own` stays, as no management endpoint resets the desired capture state to unknown.
+Next: T-287.
 Open questions: none.
 
 ## Tasks
@@ -93,7 +94,7 @@ Open questions: none.
   Prerequisites: T-283.
   Done when: the layered rule is shown failing once on a temporary edit for each kind of import it refuses, an import into the root package, an import from `common`, an import against the order and a class outside the packages, each reported with its message and then reverted, the proxy's test count is 581, and the full verify is green.
 
-- [ ] **T-286 The shared test profiles.**
+- [x] **T-286 The shared test profiles.**
   The three merges of the plan's table, with the ports aligned and the resets that the plan allows; `MarkerTest.Own` checked against the management endpoints (`R-TST-18`, `D-298`).
   May go to a Sonnet sub-agent.
   Prerequisites: T-285.
