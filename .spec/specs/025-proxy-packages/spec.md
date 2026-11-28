@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: approved.
+Status: draft, revised after T-280 for one metrics class per package; awaiting review.
 
 ## Goal
 
@@ -32,7 +32,7 @@ The requirements belong to the [developer guide](../../capabilities/developer-gu
 - **R-DEV-23** THE proxy's main classes SHALL sit in these packages below `org.keycloak.switchyard.proxy`:
   - `common`, for the classes that several capabilities use and that import no other package of the proxy;
   - one package per capability file: `routing` (routing and cutover), `freeze` (write freeze), `queue` (queue and delivery), `state` (state and status) and `ingestion` (ingestion and nodes);
-  - the root package `org.keycloak.switchyard.proxy` itself, for the classes that read or wire every capability, such as the management routes, the preflight check, the status response, the advice, the bean producers and the metrics' gauges; a readiness check of one capability sits in that capability's package.
+  - the root package `org.keycloak.switchyard.proxy` itself, for the classes that read or wire every capability, such as the management routes, the preflight check, the status response, the advice, the bean producers and the build info meter; a readiness check of one capability sits in that capability's package.
 - **R-DEV-24** THE imports between the proxy's packages SHALL follow these rules:
   - `common` imports no other package of the proxy;
   - a capability package imports `common` and the capability packages that the code map lists for it, and never the root package;
@@ -55,7 +55,7 @@ These come from a count of the imports between the classes as they are today; th
   - `state`: `StateStore`, `FileStateStore`, `InMemoryStateStore`, `Timeline`;
   - `ingestion`: `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`;
   - `common`: `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`;
-  - the root package: `ManagementRoutes`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, and the gauges of `ProxyMetrics`.
+  - the root package: `ManagementRoutes`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, and `ProxyMetrics` with the build info meter.
 - A shared class goes to `common` when it imports no capability; `OperatorRules` imports `WriteRules` and `ParkedKeyResync` imports the queue, so they go to the capability that owns their rule instead.
 - `ProxyReadiness` splits into three readiness checks, one per capability, as SmallRye Health is ready only when every check is (user input):
   - `state`: the state file is read;
@@ -65,9 +65,9 @@ These come from a count of the imports between the classes as they are today; th
   - the capture check keeps its `TODO` to require the first round also with a state file, which would end its read of `state`; that change of behaviour is not part of this feature.
 - `state` and `ingestion` stay apart: their only import back from `state` comes from `ProxyReadiness`, which splits, and `LifecycleRecorder`, which composes and goes to the root package; after that `ingestion` imports `state` and not the reverse.
 - The restructurings that the rules need, each a move without a change of behaviour:
-  - `ProxyMetrics` is called by the capabilities and reads every capability for its gauges; the part they call goes to `common` and the gauges to the root package;
+  - `ProxyMetrics` is called by the capabilities and reads every capability for its gauges; it splits into one metrics class per package, which registers the meters of that package and which the package's classes call, so no capability counts through the root package (user input, after T-280, replacing an interface in `common` that `ProxyMetrics` implemented);
   - the records `StatusResponse.Cutover` and `StatusResponse.ForcedCutover`, which `CutoverRun` builds, move to `routing`, and `Advice.Blocker`, which `CutoverCheck` builds, moves to `common`;
-  - `CutoverCheck`'s and `CutoverRun`'s other uses of the status and the advice, and `WriteGate`'s, `RequestHold`'s, `Deliverer`'s and `Ingestion`'s of the metrics, follow from these.
+  - `CutoverCheck`'s and `CutoverRun`'s other uses of the status and the advice follow from these.
 - Two cycles between capabilities would remain after these moves, both through `CaptureMonitor`; each hangs on one member, so a record move and an interface break them:
   - `ingestion` and `routing`: `CutoverCheck` uses only the record `CaptureMonitor.Observed`, which moves to `common`; `Ingestion`'s call of `CutoverRun.entering()` then stays one-way;
   - `freeze` and `ingestion`: `WriteGate` calls only `CaptureMonitor.firstRoundDone()`, which becomes the interface `CaptureRounds` in `common` that `CaptureMonitor` implements; `CaptureMonitor`'s read of `OperatorRules.hash()` then stays one-way;
