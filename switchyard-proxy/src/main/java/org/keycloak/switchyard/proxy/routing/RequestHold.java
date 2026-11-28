@@ -27,7 +27,6 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.proxy.common.BearerCaller;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
-import org.keycloak.switchyard.proxy.common.ProxyCounters;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.common.Tracing;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
@@ -61,7 +60,7 @@ public class RequestHold {
     SwitchyardEventStore store;
 
     @Inject
-    ProxyCounters metrics;
+    RoutingMetrics metrics;
 
     @Inject
     Tracing tracing;

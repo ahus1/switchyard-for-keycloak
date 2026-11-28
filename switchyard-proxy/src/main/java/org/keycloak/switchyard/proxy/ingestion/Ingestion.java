@@ -21,13 +21,13 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.IngestResponse;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.Mode;
-import org.keycloak.switchyard.proxy.common.ProxyCounters;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.common.Tracing;
 import org.keycloak.switchyard.proxy.queue.Deliverer;
 import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
+import org.keycloak.switchyard.proxy.queue.QueueMetrics;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
@@ -56,7 +56,7 @@ public class Ingestion {
     private final SwitchyardConfig config;
     private final StateStore modes;
     private final Tracing tracing;
-    private final ProxyCounters metrics;
+    private final QueueMetrics metrics;
     private final SpillDirectory spill;
     private final Object claimLock;
     /** The batches under synchronous delivery (R-DLV-8) per target: from the moment the batch is stored until its delivery attempt ends, as {@code backlog} needs only the count (D-290). */
@@ -66,7 +66,7 @@ public class Ingestion {
     @Inject
     public Ingestion(SwitchyardEventStore store, ReadinessMonitor readiness, Deliverer deliverer, DeliveryWorker worker, CutoverRun cutover,
             Vertx vertx, SwitchyardConfig config, StateStore modes, Tracing tracing,
-            ProxyCounters metrics, SpillDirectory spill) {
+            QueueMetrics metrics, SpillDirectory spill) {
         this.store = store;
         this.readiness = readiness;
         this.deliverer = deliverer;

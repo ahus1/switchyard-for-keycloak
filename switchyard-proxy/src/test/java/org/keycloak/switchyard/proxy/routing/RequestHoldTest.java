@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SingleUseKeys;
-import org.keycloak.switchyard.proxy.ProxyMetricsTest;
 import org.keycloak.switchyard.proxy.common.BearerCaller;
 import org.keycloak.switchyard.proxy.common.ConfigTest;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
@@ -72,7 +71,7 @@ class RequestHoldTest {
         hold.vertx = vertx;
         hold.config = config;
         hold.store = store;
-        hold.metrics = ProxyMetricsTest.create(registry, config, store);
+        hold.metrics = new RoutingMetrics(registry);
         hold.tracing = tracing;
         return hold;
     }

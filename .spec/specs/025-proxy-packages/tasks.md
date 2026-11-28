@@ -23,7 +23,8 @@ T-279 is done: the operations guide and the reference name the new log categorie
 T-280 is done: `R-DEV-23` … `R-DEV-30` and their decisions `D-291` … `D-297` are folded into the developer guide's capability file, under the requirements they shaped, so the decision log needs no row; the roadmap lists the feature as done, and the testing page says where the proxy's tests sit and why a test that starts a ready fake cluster waits in its `@AfterAll`.
 After T-280, the maintainer asked for one metrics class per package instead of `ProxyCounters`; the spec, the plan and `D-293` are revised, and T-281 and T-282 implement and review it.
 The maintainer approved the revision.
-Next: T-281.
+T-281 is done: five metrics classes, one per package, register their meters, `ProxyMetrics` keeps the build info, and `ProxyCounters` is gone; the check of the rendered names moved to `QueueMetricsTest`, as the plan now says; the full verify took 6:06 with 584 proxy tests.
+Next: T-282.
 Open questions: none.
 
 ## Tasks
@@ -61,9 +62,9 @@ Open questions: none.
   Prerequisites: T-274 … T-279.
   Done when: `dev/ci.sh docs lint` passes, and the spec, plan and tasks are accepted with all tasks done.
 
-- [ ] **T-281 The metrics per package.**
+- [x] **T-281 The metrics per package.**
   `StateMetrics`, `IngestionMetrics`, `QueueMetrics`, `RoutingMetrics` and `FreezeMetrics` with the meters of the plan's table, each with the names, tags, units, descriptions and buckets of today's meter; `ProxyMetrics` keeps the build info; `Ingestion`, `Deliverer`, `RequestHold` and `WriteGate` inject their package's class, and `ProxyCounters` is gone (`D-293`).
-  `ProxyMetricsTest` splits into `StateMetricsTest`, `IngestionMetricsTest` and `QueueMetricsTest` as the plan's tests say, without a change of an assertion; `ProxyMetricsTest` keeps the build info and the rendered names of all six classes.
+  `ProxyMetricsTest` splits into `StateMetricsTest`, `IngestionMetricsTest` and `QueueMetricsTest` as the plan's tests say, without a change of an assertion; `ProxyMetricsTest` keeps the build info, and the check of the rendered names, which covers the queue's meters, moves to `QueueMetricsTest`.
   Prerequisites: T-280.
   Done when: no main class refers to `ProxyCounters`, `ArchitectureTest` passes unchanged, `ManagementMetricsTest` passes unchanged, the proxy's test count is the 584 of T-278, and the full verify is green.
 

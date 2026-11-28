@@ -28,7 +28,6 @@ import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.proxy.common.BearerCaller;
 import org.keycloak.switchyard.proxy.common.CaptureRounds;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
-import org.keycloak.switchyard.proxy.common.ProxyCounters;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
@@ -60,7 +59,7 @@ public class WriteGate {
     WriteStats stats;
 
     @Inject
-    ProxyCounters metrics;
+    FreezeMetrics metrics;
 
     @Inject
     OperatorRules operatorRules;

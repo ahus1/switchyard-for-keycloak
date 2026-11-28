@@ -54,8 +54,6 @@ import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.common.WireHeaders;
-import org.keycloak.switchyard.proxy.ProxyMetrics;
-import org.keycloak.switchyard.proxy.ProxyMetricsTest;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.ConfigTest;
 import org.keycloak.switchyard.proxy.common.Mode;
@@ -178,7 +176,7 @@ class DeliveryTest {
     private InMemorySpanExporter spans;
     private Tracing tracing;
     private SimpleMeterRegistry registry;
-    private ProxyMetrics metrics;
+    private QueueMetrics metrics;
 
     @BeforeAll
     static void startVertx() {
@@ -229,7 +227,7 @@ class DeliveryTest {
         tracing = new Tracing(OpenTelemetrySdk.builder().setTracerProvider(
                 SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build()).build(), false);
         registry = new SimpleMeterRegistry();
-        metrics = ProxyMetricsTest.create(registry, config, store);
+        metrics = QueueMetricsTest.create(registry, config, store);
         deliverer = new Deliverer(vertx, config, recording(store), MAPPER, new ClusterVersions(), tracing, metrics);
         worker = new DeliveryWorker(vertx, config, store, readiness, deliverer);
         ingestion = new Ingestion(store, readiness, deliverer, worker, new CutoverRun(), vertx, config, new InMemoryStateStore(Mode.DRAINING_TO_GREEN, java.time.Clock.systemUTC()), tracing, metrics, SPILL_OFF);

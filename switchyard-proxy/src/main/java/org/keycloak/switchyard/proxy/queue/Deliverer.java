@@ -32,7 +32,6 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.HttpClients;
-import org.keycloak.switchyard.proxy.common.ProxyCounters;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
@@ -54,7 +53,7 @@ public class Deliverer {
     private final ObjectMapper mapper;
     private final ClusterVersions versions;
     private final Tracing tracing;
-    private final ProxyCounters metrics;
+    private final QueueMetrics metrics;
     private final WebClient client;
     private final Map<ClusterName, AtomicInteger> slots = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog failureLog = new RateLimitedLog(LOG);
@@ -63,7 +62,7 @@ public class Deliverer {
 
     @Inject
     public Deliverer(Vertx vertx, SwitchyardConfig config, SwitchyardEventStore store, ObjectMapper mapper, ClusterVersions versions, Tracing tracing,
-            ProxyCounters metrics) {
+            QueueMetrics metrics) {
         this.vertx = vertx;
         this.config = config;
         this.store = store;

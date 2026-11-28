@@ -62,7 +62,7 @@ Each keeps the behaviour, and each is made in the one package before the move (`
 | `ProxyMetrics`, in the root package | `switchyard.build.info` | none |
 
 - Each class keeps the names, tags, units, descriptions and buckets of today's meter, and the package-private constructors that the tests use to pass a registry and fakes.
-- The meter names stay constants of their class; `ProxyMetricsTest`'s check of the rendered names reads them from the six classes.
+- The meter names stay constants of their class; the check of the rendered names, which covers the queue's meters, moves to `QueueMetricsTest`, as building `IngestionMetrics` from the root package would need a public constructor only for tests.
 - There is no common base class and no shared helper: what the classes share is the registry and the tag `target.name()`, which a base class would not shorten.
 - `cluster.ready` goes with `cluster.capture` to `ingestion`, as `CaptureMonitor` decides both and `ReadinessMonitor` in `common` only holds the flag.
 - `queue.received` stays with the queue's meters, as its name and its outcomes (`accepted`, `rejected`, `parked`) are the queue's; `Ingestion` may import `queue`.
@@ -90,7 +90,7 @@ Each keeps the behaviour, and each is made in the one package before the move (`
 | the root package | `AdviceTest`, `LifecycleTest`, `ManagementLogTest`, `ManagementMetricsTest`, `PreflightTest`, `ProxyMetricsTest`, `ReferencePageTest`, `SecretTest`, `StatusPageSecretTest`, `StatusPageTest`, `StatusTest`, and the support `FakeCluster`, `Refusals`, `SpanExporterProducer` and `TestBodies` |
 
 - The test support in the root package becomes `public` where a test of another package uses it.
-- With the metrics per package, `ProxyMetricsTest` splits by class: `StateMetricsTest`, `IngestionMetricsTest`, and `QueueMetricsTest`, while `RequestHoldTest` and `WriteGateTest` keep testing the hold's and the freeze's counters; `ProxyMetricsTest` keeps the build info and the check of the rendered names across all six classes.
+- With the metrics per package, `ProxyMetricsTest` splits by class: `StateMetricsTest`, `IngestionMetricsTest`, and `QueueMetricsTest`, while `RequestHoldTest` and `WriteGateTest` keep testing the hold's and the freeze's counters; `ProxyMetricsTest` keeps the build info, and `QueueMetricsTest` takes the check of the rendered names.
   Each test keeps its assertions; only the class it constructs and the setup that passes the class's own fakes change.
   `ProxyMetricsTest.create(...)`, which `IngestionTest`, `DeliveryTest` and `RequestHoldTest` use, becomes `QueueMetricsTest.create(...)` and a `RoutingMetrics` built in `RequestHoldTest`.
 - `ArchitectureTest`, new in the root test package, imports the main classes with ArchUnit and holds these rules, each with a message that points to the code map's section on the proxy's packages (`R-DEV-25`):
@@ -125,7 +125,7 @@ Each keeps the behaviour, and each is made in the one package before the move (`
 - `D-293` Each package registers its meters in a metrics class of its own, and its classes count through it; the root package keeps only the build info.
   Why: a contributor finds a capability's meters beside its code, a capability counts without an interface standing for the root package, and the gauges read only their own package (user input, after T-280).
   Rejected: the interface `ProxyCounters` in `common` that `ProxyMetrics` implemented, which T-274 built and which kept every meter in the root package; `ProxyMetrics` in `common`, which would import every capability for its gauges; a common abstract base class, whose shared part is the registry and one tag.
-  Revisit: if a meter's name or tags need to be checked across packages beyond the rendered names of `ProxyMetricsTest`.
+  Revisit: if a meter's name or tags need to be checked across packages beyond the rendered names of `QueueMetricsTest`.
 - `D-294` The two cycles through `CaptureMonitor` and the imports of nested records of the root package end by moving the records to the package that builds them or to `common`, and by `CaptureRounds` in `common`.
   Why: each import hangs on one record or one method, so a move or an interface of one method ends it (user input).
   Rejected: an interface for `CutoverRun.entering()`, which the record's move makes unnecessary.
