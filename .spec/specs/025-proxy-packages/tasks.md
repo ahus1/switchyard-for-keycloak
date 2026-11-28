@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: approved.
+Status: draft, revised after T-285; awaiting review.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -30,7 +30,9 @@ With it, the maintainer agreed to one layered rule in `ArchitectureTest`; the pl
 The maintainer approved the second revision.
 T-283 is done: `CaptureMonitor` tells the state store once every cluster has reported, the store keeps the flag in memory only, `WriteGate` decides from one snapshot of the state, and `FreezeReadiness` in `freeze` replaces `CaptureReadiness`; `/q/health/ready` lists "write freeze decided", and the full verify took 6:06 with 585 proxy tests.
 T-285 is done: one `layeredArchitecture()` rule with `ensureAllClassesAreContainedInArchitecture()` replaces the rules of the packages, the imports and the cycles; temporary classes showed it failing once for an import into the root package, from `common`, against the order and for a class outside the packages, each message naming both classes and the code map; the full verify took 6:15 with 581 proxy tests.
-Next: T-284.
+After T-285, the maintainer asked to shorten the tests' runtime within this feature: the merge of the test profiles, the end-to-end case of another release moved to the proxy's and the extension's tests, and the slow case of `SpillTest`; the spec gains `R-TST-18` … `R-TST-20`, the plan its section on the test runtime with `D-298` … `D-300`, and T-286 … T-288 implement it before T-284.
+Before the revision, `4c3c039` turned off OpenTelemetry's metric export in `HoldTest.Profile`, which took 5 seconds off the stop of its application (quarkusio/quarkus#56352).
+Next: the maintainer's review of the revision.
 Open questions: none.
 
 ## Tasks
@@ -90,7 +92,24 @@ Open questions: none.
   Prerequisites: T-283.
   Done when: the layered rule is shown failing once on a temporary edit for each kind of import it refuses, an import into the root package, an import from `common`, an import against the order and a class outside the packages, each reported with its message and then reverted, the proxy's test count is 581, and the full verify is green.
 
-- [ ] **T-284 Closing review of the second revision.**
+- [ ] **T-286 The shared test profiles.**
+  The three merges of the plan's table, with the ports aligned and the resets that the plan allows; `MarkerTest.Own` checked against the management endpoints (`R-TST-18`, `D-298`).
+  May go to a Sonnet sub-agent.
+  Prerequisites: T-285.
+  Done when: the proxy has 16 test profiles, or the task reports each merge it dropped and why, no assertion changed, the proxy's test count is 581, the runtime of the proxy's tests is reported before and after, and the full verify is green.
+
+- [ ] **T-287 The version of another release below the end-to-end tests.**
+  The two extension tests of the plan's table, the system property in the extension's surefire configuration, and a package-private static method in `NodeReporter` only if the facts cannot be built without Keycloak; `PreflightIT`'s case and the environment's methods that only it uses removed; `PreflightIT`'s Javadoc and the verification rows of `R-STA-10` and `R-PRE-1` … `R-PRE-4` (`R-TST-19`, `D-299`).
+  Prerequisites: T-285.
+  Done when: each new test is shown failing once against a temporary edit of the version, reported and then reverted, the extension has 105 tests and the end-to-end suite 114, their runtime is reported before and after, and the full verify is green.
+
+- [ ] **T-288 The failed writes of `SpillTest` through the write hook.**
+  `theBatchesWhoseWriteFailedAreKeptInTheBoundedListOfFailedBatches` with small batches and a failing `channelWrite`, its assertions unchanged (`R-TST-20`, `D-300`).
+  Prerequisites: T-285.
+  Done when: the case takes less than a second, `SpillTest` passes, and the full verify is green.
+
+- [ ] **T-284 Closing review of the second and third revisions.**
   The documents of the plan's documentation for the first round in the state, and the code map's and the developer guide's descriptions of `ArchitectureTest`'s rules; a search for `CaptureRounds`, `CaptureReadiness` and "first capture reports in" in the living documents.
-  Prerequisites: T-283, T-285.
+  For the test runtime: the testing guide, `R-TST-18` … `R-TST-20` and `D-298` … `D-300` folded into `sandbox-and-tests.md`, and the full verify's runtime against the 6:15 of T-285.
+  Prerequisites: T-283, T-285, T-286, T-287, T-288.
   Done when: no living document names `CaptureRounds` or `CaptureReadiness`, `dev/ci.sh docs lint` passes, and the spec, plan and tasks are done and awaiting acceptance.

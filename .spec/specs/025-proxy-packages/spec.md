@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: approved.
+Status: draft, revised after T-285; awaiting review.
 
 ## Goal
 
@@ -18,12 +18,14 @@ In scope:
 - The small restructurings that the boundaries need, without a change of behaviour.
 - An architecture test with ArchUnit that enforces the boundaries.
 - The citations of class names and of the package in the specs, the docs and the code comments, and the log categories that change with the packages.
+- The runtime of the tests, after T-285 (user input): the proxy's `@QuarkusTest` classes share the test profiles whose settings agree, a check that the proxy and the extension can each verify on their own moves out of the end-to-end tests, and two slow cases cause their condition more cheaply.
 
 Out of scope:
 
 - A change of behaviour, of an option, of an endpoint, of a metric or of a span; the log categories are the one change operators see.
 - Splitting `switchyard-proxy` into Maven modules.
 - Packages for the extension (`switchyard-spi`), which has its own capability files.
+- Moving `SandboxIT` to the extended profile, and shortening the waits that tests sit out on purpose, such as `DrainingIT`'s observation window and the locks of `GuardIT` and `ResyncIT` (user input, after T-285).
 
 ## Requirements
 
@@ -43,6 +45,12 @@ The requirements belong to the [developer guide](../../capabilities/developer-gu
 - **R-DEV-28** THE move SHALL keep the proxy's behaviour, options, endpoints, metric names and span names, and the status of each health endpoint; the unit and integration tests SHALL pass with no change but their packages, their imports and the moved types they name.
 - **R-DEV-29** `docs/development/code-map.md` SHALL show the proxy's packages, the classes of each, the imports allowed between the capability packages, and the rule of `R-DEV-26`; the rule goes there and not into `AGENTS.md`, as the failing test of `R-DEV-25` leads an agent to it when it needs it (user input).
 - **R-DEV-30** WHEN the move renames a log category, THE operations guide and the reference SHALL name the new category, and the release notes SHALL say in one line under Upgrading that the proxy's log categories now include the capability's package (user input: Switchyard is in Milestone 2 and not yet used in production).
+
+The requirements of the test runtime belong to the [sandbox and tests](../../capabilities/sandbox-and-tests.md) capability (user input, after T-285):
+
+- **R-TST-18** The proxy's `@QuarkusTest` classes whose configuration overrides are the same SHALL share one test profile, so Quarkus starts one application for them; a class keeps a profile of its own only for a setting that no other class shares, or for a state of the application that it cannot reset after its tests.
+- **R-TST-19** A check that the proxy or the extension can verify on its own SHALL be tested in that module and not end to end: the refusal of a node of another Switchyard release (`R-STA-10`) is verified by the proxy's `PreflightTest` and by an extension test that the node report carries the version of the extension's build (`R-STA-9`), and `PreflightIT` no longer starts a node with another version.
+- **R-TST-20** A test SHALL cause the condition it verifies without work that the assertions do not need: the bounded list of failed spill writes (`R-STA-25`) is filled by small batches whose writes fail, and not by batches larger than the room of a write; a test profile that turns on OpenTelemetry turns off its metric export, which the tests do not read, while Quarkus waits 5 seconds for it on each stop (quarkusio/quarkus#56352).
 
 ## Ideas for the plan
 
@@ -78,6 +86,11 @@ These come from a count of the imports between the classes as they are today; th
 - What does not depend on the package, as of this draft: the tracer's scope is the string `org.keycloak.switchyard.proxy` (`Tracing`), the metrics' names are strings, the resources hold no class names, and Quarkus discovers the beans from the module's index; the plan confirms each with a full verify.
 - The loggers take their class as category, so `org.keycloak.switchyard.proxy.WriteGate` becomes `org.keycloak.switchyard.proxy.freeze.WriteGate`; the parent category `org.keycloak.switchyard`, which the operations guide names for `DEBUG` of the whole proxy, keeps working.
 - [017](../017-in-flight-hold/spec.md), which changes `RequestHold` and the routing, comes after this feature and starts from the new packages (user input).
+- The test runtime, from the timings of the full verify after T-285, which took 6:15, the end-to-end tests 4:30 and the proxy's tests 1:35 (user input, after T-285):
+  - each test profile adds about 1.2 seconds to the first start of Quarkus and 0.4 seconds to each restart; several profiles have the same overrides, and differ only in the ports of their fake clusters;
+  - `PreflightIT`'s case of another release takes about 21 seconds, of which most is a node's start and the expiry of its report after it stops; `PreflightTest` already covers the refusal and that a stopped node passes, and `NodeReportsTest` the expiry of a silent node's report; no extension test checks that the node report carries the build's version;
+  - `SpillTest`'s case of the failed writes stores 105 batches of more than 16 MB each, about 6.6 seconds;
+  - the 5.5 seconds before `RulesReloadTest` were `HoldTest`'s application stopping: its profile turns on OpenTelemetry, whose metric reader waits 5 seconds for Quarkus's shared executor, which ignores a shutdown; quarkusio/quarkus#56352 fixes it in 3.40.2, and `4c3c039` turned off the metric export in the profile until then (user input).
 
 ## Open questions
 
