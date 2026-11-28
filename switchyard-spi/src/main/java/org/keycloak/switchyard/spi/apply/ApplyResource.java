@@ -57,7 +57,7 @@ import org.keycloak.switchyard.spi.capture.Tracing;
 import org.keycloak.switchyard.spi.resync.ResyncResource;
 
 /**
- * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in the request's transaction (R-APL-1);
+ * {@code POST /realms/{realm}/switchyard/apply}: applies a batch from the peer cluster in a transaction of its own per attempt (R-APL-1, D-265);
  * {@code GET} and {@code POST /realms/master/switchyard/capture}: reports and stores the cluster's capture state (R-CAP-1, R-CAP-5, D-73);
  * {@code GET /realms/master/switchyard/preflight}: reports the facts that the cluster's database holds (R-PRE-8, D-172);
  * {@code POST /realms/{realm}/switchyard/resync}: the proxy's resync of parked keys (R-RSY-8).

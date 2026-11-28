@@ -112,7 +112,7 @@ public final class CaptureContext {
     }
 
     /**
-     * Records the sessions, logouts and revoked grants of a successful event (R-SPI-1 … R-SPI-4, R-SPI-22); ignores other events.
+     * Records the sessions, logouts and revoked grants of a successful event (R-SPI-1 … R-SPI-3, R-SPI-22); ignores other events.
      * The wrapped user provider and federated storage capture the users (D-100).
      */
     public static void record(KeycloakSession session, Dispatcher dispatcher, Event event) {

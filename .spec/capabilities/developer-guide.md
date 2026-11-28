@@ -48,7 +48,8 @@ Out of scope:
   - `recipes/`, one page per recipe (`R-DEV-2`), named after the change, such as `new-item-type.md`, `new-proxy-endpoint.md`, `new-option.md`, `new-keycloak-minor.md` and `new-requirement.md`;
   - `keycloak-research.md` (`R-DEV-3`);
   - `testing.md` (`R-DEV-4`);
-  - `pitfalls.md` (`R-DEV-5`).
+  - `pitfalls.md` (`R-DEV-5`);
+  - `keeping-docs-current.md`, which documents a change updates in the same change and what a feature's last task reviews (added with `D-278`; it holds the rules that `AGENTS.md` carried).
 
   Why: an agent reads only the page its change needs, so moving text out of `AGENTS.md` saves context instead of moving the cost to one long page (user decision); for the same reason each recipe has a page of its own (`D-186`).
   Rejected: one page for the whole guide; one page for all recipes.
