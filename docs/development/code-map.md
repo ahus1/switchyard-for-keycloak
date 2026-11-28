@@ -17,10 +17,10 @@ The [architecture guide](../architecture.md) explains the concepts; this page sa
 | | `….spi.resync` | The admin endpoint that resends batches Keycloak could not send. |
 | | `src/stub/java` | Interfaces of newer Keycloak versions that the extension compiles against and leaves out of its JAR. |
 | `switchyard-proxy` | `org.keycloak.switchyard.proxy` | What reads or wires every capability: the management routes, the preflight check, the status response and its advice, the bean producers, the recorder of the lifecycle and the build info meter in `ProxyMetrics`; each capability package registers its own meters in a metrics class, such as `QueueMetrics`. [The proxy's packages](#the-proxys-packages) lists the classes of each package and the imports allowed between them. |
-| | `….proxy.common` | What several capabilities use: the options, the HTTP clients, the readiness of the clusters, the sequencer's interface, the bearer secrets, tracing, and the interface `CaptureRounds` through which `freeze` reaches `CaptureMonitor` in `ingestion`. |
-| | `….proxy.state` | The persisted state and its timeline, and the readiness check that the state is read. |
+| | `….proxy.common` | What several capabilities use: the options, the HTTP clients, the readiness of the clusters, the sequencer's interface, the bearer secrets, and tracing. |
+| | `….proxy.state` | The persisted state, with the facts that several capabilities read, such as whether the first round of capture reports is done, its timeline, and the readiness check that the state is read. |
 | | `….proxy.queue` | The queue, its delivery to each cluster in order, and its spill: the indexes, chains and ended futures in `InMemoryEventStore`, the files in `SegmentFiles`, their encryption in `SpillCipher`, a record's plaintext in `SpillPayload`, the directory in `SpillDirectory` and the resync of parked keys in `ParkedKeyResync`. |
-| | `….proxy.freeze` | The write gate that enforces the freeze, with the built-in and the operator's rules. |
+| | `….proxy.freeze` | The write gate that enforces the freeze, with the built-in and the operator's rules, and the readiness check that the freeze is decided. |
 | | `….proxy.routing` | The public routing and the markers, the trusted `Forwarded` headers, the hold in `RequestHold` that waits on the queue, and the cutover with its check. |
 | | `….proxy.ingestion` | The ingestion and the sequencer, and the capture reports of the nodes. |
 | `switchyard-e2e` | `src/main/…/e2e` | The container environment of the tests and of the [developer sandbox](../sandbox.md): Keycloak nodes, the proxy, the secrets, and a stub of CIBA's authentication channel. |
@@ -37,18 +37,18 @@ A capability's readiness check sits in its package, and each test sits in the pa
 
 | Package | Classes | May import |
 |---|---|---|
-| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, `CaptureRounds`, `ObservedCapture`, `Blocker` | no other package of the proxy |
+| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, `ObservedCapture`, `Blocker` | no other package of the proxy |
 | `state` | `StateStore`, `FileStateStore`, `InMemoryStateStore`, `Timeline`, `StateReadiness`, `StateMetrics` | `common` |
 | `queue` | `SwitchyardEventStore`, `InMemoryEventStore`, `Deliverer`, `DeliveryWorker`, `FailedBatch`, `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload`, `SpillCorruptException`, `ShutdownReport`, `TargetStats`, `ParkedKeyResync`, `QueueMetrics` | `common`, `state` |
-| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, `FreezeMetrics` | `common`, `state` |
+| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, `FreezeReadiness`, `FreezeMetrics` | `common`, `state` |
 | `routing` | `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun`, `Cutover`, `ForcedCutover`, `RoutingReadiness`, `RoutingMetrics` | `common`, `state`, `queue`, `freeze` |
-| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, `CaptureReadiness`, `IngestionMetrics` | `common`, `state`, `queue`, `freeze`, `routing` |
+| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, `IngestionMetrics` | `common`, `state`, `queue`, `freeze`, `routing` |
 | the root package | `ManagementRoutes`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, `ProxyMetrics` | every package |
 
-No capability imports the root package, and the capability packages have no cycles.
+The packages are layers in the table's order: each imports only the packages its row lists, which come before it, so no capability imports the root package and the packages have no cycles.
 A capability's meters sit in its package's metrics class, which its classes inject to count.
-When a package needs something from a package that the order puts after it, an interface in `common` stands between them, as `CaptureRounds` does for `CaptureMonitor`.
-`ArchitectureTest` in the proxy's root test package checks these rules, and its message names the importing and the imported class.
+When a package needs a fact that a package after it in the order learns, that package records the fact in the state store, which both read, as `CaptureMonitor` in `ingestion` records the first round of capture reports that `WriteGate` in `freeze` waits for.
+`ArchitectureTest` in the proxy's root test package checks these rules as one layered rule, and its message names the importing and the imported class.
 
 When a change needs an import that the table does not allow, ask the maintainer, with the classes and the reason, whether the code moves or the rule changes.
 Don't weaken the test, and don't move code only to pass it, without that answer.

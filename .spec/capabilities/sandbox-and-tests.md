@@ -141,6 +141,17 @@ The constitution's rules apply to every test (`C-15`): each requirement has an a
 - **R-TST-15** The spill test SHALL check that each batch applies once and in order per key through the read-back, not only that the clusters converge.
 - **R-TST-16** The queue equivalence test SHALL compare holds and their release, with the keys as the proxy builds them, and the hold timeout test SHALL fail when a timed-out waiter is not cancelled.
 - **R-TST-17** The stored-event apply test SHALL check the known event right after the mixed batch, before it applies the batch again, and check that the target captures nothing from the apply.
+- **R-TST-18** The proxy's `@QuarkusTest` classes whose configuration overrides are the same SHALL share one test profile, so Quarkus starts one application for them; a class keeps a profile of its own only for a setting that no other class shares, or for a state of the application that it cannot reset after its tests.
+  Why only profiles whose overrides are the same merge, with the ports of their fake clusters aligned and at most a reset (`D-298`): each profile costs a restart of Quarkus, and profiles with the same settings start the same application; a merge that needs more than ports and a reset changes what a test sets up, which risks its assertions.
+  `PreflightTest` also waits until the readiness poll has read its fake clusters' version, which the class before it left otherwise; `MarkerTest` keeps its own profile, as no endpoint resets the desired capture state to unknown.
+  Rejected: one profile with the union of the settings, which changes the application that each test runs against; turning profiles into `@QuarkusTestResource`s, which restart Quarkus as well.
+  Revisit: when a class's setting becomes the default, or when a merge would need a new reset endpoint.
+- **R-TST-19** A check that the proxy or the extension can verify on its own SHALL be tested in that module and not end to end: the refusal of a node of another Switchyard release (`R-STA-10`) is verified by the proxy's `PreflightTest` and by an extension test that the node report carries the version of the extension's build (`R-STA-9`), and `PreflightIT` no longer starts a node with another version.
+  Why (`D-299`): the end-to-end case started a node and waited for its report to go, about 21 seconds, to check a chain whose links each module verifies faster; `OperatingIT` still checks that real nodes report the proxy's version (user input).
+  Rejected: keeping the case in the extended profile, which leaves the check out of the regular build; keeping it with a shorter refresh interval, which still starts a node.
+- **R-TST-20** A test SHALL cause the condition it verifies without work that the assertions do not need: the bounded list of failed spill writes (`R-STA-25`) is filled by small batches whose writes fail, and not by batches larger than the room of a write; a test profile that turns on OpenTelemetry turns off its metric export, which the tests do not read, while Quarkus waits 5 seconds for it on each stop (quarkusio/quarkus#56352).
+  Why the store's write hook (`D-300`): it fails a write without building a batch of 16 MB, and the test of a batch too large to write keeps the size.
+  Revisit: remove the metric export's override with Quarkus 3.40.2, which has the fix.
 
 ### Docker Compose example
 
@@ -259,6 +270,9 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-TST-9` | `EventStoreEquivalenceTest` |
 | `R-TST-10` | `EventStoreScalingTest` |
 | `R-TST-11` … `R-TST-17` | the tests themselves: `DrainingIT`, `MultiNodeIT`, `FlowsIT`, `SpillIT` or `SpillTest`, `EventStoreEquivalenceTest` and `RequestHoldTest`, `ApplyIT`; each task showed the test failing against a change that the test is meant to catch, such as removing the fix or the waiter's `cancel` |
+| `R-TST-18` | the proxy's 16 test profiles, and its 581 tests passing with the merged profiles in either order of their classes |
+| `R-TST-19` | `PreflightTest`, `NodeReporterTest` and `SwitchyardTest`, each shown failing against a temporary version |
+| `R-TST-20` | `SpillTest` and `HoldTest` with their assertions unchanged, and their runtime before and after |
 | `R-CMP-1` … `R-CMP-4` | the `compose` job, nightly and on a pull request that changes the example, and the guide's steps by hand |
 | `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 
@@ -278,4 +292,5 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [019](../specs/019-queue-complexity/spec.md) added the equivalence and the scaling test (`R-TST-9`, `R-TST-10`), with `D-261` and `D-262`.
 - [022](../specs/022-cutover-body/spec.md) added the cutover's body in `dev/cutover.sh` (`R-SBX-27`).
 - [023](../specs/023-review-findings/spec.md) closed the gaps of seven tests (`R-TST-11` to `R-TST-17`), with `D-277`.
+- [025](../specs/025-proxy-packages/spec.md) shortened the tests' runtime (`R-TST-18` to `R-TST-20`), with `D-298` to `D-300`.
 - The proxy's tests moved to Awaitility (`D-236`) after a CI failure of `StatusTest`, on the user's decision.

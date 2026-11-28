@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: approved.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -37,7 +37,9 @@ T-286 is done: three merges, 16 profiles instead of 19, the proxy's 581 tests in
 T-287 is done: `NodeReporterTest` and `SwitchyardTest` failed once each against a temporary version 0.0.1, then passed; the extension has 105 tests, and the end-to-end suite 114 in 3:56 instead of 4:30, `PreflightIT` in 3.4 s instead of 24.7 s.
 T-288 is done: the case takes 0.25 s instead of about 6.6 s, its assertions unchanged.
 One full verify covered T-286 … T-288: green in 5:25.
-Next: T-284.
+T-284 is done: the code map describes the layered rule and the state store as the place for a fact that two packages read, the code homes of the freeze, the ingestion and the state name `FreezeReadiness`, the developer guide carries `D-292` and `D-294` as built, and the testing guide and `sandbox-and-tests.md` carry `R-TST-18` … `R-TST-20` with `D-298` … `D-300`; the release notes need no line, as the changes are to the code's structure and the tests; the full verify took 5:25 against the 6:15 of T-285.
+The maintainer accepted the feature.
+Next: none.
 Open questions: none.
 
 ## Tasks
@@ -113,7 +115,7 @@ Open questions: none.
   Prerequisites: T-285.
   Done when: the case takes less than a second, `SpillTest` passes, and the full verify is green.
 
-- [ ] **T-284 Closing review of the second and third revisions.**
+- [x] **T-284 Closing review of the second and third revisions.**
   The documents of the plan's documentation for the first round in the state, and the code map's and the developer guide's descriptions of `ArchitectureTest`'s rules; a search for `CaptureRounds`, `CaptureReadiness` and "first capture reports in" in the living documents.
   For the test runtime: the testing guide, `R-TST-18` … `R-TST-20` and `D-298` … `D-300` folded into `sandbox-and-tests.md`, and the full verify's runtime against the 6:15 of T-285.
   Prerequisites: T-283, T-285, T-286, T-287, T-288.

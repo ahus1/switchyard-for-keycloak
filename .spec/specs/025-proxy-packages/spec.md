@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: approved.
+Status: accepted; frozen.
 
 ## Goal
 

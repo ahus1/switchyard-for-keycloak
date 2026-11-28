@@ -26,6 +26,9 @@ Use them before writing your own, and add a helper there when two tests need the
 The proxy's tests wait for a condition with Awaitility, `await("what").until(...)` with its default timeout of 10 seconds, and `await("what").during(...).until(...)` to show that something does not happen, not with loops or sleeps of their own, so a timeout names what it waited for; the end-to-end tests wait with their `Await` helper, which the environment's code shares.
 Each of the proxy's tests sits in the package of the class it tests, and the fake cluster and the helpers for refusals sit in the root test package, which the tests of every package share.
 The proxy's `@QuarkusTest` classes share one application, so a test that starts a fake cluster as ready waits in its `@AfterAll` until the proxy no longer counts that cluster ready; otherwise the next test class delivers to it.
+Quarkus starts one application per test profile, so `@QuarkusTest` classes with the same configuration overrides share one profile, with the ports of their fake clusters aligned.
+A class that shares a profile starts in the state that the class before it left, such as the mode, the queue or the versions the readiness poll read; it resets what its tests assume, or waits for the poll, and keeps a profile of its own only for a setting that no other class shares or a state it cannot reset.
+A check that the proxy or the extension can verify on its own is tested in that module and not end to end, as an end-to-end case that starts a node costs tens of seconds.
 
 ## Extended profile
 
@@ -53,6 +56,7 @@ The decks use the screenshots as described in the [slides' README](../../docs/sl
 Report the runtime after each full verify.
 Raise it with the maintainer when the full verify exceeds 7:30 minutes, or when one test class runs longer than a minute beyond the environment's start.
 A timeout that a test waits out on purpose, such as a drain or a lock, gets the shortest value that still shows the behaviour.
+A test causes the condition it verifies without work that its assertions do not need: `SpillTest` fails a write through the store's `channelWrite` hook instead of storing a batch too large to write, unless the size is what it verifies.
 
 ## Removing a test
 

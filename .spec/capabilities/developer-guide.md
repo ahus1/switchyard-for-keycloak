@@ -104,13 +104,13 @@ Out of scope:
   - a capability package imports `common` and the capability packages that the code map lists for it, and never the root package;
   - the root package imports any package.
 
-  Why one direction, `state`, then `queue` and `freeze`, then `routing`, then `ingestion` (`D-292`): it is the order the code already had once the restructurings removed the imports into the root package and the two cycles through `CaptureMonitor`; a fixed order gives a cycle check that holds.
-  Rejected: allowing each import that existed, which keeps cycles; one package for `state` and `ingestion`, which the order makes unnecessary.
+  Why one direction, `state`, then `queue` and `freeze`, then `routing`, then `ingestion` (`D-292`): it is the order the code already had once the restructurings removed the imports into the root package and the two cycles through `CaptureMonitor`; a fixed order gives a cycle check that holds, and `ArchitectureTest` checks it as one layered rule of ArchUnit, whose order rules out a cycle (user input).
+  Rejected: allowing each import that existed, which keeps cycles; one package for `state` and `ingestion`, which the order makes unnecessary; one rule per kind of import and a separate cycle check, which the layered rule says in one.
   Revisit: when a change needs an import against the order (`R-DEV-26`).
   Each package registers its meters in a metrics class of its own, and its classes count through it; the root package keeps only the build info (`D-293`), so a contributor finds a capability's meters beside its code, and the gauges read only their own package (user input).
   Rejected: an interface of the counting methods in `common` that `ProxyMetrics` implemented, which kept every meter in the root package; `ProxyMetrics` in `common`, which would import every capability for its gauges; a common abstract base class, whose shared part is the registry and one tag.
-  The cycles through `CaptureMonitor` and the imports of the root package's nested records end by moving each record to the package that builds it or to `common`, and by the interface `CaptureRounds` in `common` (`D-294`), since each import hung on one record or one method (user input).
-  Rejected: an interface for `CutoverRun.entering()`, which the record's move makes unnecessary.
+  The cycles through `CaptureMonitor` and the imports of the root package's nested records end by moving each record to the package that builds it or to `common`, and by `CaptureMonitor` telling the state store when the first round of capture reports is done (`D-294`), since each import hung on one record or one method, and the round is a fact about the proxy's state that the freeze reads with the capture state in one snapshot, so the freeze cannot see a round without the adoption that ended it (user input).
+  Rejected: an interface in `common` that `CaptureMonitor` implemented, which read the round apart from the capture state; an interface for `CutoverRun.entering()`, which the record's move makes unnecessary; writing the round to the state file, which a restart must not trust.
 - **R-DEV-25** WHEN the proxy's tests run, an ArchUnit test SHALL fail on an import that `R-DEV-24` does not allow and on a cycle between the capability packages, naming the importing and the imported class and pointing to the code map's rules for the proxy's packages.
   Why ArchUnit's core library with ordinary JUnit tests (`D-291`): one test-scoped dependency, and the rules run in surefire like every other test, without depending on the engine's support of JUnit 6.
   Rejected: a rule in `CheckIds.java` over the import lines, which misses references through fully qualified names and has no cycle check; `archunit-junit5`, for its engine.
@@ -174,5 +174,5 @@ Those that do are under their requirement.
 - The [014 spec](../specs/014-developer-guide/spec.md) holds the review's decisions, the [plan](../specs/014-developer-guide/plan.md) the pages, the scripts per CI job, the pinned tools and the checks of `CheckIds.java` as they were built, and the [tasks](../specs/014-developer-guide/tasks.md) the order of the work; the 014 spec is frozen.
 - The decisions are `D-186` to `D-192` in the [decision log](../decisions.md).
 - [015](../specs/015-security-gaps/spec.md) refers to the recipe of `R-DEV-2` for a new Keycloak minor release in `R-TST-3`, without changing it.
-- [025](../specs/025-proxy-packages/spec.md) added the proxy's packages and their check (`R-DEV-23` to `R-DEV-30`); its decisions are `D-291` to `D-297`, folded in above.
+- [025](../specs/025-proxy-packages/spec.md) added the proxy's packages and their check (`R-DEV-23` to `R-DEV-30`); its decisions are `D-291` to `D-297`, folded in above; its third revision, on the tests' runtime, is in [Sandbox and tests](sandbox-and-tests.md).
 - A change to the developer guide's requirements adds them to its own spec as a delta against this file, and the feature's last task folds them in here.
