@@ -663,12 +663,26 @@ class CutoverTest {
     void rejectsADrainingModeWhileAMemberOfAReportedViewDoesNotReport() throws Exception {
         setReady(true, true);
         setMode(Mode.BLUE);
-        report("cutover-a", 1);
+        report("cutover-a", System.currentTimeMillis());
         Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.NODE_NOT_RECORDING, "cluster GREEN has nodes that do not record or do not report: cutover-b",
                 "start or fix those nodes");
         assertEquals(Mode.BLUE, modes.current().mode());
 
-        report("cutover-b", 1);
+        report("cutover-b", System.currentTimeMillis());
+        assertEquals(200, cutover(Mode.GREEN).statusCode());
+    }
+
+    @Test
+    void rejectsTheStartOfACutoverWhileANodesClockDiffersFromTheProxysAndAcceptsItOnceItDoesNot() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        report("cutover-a", System.currentTimeMillis());
+        report("cutover-b", System.currentTimeMillis());
+        report("cutover-skewed", System.currentTimeMillis() - 10_000);
+        Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLOCK_DIFFERS, "cutover-skewed", "synchronize the clocks");
+        assertEquals(Mode.BLUE, modes.current().mode());
+
+        report("cutover-skewed", System.currentTimeMillis());
         assertEquals(200, cutover(Mode.GREEN).statusCode());
     }
 

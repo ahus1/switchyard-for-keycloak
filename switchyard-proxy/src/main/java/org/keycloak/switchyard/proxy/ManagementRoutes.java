@@ -280,10 +280,12 @@ public class ManagementRoutes {
 
     private List<Advice.Step> advice(StateStore.State state, Instant now) {
         var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
-        var mismatched = preflight.versionMismatches().stream().map(Preflight.Check::cluster).collect(Collectors.toSet());
+        var blocking = preflight.blockingChecks();
+        var mismatched = blocking.stream().filter(c -> c.code() == StatusCode.VERSION_MISMATCH).map(Preflight.Check::cluster).collect(Collectors.toSet());
+        var clockOff = blocking.stream().filter(c -> c.code() == StatusCode.CLOCK_DIFFERS).map(Preflight.Check::cluster).collect(Collectors.toSet());
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
-                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster)));
+                    nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster)));
         }
         return Advice.of(state, clusters, now);
     }
@@ -717,7 +719,7 @@ public class ManagementRoutes {
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
                 c -> CutoverCheck.backlogSpilled(store.stats(c), parkedKeyResync.running(c)));
         boolean allowed = refusals.isEmpty() || refusals.get(0).code() != StatusCode.TRANSITION_NOT_ALLOWED;
-        if (starts && allowed && refuseVersionMismatch(refusal, preflight.run())) {
+        if (starts && allowed && refuseBlockingChecks(refusal, preflight.run())) {
             return;
         }
         if (!refusals.isEmpty()) {
@@ -866,14 +868,16 @@ public class ManagementRoutes {
         refusal.conflict(code, reason, nextStep);
     }
 
-    /** Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10); the other checks block nothing (DV-2). */
-    private static boolean refuseVersionMismatch(Refusal refusal, Preflight.Result result) {
-        var errors = result.errors(StatusCode.VERSION_MISMATCH);
-        if (errors.isEmpty()) {
-            return false;
+    /** Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10) or a node's clock differs from the proxy's (R-PRE-17); the other checks block nothing (DV-2, D-276). */
+    private static boolean refuseBlockingChecks(Refusal refusal, Preflight.Result result) {
+        for (StatusCode code : List.of(StatusCode.VERSION_MISMATCH, StatusCode.CLOCK_DIFFERS)) {
+            var errors = result.errors(code);
+            if (!errors.isEmpty()) {
+                refusal.conflict(code, errors.stream().map(Preflight.Check::detail).collect(Collectors.joining("; ")), errors.get(0).next());
+                return true;
+            }
         }
-        refusal.conflict(StatusCode.VERSION_MISMATCH, errors.stream().map(Preflight.Check::detail).collect(Collectors.joining("; ")), errors.get(0).next());
-        return true;
+        return false;
     }
 
     private void runPreflight(RoutingContext ctx) {
@@ -917,7 +921,7 @@ public class ManagementRoutes {
                     "wait until draining ends, then request again");
             return;
         }
-        if (next == CaptureState.RECORDING && refuseVersionMismatch(refusal, preflight.run())) {
+        if (next == CaptureState.RECORDING && refuseBlockingChecks(refusal, preflight.run())) {
             return;
         }
         try {

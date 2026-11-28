@@ -10,6 +10,8 @@ public enum StatusCode {
 
     /** The cluster's extension and the proxy come from different Switchyard releases. */
     VERSION_MISMATCH(Kind.STATE),
+    /** A node's clock differs from the proxy's by more than the tolerance, which refuses a wake and the start of a cutover (R-PRE-17). */
+    CLOCK_DIFFERS(Kind.REFUSAL),
     /** The cluster does not answer on its capture endpoint while Switchyard needs it. */
     NOT_READY(Kind.STATE),
     /** The cluster could not apply one or more batches. */
@@ -95,8 +97,6 @@ public enum StatusCode {
     KEY_ID_DIFFERS(Kind.CHECK),
     /** A member of a reported view appears in both clusters. */
     CLUSTERS_SHARE_MEMBER(Kind.CHECK),
-    /** A node's clock differs from the proxy's by more than the tolerance. */
-    CLOCK_DIFFERS(Kind.CHECK),
     /** A cluster runs a Keycloak minor release that no Switchyard test covers. */
     UNTESTED_VERSION(Kind.CHECK),
     /** An enabled workflow could run twice or not at all across a switch. */

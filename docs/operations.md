@@ -127,7 +127,7 @@ Before you install anything, check that your deployment keeps these during the m
 - Start `GREEN` from a database clone of `BLUE` taken after every `BLUE` node records, see [Wake before an upgrade](#wake-before-an-upgrade).
 - Don't rotate, add or reprioritize realm keys; the clone shares them, so tokens from one cluster are valid on the other.
 - Give both clusters the same public hostname (`--hostname`), so the token issuer and the cookies are the same.
-- Keep the clocks of the proxy and of every Keycloak node in sync, for example with NTP: a cluster refuses a batch that it would apply after the time the proxy gives it, and a token issued on one cluster is checked on the other.
+- Keep the clocks of the proxy and of every Keycloak node in sync to within 2 seconds, for example with NTP: the proxy refuses a wake and the start of a cutover with `CLOCK_DIFFERS` while a node's clock differs from its own by more, and a cluster refuses a batch that it would apply after the time the proxy gives it, and a token issued on one cluster is checked on the other.
 - Give both clusters the same user federation backends, for example the same LDAP directory, and keep them reachable from both; a user of a user federation is the same user on both clusters only if both see the same entry.
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
@@ -531,7 +531,7 @@ The proxy refuses a request that starts a switch while either cluster does not r
 The preflight check reads what both clusters report, and what the extension reads from each database, and lists what could surprise you during the upgrade.
 The proxy runs it before every wake and before every request that starts a switch, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
 The status JSON and the status page show the result of the last run with its time and the next step of each finding; the page never runs a check.
-Two findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, and, for a cutover, a node that does not record.
+Three findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, a node whose clock differs from the proxy's by more than 2 seconds, and, for a cutover, a node that does not record.
 Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
 The [reference](reference.md#preflight-checks) lists the checks.
 

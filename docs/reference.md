@@ -155,6 +155,7 @@ A refused write on the public listener is the exception: its caller learns only 
 | `TRANSITION_NOT_ALLOWED` | `transition BLUE -> GREEN is not allowed` | Request the other cluster's mode: from `BLUE` request `GREEN`, from `GREEN` request `BLUE`; while a switch drains, request its target or the mode it left. |
 | `CLUSTER_NOT_READY` | `cluster GREEN is not ready: …` | The reason names the cause: the cluster does not answer at its URL, its capture endpoint answers `401` because the extension has another secret, `404` because the cluster runs without the extension or the URL does not lead to Keycloak, or another status because Keycloak is starting. Fix the cause and wait until the status shows the cluster ready. |
 | `CLUSTER_NOT_RECORDING` | `cluster GREEN reports the capture state SLEEPING, not RECORDING` | [Wake Switchyard](operations.md#wake-before-an-upgrade) and wait one capture refresh interval. |
+| `CLOCK_DIFFERS` | `the clocks of these nodes differ from the proxy's: green-1 (-3 s)`; answered for a wake and for a request that starts a switch, while a node's clock differs from the proxy's by more than 2 seconds plus half the time the proxy took to receive its report. | Synchronize the clocks of the nodes and of the proxy, for example with NTP, then request again. |
 | `VERSION_MISMATCH` | `the extension of GREEN runs Switchyard 1.0.0, the proxy 1.1.0`; answered for a wake, for a request that starts a switch, and for a batch whose `Switchyard-Version` header differs from the proxy's; the extension logs the reason with the failed dispatch. | Run the same Switchyard release in the proxy and on every node, then request again; resync a refused batch from the Keycloak log. |
 | `NODE_NOT_RECORDING` | `cluster GREEN has nodes that do not record or do not report: a, b`; answered for a request that starts a switch while a member of a reported view of either cluster does not report `RECORDING` or has not reported. | Wake Switchyard on the cluster, start or fix the named nodes, wait until they report `RECORDING`, then request again. |
 | `BACKLOG` | `3 of the 12 batches queued for GREEN at the request were not applied within 10 seconds`; answered for a request that starts a switch, after its entry step waited 10 seconds. | Check that `GREEN` is healthy and has no failing batches, wait until the queue shrinks, then request again, or [force the cutover](operations.md#force-a-cutover). |
@@ -354,7 +355,7 @@ The status JSON lists these codes per cluster in `codes`, except `DRAINING`, `CL
 ### Preflight checks
 
 The [preflight check](operations.md#the-preflight-check) lists one entry per check; a check that finds nothing is one `OK` entry without a cluster, and a check that finds something is one entry per finding with the cluster, a `detail` that names what it found, and the next step.
-Only `VERSION_MISMATCH` and `NODE_NOT_RECORDING` are `ERROR` and refuse a wake or a cutover; every other finding is `WARN` and blocks nothing.
+Only `VERSION_MISMATCH`, `CLOCK_DIFFERS` and `NODE_NOT_RECORDING` are `ERROR` and refuse a wake or a cutover; every other finding is `WARN` and blocks nothing.
 The status page shows the code, the cluster and the next step, not the detail; for `WORKFLOW_ACROSS_SWITCH` it shows per cluster the number of workflows and of realms, and no names.
 
 | Code | Meaning | Level |
@@ -364,7 +365,7 @@ The status page shows the code, the cluster and the next step, not the detail; f
 | `CLUSTER_NOT_READY` | A cluster does not answer on its capture endpoint, so the proxy could read no facts from it. | `WARN` |
 | `KEY_ID_DIFFERS` | The nodes report different IDs of the encryption key, so one cluster could not decrypt what the other sends. | `WARN` |
 | `CLUSTERS_SHARE_MEMBER` | `BLUE` and `GREEN` list the same node name in a reported view, so they may share a cache cluster; the cache cluster's name is not compared. | `WARN` |
-| `CLOCK_DIFFERS` | A node's clock differs from the proxy's by more than 5 seconds plus half the time the proxy took to receive its report. | `WARN` |
+| `CLOCK_DIFFERS` | A node's clock differs from the proxy's by more than 2 seconds plus half the time the proxy took to receive its report; refuses a wake and a cutover. | `ERROR` |
 | `UNTESTED_VERSION` | A cluster runs a Keycloak minor release that no Switchyard test covers; a patch release of a tested minor passes. The tested minors are those of `.github/supported-versions.json` at the release. | `WARN` |
 | `DISPATCH_TIMEOUT_TOO_SHORT` | A node's dispatch timeout does not exceed the proxy's forward timeout, so the extension could give up on a batch that the proxy still forwards. | `WARN` |
 | `UNKNOWN_WRITES` | The proxy counted writes that no rule matches since it started; the `detail` names their keys and counts, and Switchyard refuses them while it records. | `WARN` |

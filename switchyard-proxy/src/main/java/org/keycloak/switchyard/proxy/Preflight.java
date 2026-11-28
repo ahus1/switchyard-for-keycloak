@@ -21,6 +21,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -42,7 +43,7 @@ import org.keycloak.switchyard.common.NodeReport;
 /**
  * The preflight check (R-PRE-1 … R-PRE-9, D-172, DV-2): what the nodes' reports and the clusters' preflight endpoints say about how the deployment fits Switchyard.
  * Each check has a code, a status and, unless it is {@code OK}, the next step.
- * Only {@link StatusCode#VERSION_MISMATCH} and {@link StatusCode#NODE_NOT_RECORDING} are {@code ERROR}; every other check warns and blocks nothing.
+ * Only {@link StatusCode#VERSION_MISMATCH}, {@link StatusCode#CLOCK_DIFFERS} and {@link StatusCode#NODE_NOT_RECORDING} are {@code ERROR}; every other check warns and blocks nothing.
  * The next step names the cluster at most, so the status page can show it; the detail names nodes, realms, workflows and versions, and only the status JSON shows it.
  */
 @ApplicationScoped
@@ -53,8 +54,8 @@ public class Preflight {
     private static final String SUPPORTED_VERSIONS = "/META-INF/switchyard/supported-versions.json";
     private static final Duration FACTS_TIMEOUT = Duration.ofSeconds(10);
 
-    /** The clock tolerance of D-178: a node's clock may differ by this much, plus half the time its report took. */
-    static final long CLOCK_TOLERANCE_MILLIS = 5_000;
+    /** The clock tolerance of R-PRE-17: a node's clock may differ by this much, plus half the time its report took. */
+    static final long CLOCK_TOLERANCE_MILLIS = 2_000;
 
     /** The provider IDs that Keycloak ships for the SPIs the extension wraps, and the extension's own; any other ID is a custom provider. */
     private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "switchyard");
@@ -201,14 +202,14 @@ public class Preflight {
         return result;
     }
 
-    /** The Switchyard version mismatches of both clusters from what the proxy already knows, without reading the preflight endpoints. */
-    List<Check> versionMismatches() {
+    /** The version mismatches and the clock differences of both clusters from what the proxy already knows, without reading the preflight endpoints. */
+    List<Check> blockingChecks() {
         var clusters = new EnumMap<ClusterName, ClusterFacts>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, clusterFacts(cluster, null));
         }
-        return versionChecks(new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, Instant.now(), clusters))
-                .stream().filter(c -> c.status() == Status.ERROR).toList();
+        var in = new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, Instant.now(), clusters);
+        return Stream.concat(versionChecks(in).stream(), clocks(in).stream()).filter(c -> c.status() == Status.ERROR).toList();
     }
 
     private static long count(Result result, Status status) {
@@ -406,7 +407,7 @@ public class Preflight {
                 }
             }
             if (!off.isEmpty()) {
-                problems.add(problem(StatusCode.CLOCK_DIFFERS, Status.WARN, cluster, "the clocks of these nodes differ from the proxy's: " + String.join(", ", off),
+                problems.add(problem(StatusCode.CLOCK_DIFFERS, Status.ERROR, cluster, "the clocks of these nodes differ from the proxy's: " + String.join(", ", off),
                         "synchronize the clocks of the nodes of " + cluster + " and of the proxy, for example with NTP, then run the preflight check again"));
             }
         }

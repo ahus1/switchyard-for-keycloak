@@ -29,7 +29,12 @@ public final class Advice {
 
     /** What the proxy knows of one cluster. */
     record ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
-            boolean versionMismatch, long requestsInFlight, boolean resyncRunning) {
+            boolean versionMismatch, long requestsInFlight, boolean resyncRunning, boolean clockDiffers) {
+        ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
+                boolean versionMismatch, long requestsInFlight, boolean resyncRunning) {
+            this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, resyncRunning, false);
+        }
+
         ClusterInput(boolean ready, CaptureMonitor.Observed observed, TargetStats stats, long backlog, List<CacheClusterSummary> nodes,
                 boolean versionMismatch, long requestsInFlight) {
             this(ready, observed, stats, backlog, nodes, versionMismatch, requestsInFlight, false);
@@ -163,9 +168,12 @@ public final class Advice {
                 c -> clusters.get(c).nodes(), c -> CutoverCheck.backlogSpilled(clusters.get(c).stats(), clusters.get(c).resyncRunning()));
     }
 
-    /** An extension of another Switchyard version blocks a wake and the start of a cutover (R-STA-10). */
+    /** An extension of another Switchyard version (R-STA-10) or a node whose clock differs from the proxy's (R-PRE-17) blocks a wake and the start of a cutover. */
     private static List<Blocker> versionBlockers(Map<ClusterName, ClusterInput> clusters) {
-        return Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).versionMismatch()).map(c -> new Blocker(StatusCode.VERSION_MISMATCH, c)).toList();
+        var blockers = new ArrayList<Blocker>();
+        Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).versionMismatch()).forEach(c -> blockers.add(new Blocker(StatusCode.VERSION_MISMATCH, c)));
+        Arrays.stream(ClusterName.values()).filter(c -> clusters.get(c).clockDiffers()).forEach(c -> blockers.add(new Blocker(StatusCode.CLOCK_DIFFERS, c)));
+        return blockers;
     }
 
     private static boolean recording(ClusterInput input) {
@@ -223,6 +231,7 @@ public final class Advice {
                 case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;
                 case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
                 case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
+                case CLOCK_DIFFERS -> "the clock of a node of " + name + " differs from the proxy's";
                 default -> "the proxy refuses it";
             });
         }

@@ -111,6 +111,16 @@ class AdviceTest {
     }
 
     @Test
+    void aNodeWhoseClockDiffersBlocksTheWakeAndTheSwitch() {
+        var skewed = new Advice.ClusterInput(true, healthy().observed(), healthy().stats(), 0, List.of(), false, 0, false, true);
+        var wake = step(advice(state(Mode.BLUE, CaptureState.SLEEPING, null), healthy(), skewed), StatusCode.WAKE);
+        assertEquals(List.of(new Advice.Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)), wake.blockedBy());
+        assertEquals("Wake Switchyard before an upgrade. Not yet: the clock of a node of GREEN differs from the proxy's.", Advice.sentence(wake, c -> 0, NOW));
+        var sw = step(advice(state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1))), healthy(), skewed), StatusCode.SWITCH);
+        assertTrue(sw.blockedBy().contains(new Advice.Blocker(StatusCode.CLOCK_DIFFERS, ClusterName.GREEN)));
+    }
+
+    @Test
     void readyClusterWithoutBacklogCanBeSwitchedTo() {
         var steps = advice(state(Mode.BLUE, CaptureState.RECORDING, NOW.minus(Duration.ofHours(1))), healthy(), healthy());
         assertEquals(List.of(StatusCode.SWITCH), codes(steps));

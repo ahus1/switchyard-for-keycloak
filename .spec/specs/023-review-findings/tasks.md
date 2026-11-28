@@ -32,7 +32,7 @@ Next: T-260, the clocks gate the wake and the cutover, for a Sonnet sub-agent; T
   Prerequisites: T-258.
   Done when: the plan's `ApplyIT` case for `R-SPI-71` and `ResyncIT` case for `R-RSY-10` pass, and the full verify is green.
 
-- [ ] **T-260 The clocks gate the wake and the cutover.**
+- [x] **T-260 The clocks gate the wake and the cutover.**
   `Preflight.CLOCK_TOLERANCE_MILLIS` at 2 seconds, `refuseBlockingChecks` with `CLOCK_DIFFERS`, and the advice's blocker (`R-PRE-17`, `D-276`); the reference's code and the operations guide.
   Done when: the plan's `PreflightTest`, `CutoverTest` and `AdviceTest` cases for `R-PRE-17` pass, and the full verify is green.
 
