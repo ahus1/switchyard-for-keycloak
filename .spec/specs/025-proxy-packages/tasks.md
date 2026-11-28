@@ -18,7 +18,8 @@ T-275 is done: `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` repla
 T-276 is done: `jdeps` on the compiled classes finds no reference that the planned imports forbid; three Javadoc links that would have needed one became `{@code}` or a full name, which the task commits beside its handover.
 T-277 is done: the move is one commit of 101 renames, and its message lists the members made `public` for tests alone; besides package lines, imports and modifiers, only `WriteGateTest`'s log category string follows `WriteGate`.
 The new order of the test classes showed that `StatusTest` left its stopped stub ready for the next test class; a commit before the move waits in its `@AfterAll` until the proxy sees `BLUE` not ready, without changing an assertion.
-Next: T-278.
+T-278 is done: `ArchitectureTest` holds the six rules, and the code map has the section on the proxy's packages that their messages name; temporary classes made each rule fail once, with the importing and the imported class in its message.
+Next: T-279.
 
 ## Tasks
 
@@ -40,7 +41,7 @@ Next: T-278.
   Prerequisites: T-276.
   Done when: `git show --stat -M` lists each moved file as a rename, the commit changes no line but package lines, imports and modifiers, its message lists each member that became `public` for a test alone, the proxy's test count is unchanged, and the full verify is green.
 
-- [ ] **T-278 `ArchitectureTest`.**
+- [x] **T-278 `ArchitectureTest`.**
   ArchUnit 1.5.1 in the root POM's properties and the proxy's test scope (`D-291`); `ArchitectureTest` with the plan's six rules and messages that name the code map's section (`R-DEV-24`, `R-DEV-25`, `R-DEV-27`, `D-292`); the code map's section on the proxy's packages, with the table, the allowed imports and the rule to ask before working around a refused import (`R-DEV-26`, `R-DEV-29`).
   Prerequisites: T-277.
   Done when: each rule is shown failing once on a temporary edit, reported with its message and then reverted, and the full verify is green.

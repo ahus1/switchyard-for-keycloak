@@ -16,13 +16,41 @@ The [architecture guide](../architecture.md) explains the concepts; this page sa
 | | `….spi.apply` | The endpoint that applies a peer's batch, and one writer per kind of data, with the echo-loop guard. |
 | | `….spi.resync` | The admin endpoint that resends batches Keycloak could not send. |
 | | `src/stub/java` | Interfaces of newer Keycloak versions that the extension compiles against and leaves out of its JAR. |
-| `switchyard-proxy` | `org.keycloak.switchyard.proxy` | One package: the public routing and the markers, the ingestion and the sequencer, the queue and its delivery to each cluster, readiness, the cutover and its preflight, the write gate that enforces the freeze with the built-in and the operator's rules, the management routes, the persisted state, the options, the meters in `ProxyMetrics` and tracing. The queue's indexes, chains and ended futures live in `InMemoryEventStore`, which the hold in `RequestHold` waits on. The queue's spill lives in `InMemoryEventStore`, with its files in `SegmentFiles`, their encryption in `SpillCipher`, a record's plaintext in `SpillPayload`, the directory in `SpillDirectory` and the resync of parked keys in `ParkedKeyResync`. Search it by the concept's name. |
+| `switchyard-proxy` | `org.keycloak.switchyard.proxy` | What reads or wires every capability: the management routes, the preflight check, the status response and its advice, the bean producers, the recorder of the lifecycle and the meters in `ProxyMetrics`. [The proxy's packages](#the-proxys-packages) lists the classes of each package and the imports allowed between them. |
+| | `….proxy.common` | What several capabilities use: the options, the HTTP clients, the readiness of the clusters, the sequencer's interface, the bearer secrets, tracing, and the interfaces `ProxyCounters` and `CaptureRounds` through which the capabilities reach the root package. |
+| | `….proxy.state` | The persisted state and its timeline, and the readiness check that the state is read. |
+| | `….proxy.queue` | The queue, its delivery to each cluster in order, and its spill: the indexes, chains and ended futures in `InMemoryEventStore`, the files in `SegmentFiles`, their encryption in `SpillCipher`, a record's plaintext in `SpillPayload`, the directory in `SpillDirectory` and the resync of parked keys in `ParkedKeyResync`. |
+| | `….proxy.freeze` | The write gate that enforces the freeze, with the built-in and the operator's rules. |
+| | `….proxy.routing` | The public routing and the markers, the trusted `Forwarded` headers, the hold in `RequestHold` that waits on the queue, and the cutover with its check. |
+| | `….proxy.ingestion` | The ingestion and the sequencer, and the capture reports of the nodes. |
 | `switchyard-e2e` | `src/main/…/e2e` | The container environment of the tests and of the [developer sandbox](../sandbox.md): Keycloak nodes, the proxy, the secrets, and a stub of CIBA's authentication channel. |
 | | `src/test/…/e2e` | The end-to-end tests, one class per area, and their helpers ([testing](testing.md)). |
 | `switchyard-e2e-providers` | `org.keycloak.switchyard.e2e.providers` | Providers that the tests deploy into Keycloak, such as a user federation without import and a test endpoint. |
 | `switchyard-dist` | | The distribution ZIP with the JARs, the examples, the docs and the SBOMs. |
 
 Outside the modules, `dev/` holds the sandbox and the operators' scripts, `examples/` the Compose and Kubernetes examples and, in `examples/metrics/`, the Grafana dashboard, the example alerts and the Prometheus configuration, and `.github/scripts/` the scripts of CI.
+
+## The proxy's packages
+
+The proxy has one package per capability, a package `common` for what several capabilities use, and the root package `org.keycloak.switchyard.proxy` that wires them.
+A capability's readiness check sits in its package, and each test sits in the package of the class it tests; the test support that several packages use sits in the root test package.
+
+| Package | Classes | May import |
+|---|---|---|
+| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, `ProxyCounters`, `CaptureRounds`, `ObservedCapture`, `Blocker` | no other package of the proxy |
+| `state` | `StateStore`, `FileStateStore`, `InMemoryStateStore`, `Timeline`, `StateReadiness` | `common` |
+| `queue` | `SwitchyardEventStore`, `InMemoryEventStore`, `Deliverer`, `DeliveryWorker`, `FailedBatch`, `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload`, `SpillCorruptException`, `ShutdownReport`, `TargetStats`, `ParkedKeyResync` | `common`, `state` |
+| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules` | `common`, `state` |
+| `routing` | `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun`, `Cutover`, `ForcedCutover`, `RoutingReadiness` | `common`, `state`, `queue`, `freeze` |
+| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, `CaptureReadiness` | `common`, `state`, `queue`, `freeze`, `routing` |
+| the root package | `ManagementRoutes`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, `ProxyMetrics` | every package |
+
+No capability imports the root package, and the capability packages have no cycles.
+When a capability needs something of the root package, such as a meter, an interface in `common` stands between them, as `ProxyCounters` does for `ProxyMetrics`.
+`ArchitectureTest` in the proxy's root test package checks these rules, and its message names the importing and the imported class.
+
+When a change needs an import that the table does not allow, ask the maintainer, with the classes and the reason, whether the code moves or the rule changes.
+Don't weaken the test, and don't move code only to pass it, without that answer.
 
 ## One captured change, end to end
 
@@ -31,5 +59,5 @@ A user who changes a profile field on `BLUE`, followed through the packages; the
 1. `….spi.user`: the user model's proxy records the write in the request's context.
 2. `….spi.capture`: before commit, the snapshot reader reads the user and the guard takes the row lock; after commit, the dispatcher sends one batch to the proxy.
 3. `….common`: the batch carries the item, encrypted, with its envelope in the clear.
-4. `….proxy`: the ingestion gives the batch its sequence number and queues it for `GREEN`; the delivery sends it in order once `GREEN` is ready.
+4. `….proxy.ingestion` and `….proxy.queue`: the ingestion gives the batch its sequence number and queues it for `GREEN`; the delivery sends it in order once `GREEN` is ready.
 5. `….spi.apply`: `GREEN`'s apply endpoint decrypts the item and the user writer applies it, flagged so it is not captured again.
