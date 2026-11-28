@@ -13,7 +13,6 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -163,15 +162,15 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     private record KeyWork(long keySeq, ParkedKey key, Episode file) implements Work {
     }
 
-    private record BatchWork(long seqId, SwitchyardBatch batch, long size, Episode episode, Map<String, String> trace) implements Work {
+    private record BatchWork(long seqId, SwitchyardBatch batch, long size, Instant acceptedAt, Episode episode, Map<String, String> trace) implements Work {
     }
 
     /** One run of spilling of a target: from the first spilled batch until the reader has read every batch back, or the spill is lost. */
     private record Episode(SegmentFiles files, SegmentFiles.Reader reader) {
     }
 
-    /** A batch in the spill that is not yet read back; the spill keeps what a regular entry needs besides the batch. */
-    private record Spilled(long size, Instant acceptedAt, Set<String> holdKeys) {
+    /** What the spill keeps of one record that is written and not yet read back: what its header says (D-280). */
+    private record Meta(long seqId, long size, Instant acceptedAt) {
     }
 
     /** The spill state of one target, guarded by the store's lock. */
@@ -181,8 +180,14 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         final ArrayDeque<Episode> retired = new ArrayDeque<>();
         long nextSegment;
         final ArrayDeque<Work> handoffs = new ArrayDeque<>();
-        final LinkedHashMap<Long, Spilled> spilled = new LinkedHashMap<>();
+        /** The batches handed to the writer and not yet read back, and their sizes (R-PRX-106): the spill keeps counters, not data per batch. */
+        long spilledCount;
         long spilledBytes;
+        long lastWrittenSeqId = Long.MIN_VALUE;
+        /** The first written record not yet read back; the writer sets it when it writes a record while none is unread, and the reader when it moves on (D-279). */
+        Meta head;
+        /** The record after {@code head}, set by the writer only when it writes a record while exactly one is unread, for a record written after the reader's peek. */
+        Meta next;
         long memorySize;
         /** The last {@code switchyard.queue.max-size} that let the target spill; the writer writes no record that would take the queue beyond it. */
         long maxSize = Long.MAX_VALUE;
@@ -206,6 +211,9 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     private final Object lock = new Object();
+    /** Test seam: runs in the reader after it peeked at the next record and before it takes the lock (D-279). */
+    Runnable afterPeek = () -> {
+    };
     /** The futures of the entries that ended under the lock and are not completed yet. */
     private final List<CompletableFuture<Void>> ended = new ArrayList<>();
     private final Sequencer sequencer;
@@ -322,7 +330,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
             if (spill.episode == null) {
                 startEpisode(target, spill);
             }
-            handOff(spill, seqId, stored, size, holdKeys(stored, keys), context);
+            handOff(spill, seqId, stored, size, context);
         } else {
             Entry entry = new Entry(seqId, stored, size, keys, context, clock.instant());
             entry.fresh = !anyWaiting(queue);
@@ -350,7 +358,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
      */
     private static long countedBytes(Queue queue) {
         Spill spill = queue.spill;
-        long bytes = queue.memoryBytes + spill.spilledBytes + spill.spilled.size() * (long) SpillCipher.OVERHEAD + spill.keyBytes;
+        long bytes = queue.memoryBytes + spill.spilledBytes + spill.spilledCount * (long) SpillCipher.OVERHEAD + spill.keyBytes;
         if (spill.episode != null) {
             SegmentFiles files = spill.episode.files();
             bytes += Math.max(0, files.diskBytes() - files.unreadBytes());
@@ -361,12 +369,42 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         return bytes;
     }
 
-    private void handOff(Spill spill, long seqId, SwitchyardBatch batch, long size, Set<String> holdKeys, Context context) {
-        spill.spilled.put(seqId, new Spilled(size, clock.instant(), holdKeys));
+    private void handOff(Spill spill, long seqId, SwitchyardBatch batch, long size, Context context) {
+        spill.spilledCount++;
         spill.spilledBytes += size;
         spill.lastSpilledSeqId = seqId;
-        spill.handoffs.add(new BatchWork(seqId, batch, size, spill.episode, SpillPayload.headers(context)));
+        spill.handoffs.add(new BatchWork(seqId, batch, size, clock.instant(), spill.episode, SpillPayload.headers(context)));
         lock.notifyAll();
+    }
+
+    /** The first batch of the spill: the first record not yet read back, otherwise the first batch waiting for the writer; null when there is none. */
+    private static Meta firstSpilled(Spill spill) {
+        if (spill.unread > 0 && spill.head != null) {
+            return spill.head;
+        }
+        for (Work work : spill.handoffs) {
+            if (work instanceof BatchWork batch) {
+                return new Meta(batch.seqId(), batch.size(), batch.acceptedAt());
+            }
+        }
+        return null;
+    }
+
+    /** The seqId of the last batch of the spill: the last batch waiting for the writer, otherwise the last one written; only for a spill that holds batches. */
+    private static long lastSpilledSeqId(Spill spill) {
+        for (Iterator<Work> it = spill.handoffs.descendingIterator(); it.hasNext();) {
+            if (it.next() instanceof BatchWork batch) {
+                return batch.seqId();
+            }
+        }
+        return spill.lastWrittenSeqId;
+    }
+
+    private static void clearSpilled(Spill spill) {
+        spill.spilledCount = 0;
+        spill.spilledBytes = 0;
+        spill.head = null;
+        spill.next = null;
     }
 
     /** Whether a batch of the queue waits for delivery: one can be claimed now or is in backoff (R-MET-11, D-263). */
@@ -575,7 +613,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         Spill spill = origin.spill;
         if (spill.episode != null) {
             // behind the batches of the origin that spill, never ahead of them; the store has checked the writer's bound for it
-            handOff(spill, seqId, echo, 0, holdKeys(echo, keys(echo)), Context.root());
+            handOff(spill, seqId, echo, 0, Context.root());
             return echoed;
         }
         enter(origin, new Entry(seqId, echo, 0, keys(echo), Context.root(), clock.instant()));
@@ -698,7 +736,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     /** D-226: the queue spills, or its first batch in memory is one handed to the spill or a later echo of it; constant time. */
     private static boolean behindSpill(Queue queue) {
         Spill spill = queue.spill;
-        return spill.lost || spill.episode != null || !spill.spilled.isEmpty()
+        return spill.lost || spill.episode != null || spill.spilledCount > 0
                 || !queue.open.isEmpty() && queue.open.firstKey() <= spill.lastSpilledSeqId;
     }
 
@@ -720,20 +758,12 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     public Optional<SpillReport> spillReport(ClusterName target) {
         synchronized (lock) {
             Spill spill = queues.get(target).spill;
-            if (spill.spilled.isEmpty() && spill.parkedKeys == 0) {
+            if (spill.spilledCount == 0 && spill.parkedKeys == 0) {
                 return Optional.empty();
             }
-            Long from = null;
-            Long to = null;
-            Instant oldest = null;
-            for (var entry : spill.spilled.entrySet()) {
-                from = from == null ? entry.getKey() : Math.min(from, entry.getKey());
-                to = to == null ? entry.getKey() : Math.max(to, entry.getKey());
-                if (oldest == null || entry.getValue().acceptedAt().isBefore(oldest)) {
-                    oldest = entry.getValue().acceptedAt();
-                }
-            }
-            return Optional.of(new SpillReport(spill.spilled.size(), spill.spilledBytes, from, to, oldest, spill.parkedKeys));
+            Meta first = spill.spilledCount == 0 ? null : firstSpilled(spill);
+            return Optional.of(new SpillReport(spill.spilledCount, spill.spilledBytes, first == null ? null : first.seqId(),
+                    first == null ? null : lastSpilledSeqId(spill), first == null ? null : first.acceptedAt(), spill.parkedKeys));
         }
     }
 
@@ -1013,9 +1043,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         synchronized (lock) {
             Queue queue = queues.get(target);
             Set<Long> ids = queue.open.values().stream().filter(e -> e.claimed == claimed).map(e -> e.seqId).collect(Collectors.toCollection(HashSet::new));
-            if (!claimed) {
-                ids.addAll(queue.spill.spilled.keySet());
-            }
             return Set.copyOf(ids);
         }
     }
@@ -1085,13 +1112,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 to = entry.seqId;
             }
             Spill spill = queue.spill;
-            for (Long seqId : spill.spilled.keySet()) {
-                count++;
-                from = from == null ? seqId : Math.min(from, seqId);
-                to = to == null ? seqId : Math.max(to, seqId);
+            Meta first = spill.spilledCount == 0 ? null : firstSpilled(spill);
+            if (first != null) {
+                count += spill.spilledCount;
+                from = from == null ? first.seqId() : Math.min(from, first.seqId());
+                to = to == null ? lastSpilledSeqId(spill) : Math.max(to, lastSpilledSeqId(spill));
             }
-            spill.spilled.clear();
-            spill.spilledBytes = 0;
+            clearSpilled(spill);
             spill.unread = 0;
             spill.handoffs.removeIf(work -> work instanceof BatchWork);
             if (spill.episode != null) {
@@ -1115,6 +1142,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     record Counts(long pending, long inFlight, long failing, long pendingBytes, long inFlightBytes, long failingBytes) {
     }
 
+    /** The records the writer wrote and the reader has not read back, for the test of the peek's race (D-279). */
+    long unreadRecords(ClusterName target) {
+        synchronized (lock) {
+            return queues.get(target).spill.unread;
+        }
+    }
+
     Counts counts(ClusterName target) {
         synchronized (lock) {
             Queue queue = queues.get(target);
@@ -1127,15 +1161,16 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         synchronized (lock) {
             Queue queue = queues.get(target);
             Spill spill = queue.spill;
+            Meta first = spill.spilledCount == 0 ? null : firstSpilled(spill);
             OptionalLong oldest = !queue.open.isEmpty() ? OptionalLong.of(queue.open.firstKey())
-                    : spill.spilled.isEmpty() ? OptionalLong.empty() : OptionalLong.of(spill.spilled.keySet().iterator().next());
+                    : first == null ? OptionalLong.empty() : OptionalLong.of(first.seqId());
             Optional<Instant> oldestAccepted = queue.open.isEmpty() ? Optional.empty() : Optional.of(queue.open.firstEntry().getValue().acceptedAt);
-            if (oldestAccepted.isEmpty() && !spill.spilled.isEmpty()) {
-                oldestAccepted = Optional.of(spill.spilled.values().iterator().next().acceptedAt());
+            if (oldestAccepted.isEmpty() && first != null) {
+                oldestAccepted = Optional.of(first.acceptedAt());
             }
-            return new TargetStats(queue.pendingCount + spill.spilled.size(), queue.inFlightCount, queue.delivered, queue.failed.size(), queue.rejected,
+            return new TargetStats(queue.pendingCount + spill.spilledCount, queue.inFlightCount, queue.delivered, queue.failed.size(), queue.rejected,
                     queue.droppedItems, queue.echoedLogouts, countedBytes(queue), oldest, oldestAccepted,
-                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
+                    queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilledCount, queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
         }
     }
@@ -1164,7 +1199,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** R-PRX-105: whether the next record fits within the maximum once it is in memory while its segment still counts. */
     private boolean readBackFits(Queue queue, Spill spill) {
-        Spilled next = spill.spilled.isEmpty() ? null : spill.spilled.values().iterator().next();
+        Meta next = spill.spilledCount == 0 ? null : firstSpilled(spill);
         return next == null || countedBytes(queue) + next.size() <= spill.maxSize;
     }
 
@@ -1212,7 +1247,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** Ends the episode once no batch is handed off, written or unread; the writer deletes its files outside the lock. */
     private void endIfDrained(Spill spill) {
-        if (spill.episode != null && spill.spilled.isEmpty()) {
+        if (spill.episode != null && spill.spilledCount == 0) {
             retire(spill);
         }
     }
@@ -1276,7 +1311,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 checkRoom(queue, payload.length + (long) SpillCipher.OVERHEAD);
                 switch (work) {
                     // the one write of a batch; its duration is the seam of the write-time metric (R-MET-23)
-                    case BatchWork batch -> batch.episode().files().append(batch.seqId(), payload);
+                    case BatchWork batch -> batch.episode().files().append(batch.seqId(), batch.size(), batch.acceptedAt(), payload);
                     case KeyWork key -> written = key.file().files().append(key.keySeq(), payload);
                 }
             } catch (IOException | RuntimeException e) {
@@ -1297,6 +1332,13 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                         if (batch.episode() == spill.episode) {
                             spill.handoffs.poll();
                             if (failure == null) {
+                                spill.lastWrittenSeqId = batch.seqId();
+                                Meta stored = new Meta(batch.seqId(), batch.size(), batch.acceptedAt());
+                                if (spill.unread == 0) {
+                                    spill.head = stored;
+                                } else if (spill.unread == 1) {
+                                    spill.next = stored;
+                                }
                                 spill.unread++;
                                 wakeReader(spill, queue);
                                 lock.notifyAll();
@@ -1376,7 +1418,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
 
     /** R-PRX-79: frees the batch's accounting and counts it as failed, as a delivery that gives up is. */
     private FailedBatch writeFailed(Queue queue, Spill spill, BatchWork work, Exception cause) {
-        spill.spilled.remove(work.seqId());
+        spill.spilledCount--;
         spill.spilledBytes -= work.size();
         String reason = "the write to the spill failed: " + cause;
         FailedBatch failed = new FailedBatch(work.seqId(), work.batch().batchId(), work.batch().realm(), work.batch().sourceCluster(), reason,
@@ -1405,6 +1447,7 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 episode = spill.episode;
             }
             SegmentFiles.Record record = null;
+            Meta peeked = null;
             SwitchyardBatch batch = null;
             Context context = Context.root();
             Exception failure = null;
@@ -1416,9 +1459,11 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 SpillPayload.Decoded decoded = SpillPayload.decode(record.payload());
                 context = decoded.context();
                 batch = mapper.readValue(record.payload(), decoded.jsonOffset(), record.payload().length - decoded.jsonOffset(), SwitchyardBatch.class);
+                peeked = peekNext(episode);
             } catch (Exception e) {
                 failure = e;
             }
+            afterPeek.run();
             synchronized (lock) {
                 if (closed) {
                     return;
@@ -1426,15 +1471,26 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
                 if (spill.episode != episode) {
                     continue;
                 }
-                Spilled spilled = failure == null ? spill.spilled.remove(record.seqId()) : null;
-                if (spilled == null) {
-                    lose(target, queue, failure != null ? failure : new IllegalStateException("record " + record.seqId() + " is not a batch handed off"));
+                Meta read = spill.head;
+                if (failure == null && (read == null || read.seqId() != record.seqId())) {
+                    failure = new IllegalStateException("record " + record.seqId() + " is not the first batch of the spill");
+                }
+                // a record that was not completely written at the peek, and is by now, is the one the writer kept in next
+                Meta following = peeked != null ? peeked : spill.next;
+                if (failure == null && spill.unread > 1 && following == null) {
+                    failure = new IllegalStateException("the record after " + record.seqId() + " cannot be found");
+                }
+                if (failure != null) {
+                    lose(target, queue, failure);
                     continue;
                 }
                 spill.unread--;
-                spill.spilledBytes -= spilled.size();
-                enter(queue, new Entry(record.seqId(), batch, spilled.size(), keys(batch), context, spilled.acceptedAt()));
-                queue.memoryBytes += spilled.size();
+                spill.spilledCount--;
+                spill.spilledBytes -= read.size();
+                spill.head = following;
+                spill.next = null;
+                enter(queue, new Entry(record.seqId(), batch, read.size(), keys(batch), context, read.acceptedAt()));
+                queue.memoryBytes += read.size();
                 if (queue.memoryBytes >= spill.memorySize) {
                     spill.refilling = false;
                 }
@@ -1444,16 +1500,24 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
     }
 
+    /** The header of the record after the one just read, outside the lock; null when it is not completely written yet or cannot be read, as the next read finds out (D-279). */
+    private static Meta peekNext(Episode episode) {
+        try {
+            return episode.reader().peek().map(header -> new Meta(header.seqId(), header.size(), header.acceptedAt())).orElse(null);
+        } catch (SpillCorruptException e) {
+            return null;
+        }
+    }
+
     /**
      * R-PRX-80: a record that cannot be read, decrypted or parsed fails the target's spill: its unread batches are lost and counted, and its files are deleted by
      * the writer, outside the lock, once it has finished its current write, so the status of a later task shows the target as needing a new clone until a purge or a sleep clears it.
      */
     private void lose(ClusterName target, Queue queue, Exception cause) {
         Spill spill = queue.spill;
-        long lost = spill.spilled.size();
+        long lost = spill.spilledCount;
         queue.lostBatches += lost;
-        spill.spilled.clear();
-        spill.spilledBytes = 0;
+        clearSpilled(spill);
         spill.lost = true;
         // the parked keys of the cluster stay with the writer
         spill.handoffs.removeIf(work -> work instanceof BatchWork);

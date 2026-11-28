@@ -334,11 +334,11 @@ class IngestionTest {
         }
     }
 
-    /** The advice's backlog before R-PRX-102: the seqIds of every pending and in-flight batch, spilled ones included, without those under synchronous delivery. */
+    /** The advice's backlog before R-PRX-102: the seqIds of every pending and in-flight batch in memory, plus the spilled ones that only the count knows (R-PRX-106), without those under synchronous delivery. */
     private static long backlogFromSeqIds(Harness harness, ClusterName target) {
         java.util.Set<Long> inFlight = new java.util.HashSet<>(harness.own.inFlightSeqIds(target));
         inFlight.removeAll(harness.ingestion.synchronousSeqIds());
-        return harness.own.pendingSeqIds(target).size() + inFlight.size();
+        return harness.own.pendingSeqIds(target).size() + inFlight.size() + harness.own.stats(target).spilledBatches();
     }
 
     // R-PRX-102: the counts of TargetStats give the same backlog as the seqIds did, spilled batches included

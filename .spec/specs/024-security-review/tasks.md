@@ -16,11 +16,12 @@ The end-to-end change of `FederatedUsersIT` in T-268 runs in the main loop.
 
 The tasks are approved.
 T-272 is done: the operations guide sizes the heap at about 1.6 times `switchyard.queue.memory-size` per cluster.
-Next: T-267, with T-271 in parallel.
+T-267 is done: the spill keeps counters and the headers of its first two unread records, and a record's header carries its size and time of acceptance as associated data.
+Next: T-271, then T-268.
 
 ## Tasks
 
-- [ ] **T-267 The spill's summary and the record's header.**
+- [x] **T-267 The spill's summary and the record's header.**
   `SpillCipher`'s header with the size and the time of acceptance as associated data, and `SegmentFiles.Reader.peek()` (`D-280`); `Spill` without `Spilled` and its map, with the counters, `head` and `next`, `BatchWork` with the time of acceptance, and the stats, the purge's range, `readBackFits` and the read-back's check from them (`R-PRX-106`, `D-279`); `spillReport` keeps working from the summary until T-268 replaces it; the architecture guide's section on the spill, and the release notes' Fixes line.
   Done when: the plan's `SegmentFilesTest` and `SpillTest` cases for `R-PRX-106` pass, including the peek's race, and the full verify is green.
 

@@ -222,7 +222,7 @@ public interface SwitchyardEventStore {
      */
     List<FailedBatch> expire(ClusterName target, boolean ready, Duration maxRetryTime);
 
-    /** The {@code seqId}s of the target's batches that wait for a claim, including backed-off ones. */
+    /** The {@code seqId}s of the target's batches in memory that wait for a claim, including backed-off ones; the spill keeps no list of its batches (R-PRX-106). */
     Set<Long> pendingSeqIds(ClusterName target);
 
     /** The {@code seqId}s of the target's batches that are claimed and not yet completed or released. */

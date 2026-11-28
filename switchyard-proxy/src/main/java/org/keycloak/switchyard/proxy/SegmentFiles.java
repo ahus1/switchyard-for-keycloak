@@ -10,7 +10,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -43,8 +46,15 @@ public final class SegmentFiles {
     private static final FileAttribute<?> OWNER_ONLY = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
     private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
+    /** What a record's header says: its {@code seqId}, its batch's size and its time of acceptance; key records carry size 0 and the epoch. */
+    public record Header(long seqId, long size, Instant acceptedAt) {
+    }
+
     /** One decrypted record. */
-    public record Record(long seqId, byte[] payload) {
+    public record Record(Header header, byte[] payload) {
+        public long seqId() {
+            return header.seqId();
+        }
     }
 
     /** The end of the last complete record: a segment number and an offset in it. */
@@ -119,15 +129,21 @@ public final class SegmentFiles {
         return new SegmentFiles(directory, n -> "keys-" + cluster + ".dat", cipher, Long.MAX_VALUE);
     }
 
+    /** Appends a record without a batch, as the key file's: size 0 and the epoch in the header. */
+    public long append(long seqId, byte[] payload) throws IOException {
+        return append(seqId, 0, Instant.EPOCH, payload);
+    }
+
     /**
      * Appends one record, called by the writer thread only.
      * On an {@link IOException} the segment is truncated to its last complete record and the published end is unchanged, so the caller counts the batch as
      * failed and may append again.
      *
+     * @param batchSize the size of the batch, which the header carries
      * @return the size of the record in bytes
      */
-    public long append(long seqId, byte[] payload) throws IOException {
-        ByteBuffer record = spillCipher.seal(writerCipher, seqId, payload);
+    public long append(long seqId, long batchSize, Instant acceptedAt, byte[] payload) throws IOException {
+        ByteBuffer record = spillCipher.seal(writerCipher, seqId, batchSize, acceptedAt, payload);
         int size = record.remaining();
         if (writeChannel == null) {
             writeChannel = open(writeSegment);
@@ -271,41 +287,75 @@ public final class SegmentFiles {
          * @throws SpillCorruptException when the record cannot be read or decrypted; the reader must not be used afterwards
          */
         public Record next() throws SpillCorruptException {
+            try {
+                long limit = locate();
+                return limit < 0 ? null : read(limit);
+            } catch (IOException e) {
+                throw new SpillCorruptException("Segment " + segment + " at " + offset + " could not be read", e);
+            }
+        }
+
+        /**
+         * The header of the next complete record without moving on, or empty while that record is not completely written, so that the reader learns
+         * the record's size and time before it reads it (D-280).
+         * Like {@link #next()} it passes the end of a segment it has read completely.
+         *
+         * @throws SpillCorruptException when the header cannot be read
+         */
+        public Optional<Header> peek() throws SpillCorruptException {
+            try {
+                long limit = locate();
+                if (limit < 0) {
+                    return Optional.empty();
+                }
+                ByteBuffer header = ByteBuffer.allocate(SpillCipher.HEADER_BYTES);
+                fill(header, offset);
+                return Optional.of(parse(header));
+            } catch (IOException e) {
+                throw new SpillCorruptException("Segment " + segment + " at " + offset + " could not be read", e);
+            }
+        }
+
+        /** Moves past the segments read completely, and returns the end of the readable bytes of the segment of the next record, or -1 when there is none. */
+        private long locate() throws IOException {
             End end = published;
             while (true) {
-                long limit;
-                try {
-                    if (segment == end.segment() && offset >= end.offset()) {
-                        return null;
-                    }
-                    if (channel == null) {
-                        channel = FileChannel.open(path(segment), StandardOpenOption.READ);
-                    }
-                    if (segment < end.segment()) {
-                        limit = channel.size();
-                        if (offset >= limit) {
-                            closeQuietly(channel);
-                            channel = null;
-                            deleteRead(segment);
-                            segment++;
-                            offset = 0;
-                            continue;
-                        }
-                    } else {
-                        limit = end.offset();
-                    }
-                    return read(limit);
-                } catch (IOException e) {
-                    throw new SpillCorruptException("Segment " + segment + " at " + offset + " could not be read", e);
+                if (segment == end.segment() && offset >= end.offset()) {
+                    return -1;
                 }
+                if (channel == null) {
+                    channel = FileChannel.open(path(segment), StandardOpenOption.READ);
+                }
+                if (segment < end.segment()) {
+                    long limit = channel.size();
+                    if (offset >= limit) {
+                        closeQuietly(channel);
+                        channel = null;
+                        deleteRead(segment);
+                        segment++;
+                        offset = 0;
+                        continue;
+                    }
+                    return limit;
+                }
+                return end.offset();
+            }
+        }
+
+        private Header parse(ByteBuffer header) throws SpillCorruptException {
+            try {
+                return new Header(header.getLong(0), header.getLong(Long.BYTES), Instant.ofEpochSecond(header.getLong(2 * Long.BYTES), header.getInt(3 * Long.BYTES)));
+            } catch (DateTimeException e) {
+                throw new SpillCorruptException("The record at " + offset + " of segment " + segment + " has an invalid time of acceptance", e);
             }
         }
 
         private Record read(long limit) throws IOException, SpillCorruptException {
             ByteBuffer header = ByteBuffer.allocate(SpillCipher.HEADER_BYTES);
             fill(header, offset);
-            long seqId = header.getLong(0);
-            long length = header.getLong(Long.BYTES);
+            Header parsed = parse(header);
+            long seqId = parsed.seqId();
+            long length = header.getLong(SpillCipher.HEADER_BYTES - Long.BYTES);
             long recordEnd = offset + SpillCipher.HEADER_BYTES + length;
             if (length < SpillCipher.NONCE_BYTES + SpillCipher.TAG_BYTES || recordEnd < 0 || recordEnd > limit) {
                 throw new SpillCorruptException("The record at " + offset + " of segment " + segment + " has the length " + length
@@ -313,7 +363,7 @@ public final class SegmentFiles {
             }
             ByteBuffer rest = ByteBuffer.allocate((int) length);
             fill(rest, offset + SpillCipher.HEADER_BYTES);
-            byte[] payload = spillCipher.open(cipher, seqId, rest.array());
+            byte[] payload = spillCipher.open(cipher, seqId, header.array(), rest.array());
             // the writer appends in ascending order, so a record out of order was moved whole, header included
             if (seqId <= lastSeqId) {
                 throw new SpillCorruptException("The record at " + offset + " of segment " + segment + " has the seqId " + seqId + " after " + lastSeqId);
@@ -321,7 +371,7 @@ public final class SegmentFiles {
             lastSeqId = seqId;
             offset = recordEnd;
             readBytes.addAndGet(SpillCipher.HEADER_BYTES + length);
-            return new Record(seqId, payload);
+            return new Record(parsed, payload);
         }
 
         private void fill(ByteBuffer buffer, long position) throws IOException, SpillCorruptException {

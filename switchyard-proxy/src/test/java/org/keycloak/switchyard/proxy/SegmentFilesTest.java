@@ -17,14 +17,16 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SegmentFilesTest {
 
-    private static final int OVERHEAD = 44;
+    private static final int OVERHEAD = 64;
 
     @TempDir
     Path dir;
@@ -51,11 +53,13 @@ class SegmentFilesTest {
         ByteBuffer raw = ByteBuffer.wrap(Files.readAllBytes(dir.resolve("spill-BLUE-0.seg")));
         assertEquals(2 * (OVERHEAD + payload.length), raw.remaining());
         assertEquals(42, raw.getLong(0));
-        assertEquals(12 + payload.length + 16, raw.getLong(8));
+        assertEquals(0, raw.getLong(8));
+        assertEquals(0, raw.getLong(16));
+        assertEquals(12 + payload.length + 16, raw.getLong(28));
         byte[] first = new byte[12];
         byte[] second = new byte[12];
-        raw.get(16, first);
-        raw.get(OVERHEAD + payload.length + 16, second);
+        raw.get(36, first);
+        raw.get(OVERHEAD + payload.length + 36, second);
         assertFalse(Arrays.equals(first, second));
         assertEquals(ByteBuffer.wrap(first).getInt(0), ByteBuffer.wrap(second).getInt(0));
         assertEquals(1, ByteBuffer.wrap(second).getLong(4) - ByteBuffer.wrap(first).getLong(4));
@@ -159,7 +163,7 @@ class SegmentFilesTest {
 
     @Test
     void recordLargerThanASegmentGetsASegmentOfItsOwn() throws Exception {
-        SegmentFiles files = small(120);
+        SegmentFiles files = small(160);
         try (SegmentFiles.Reader reader = files.reader()) {
             files.append(1, bytes(10, 1));
             files.append(2, bytes(300, 2));
@@ -200,8 +204,9 @@ class SegmentFilesTest {
         int size = OVERHEAD + 30;
 
         byte[] swapped = raw.clone();
-        System.arraycopy(raw, size + 16, swapped, 16, size - 16);
-        System.arraycopy(raw, 16, swapped, size + 16, size - 16);
+        int header = SpillCipher.HEADER_BYTES;
+        System.arraycopy(raw, size + header, swapped, header, size - header);
+        System.arraycopy(raw, header, swapped, size + header, size - header);
         Files.write(file, swapped);
         try (SegmentFiles.Reader reader = files.reader()) {
             assertThrows(SpillCorruptException.class, reader::next);
@@ -230,7 +235,7 @@ class SegmentFilesTest {
         files.append(1, bytes(30, 1));
         Path file = dir.resolve("spill-BLUE-0.seg");
         byte[] raw = Files.readAllBytes(file);
-        ByteBuffer.wrap(raw).putLong(8, 1_000_000);
+        ByteBuffer.wrap(raw).putLong(SpillCipher.HEADER_BYTES - Long.BYTES, 1_000_000);
         Files.write(file, raw);
         try (SegmentFiles.Reader reader = files.reader()) {
             assertThrows(SpillCorruptException.class, reader::next);
@@ -262,6 +267,78 @@ class SegmentFilesTest {
             assertEquals(3, record.seqId());
             assertArrayEquals(bytes(40, 3), record.payload());
             assertNull(reader.next());
+        }
+    }
+
+    // R-PRX-106, D-280
+    @Test
+    void peekReturnsTheNextHeaderWithoutMovingOn() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        Instant accepted = Instant.parse("2026-01-02T03:04:05.123456789Z");
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertEquals(Optional.empty(), reader.peek());
+            files.append(7, 1234, accepted, bytes(30, 1));
+            files.append(8, 99, accepted.plusSeconds(1), bytes(30, 2));
+            assertEquals(Optional.of(new SegmentFiles.Header(7, 1234, accepted)), reader.peek());
+            assertEquals(Optional.of(new SegmentFiles.Header(7, 1234, accepted)), reader.peek());
+            SegmentFiles.Record first = reader.next();
+            assertEquals(new SegmentFiles.Header(7, 1234, accepted), first.header());
+            assertEquals(Optional.of(new SegmentFiles.Header(8, 99, accepted.plusSeconds(1))), reader.peek());
+            assertEquals(8, reader.next().seqId());
+            assertEquals(Optional.empty(), reader.peek());
+        }
+    }
+
+    @Test
+    void peekPassesTheEndOfASegment() throws Exception {
+        long record = OVERHEAD + 20;
+        SegmentFiles files = small(2 * record + 8);
+        Instant accepted = Instant.parse("2026-01-02T03:04:05Z");
+        try (SegmentFiles.Reader reader = files.reader()) {
+            files.append(1, 10, accepted, bytes(20, 1));
+            files.append(2, 20, accepted, bytes(20, 2));
+            files.append(3, 30, accepted, bytes(20, 3));
+            assertEquals(1, reader.next().seqId());
+            assertEquals(2, reader.next().seqId());
+            assertEquals(Optional.of(new SegmentFiles.Header(3, 30, accepted)), reader.peek());
+            assertFalse(Files.exists(dir.resolve("spill-BLUE-0.seg")), "the peek passed the segment that is read completely");
+            assertEquals(3, reader.next().seqId());
+        }
+    }
+
+    @Test
+    void peekFindsNothingForARecordThatIsNotCompletelyWritten() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        files.append(1, 10, Instant.EPOCH, bytes(40, 1));
+        files.channelWrite = (channel, buffer, position) -> {
+            channel.write(buffer.slice(buffer.position(), 25), position);
+            throw new IOException("disk full");
+        };
+        assertThrows(IOException.class, () -> files.append(2, 10, Instant.EPOCH, bytes(40, 2)));
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertEquals(1, reader.next().seqId());
+            assertEquals(Optional.empty(), reader.peek());
+        }
+    }
+
+    @Test
+    void aChangedSizeOrTimeInAHeaderFailsTheAuthentication() throws Exception {
+        SegmentFiles files = small(1 << 20);
+        Path file = dir.resolve("spill-BLUE-0.seg");
+        files.append(1, 500, Instant.parse("2026-01-02T03:04:05Z"), bytes(30, 1));
+        byte[] raw = Files.readAllBytes(file);
+        int[] offsets = {8, 16, 24};
+        for (int offset : offsets) {
+            byte[] changed = raw.clone();
+            changed[offset + 3] ^= 1;
+            Files.write(file, changed);
+            try (SegmentFiles.Reader reader = files.reader()) {
+                assertThrows(SpillCorruptException.class, reader::next, "offset " + offset);
+            }
+        }
+        Files.write(file, raw);
+        try (SegmentFiles.Reader reader = files.reader()) {
+            assertEquals(1, reader.next().seqId());
         }
     }
 

@@ -350,9 +350,17 @@ While a target may spill, the admission keeps room for one batch of the largest 
 The writer checks the limit again with the record it has serialised, which can be larger than the batch the extension sent, and fails the write rather than pass it, so the files never take more than `switchyard.queue.max-size`. <!-- D-233 -->
 The reader refills memory, in `seqId` order, once memory falls below half `switchyard.queue.memory-size`, deletes each segment it has read to its end, and switches the target back to memory when it has read everything written.
 
-A record is the batch's `seqId` and the length of the rest, in clear, followed by a nonce, the batch's trace context and JSON encrypted with AES-256-GCM, and the tag, so it adds 44 bytes and the trace context to the JSON.
+### What the proxy keeps of the spill
+
+The proxy keeps a summary of a target's spill in memory, not data per spilled batch, so its heap does not grow with the number of spilled batches: the number and the bytes of the batches not yet read back, the `seqId`, size and time of acceptance of the first record not yet read back, and of the record after it while the writer has just written it. <!-- R-PRX-106 D-279 -->
+The status, the oldest batch's age, a purge's count and `seqId` range and the shutdown's report take their numbers from the summary and from the batches that wait for the writer, which are in memory already and counted.
+After the reader has read a record, it reads the next record's header, outside the store's lock, and under the lock makes it the first record not yet read back; a record that the writer wrote after that read is the one the writer kept as the second unread record.
+The reader checks that each record it reads is the first one not yet read back, and loses the spill as for an unreadable record otherwise.
+
+A record is a header in clear, followed by a nonce, the batch's trace context and JSON encrypted with AES-256-GCM, and the tag, so it adds 64 bytes and the trace context to the JSON.
+The header holds the batch's `seqId`, its size, the time the proxy accepted it and the length of the rest. <!-- D-280 -->
 The key is random, generated when the proxy starts and kept only in its memory; the nonce is a random prefix and a counter that both targets share, so no nonce repeats under the key. <!-- D-225 -->
-The `seqId` is the associated data, so a record cannot be swapped for another.
+The whole header is the associated data, so a record cannot be swapped for another, and a changed size or time fails the authentication.
 The items' bodies are encrypted end to end already; the second encryption covers the fields in clear, such as the user and session IDs.
 A record that cannot be read, decrypted or parsed loses the target's unread batches: the proxy deletes its spill and shows that the cluster needs a new clone.
 

@@ -11,7 +11,10 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -98,6 +102,17 @@ class SpillTest {
             assertTrue(delivered.size() >= expected, () -> "delivered " + delivered.stream().map(QueuedBatch::seqId).toList());
         });
         return delivered;
+    }
+
+    private long deliverOne() {
+        AtomicReference<Long> seqId = new AtomicReference<>();
+        Awaitility.await().pollInSameThread().pollInterval(Duration.ofMillis(1)).until(() -> {
+            List<QueuedBatch> claimed = store.claimNext(TARGET, 1);
+            claimed.forEach(batch -> seqId.set(batch.seqId()));
+            return !claimed.isEmpty();
+        });
+        complete(seqId.get());
+        return seqId.get();
     }
 
     private List<String> files() throws IOException {
@@ -530,6 +545,133 @@ class SpillTest {
         assertEquals(0, purged.count());
         assertFalse(stats().spillLost());
         assertFalse(stats().behindSpill());
+    }
+
+    /** A clock that stands where a test sets it, so the time of acceptance of each batch is known. */
+    private static final class SetClock extends Clock {
+        final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now.get();
+        }
+    }
+
+    // R-PRX-106: the counts, the oldest batch and its age come from the summary and stay exact while the target spills and reads back
+    @Test
+    void theSummaryKeepsTheStatsAndThePurgeExactWhileSpillingAndReadingBack() {
+        store.close();
+        SetClock clock = new SetClock();
+        Instant base = clock.now.get();
+        store = new InMemoryEventStore(new InMemorySequencer(), clock, dir, new ObjectMapper().findAndRegisterModules());
+        List<Long> undelivered = new ArrayList<>();
+        List<Instant> accepted = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            clock.now.set(base.plusSeconds(i));
+            undelivered.add(putOk("u" + i, THREE));
+            accepted.add(base.plusSeconds(i));
+        }
+        for (int round = 0; round < 12; round++) {
+            TargetStats stats = stats();
+            assertEquals(undelivered.size(), stats.pending());
+            assertEquals(undelivered.getFirst(), stats.oldestPendingSeqId().getAsLong());
+            assertEquals(accepted.getFirst(), stats.oldestPendingAcceptedAt().orElseThrow());
+            if (round == 5) {
+                for (int i = 12; i < 15; i++) {
+                    clock.now.set(base.plusSeconds(i));
+                    undelivered.add(putOk("u" + i, THREE));
+                    accepted.add(base.plusSeconds(i));
+                }
+            }
+            long delivered = deliverOne();
+            assertEquals(undelivered.removeFirst(), delivered);
+            accepted.removeFirst();
+        }
+        await("the spill is read back", () -> stats().spilledBatches() == 0 || undelivered.size() == stats().pending());
+
+        var purged = store.purge(TARGET);
+
+        assertEquals(undelivered.size(), purged.count());
+        assertEquals(undelivered.isEmpty() ? null : undelivered.getFirst(), purged.fromSeqId());
+        assertEquals(undelivered.isEmpty() ? null : undelivered.getLast(), purged.toSeqId());
+    }
+
+    // R-PRX-106: the purge's count and range cover the spilled batches that are written, unread and waiting for the writer
+    @Test
+    void thePurgeAndTheReportCoverTheBatchesInTheSpillAtAnyStage() {
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            stored.add(putOk("u" + i, THREE));
+        }
+        deliverOne();
+        deliverOne();
+        await("the reader refills", () -> stats().memoryBytes() >= 200);
+        var report = store.spillReport(TARGET).orElseThrow();
+        long spilledNow = stats().spilledBatches();
+        assertEquals(spilledNow, report.batches());
+        assertEquals(stored.getLast(), report.toSeqId());
+        assertEquals(stored.getLast() - spilledNow + 1, report.fromSeqId());
+        assertNotNull(report.oldestQueuedAt());
+
+        var purged = store.purge(TARGET);
+
+        assertEquals(7, purged.count());
+        assertEquals(stored.get(2), purged.fromSeqId());
+        assertEquals(stored.getLast(), purged.toSeqId());
+    }
+
+    // D-279: a record written between the reader's peek and its lock becomes the first record that is not read back
+    @Test
+    void aRecordWrittenAfterThePeekBecomesTheFirstUnreadRecord() throws Exception {
+        CountDownLatch[] reached = {new CountDownLatch(1), new CountDownLatch(1)};
+        CountDownLatch[] release = {new CountDownLatch(1), new CountDownLatch(1)};
+        AtomicInteger peeks = new AtomicInteger();
+        store.afterPeek = () -> {
+            int n = peeks.incrementAndGet();
+            if (n <= 2) {
+                reached[n - 1].countDown();
+                try {
+                    release[n - 1].await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        List<Long> stored = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            stored.add(putOk("u" + i, THREE));
+        }
+        await("the fourth batch is written", () -> store.unreadRecords(TARGET) == 1);
+        deliverOne();
+        deliverOne();
+        assertTrue(reached[0].await(10, TimeUnit.SECONDS), "the reader read the fourth batch and peeked: there is no record after it");
+        assertEquals(1, store.spillReport(TARGET).orElseThrow().batches());
+        assertEquals(stored.get(3), store.spillReport(TARGET).orElseThrow().fromSeqId());
+
+        long fifth = putOk("u4", THREE);
+        await("the fifth batch is written while the reader is between its peek and its lock", () -> store.unreadRecords(TARGET) == 2);
+        release[0].countDown();
+
+        assertTrue(reached[1].await(10, TimeUnit.SECONDS), "the reader read the fifth batch");
+        var report = store.spillReport(TARGET).orElseThrow();
+        assertEquals(1, report.batches());
+        assertEquals(fifth, report.fromSeqId(), "the first unread record is the one written after the peek");
+        assertEquals(fifth, report.toSeqId());
+        release[1].countDown();
+
+        await("the fifth batch is read back", () -> stats().spilledBatches() == 0);
+        assertFalse(stats().spillLost());
+        assertEquals(List.of(stored.get(2), stored.get(3), fifth), deliver(TARGET, 3).stream().map(QueuedBatch::seqId).toList());
     }
 
     // R-DLV-9
