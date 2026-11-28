@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: draft, revised after T-285; awaiting review.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -32,7 +32,8 @@ T-283 is done: `CaptureMonitor` tells the state store once every cluster has rep
 T-285 is done: one `layeredArchitecture()` rule with `ensureAllClassesAreContainedInArchitecture()` replaces the rules of the packages, the imports and the cycles; temporary classes showed it failing once for an import into the root package, from `common`, against the order and for a class outside the packages, each message naming both classes and the code map; the full verify took 6:15 with 581 proxy tests.
 After T-285, the maintainer asked to shorten the tests' runtime within this feature: the merge of the test profiles, the end-to-end case of another release moved to the proxy's and the extension's tests, and the slow case of `SpillTest`; the spec gains `R-TST-18` … `R-TST-20`, the plan its section on the test runtime with `D-298` … `D-300`, and T-286 … T-288 implement it before T-284.
 Before the revision, `4c3c039` turned off OpenTelemetry's metric export in `HoldTest.Profile`, which took 5 seconds off the stop of its application (quarkusio/quarkus#56352).
-Next: the maintainer's review of the revision.
+The maintainer approved the third revision.
+Next: T-286.
 Open questions: none.
 
 ## Tasks

@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: technical plan
 
-Status: draft, revised after T-285; awaiting review.
+Status: approved.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Decisions continue at `D-291` and go into [decisions.md](../../decisions.md) once accepted.

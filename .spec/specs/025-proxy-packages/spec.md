@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: draft, revised after T-285; awaiting review.
+Status: approved.
 
 ## Goal
 
