@@ -26,7 +26,6 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.proxy.common.BearerCaller;
-import org.keycloak.switchyard.proxy.common.CaptureRounds;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.StatusCode;
@@ -51,9 +50,6 @@ public class WriteGate {
 
     @Inject
     StateStore modes;
-
-    @Inject
-    CaptureRounds captures;
 
     @Inject
     WriteStats stats;
@@ -142,9 +138,9 @@ public class WriteGate {
         if (forms.isEmpty()) {
             return Future.succeededFuture();
         }
-        CaptureState capture = modes.current().capture();
+        StateStore.State state = modes.current();
         // without a state file, the freeze holds until the first round of reports has told whether a cluster records (R-PRX-100)
-        boolean recording = capture == CaptureState.RECORDING || capture == null && !captures.firstRoundDone();
+        boolean recording = state.capture() == CaptureState.RECORDING || !state.captureDecided();
         WriteRules.Rule frozen = null;
         WriteRules.Rule membersCandidate = null;
         String unknown = null;

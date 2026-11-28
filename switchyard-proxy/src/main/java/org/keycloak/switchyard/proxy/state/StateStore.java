@@ -22,12 +22,28 @@ public interface StateStore {
      * @param captureChangedAt when the capture state last changed, or {@code null} while it is unknown (R-CAP-18)
      * @param drainDeadline when the drain in progress ends, or {@code null} while not draining; a drain without one never ends by itself (R-PRX-42)
      * @param timeline the latest changes (R-STA-16)
+     * @param captureRoundDone whether each cluster has answered or failed its first capture report since the proxy started, and the adoption that
+     *                         followed has run; never written to the state file, so each start waits for a new round (R-PRX-100, D-294)
      */
     record State(Mode mode, CaptureState capture, Instant changedAt, String changedBy, Instant captureChangedAt, Instant drainDeadline,
-            Timeline timeline) {
+            Timeline timeline, boolean captureRoundDone) {
 
         public State(Mode mode, CaptureState capture, Instant changedAt, String changedBy) {
             this(mode, capture, changedAt, changedBy, null, null, Timeline.empty());
+        }
+
+        public State(Mode mode, CaptureState capture, Instant changedAt, String changedBy, Instant captureChangedAt, Instant drainDeadline,
+                Timeline timeline) {
+            this(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, false);
+        }
+
+        /** Whether the proxy knows whether to freeze: from the state file, or from the first round of capture reports (R-PRX-100). */
+        public boolean captureDecided() {
+            return capture != null || captureRoundDone;
+        }
+
+        State withCaptureRoundDone() {
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, true);
         }
 
         /** Whether the drain's time has passed, so the closing step runs (R-PRX-44). */
@@ -65,17 +81,17 @@ public interface StateStore {
             Instant nextDeadline = next.draining() ? deadline : null;
             var entry = new Timeline.Entry(now, Timeline.Kind.MODE, mode.name(), next.name(), by, drainMillis, counters, nextDeadline,
                     next.draining() ? forcedPending : null);
-            return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry));
+            return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry), captureRoundDone);
         }
 
         State withDeadline(Instant now, Instant deadline, String source, String by, Long forcedPending) {
             var entry = new Timeline.Entry(now, Timeline.Kind.DEADLINE, null, mode.name(), by, null, null, deadline, forcedPending);
-            return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry));
+            return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry), captureRoundDone);
         }
 
         State withRefusal(Instant now, Mode requested, String by, long pendingBatches) {
             var entry = new Timeline.Entry(now, Timeline.Kind.REFUSED, mode.name(), requested.name(), by, null, null, null, null, pendingBatches);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone);
         }
 
         /** Whether the timeline already records the closing step of the drain in progress. */
@@ -95,7 +111,7 @@ public interface StateStore {
 
         State withClosing(Instant now, String by) {
             var entry = new Timeline.Entry(now, Timeline.Kind.CLOSING, null, mode.name(), by, null, null, null);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone);
         }
 
         /** The hash of the rules file that the latest entry holding one records, or {@code null} (R-STA-21). */
@@ -116,7 +132,7 @@ public interface StateStore {
 
         State withRules(Instant now, String hash, String by) {
             var entry = new Timeline.Entry(now, Timeline.Kind.RULES, null, null, by, null, null, null, null, null, hash, null, null);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone);
         }
 
         State withStart(Instant now, String version, String hash, boolean lastStopGraceful) {
@@ -124,7 +140,7 @@ public interface StateStore {
                 return this;
             }
             var entry = new Timeline.Entry(now, Timeline.Kind.START, null, null, null, null, null, null, null, null, hash, version, lastStopGraceful);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone);
         }
 
         State withStop(Instant now, Map<ClusterName, Timeline.Counters> counters) {
@@ -132,16 +148,16 @@ public interface StateStore {
                 return this;
             }
             var entry = new Timeline.Entry(now, Timeline.Kind.STOP, null, null, null, null, counters);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry));
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone);
         }
 
         State withCapture(CaptureState next, Instant now, String source, String by, String rulesHash) {
             if (next == capture) {
-                return new State(mode, next, now, source, captureChangedAt, drainDeadline, timeline);
+                return new State(mode, next, now, source, captureChangedAt, drainDeadline, timeline, captureRoundDone);
             }
             var entry = new Timeline.Entry(now, Timeline.Kind.CAPTURE, capture == null ? null : capture.name(), next.name(), by, null, null, null, null, null,
                     next == CaptureState.RECORDING ? rulesHash : null, null, null);
-            return new State(mode, next, now, source, now, drainDeadline, timeline.with(entry));
+            return new State(mode, next, now, source, now, drainDeadline, timeline.with(entry), captureRoundDone);
         }
 
         State cleared(Instant now, String by) {
@@ -157,7 +173,7 @@ public interface StateStore {
                     }
                 }
             }
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, new Timeline(kept, 0));
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, new Timeline(kept, 0), captureRoundDone);
         }
     }
 
@@ -279,6 +295,9 @@ public interface StateStore {
 
     /** As above; {@code rulesHash} is as for {@code setCapture}. */
     boolean adoptCapture(CaptureState next, String source, String rulesHash);
+
+    /** Records in memory, without writing the state file, that the first round of capture reports and its adoption are done (R-PRX-100). */
+    void captureRoundDone();
 
     /**
      * Replaces the timeline by one entry that records the clearing by {@code by} (R-STA-17).

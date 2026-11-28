@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.Startup;
@@ -25,7 +26,6 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.proxy.common.CaptureRounds;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.HttpClients;
 import org.keycloak.switchyard.proxy.common.ObservedCapture;
@@ -40,11 +40,11 @@ import org.keycloak.switchyard.proxy.state.StateStore;
  * or does not answer, with the delivery's backoff between attempts (R-CAP-8, R-CAP-9, D-78).
  * It reports each answer to the {@link ReadinessMonitor} (R-DLV-11).
  * While the desired state is unknown, it pushes nothing and adopts the state from the reports (R-PRX-29).
- * It tells when the first round of reports is done, which a proxy without a state file waits for (R-PRX-100).
+ * It tells the state store when the first round of reports is done, which a proxy without a state file waits for (R-PRX-100, D-294).
  */
 @ApplicationScoped
 @Startup
-public class CaptureMonitor implements CaptureRounds {
+public class CaptureMonitor {
 
     private static final Logger LOG = Logger.getLogger(CaptureMonitor.class);
     private static final String PATH = "/realms/master/switchyard/capture";
@@ -71,6 +71,7 @@ public class CaptureMonitor implements CaptureRounds {
     private final Map<ClusterName, Cluster> clusters = new EnumMap<>(ClusterName.class);
     private final RateLimitedLog divergence = new RateLimitedLog(LOG);
     private volatile boolean closed;
+    private final AtomicBoolean roundToldToStore = new AtomicBoolean();
 
     @Inject
     OperatorRules operatorRules;
@@ -124,9 +125,19 @@ public class CaptureMonitor implements CaptureRounds {
      * Whether every cluster has answered or failed its first capture report and the proxy has adopted what it learned, so a proxy
      * that started without a state file knows whether any cluster records (R-PRX-100, D-270).
      */
-    @Override
-    public boolean firstRoundDone() {
+    private boolean firstRoundDone() {
         return clusters.values().stream().allMatch(cluster -> cluster.firstReportDone);
+    }
+
+    private void firstReportDone(ClusterName name) {
+        clusters.get(name).firstReportDone = true;
+        if (firstRoundDone() && roundToldToStore.compareAndSet(false, true)) {
+            // the store's lock may wait for a write of the state file, so it is not taken on the event loop
+            vertx.executeBlocking(() -> {
+                states.captureRoundDone();
+                return null;
+            }, false);
+        }
     }
 
     /** Sends the desired capture state to both clusters at once and completes when both have answered or failed; it never fails. */
@@ -151,9 +162,9 @@ public class CaptureMonitor implements CaptureRounds {
         }
         exchange(name, push ? desired : null).onComplete(result -> {
             if (desired == null) {
-                adopt().onComplete(done -> clusters.get(name).firstReportDone = true);
+                adopt().onComplete(done -> firstReportDone(name));
             } else {
-                clusters.get(name).firstReportDone = true;
+                firstReportDone(name);
             }
             if (!closed) {
                 vertx.setTimer(Math.max(1, config.readiness().interval().toMillis()), id -> tick(name));

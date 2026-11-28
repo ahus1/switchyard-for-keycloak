@@ -28,7 +28,8 @@ T-282 is done: the code map lists each metrics class in its package and names `C
 After T-282, the maintainer asked that `CaptureMonitor` tell the state store when the first round of capture reports is done and that the freeze own its readiness check; the spec, the plan, `D-294` and `D-295` are revised, and T-283 and T-284 implement and review it.
 With it, the maintainer agreed to one layered rule in `ArchitectureTest`; the plan and `D-292` say so, and T-285 builds it before T-284.
 The maintainer approved the second revision.
-Next: T-283.
+T-283 is done: `CaptureMonitor` tells the state store once every cluster has reported, the store keeps the flag in memory only, `WriteGate` decides from one snapshot of the state, and `FreezeReadiness` in `freeze` replaces `CaptureReadiness`; `/q/health/ready` lists "write freeze decided", and the full verify took 6:06 with 585 proxy tests.
+Next: T-285.
 Open questions: none.
 
 ## Tasks
@@ -77,7 +78,7 @@ Open questions: none.
   Prerequisites: T-281.
   Done when: no living document names `ProxyCounters`, `dev/ci.sh docs lint` passes, and the spec, plan and tasks are done and awaiting acceptance.
 
-- [ ] **T-283 The first round of capture reports in the state.**
+- [x] **T-283 The first round of capture reports in the state.**
   `State.captureRoundDone`, never written to the state file, with `captureDecided()`, and `StateStore.captureRoundDone()` in `FileStateStore` and `InMemoryStateStore`; `CaptureMonitor` calling it on a worker thread once the round and its adoption are done; `WriteGate` deciding from one snapshot of the state; `FreezeReadiness` named "write freeze decided" instead of `CaptureReadiness`; `CaptureRounds` gone (`D-294`, `D-295`).
   `FileStateStoreTest` gains the test of the plan's tests.
   Prerequisites: T-282.

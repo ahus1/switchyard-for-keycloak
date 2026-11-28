@@ -185,6 +185,21 @@ class FileStateStoreTest {
         assertTrue(tempFiles(nested).isEmpty());
     }
 
+    // R-PRX-100, D-294
+    @Test
+    void keepsTheFirstCaptureRoundAcrossChangesButNotAcrossStarts() throws IOException {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertFalse(store.current().captureDecided());
+        store.captureRoundDone();
+        assertTrue(store.current().captureDecided(), "a round that adopted nothing still decides the freeze");
+        assertNull(store.current().capture());
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
+        store.recordRules("hash", "rules");
+        assertTrue(store.current().captureRoundDone(), "a change of the state keeps the round");
+        assertFalse(new ObjectMapper().readTree(Files.readAllBytes(file())).has("captureRoundDone"));
+        assertFalse(FileStateStore.open(dir, Mode.BLUE, CLOCK).current().captureRoundDone(), "a new start waits for a new round");
+    }
+
     @Test
     void adoptsTheCaptureStateOnlyWhileUnknownAndKeepsItAcrossStarts() {
         var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);

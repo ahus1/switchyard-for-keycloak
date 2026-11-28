@@ -262,6 +262,11 @@ public final class FileStateStore implements StateStore {
     }
 
     @Override
+    public synchronized void captureRoundDone() {
+        state = state.withCaptureRoundDone();
+    }
+
+    @Override
     public synchronized void clearTimeline(String by) {
         State after = state.cleared(clock.instant(), by);
         write(after);

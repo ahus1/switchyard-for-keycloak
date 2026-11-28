@@ -89,6 +89,11 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
+    public synchronized void captureRoundDone() {
+        state.set(state.get().withCaptureRoundDone());
+    }
+
+    @Override
     public synchronized void clearTimeline(String by) {
         state.set(state.get().cleared(clock.instant(), by));
     }
