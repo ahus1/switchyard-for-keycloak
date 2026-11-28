@@ -207,7 +207,7 @@ To run without a disk, set `switchyard.queue.spill-directory` to an empty value:
 #### The proxy's heap
 
 The proxy keeps the batches in memory as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects.
-Size its heap from `switchyard.queue.memory-size` per cluster, plus about 40 MB per cluster for the batches that wait to be written to the spill, plus what the proxy needs without a queue: with the defaults, (64 MB + 40 MB) × 2 is about 210 MB for the queues.
+Size its heap from about 1.6 times `switchyard.queue.memory-size` per cluster, as the limit counts the batches' JSON and the objects that hold a batch in memory take up to 1.6 times its JSON, plus about 40 MB per cluster for the batches that wait to be written to the spill, plus what the proxy needs without a queue: with the defaults, (1.6 × 64 MB + 40 MB) × 2 is about 290 MB for the queues.
 The files don't count against the heap, but the operating system caches what the proxy writes, and in a container with a memory limit that cache counts against the limit.
 Leave room in the limit beyond the heap for it, for example 1 GB; with too little, single writes stall for a few hundred milliseconds while the cache is written back, which the alert `SwitchyardSpillWriteSlow` shows.
 Check the heap with the JVM's metrics while the queue is full in memory, for example `jvm_memory_used_bytes{area="heap"}` and `jvm_gc_pause_seconds`, see [Metrics](#metrics).

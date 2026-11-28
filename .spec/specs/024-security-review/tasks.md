@@ -1,6 +1,6 @@
 # 024 Findings of the security review: tasks
 
-Status: accepted.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the spill's summary first, as the shutdown's report and the failed batches build on the store it changes, then the other fixes, and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -14,8 +14,9 @@ The end-to-end change of `FederatedUsersIT` in T-268 runs in the main loop.
 
 ## Handover
 
-The tasks are accepted.
-Next: T-267, with T-271 and T-272 in parallel.
+The tasks are approved.
+T-272 is done: the operations guide sizes the heap at about 1.6 times `switchyard.queue.memory-size` per cluster.
+Next: T-267, with T-271 in parallel.
 
 ## Tasks
 
@@ -42,7 +43,7 @@ Next: T-267, with T-271 and T-272 in parallel.
   `NodeReports.put` removes the reports of gone nodes of the reporting node's cluster, with the log line, and `summary` only reads (`R-STA-26`, `D-288`); the release notes' Fixes line.
   Done when: the plan's `NodeReportsTest` cases pass, and the full verify is green.
 
-- [ ] **T-272 The proxy's heap.**
+- [x] **T-272 The proxy's heap.**
   The operations guide's heap sizing from about 1.6 times `switchyard.queue.memory-size` per cluster plus 40 MB, about 290 MB with the defaults (`R-DOC-52`, `D-289`), and the release notes' Upgrading line.
   Done when: `dev/ci.sh docs lint` passes.
 
