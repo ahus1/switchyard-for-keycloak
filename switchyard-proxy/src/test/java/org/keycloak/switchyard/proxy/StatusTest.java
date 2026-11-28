@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.arc.Arc;
 import io.quarkus.test.junit.QuarkusTest;
 import io.vertx.core.Vertx;
 import jakarta.inject.Inject;
@@ -64,6 +65,9 @@ class StatusTest {
     @AfterAll
     static void stopBlue() throws Exception {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        // the stub is gone, so the next test class of this application must not find BLUE ready from it
+        ReadinessMonitor readiness = Arc.container().instance(ReadinessMonitor.class).get();
+        await("BLUE no longer ready").atMost(Duration.ofSeconds(10)).until(() -> !readiness.isReady(ClusterName.BLUE));
     }
 
     private final HttpClient http = HttpClient.newHttpClient();
