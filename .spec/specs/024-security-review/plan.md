@@ -9,6 +9,7 @@ Decisions continue at `D-279` and go into [decisions.md](../../decisions.md) onc
 
 - `R-DLV-9`, `R-DLV-10` and `R-PRX-52`, restated after the plan's first draft: the shutdown's report counts the batches it discards per target instead of listing them (user input, `D-286`).
 - `R-PRX-106`: the proxy keeps one summary per spill of a target, not one per spill file, as the reader needs no more (`D-279`); the requirement reads "a summary of the spill" instead of "a summary per spill file".
+- `R-PRX-108`, `R-STA-26` and `R-DOC-52` restated, added after the plan's first draft from the maintainer's follow-up check of the proxy's other structures in memory (user input, `D-287` to `D-289`).
 
 ## Versions
 
@@ -47,6 +48,10 @@ Unchanged.
 - **The shutdown's report** (`R-DLV-9`, `R-PRX-52`, `D-286`): `SwitchyardEventStore.spillReport` becomes `discardReport`, a record per target with the batches in memory, in delivery and spilled, their bytes, their `seqId` range, the time the oldest was queued and the parked keys, read under the lock from the counters, the queue's first and last entries and the spill's summary.
   `ShutdownReport` logs one `WARN` line per target from it and no line per batch; the line `Shutdown discarded %d batches; resync them through the cluster that sent them` goes, and so does its use of `BatchSummary` and the mapper.
 - **The purge** (`R-PRX-37` restated): `purgeLocked` also clears the failed batches; `Purged` and `PurgeResponse` gain `failedBatches`, the number cleared, and the purge's log line names it.
+- **The failed attempts** (`R-PRX-108`, `D-287`): the store's `Entry` counts the failed attempts of its batch; `release` adds one, and `QueuedBatch` carries the count, `failedAttempts`, so `Deliverer` computes the backoff from `failedAttempts + 1` and its map `attempts` goes.
+  The count leaves with the entry on every way out, and a batch read back from the spill starts at zero, as a spilled batch was never sent.
+- **The node reports** (`R-STA-26`, `D-288`): `NodeReports.put` runs the removal that `summary` runs now, for the reporting node's cluster, with the same rules: a silent node without a cache cluster while another node of its cluster reports; the silent nodes of a cache cluster that no reporting node's database lists; and a silent node that no reporting member's view of its cache cluster names.
+  `summary` computes the same groups and skips the nodes those rules remove, without changing the map, so a status read between two reports shows what the next report would leave; the log line of a removal stays in `put`.
 - `InMemoryEventStoreReference`, the oracle of `EventStoreEquivalenceTest`, takes the failed list's bound, the clearing and the purge's clearing (`D-284`).
 
 ## switchyard-e2e and tests
@@ -67,17 +72,21 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - `FederatedUsersIT`: the restart's test checks that the shutdown line of `GREEN` counts the queued and the in-flight batch, and resyncs the user by its ID, as the remedy says.
 - The tests that called `pendingSeqIds` or `inFlightSeqIds` (`D-281`): `PurgeTest`, `InMemoryEventStoreTest` and `DeliveryTest` check `open(target)` and `stats(target)` instead; `IngestionTest` counts the backlog from the stats; `EventStoreEquivalenceTest` picks its batches from the oracle's own methods and compares `open` and the stats, as it does already.
 - `EventStoreEquivalenceTest`: its random steps include more than 100 failures and the clearing.
+- `DeliveryTest` (`R-PRX-108`): the backoff doubles with each failed attempt of a batch, from the count the claimed batch carries, and a new batch starts at the initial backoff; the review of `Deliverer`, which holds no map per batch.
+- `InMemoryEventStoreTest` (`R-PRX-108`): `release` counts the failed attempts in the claimed batch, and a purge, a logout that empties the batch and a sleep leave no entry behind.
+- `NodeReportsTest` (`R-STA-26`): a node that restarted under a new name and went silent is removed by the next report of its cluster without a call of `summary`; `summary` called twice in a row changes no report and returns the same.
 
 ## Documentation
 
 - `docs/release-notes/0.3.0.md`: under Highlights, the endpoint that clears failed batches; under Fixes, the spill's memory per batch and the unbounded list of failed batches; under Upgrading, that the status lists at most 100 failed batches and adds `failedBatchesOmitted`, and that a shutdown logs one line per cluster with counts instead of a line with a resync body per batch.
-- `docs/operations.md`: the heap's sizing no longer grows with spilled batches; failed batches, their clearing and the purge's clearing in the section on failed dispatches and resync and in the runbook (`R-DOC-26`); the reset of the counters after a restart still holds; the resync after a proxy's shutdown follows the remedy of a crash, a new clone or a resync of the users who changed since the oldest batch, and the procedure no longer collects shutdown lines.
+- `docs/operations.md`: the heap's sizing from about 1.6 times `switchyard.queue.memory-size` per cluster plus 40 MB, about 290 MB for the queues with the defaults (`R-DOC-52` restated), and no longer growing with spilled batches; failed batches, their clearing and the purge's clearing in the section on failed dispatches and resync and in the runbook (`R-DOC-26`); the reset of the counters after a restart still holds; the resync after a proxy's shutdown follows the remedy of a crash, a new clone or a resync of the users who changed since the oldest batch, and the procedure no longer collects shutdown lines.
 - `docs/reference.md`: the endpoint in the table of management endpoints; `failed`, `failedBatches` and `failedBatchesOmitted` in the status fields; the purge's answer with `failedBatches`; the shutdown's log line in the table of log lines.
 - `docs/architecture.md`: the spill's summary, the header and the peek, in the section on the spill.
-- `docs/threat-model.md`: `TM-6`, the proxy's memory, gains the bounds of both fixes; the new endpoint is behind the same token as the purge, so no trust path changes.
+- `docs/threat-model.md`: `TM-6`, the proxy's memory, gains the bounds of the fixes, including the failed attempts and the node reports; the new endpoint is behind the same token as the purge, so no trust path changes.
 - `.spec/known-limitations.md`: `L-4`, a graceful stop counts the lost batches per cluster instead of listing them.
 - `docs/development/code-map.md`: unchanged, as no class is added, unless the test `FailedClearTest` is.
-- `.spec/capabilities/`: the closing task folds `R-PRX-37`, `R-PRX-106`, `R-PRX-107`, `R-DLV-9` and `R-DLV-10` into `queue-and-delivery.md`, `R-STA-25` and `R-PRX-52` into `state-and-status.md` and `R-LOG-1` into `preflight-and-hardening.md`, with the decisions that shaped them.
+- `docs/release-notes/0.3.0.md` also names, under Fixes, the failed attempts and the node reports kept after their batch or node had gone, and under Upgrading the larger heap the guide now names.
+- `.spec/capabilities/`: the closing task folds `R-PRX-37`, `R-PRX-106`, `R-PRX-107`, `R-PRX-108`, `R-DLV-9` and `R-DLV-10` into `queue-and-delivery.md`, `R-STA-25`, `R-STA-26` and `R-PRX-52` into `state-and-status.md`, `R-LOG-1` into `preflight-and-hardening.md` and `R-DOC-52` into `docs.md`, with the decisions that shaped them.
 
 ## Decisions
 
@@ -102,6 +111,15 @@ No end-to-end test changes; the unit and component tests below cover the store a
   Why: a list needs the per-batch data that `R-PRX-106` removes for the spill, a full queue in memory would write tens of thousands of lines, and a crash loses the same batches without a line, so operators need the remedy of a crash anyway (user input).
   Alternative: a line with the resync body per batch in memory, as before, rejected by the maintainer; it gave an exact resync after a graceful stop only.
   Revisit if operators cannot find the users to resync after a graceful stop while `GREEN` serves.
+- **D-287** The store's entry counts the failed attempts of its batch, and the claimed batch carries the count to the delivery.
+  Why: the entry already leaves the queue on every way out, so the count needs no removal of its own; the delivery keeps the backoff's policy.
+  Alternative: removing the delivery's map entry on the purge, the logout, the sleep and the lost spill, rejected as each new way out would need one more removal.
+- **D-288** The node reports drop the reports of gone nodes when a report arrives, and the summary only reads.
+  Why: nodes report at each capture refresh interval, so the removal runs often without a timer of its own, and a read that changes state surprises.
+  Alternative: a timer that sweeps the reports, rejected as the reports already arrive at that pace; a cap on the reports, rejected as it could drop a live node's report.
+- **D-289** The heap's sizing counts about 1.6 times `switchyard.queue.memory-size`, and the limit keeps counting the batches' JSON.
+  Why: the JSON's size is known at ingestion and spilling, while the heap of the objects is an estimate that changes with the JVM and the batch's shape; measured with 20,000 refresh batches each, 1.31 times for batches of 2.5 KB and 1.57 times for 0.8 KB.
+  Alternative: counting an estimate of the heap against the limit, rejected as it changes what operators sized as the queue's limit.
 
 ## Requirement → verification mapping
 
@@ -113,6 +131,9 @@ No end-to-end test changes; the unit and component tests below cover the store a
 | `R-PRX-37` (restated) | `PurgeTest`: the purge clears and reports the failed batches; `ManagementLogTest`: the log line |
 | `R-DLV-9`, `R-DLV-10`, `R-PRX-52` (restated) | `ShutdownReportTest`: the counts per target and no line per batch; `FederatedUsersIT`: the line counts the discarded batches and the resync by the user's ID restores the password on `GREEN` |
 | `R-LOG-1` (restated) | `FailedClearTest`: the caller's address in the log line |
+| `R-PRX-108` | `DeliveryTest`: the backoff from the carried count; `InMemoryEventStoreTest`: the count and no entry left after a purge, a logout or a sleep; the review of `Deliverer` |
+| `R-STA-26` | `NodeReportsTest`: removal on a report, and a summary that changes nothing |
+| `R-DOC-52` (restated) | The review of `docs/operations.md` against `D-289` |
 
 ## Risks
 
