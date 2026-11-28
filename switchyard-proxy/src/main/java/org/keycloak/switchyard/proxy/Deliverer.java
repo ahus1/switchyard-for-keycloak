@@ -33,7 +33,7 @@ import org.keycloak.switchyard.common.WireHeaders;
 
 /**
  * Sends one claimed batch to the target's apply endpoint and records the result in the store (R-DLV-3 … R-DLV-5).
- * Both the {@link DeliveryWorker} and the synchronous path of {@link Ingestion} use it, and they share the per-target concurrency limit (C-8).
+ * Both the {@link DeliveryWorker} and the synchronous path of {@code Ingestion} use it, and they share the per-target concurrency limit (C-8).
  */
 @ApplicationScoped
 public class Deliverer {

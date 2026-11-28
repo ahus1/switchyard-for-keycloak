@@ -12,7 +12,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 
 /**
- * Keeps a ready flag per cluster, which {@link CaptureMonitor} sets from the answer of the cluster's capture report (R-DLV-1, R-DLV-11).
+ * Keeps a ready flag per cluster, which {@code CaptureMonitor} sets from the answer of the cluster's capture report (R-DLV-1, R-DLV-11).
  * The extension serves the report only after Keycloak's startup and migration, so a cluster counts as not ready until its first successful report.
  */
 @ApplicationScoped

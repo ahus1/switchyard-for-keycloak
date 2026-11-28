@@ -15,7 +15,8 @@ The tasks run one after another, as each changes most of the proxy's files; T-27
 The tasks are approved.
 T-274 is done: `ProxyCounters` and `CaptureRounds` stand between the capabilities and the root package, and the four records are top-level; `StatusCode`'s Javadoc links `Advice` and `Preflight` by their full names, so the move needs no import from `common` into the root package.
 T-275 is done: `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` replace `ProxyReadiness`, and `/q/health/ready` lists them beside SmallRye's own shutdown check.
-Next: T-276.
+T-276 is done: `jdeps` on the compiled classes finds no reference that the planned imports forbid; three Javadoc links that would have needed one became `{@code}` or a full name, which the task commits beside its handover.
+Next: T-277.
 
 ## Tasks
 
@@ -27,7 +28,7 @@ Next: T-276.
   `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` as three `@Readiness` beans with the plan's names instead of `ProxyReadiness`, `CaptureReadiness` with its `TODO` (`D-295`); the docs and the capability files that name `ProxyReadiness`.
   Done when: `LifecycleTest`, `CaptureAdoptionTest` and `ReadinessTest` pass unchanged, `/q/health/ready` lists the three checks, and the full verify is green.
 
-- [ ] **T-276 The import check of the planned packages, before the move.**
+- [x] **T-276 The import check of the planned packages, before the move.**
   A throwaway script under `dev/.generated/` that maps each main class to its package of the plan's table and reports each reference that the plan's allowed imports forbid, including references through fully qualified names and within one file.
   Prerequisites: T-274, T-275.
   Done when: the script reports no forbidden reference, or the task stops with the remaining ones; nothing is committed but the tasks' handover.

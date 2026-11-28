@@ -4,7 +4,7 @@ package org.keycloak.switchyard.proxy;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 
-/** The counters that the capabilities increase; {@link ProxyMetrics} registers them at start and implements this (D-293). */
+/** The counters that the capabilities increase; {@link org.keycloak.switchyard.proxy.ProxyMetrics} registers them at start and implements this (D-293). */
 public interface ProxyCounters {
 
     /** Counts a batch the queue accepted or refused because it was full. */
