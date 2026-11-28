@@ -748,6 +748,10 @@ Until then, its database lacks changes that the serving cluster made, so the pro
   A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, overwrites the cluster's own change, as the last write wins. <!-- L-41 -->
 - Changes of single-use records, such as the approval of a device code, never reach the serving cluster. <!-- L-40 -->
 
+So don't change users or sessions on a cluster directly while it is behind its spill, for example through its admin console or its admin API, and wait until `behindSpill` is `false`.
+A change of the serving cluster may overwrite such a change, and if the proxy stops before the resync of the parked keys, the change stays on that cluster only.
+Resyncing it by hand doesn't help, as the cluster's other data is stale and a resync would overwrite newer changes of the serving cluster.
+
 The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
 The proxy refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
 If the resync gives up, the proxy logs a `WARN` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
@@ -1149,6 +1153,7 @@ WARN  [org.keycloak.switchyard.proxy.ShutdownReport] (main) Shutdown discards th
 The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the proxy does not read the spill files.
 Do as the line says: clone the database of the other cluster again, or resync the users who changed since the time the oldest batch was queued, by their IDs, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 A batch that was being delivered may have arrived; resyncing its users again does no harm.
+The parked keys are changes that the cluster made itself while it was behind its spill; they are lost too, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
 A crash or a forced kill logs nothing:
 
