@@ -1,6 +1,8 @@
 # 007 Continuous integration and releases
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [CI and release capability](../../capabilities/ci-and-release.md); this spec is history, with the review's decisions.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # 014 Developer guide: tasks
 
-Status: accepted; all tasks done.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the checks first, so the later tasks use them, then the tooling, then the pages, and `AGENTS.md` last, once the pages it points to exist.
 A task is done when its "Done when" items hold and markdownlint, lychee and `CheckIds.java` pass; a task that changes a script also passes actionlint, zizmor and ShellCheck.

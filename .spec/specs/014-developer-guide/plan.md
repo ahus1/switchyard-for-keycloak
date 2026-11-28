@@ -1,6 +1,6 @@
 # 014 Developer guide: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Decisions continue at `D-186` and are in [decisions.md](../../decisions.md).

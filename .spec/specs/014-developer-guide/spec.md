@@ -1,6 +1,8 @@
 # 014 Developer guide
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [developer guide capability](../../capabilities/developer-guide.md); this spec is history, with the review's decisions.
 
 ## Goal
 

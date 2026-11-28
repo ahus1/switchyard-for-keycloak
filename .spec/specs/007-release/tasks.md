@@ -1,6 +1,6 @@
 # 007 Continuous integration and releases: tasks
 
-Status: accepted.
+Status: accepted; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 All tasks commit to `main` and are pushed, so the workflows run where they will run later; at the end, the task commits are squashed into a few and the maintainer force-pushes `main` (T-107).
