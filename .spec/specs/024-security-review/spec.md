@@ -30,6 +30,7 @@ In scope:
 
 - The fixes of the findings ranked 1 and 2.
 - The requirements that the fixes make stale, restated below.
+- The shutdown's report from counters instead of a line per batch, as the store keeps no list of the spilled batches, and the batches in memory are reported the same way (user input).
 
 Out of scope:
 
@@ -54,10 +55,16 @@ Out of scope:
 
 ## Restated and withdrawn from earlier specs
 
-The closing task folds these into the capability files: `R-PRX-37`, `R-PRX-106` and `R-PRX-107` into [queue and delivery](../../capabilities/queue-and-delivery.md), `R-STA-25` into [state and status](../../capabilities/state-and-status.md), and `R-LOG-1` into [preflight and hardening](../../capabilities/preflight-and-hardening.md).
+The closing task folds these into the capability files: `R-PRX-37`, `R-PRX-106`, `R-PRX-107`, `R-DLV-9` and `R-DLV-10` into [queue and delivery](../../capabilities/queue-and-delivery.md), `R-STA-25` and `R-PRX-52` into [state and status](../../capabilities/state-and-status.md), and `R-LOG-1` into [preflight and hardening](../../capabilities/preflight-and-hardening.md).
 
 - **R-PRX-37** (restated) WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, delete its spill files and the key file, empty its list of failed batches and its omitted count (`R-STA-25`), log an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and respond with the same.
   Why: a purge precedes a new clone of that cluster, which holds the changes of its failed batches, so they need no resync.
+- **R-DLV-9** (restated) WHEN the proxy shuts down gracefully, THE PROXY SHALL log, for each target with batches in memory, in delivery or in the spill, or with parked keys, one `WARN` line with the number of batches in memory, of those in delivery and of those spilled, their bytes, the range of their `seqId` values, the time the oldest was queued, the number of parked keys, and the remedy: a new clone of the cluster's database or a resync of the users who changed since then (`L-4`), without reading the spill files; then it SHALL delete the spill files and the key file.
+  Why counters only: a line per batch needs a list of the batches that `R-PRX-106` removes for the spill, a full queue in memory would write tens of thousands of lines, and a crash loses the same batches without any line, so the remedy is the same for both (user input).
+  A batch in delivery may have arrived; the remedy covers it as well.
+- **R-DLV-10** (restated, its rationale only) Each lost batch is logged with its resync body by exactly one side, the one that held it: the extension for a batch the proxy refused (`R-SPI-25`), the proxy for a batch it gave up (`R-DLV-5`); the batches a shutdown discards are counted per target (`R-DLV-9`).
+  The rest of `R-DLV-10` stands.
+- **R-PRX-52** (restated) THE proxy SHALL log a `WARN` line WHEN it shuts down while a cluster records or a queue is not empty, counting the batches it loses per target (`R-DLV-9`); WHEN it starts with a state file whose desired capture state is `RECORDING`, saying that this is expected only after a restart of the single instance; and WHEN the capture state that the nodes report after its start differs from its state file's, naming the cluster, the nodes and both states, until it has pushed its own state.
 - **R-LOG-1** (restated) WHEN a cutover, sleep, wake, capture change, purge, clearing of the timeline or clearing of the failed batches succeeds or is refused, THE proxy SHALL log the caller's address with the old and the new state.
 
 Checked and not stale:
@@ -74,4 +81,5 @@ Checked and not stale:
 | Source | Requirements |
 |---|---|
 | Security review, finding 1, and the maintainer's question why the spill keeps anything per batch in memory | `R-PRX-106` |
+| The maintainer's choice that the shutdown's report relies on counters only | `R-DLV-9` restated, `R-DLV-10` restated, `R-PRX-52` restated |
 | Security review, finding 2, and the maintainer's choice of a cap of 100 and of the operations that clear the list | `R-STA-25`, `R-PRX-107`, `R-PRX-37` restated, `R-LOG-1` restated |

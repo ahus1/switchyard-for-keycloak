@@ -7,6 +7,7 @@ Decisions continue at `D-279` and go into [decisions.md](../../decisions.md) onc
 
 ## Spec changes
 
+- `R-DLV-9`, `R-DLV-10` and `R-PRX-52`, restated after the plan's first draft: the shutdown's report counts the batches it discards per target instead of listing them (user input, `D-286`).
 - `R-PRX-106`: the proxy keeps one summary per spill of a target, not one per spill file, as the reader needs no more (`D-279`); the requirement reads "a summary of the spill" instead of "a summary per spill file".
 
 ## Versions
@@ -28,9 +29,9 @@ Unchanged.
     The reader, after it read a record and before it takes the lock, peeks at the header of the record that follows; under the lock it sets `head` to what it peeked, or, when that record was written after the peek, to `next`, which the writer then set, and clears `next`.
   - `BatchWork` gains the time of acceptance; the batches handed to the writer and not yet written are in memory already and bounded by `MAX_HANDOFFS`.
   - The spill's first batch is `head` while a record is unread, otherwise the first `BatchWork` among the hand-offs; its last is the last `BatchWork`, otherwise `lastWrittenSeqId`.
-    The stats' oldest batch and its age, the purge's range, the shutdown's report (`R-PRX-81`) and `readBackFits` take them from there, and the counts from the counters.
+    The stats' oldest batch and its age, the purge's range, the shutdown's report (`R-DLV-9`) and `readBackFits` take them from there, and the counts from the counters.
   - The read-back checks that the record it read is `head`, instead of looking it up in the map, and loses the spill (`R-PRX-80`) otherwise.
-  - `pendingSeqIds` and `inFlightSeqIds` go from `SwitchyardEventStore` and `InMemoryEventStore` (`D-281`); `QueuedBatch` gains `inFlight`, from the entry's claim, which `ShutdownReport` reads from `open(target)` to label a discarded batch in flight or queued, as before.
+  - `pendingSeqIds` and `inFlightSeqIds` go from `SwitchyardEventStore` and `InMemoryEventStore` (`D-281`), as the shutdown's report no longer lists batches.
 - **The record's header** (`D-280`), in `SpillCipher` and `SegmentFiles`: the header holds the `seqId`, the batch's size, its time of acceptance as seconds and nanoseconds, and the length of the rest; the header is the associated data of the encryption, so a changed header fails the authentication.
   The records of the key file carry size `0` and the epoch.
   `SegmentFiles.Reader.peek()` returns the next record's header without moving on, or nothing while that record is not completely written, across a segment's end as `next()` does.
@@ -43,6 +44,8 @@ Unchanged.
 - **Clearing** (`R-PRX-107`, `D-285`): `SwitchyardEventStore.clearFailed(target)` empties the list and `failedOmitted` and returns the number cleared, the list's size plus `failedOmitted`.
   `ManagementRoutes` serves `POST /q/switchyard/queue/failed/clear` behind the bearer token, with the purge's body `{"target":…}`, the purge's refusals of a missing or unknown target, and the answer `200` `{"target":…,"cleared":…}`.
   It logs `INFO` `Clearing of failed batches by %s: target %s, %d failed batches cleared`, with the caller, the cluster and the number.
+- **The shutdown's report** (`R-DLV-9`, `R-PRX-52`, `D-286`): `SwitchyardEventStore.spillReport` becomes `discardReport`, a record per target with the batches in memory, in delivery and spilled, their bytes, their `seqId` range, the time the oldest was queued and the parked keys, read under the lock from the counters, the queue's first and last entries and the spill's summary.
+  `ShutdownReport` logs one `WARN` line per target from it and no line per batch; the line `Shutdown discarded %d batches; resync them through the cluster that sent them` goes, and so does its use of `BatchSummary` and the mapper.
 - **The purge** (`R-PRX-37` restated): `purgeLocked` also clears the failed batches; `Purged` and `PurgeResponse` gain `failedBatches`, the number cleared, and the purge's log line names it.
 - `InMemoryEventStoreReference`, the oracle of `EventStoreEquivalenceTest`, takes the failed list's bound, the clearing and the purge's clearing (`D-284`).
 
@@ -54,24 +57,27 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - `SpillTest` (`R-PRX-106`):
   - while a target spills and reads back, the stats' counts, the oldest batch's `seqId` and age, and the purge's count and range equal those computed from the batches ingested and delivered;
   - the race of the peek: with a writer that a latch holds, the reader peeks before the next record is written and the writer writes it before the reader takes the lock, and `head` is that record;
-  - the shutdown's report shows the same count, range and age.
+  - the discard report shows the same count, range and age.
 - `InMemoryEventStoreTest` (`R-STA-25`): 105 failed batches keep the latest 100 in the order they failed, with `failedOmitted` 5 and `failed` 105, from each of the three sources; `clearFailed` empties the list and the omitted count and keeps `failed`.
 - `PurgeTest` (`R-PRX-37`): a purge clears the failed batches and reports their number.
 - `ManagementLogTest` or a new `FailedClearTest` (`R-PRX-107`, `R-LOG-1`): the endpoint needs the token, refuses a missing or unknown target, answers the number cleared, logs the caller and the number; the verdict leaves `FAILED_BATCHES` after the clearing while `failed` stays.
 - `AdviceTest`: cleared failed batches no longer advise a resync.
 - `StatusTest`: `failedBatchesOmitted` appears and the verdict holds while only omitted batches are open.
-- The tests that called `pendingSeqIds` or `inFlightSeqIds` (`D-281`): `PurgeTest`, `InMemoryEventStoreTest` and `DeliveryTest` check `open(target)` with its `inFlight` and `stats(target)` instead; `IngestionTest` counts the backlog from the stats; `EventStoreEquivalenceTest` picks its batches from the oracle's own methods and compares `open` and the stats, as it does already.
+- `ShutdownReportTest` (`R-DLV-9`, `R-PRX-52`): one line per target that counts the batches in memory, in delivery and spilled with their range, age and parked keys, and no line that names a batch, a user or a resync body.
+- `FederatedUsersIT`: the restart's test checks that the shutdown line of `GREEN` counts the queued and the in-flight batch, and resyncs the user by its ID, as the remedy says.
+- The tests that called `pendingSeqIds` or `inFlightSeqIds` (`D-281`): `PurgeTest`, `InMemoryEventStoreTest` and `DeliveryTest` check `open(target)` and `stats(target)` instead; `IngestionTest` counts the backlog from the stats; `EventStoreEquivalenceTest` picks its batches from the oracle's own methods and compares `open` and the stats, as it does already.
 - `EventStoreEquivalenceTest`: its random steps include more than 100 failures and the clearing.
 
 ## Documentation
 
-- `docs/release-notes/0.3.0.md`: under Highlights, the endpoint that clears failed batches; under Fixes, the spill's memory per batch and the unbounded list of failed batches; under Upgrading, that the status lists at most 100 failed batches and adds `failedBatchesOmitted`.
-- `docs/operations.md`: the heap's sizing no longer grows with spilled batches; failed batches, their clearing and the purge's clearing in the section on failed dispatches and resync and in the runbook (`R-DOC-26`); the reset of the counters after a restart still holds.
-- `docs/reference.md`: the endpoint in the table of management endpoints; `failed`, `failedBatches` and `failedBatchesOmitted` in the status fields; the purge's answer with `failedBatches`.
+- `docs/release-notes/0.3.0.md`: under Highlights, the endpoint that clears failed batches; under Fixes, the spill's memory per batch and the unbounded list of failed batches; under Upgrading, that the status lists at most 100 failed batches and adds `failedBatchesOmitted`, and that a shutdown logs one line per cluster with counts instead of a line with a resync body per batch.
+- `docs/operations.md`: the heap's sizing no longer grows with spilled batches; failed batches, their clearing and the purge's clearing in the section on failed dispatches and resync and in the runbook (`R-DOC-26`); the reset of the counters after a restart still holds; the resync after a proxy's shutdown follows the remedy of a crash, a new clone or a resync of the users who changed since the oldest batch, and the procedure no longer collects shutdown lines.
+- `docs/reference.md`: the endpoint in the table of management endpoints; `failed`, `failedBatches` and `failedBatchesOmitted` in the status fields; the purge's answer with `failedBatches`; the shutdown's log line in the table of log lines.
 - `docs/architecture.md`: the spill's summary, the header and the peek, in the section on the spill.
 - `docs/threat-model.md`: `TM-6`, the proxy's memory, gains the bounds of both fixes; the new endpoint is behind the same token as the purge, so no trust path changes.
+- `.spec/known-limitations.md`: `L-4`, a graceful stop counts the lost batches per cluster instead of listing them.
 - `docs/development/code-map.md`: unchanged, as no class is added, unless the test `FailedClearTest` is.
-- `.spec/capabilities/`: the closing task folds `R-PRX-37`, `R-PRX-106` and `R-PRX-107` into `queue-and-delivery.md`, `R-STA-25` into `state-and-status.md` and `R-LOG-1` into `preflight-and-hardening.md`, with the decisions that shaped them.
+- `.spec/capabilities/`: the closing task folds `R-PRX-37`, `R-PRX-106`, `R-PRX-107`, `R-DLV-9` and `R-DLV-10` into `queue-and-delivery.md`, `R-STA-25` and `R-PRX-52` into `state-and-status.md` and `R-LOG-1` into `preflight-and-hardening.md`, with the decisions that shaped them.
 
 ## Decisions
 
@@ -81,8 +87,8 @@ No end-to-end test changes; the unit and component tests below cover the store a
 - **D-280** A spill record's header carries the batch's size and its time of acceptance next to its `seqId`, in plain text and authenticated as the encryption's associated data.
   Why: the reader reads them without decrypting the record; they tell no more than the record's length and the file's times already do.
   Alternative: in the encrypted payload, rejected as the peek would then read and decrypt the whole record.
-- **D-281** The store drops `pendingSeqIds` and `inFlightSeqIds`, and `QueuedBatch` tells whether a batch is in flight; the oracle `InMemoryEventStoreReference` keeps both methods as its own.
-  Why: no main code calls `pendingSeqIds` and only the shutdown's report calls `inFlightSeqIds`, which the flag serves; the tests can check `open` and the stats instead, and listing the spilled batches needs the per-batch data that `R-PRX-106` removes or a read of the files (user input).
+- **D-281** The store drops `pendingSeqIds` and `inFlightSeqIds`; the oracle `InMemoryEventStoreReference` keeps both as its own methods.
+  Why: no main code calls `pendingSeqIds`, and the shutdown's report, the only caller of `inFlightSeqIds`, no longer lists batches (`D-286`); the tests can check `open` and the stats instead, and listing the spilled batches needs the per-batch data that `R-PRX-106` removes or a read of the files (user input).
   Alternative: listing only the batches in memory and those handed to the writer, rejected as a partial list misleads its next caller.
 - **D-282** The list of failed batches keeps the order in which they failed and drops the earliest failure when it is full.
   Why: "the latest" in `R-STA-25` are the latest to fail, and the proxy's log shows them in that order; the list was in `seqId` order before.
@@ -92,6 +98,10 @@ No end-to-end test changes; the unit and component tests below cover the store a
   Why: they change what the store returns, not how it indexes, and the oracle compares behaviour (`D-261`).
 - **D-285** The clearing of failed batches is not refused in any mode and answers `200` with `0` when nothing is open.
   Why: it changes no queue, delivery or route, only what the status reports.
+- **D-286** The shutdown's report counts the batches it discards per target, those in memory as the spilled ones, and lists none.
+  Why: a list needs the per-batch data that `R-PRX-106` removes for the spill, a full queue in memory would write tens of thousands of lines, and a crash loses the same batches without a line, so operators need the remedy of a crash anyway (user input).
+  Alternative: a line with the resync body per batch in memory, as before, rejected by the maintainer; it gave an exact resync after a graceful stop only.
+  Revisit if operators cannot find the users to resync after a graceful stop while `GREEN` serves.
 
 ## Requirement → verification mapping
 
@@ -101,6 +111,7 @@ No end-to-end test changes; the unit and component tests below cover the store a
 | `R-STA-25` | `InMemoryEventStoreTest`: the bound, the order, the omitted count and the total from each source; `StatusTest`: the field and the verdict; `AdviceTest`; `EventStoreEquivalenceTest` |
 | `R-PRX-107` | `FailedClearTest`: the token, the refusals, the answer, the log line and the verdict after the clearing |
 | `R-PRX-37` (restated) | `PurgeTest`: the purge clears and reports the failed batches; `ManagementLogTest`: the log line |
+| `R-DLV-9`, `R-DLV-10`, `R-PRX-52` (restated) | `ShutdownReportTest`: the counts per target and no line per batch; `FederatedUsersIT`: the line counts the discarded batches and the resync by the user's ID restores the password on `GREEN` |
 | `R-LOG-1` (restated) | `FailedClearTest`: the caller's address in the log line |
 
 ## Risks
