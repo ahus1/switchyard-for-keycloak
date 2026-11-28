@@ -63,6 +63,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
   Coding and testing sub-agents always use Sonnet, currently `claude-sonnet-5.5`.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
   Well-specified tasks with fast tests, such as the Quarkus and Vert.x proxy tasks, go to Sonnet sub-agents, in parallel when they do not depend on each other; the coordinator reviews and commits.
+- Fold decisions into requirements where possible: a feature's last task moves each decision that shaped one requirement into that requirement in its capability file, as its why and the alternatives rejected, and removes it from the decision log, which keeps only the decisions that span requirements or features ([New requirement](docs/development/recipes/new-requirement.md)).
 - Keep the documents current: [Keeping the documents current](docs/development/keeping-docs-current.md) lists what a change and a feature's last task update, such as the release notes, the capability files, the threat model and `docs/feedback.md`.
 - Commits are signed off (`git commit -s`).
 - The first line of a commit is `NNN T-xxx: what now holds`, for a task of feature NNN; `NNN: ...` for the feature's spec, plan, tasks and fixes outside a task; and a plain sentence without a prefix for work that belongs to no feature.
