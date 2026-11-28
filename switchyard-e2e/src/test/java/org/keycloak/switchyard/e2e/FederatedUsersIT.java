@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -322,7 +324,7 @@ class FederatedUsersIT {
 
     /**
      * Step 10, R-PRX-41, R-SPI-66: a batch with a new password hash, held in the proxy while GREEN is frozen, leaves no credential material in the
-     * proxy's log; a graceful shutdown still logs its resync request, which heals GREEN. ItemCipherTest shows that the item's body hides it.
+     * proxy's log; a graceful shutdown counts the batches it discards (R-DLV-9), and a resync of the user by its ID heals GREEN. ItemCipherTest shows that the item's body hides it.
      */
     @Test
     void queuedBatchShowsNoCredentialMaterialAndItsShutdownLineStillHeals() {
@@ -347,15 +349,20 @@ class FederatedUsersIT {
             assertFalse(environment.proxy().logs().contains(hash), "the password hash in the proxy's log");
 
             environment.restartProxy();
-            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Shutdown discarded queued") && l.contains(user.id())).findFirst()
-                    .orElseThrow(() -> new AssertionError("no shutdown line for " + user.id() + "\n" + environment.stoppedProxyLogs()));
+            String line = environment.stoppedProxyLogs().lines().filter(l -> l.contains("Shutdown discards the queue of GREEN: ")).findFirst()
+                    .orElseThrow(() -> new AssertionError("no shutdown line for GREEN\n" + environment.stoppedProxyLogs()));
+            Matcher counts = Pattern.compile("(\\d+) batches in memory, (\\d+) of them in delivery").matcher(line);
+            assertTrue(counts.find(), line);
+            assertTrue(Long.parseLong(counts.group(1)) >= 2, "the queued and the in-flight batch: " + line);
+            assertTrue(Long.parseLong(counts.group(2)) >= 1, "the in-flight batch: " + line);
+            assertFalse(line.contains(user.id()), "the line names no user: " + line);
             assertFalse(environment.stoppedProxyLogs().contains(hash), "the password hash in the stopped proxy's log");
             green.unpause();
             awaitDelivered();
             assertThrows(IllegalStateException.class, () -> new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password,
                     environment.secrets().clientSecret()), "GREEN missed the discarded batch");
 
-            HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", line.substring(line.indexOf("to resync, send ") + 16));
+            HttpResponse<String> response = blue.admin().send("POST", REALM_PATH + "/switchyard/resync", "{\"users\":[\"" + user.id() + "\"]}");
             assertEquals(202, response.statusCode(), response.body());
             awaitDelivered();
             new Browser(environment.publicUrl(), green.baseUrl()).login(user.username(), password, environment.secrets().clientSecret());

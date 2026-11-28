@@ -334,11 +334,10 @@ class IngestionTest {
         }
     }
 
-    /** The advice's backlog before R-PRX-102: the seqIds of every pending and in-flight batch in memory, plus the spilled ones that only the count knows (R-PRX-106), without those under synchronous delivery. */
-    private static long backlogFromSeqIds(Harness harness, ClusterName target) {
-        java.util.Set<Long> inFlight = new java.util.HashSet<>(harness.own.inFlightSeqIds(target));
-        inFlight.removeAll(harness.ingestion.synchronousSeqIds());
-        return harness.own.pendingSeqIds(target).size() + inFlight.size() + harness.own.stats(target).spilledBatches();
+    /** The advice's backlog from the stats: the batches in memory and the spilled ones, without those under synchronous delivery, which are in flight (R-PRX-102). */
+    private static long backlogFromStats(Harness harness, ClusterName target) {
+        var stats = harness.own.stats(target);
+        return stats.pending() + stats.inFlight() - harness.ingestion.synchronousSeqIds().size();
     }
 
     // R-PRX-102: the counts of TargetStats give the same backlog as the seqIds did, spilled batches included
@@ -351,7 +350,7 @@ class IngestionTest {
             }
             await(() -> harness.arrivals.get() >= 1);
             assertEquals(4, harness.ingestion.backlog(ClusterName.GREEN));
-            assertEquals(backlogFromSeqIds(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
+            assertEquals(backlogFromStats(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
             assertEquals(0, harness.ingestion.backlog(ClusterName.BLUE));
             harness.gate.complete();
             await(() -> harness.delivered(ClusterName.GREEN) == 4);
@@ -362,7 +361,7 @@ class IngestionTest {
             IngestResponse response = harness.ingest(ClusterName.BLUE);
             assertEquals(java.util.Set.of(response.seqId()), harness.ingestion.synchronousSeqIds());
             assertEquals(0, harness.ingestion.backlog(ClusterName.GREEN), "a batch under synchronous delivery is no backlog");
-            assertEquals(backlogFromSeqIds(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
+            assertEquals(backlogFromStats(harness, ClusterName.GREEN), harness.ingestion.backlog(ClusterName.GREEN));
             harness.gate.complete();
             await(() -> harness.delivered(ClusterName.GREEN) == 1);
         }

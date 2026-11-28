@@ -642,15 +642,23 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     }
 
     @Override
-    public Optional<SpillReport> spillReport(ClusterName target) {
+    public Optional<DiscardReport> discardReport(ClusterName target) {
         synchronized (lock) {
-            Spill spill = queues.get(target).spill;
-            if (spill.spilled.isEmpty() && spill.parkedKeys == 0) {
+            Queue queue = queues.get(target);
+            Spill spill = queue.spill;
+            if (queue.open.isEmpty() && spill.spilled.isEmpty() && spill.parkedKeys == 0) {
                 return Optional.empty();
             }
             Long from = null;
             Long to = null;
             Instant oldest = null;
+            for (Entry entry : queue.open.values()) {
+                from = from == null ? entry.seqId : Math.min(from, entry.seqId);
+                to = to == null ? entry.seqId : Math.max(to, entry.seqId);
+                if (oldest == null || entry.acceptedAt.isBefore(oldest)) {
+                    oldest = entry.acceptedAt;
+                }
+            }
             for (var entry : spill.spilled.entrySet()) {
                 from = from == null ? entry.getKey() : Math.min(from, entry.getKey());
                 to = to == null ? entry.getKey() : Math.max(to, entry.getKey());
@@ -658,7 +666,8 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
                     oldest = entry.getValue().acceptedAt();
                 }
             }
-            return Optional.of(new SpillReport(spill.spilled.size(), spill.spilledBytes, from, to, oldest, spill.parkedKeys));
+            long inDelivery = queue.open.values().stream().filter(e -> e.claimed).count();
+            return Optional.of(new DiscardReport(queue.open.size(), inDelivery, spill.spilled.size(), queue.memoryBytes + spill.spilledBytes, from, to, oldest, spill.parkedKeys));
         }
     }
 
@@ -850,27 +859,6 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             queue.lastReady = ready;
         }
         return expired;
-    }
-
-    @Override
-    public Set<Long> pendingSeqIds(ClusterName target) {
-        return seqIds(target, false);
-    }
-
-    @Override
-    public Set<Long> inFlightSeqIds(ClusterName target) {
-        return seqIds(target, true);
-    }
-
-    private Set<Long> seqIds(ClusterName target, boolean claimed) {
-        synchronized (lock) {
-            Queue queue = queues.get(target);
-            Set<Long> ids = queue.open.values().stream().filter(e -> e.claimed == claimed).map(e -> e.seqId).collect(Collectors.toCollection(HashSet::new));
-            if (!claimed) {
-                ids.addAll(queue.spill.spilled.keySet());
-            }
-            return Set.copyOf(ids);
-        }
     }
 
     @Override

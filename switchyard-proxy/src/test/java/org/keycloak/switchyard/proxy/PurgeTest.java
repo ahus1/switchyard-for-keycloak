@@ -130,8 +130,10 @@ class PurgeTest {
         assertEquals(3, body.get("purged").asLong());
         assertEquals(first, body.get("fromSeqId").asLong());
         assertEquals(last, body.get("toSeqId").asLong());
-        assertEquals(java.util.Set.of(claimed), store.inFlightSeqIds(ClusterName.GREEN));
-        assertTrue(store.pendingSeqIds(ClusterName.GREEN).isEmpty());
+        assertEquals(1, store.open(ClusterName.GREEN).size());
+        assertEquals(claimed, store.open(ClusterName.GREEN).getFirst().seqId());
+        assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
 
         JsonNode none = mapper.readTree(purge("GREEN").body());
         assertEquals(0, none.get("purged").asLong());
@@ -193,7 +195,7 @@ class PurgeTest {
         for (ClusterName target : ClusterName.values()) {
             Refusals.assertRefusal(purge(target.name()), 409, StatusCode.PURGE_WHILE_DRAINING, "DRAINING_TO_GREEN", "wait until draining ends");
         }
-        assertEquals(1, store.pendingSeqIds(ClusterName.GREEN).size());
+        assertEquals(1, store.stats(ClusterName.GREEN).pending());
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);
     }
@@ -207,7 +209,7 @@ class PurgeTest {
         setMode(Mode.GREEN);
         store(ClusterName.BLUE, "purge-routed");
         Refusals.assertRefusal(purge("GREEN"), 409, StatusCode.PURGE_ROUTED_TARGET, "routes to it", "switch to a mode");
-        assertEquals(1, store.pendingSeqIds(ClusterName.GREEN).size());
+        assertEquals(1, store.stats(ClusterName.GREEN).pending());
         assertEquals(200, purge("BLUE").statusCode());
         setMode(Mode.BLUE);
         store.purge(ClusterName.GREEN);

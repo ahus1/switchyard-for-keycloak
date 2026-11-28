@@ -18,7 +18,8 @@ The tasks are approved.
 T-272 is done: the operations guide sizes the heap at about 1.6 times `switchyard.queue.memory-size` per cluster.
 T-267 is done: the spill keeps counters and the headers of its first two unread records, and a record's header carries its size and time of acceptance as associated data.
 T-271 is done: a node's report removes the stale reports of its cluster, and reading the status changes nothing.
-Next: T-268.
+T-268 is done: the shutdown logs one line per cluster with counts, and the store no longer lists `seqId`s.
+Next: T-269.
 
 ## Tasks
 
@@ -26,7 +27,7 @@ Next: T-268.
   `SpillCipher`'s header with the size and the time of acceptance as associated data, and `SegmentFiles.Reader.peek()` (`D-280`); `Spill` without `Spilled` and its map, with the counters, `head` and `next`, `BatchWork` with the time of acceptance, and the stats, the purge's range, `readBackFits` and the read-back's check from them (`R-PRX-106`, `D-279`); `spillReport` keeps working from the summary until T-268 replaces it; the architecture guide's section on the spill, and the release notes' Fixes line.
   Done when: the plan's `SegmentFilesTest` and `SpillTest` cases for `R-PRX-106` pass, including the peek's race, and the full verify is green.
 
-- [ ] **T-268 The shutdown's report from counters, without the lists of `seqId`s.**
+- [x] **T-268 The shutdown's report from counters, without the lists of `seqId`s.**
   `discardReport` instead of `spillReport`, and `ShutdownReport` with one `WARN` line per target (`R-DLV-9`, `R-DLV-10`, `R-PRX-52`, `D-286`); `pendingSeqIds` and `inFlightSeqIds` go from the store, the oracle and the tests, and `EventStoreEquivalenceTest` tracks its claims (`D-281`); `FederatedUsersIT` checks the counts and resyncs by the user's ID; the operations guide's shutdown line and resync runbook, the reference's log line, `L-4`, and the release notes' Upgrading line.
   Prerequisites: T-267, as the report reads the spill's summary.
   Done when: the plan's `ShutdownReportTest` and `FederatedUsersIT` cases pass, no main or test code calls the dropped methods, and the full verify is green.

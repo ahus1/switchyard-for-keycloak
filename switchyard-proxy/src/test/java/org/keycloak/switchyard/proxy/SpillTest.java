@@ -616,11 +616,12 @@ class SpillTest {
         deliverOne();
         deliverOne();
         await("the reader refills", () -> stats().memoryBytes() >= 200);
-        var report = store.spillReport(TARGET).orElseThrow();
+        var report = store.discardReport(TARGET).orElseThrow();
         long spilledNow = stats().spilledBatches();
-        assertEquals(spilledNow, report.batches());
+        assertEquals(spilledNow, report.spilled());
+        assertEquals(stats().pending() + stats().inFlight() - spilledNow, report.inMemory());
         assertEquals(stored.getLast(), report.toSeqId());
-        assertEquals(stored.getLast() - spilledNow + 1, report.fromSeqId());
+        assertEquals(stored.get(2), report.fromSeqId());
         assertNotNull(report.oldestQueuedAt());
 
         var purged = store.purge(TARGET);
@@ -655,18 +656,17 @@ class SpillTest {
         deliverOne();
         deliverOne();
         assertTrue(reached[0].await(10, TimeUnit.SECONDS), "the reader read the fourth batch and peeked: there is no record after it");
-        assertEquals(1, store.spillReport(TARGET).orElseThrow().batches());
-        assertEquals(stored.get(3), store.spillReport(TARGET).orElseThrow().fromSeqId());
+        assertEquals(1, store.discardReport(TARGET).orElseThrow().spilled());
+        assertEquals(stored.get(3), store.discardReport(TARGET).orElseThrow().toSeqId());
 
         long fifth = putOk("u4", THREE);
         await("the fifth batch is written while the reader is between its peek and its lock", () -> store.unreadRecords(TARGET) == 2);
         release[0].countDown();
 
         assertTrue(reached[1].await(10, TimeUnit.SECONDS), "the reader read the fifth batch");
-        var report = store.spillReport(TARGET).orElseThrow();
-        assertEquals(1, report.batches());
-        assertEquals(fifth, report.fromSeqId(), "the first unread record is the one written after the peek");
-        assertEquals(fifth, report.toSeqId());
+        var report = store.discardReport(TARGET).orElseThrow();
+        assertEquals(1, report.spilled());
+        assertEquals(fifth, report.toSeqId(), "the only unread record is the one written after the peek");
         release[1].countDown();
 
         await("the fifth batch is read back", () -> stats().spilledBatches() == 0);
@@ -676,22 +676,25 @@ class SpillTest {
 
     // R-DLV-9
     @Test
-    void theSpillReportCountsTheSpilledBatchesWithoutReadingTheFiles() {
-        assertTrue(store.spillReport(TARGET).isEmpty());
+    void theDiscardReportCountsTheBatchesInMemoryInDeliveryAndSpilledWithoutReadingTheFiles() {
+        assertTrue(store.discardReport(TARGET).isEmpty());
         List<Long> stored = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             stored.add(putOk("u" + i, THREE));
         }
+        store.claim(TARGET, stored.getFirst());
 
-        var report = store.spillReport(TARGET).orElseThrow();
+        var report = store.discardReport(TARGET).orElseThrow();
 
-        assertEquals(2, report.batches());
-        assertEquals(200, report.bytes());
-        assertEquals(stored.get(3), report.fromSeqId());
+        assertEquals(3, report.inMemory());
+        assertEquals(1, report.inDelivery());
+        assertEquals(2, report.spilled());
+        assertEquals(500, report.bytes());
+        assertEquals(stored.getFirst(), report.fromSeqId());
         assertEquals(stored.get(4), report.toSeqId());
         assertNotNull(report.oldestQueuedAt());
         assertEquals(0, report.parkedKeys());
-        assertTrue(store.spillReport(ClusterName.BLUE).isEmpty());
+        assertTrue(store.discardReport(ClusterName.BLUE).isEmpty());
     }
 
     @Test

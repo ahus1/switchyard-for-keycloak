@@ -353,7 +353,7 @@ The reader refills memory, in `seqId` order, once memory falls below half `switc
 ### What the proxy keeps of the spill
 
 The proxy keeps a summary of a target's spill in memory, not data per spilled batch, so its heap does not grow with the number of spilled batches: the number and the bytes of the batches not yet read back, the `seqId`, size and time of acceptance of the first record not yet read back, and of the record after it while the writer has just written it. <!-- R-PRX-106 D-279 -->
-The status, the oldest batch's age, a purge's count and `seqId` range and the shutdown's report take their numbers from the summary and from the batches that wait for the writer, which are in memory already and counted.
+The status, the oldest batch's age, a purge's count and `seqId` range and the shutdown's report, which logs one line per cluster, take their numbers from the summary, the queue's counters and ends, and the batches that wait for the writer, which are in memory already and counted.
 After the reader has read a record, it reads the next record's header, outside the store's lock, and under the lock makes it the first record not yet read back; a record that the writer wrote after that read is the one the writer kept as the second unread record.
 The reader checks that each record it reads is the first one not yet read back, and loses the spill as for an unreadable record otherwise.
 

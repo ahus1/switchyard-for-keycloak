@@ -1140,8 +1140,15 @@ The proxy keeps these counters and its list of failed batches in memory, with it
 
 The proxy keeps the mode in its [state file](#the-state-file) and the queue in memory and its [spill](#memory-and-disk).
 After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the proxy deletes the spill files when it starts. <!-- L-4 -->
-On a graceful stop, the proxy logs a `WARN` line for each batch in memory, in the form of the extension's failed-dispatch line, so resync them as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
-It does not read the spill files: for each cluster with a spill or parked keys, it logs one `WARN` line with the number of spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys; for these, clone the cluster's database again, or resync the users who changed since then.
+On a graceful stop, the proxy logs one `WARN` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
+
+```text
+WARN  [org.keycloak.switchyard.proxy.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
+```
+
+The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the proxy does not read the spill files.
+Do as the line says: clone the database of the other cluster again, or resync the users who changed since the time the oldest batch was queued, by their IDs, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+A batch that was being delivered may have arrived; resyncing its users again does no harm.
 While Switchyard records or a drain is open, the [timeline](reference.md#the-status-json) records each stop with the counters of each cluster's queue, and each start with whether the last stop was graceful.
 A crash or a forced kill logs nothing:
 
@@ -1229,13 +1236,7 @@ The other cluster stores an event that it already has only once.
 The line names single-use records only by the hash of their key and their expiry time, as `SINGLE_USE_PUT <hash> expires <time>` or `SINGLE_USE_REMOVE <hash>`, because a key can be a bearer secret.
 A resync cannot send them; <!-- L-17 --> they are short-lived, and a user whose device authorization or pushed request was lost starts it again.
 
-A proxy shutdown logs the batches it discards in the same form, naming the cluster that sent each one:
-
-```text
-WARN  [org.keycloak.switchyard.proxy.ShutdownReport] (main) Shutdown discarded queued batch 42 from BLUE for GREEN: batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…]; to resync, send {"users":["1b2c…"],"sessions":[]}
-```
-
-A batch that was being delivered may have arrived; resyncing it again does no harm.
+A proxy shutdown logs no such line for the batches it discards; it logs one line per cluster with their counts, see [After a proxy restart](#after-a-proxy-restart).
 
 The [race guard](#the-race-guard) logs a line in the same form for a batch it sent without the lock; resync it as well.
 
@@ -1248,7 +1249,7 @@ Here the mode is `BLUE`.
 Collect the lines from the Keycloak log of each `BLUE` node, here `keycloak.log` in Keycloak's plain-text format, and the proxy's lines for batches from `BLUE`, here from `proxy.log`:
 
 ```shell
-grep -h -E 'Dispatch failed for batch|Guard timed out for batch|Shutdown discarded .* from BLUE ' keycloak.log proxy.log \
+grep -h -E 'Dispatch failed for batch|Guard timed out for batch' keycloak.log proxy.log \
   | grep -v '"users":\[\],"sessions":\[\]}$' \
   | sed -E 's/.* of realm ([^ ]+) with .*; to resync, send (\{.*\})$/\1 \2/' > resync.txt
 ```

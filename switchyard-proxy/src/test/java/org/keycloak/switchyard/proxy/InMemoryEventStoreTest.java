@@ -222,8 +222,9 @@ class InMemoryEventStoreTest {
         assertEquals(2, purged.count());
         assertEquals(backedOff, purged.fromSeqId());
         assertEquals(pending, purged.toSeqId());
-        assertEquals(Set.of(inDelivery), store.inFlightSeqIds(ClusterName.GREEN));
-        assertTrue(store.pendingSeqIds(ClusterName.GREEN).isEmpty());
+        assertEquals(List.of(inDelivery), ids(store.open(ClusterName.GREEN)));
+        assertEquals(1, store.stats(ClusterName.GREEN).inFlight());
+        assertEquals(0, store.stats(ClusterName.GREEN).pending());
         assertEquals(List.of(other), ids(store.open(ClusterName.BLUE)), "the other target is untouched");
         store.complete(inDelivery, DeliveryOutcome.APPLIED, null);
         assertTrue(store.store(batch(ClusterName.BLUE, "e"), 90, Limits.inMemory(100), false).accepted(), "the purged bytes are free again");
@@ -815,7 +816,7 @@ class InMemoryEventStoreTest {
         assertEquals(1, stats.droppedItems());
         assertEquals(0, stats.delivered());
         assertEquals(List.of(behind, unrelated), ids(store.claimNext(ClusterName.GREEN, 5)), "the emptied batch is not delivered, and the next one is ready");
-        assertFalse(store.pendingSeqIds(ClusterName.GREEN).contains(emptied));
+        assertFalse(ids(store.open(ClusterName.GREEN)).contains(emptied));
         assertFalse(store.hasOpen(ClusterName.GREEN, Set.of("s:s1")));
         assertTrue(store.hasOpen(ClusterName.GREEN, Set.of("u:u")));
         assertEquals(List.of(), store.failed(ClusterName.GREEN));
@@ -870,7 +871,7 @@ class InMemoryEventStoreTest {
         assertEquals(items(sync("s9", "w", false)), itemsOf(ClusterName.GREEN, victims));
         assertEquals(List.of(victims), ids(store.open(ClusterName.GREEN)), "the batch with nothing left ends");
         assertEquals(2, store.stats(ClusterName.GREEN).droppedItems());
-        assertFalse(store.pendingSeqIds(ClusterName.GREEN).contains(alone));
+        assertFalse(ids(store.open(ClusterName.GREEN)).contains(alone));
         assertEquals(List.of(victims), ids(store.claimNext(ClusterName.GREEN, 5)));
     }
 

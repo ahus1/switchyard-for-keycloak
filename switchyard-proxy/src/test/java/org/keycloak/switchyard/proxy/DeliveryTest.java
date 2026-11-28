@@ -790,7 +790,7 @@ class DeliveryTest {
         assertTrue(expired.get(0).reason().contains("HTTP 500"));
         assertEquals(1, timed.stats(ClusterName.GREEN).failed());
         assertEquals(0, timed.stats(ClusterName.GREEN).pending());
-        assertTrue(timed.pendingSeqIds(ClusterName.GREEN).isEmpty());
+        assertTrue(timed.open(ClusterName.GREEN).isEmpty());
     }
 
     @Test

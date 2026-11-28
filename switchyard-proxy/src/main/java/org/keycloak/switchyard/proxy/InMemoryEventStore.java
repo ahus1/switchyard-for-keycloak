@@ -755,15 +755,29 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
     }
 
     @Override
-    public Optional<SpillReport> spillReport(ClusterName target) {
+    public Optional<DiscardReport> discardReport(ClusterName target) {
         synchronized (lock) {
-            Spill spill = queues.get(target).spill;
-            if (spill.spilledCount == 0 && spill.parkedKeys == 0) {
+            Queue queue = queues.get(target);
+            Spill spill = queue.spill;
+            long inMemory = queue.open.size();
+            if (inMemory == 0 && spill.spilledCount == 0 && spill.parkedKeys == 0) {
                 return Optional.empty();
             }
+            Long from = null;
+            Long to = null;
+            Instant oldest = null;
+            if (inMemory > 0) {
+                from = queue.open.firstKey();
+                to = queue.open.lastKey();
+                oldest = queue.open.firstEntry().getValue().acceptedAt;
+            }
             Meta first = spill.spilledCount == 0 ? null : firstSpilled(spill);
-            return Optional.of(new SpillReport(spill.spilledCount, spill.spilledBytes, first == null ? null : first.seqId(),
-                    first == null ? null : lastSpilledSeqId(spill), first == null ? null : first.acceptedAt(), spill.parkedKeys));
+            if (first != null) {
+                from = from == null ? first.seqId() : Math.min(from, first.seqId());
+                to = to == null ? lastSpilledSeqId(spill) : Math.max(to, lastSpilledSeqId(spill));
+                oldest = oldest == null || first.acceptedAt().isBefore(oldest) ? first.acceptedAt() : oldest;
+            }
+            return Optional.of(new DiscardReport(inMemory, queue.inFlightCount, spill.spilledCount, queue.memoryBytes + spill.spilledBytes, from, to, oldest, spill.parkedKeys));
         }
     }
 
@@ -1027,24 +1041,6 @@ public final class InMemoryEventStore implements SwitchyardEventStore {
         }
         flush();
         return expired;
-    }
-
-    @Override
-    public Set<Long> pendingSeqIds(ClusterName target) {
-        return seqIds(target, false);
-    }
-
-    @Override
-    public Set<Long> inFlightSeqIds(ClusterName target) {
-        return seqIds(target, true);
-    }
-
-    private Set<Long> seqIds(ClusterName target, boolean claimed) {
-        synchronized (lock) {
-            Queue queue = queues.get(target);
-            Set<Long> ids = queue.open.values().stream().filter(e -> e.claimed == claimed).map(e -> e.seqId).collect(Collectors.toCollection(HashSet::new));
-            return Set.copyOf(ids);
-        }
     }
 
     @Override

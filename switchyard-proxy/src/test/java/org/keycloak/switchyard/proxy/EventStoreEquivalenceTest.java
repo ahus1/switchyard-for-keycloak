@@ -9,6 +9,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,6 +17,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletionStage;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.ClusterName;
@@ -99,6 +101,20 @@ class EventStoreEquivalenceTest {
     InMemoryEventStoreReference reference;
     InMemoryEventStore store;
     Random random;
+    /** The batches this test claimed and has not completed or released: the store lists none, and a purge, a logout or a sleep may have removed them since. */
+    final Map<ClusterName, Set<Long>> claimedIds = new EnumMap<>(ClusterName.class);
+
+    Set<Long> claimedOpen(ClusterName target) {
+        Set<Long> ids = new TreeSet<>(claimedIds.computeIfAbsent(target, t -> new TreeSet<>()));
+        ids.retainAll(reference.open(target).stream().map(QueuedBatch::seqId).collect(Collectors.toSet()));
+        return ids;
+    }
+
+    Set<Long> pendingOpen(ClusterName target) {
+        Set<Long> ids = reference.open(target).stream().map(QueuedBatch::seqId).collect(Collectors.toCollection(TreeSet::new));
+        ids.removeAll(claimedIds.computeIfAbsent(target, t -> new TreeSet<>()));
+        return ids;
+    }
 
     @Test
     void bothStoresDoTheSame() {
@@ -112,6 +128,7 @@ class EventStoreEquivalenceTest {
         random = new Random(seed);
         clock = new TestClock();
         holds.clear();
+        claimedIds.clear();
         reference = new InMemoryEventStoreReference(new InMemorySequencer(), clock);
         store = new InMemoryEventStore(new InMemorySequencer(), clock);
         for (int step = 0; step < STEPS; step++) {
@@ -129,27 +146,31 @@ class EventStoreEquivalenceTest {
             int limit = 1 + random.nextInt(4);
             List<QueuedBatch> expected = reference.claimNext(target, limit);
             assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.claimNext(target, limit)), what + " claimNext");
+            expected.forEach(q -> claimedIds.computeIfAbsent(target, t -> new TreeSet<>()).add(q.seqId()));
         } else if (op < 60) {
-            Long seqId = pick(reference.pendingSeqIds(target));
+            Long seqId = pick(pendingOpen(target));
             if (seqId != null) {
                 Optional<QueuedBatch> expected = reference.claim(target, seqId);
                 Optional<QueuedBatch> actual = store.claim(target, seqId);
+                expected.ifPresent(q -> claimedIds.computeIfAbsent(target, t -> new TreeSet<>()).add(q.seqId()));
                 assertEquals(claimed(expected), actual.isPresent() && expected.isPresent()
                         ? Optional.of(acceptedDifferences(List.of(expected.get()), List.of(actual.get())).get(0)) : claimed(actual), what + " claim");
             }
         } else if (op < 72) {
-            Long seqId = pick(reference.inFlightSeqIds(target));
+            Long seqId = pick(claimedOpen(target));
             if (seqId != null) {
                 DeliveryOutcome outcome = random.nextInt(4) == 0 ? DeliveryOutcome.FAILED : DeliveryOutcome.APPLIED;
                 reference.complete(seqId, outcome, "reason");
                 store.complete(seqId, outcome, "reason");
+                claimedIds.get(target).remove(seqId);
             }
         } else if (op < 82) {
-            Long seqId = pick(reference.inFlightSeqIds(target));
+            Long seqId = pick(claimedOpen(target));
             if (seqId != null) {
                 Duration backoff = Duration.ofSeconds(random.nextInt(20));
                 reference.release(seqId, backoff, "error");
                 store.release(seqId, backoff, "error");
+                claimedIds.get(target).remove(seqId);
             }
         } else if (op < 90) {
             boolean ready = random.nextInt(3) != 0;
@@ -249,8 +270,6 @@ class EventStoreEquivalenceTest {
         for (ClusterName target : ClusterName.values()) {
             List<QueuedBatch> expected = reference.open(target);
             assertEquals(acceptedDifferences(expected), acceptedDifferences(expected, store.open(target)), what + " open " + target);
-            assertEquals(reference.pendingSeqIds(target), store.pendingSeqIds(target), what + " pending " + target);
-            assertEquals(reference.inFlightSeqIds(target), store.inFlightSeqIds(target), what + " in flight " + target);
             assertEquals(withoutId(reference.failed(target)), withoutId(store.failed(target)), what + " failed " + target);
             assertEquals(reference.stats(target), store.stats(target), what + " stats " + target);
             Set<String> keys = new TreeSet<>();

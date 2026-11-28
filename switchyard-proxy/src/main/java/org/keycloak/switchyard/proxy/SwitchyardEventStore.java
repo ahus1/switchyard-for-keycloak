@@ -158,15 +158,18 @@ public interface SwitchyardEventStore {
     }
 
     /**
-     * What the target's spill and key file hold, for the line of a shutdown (R-DLV-9); empty when it has no spilled batch and no parked key.
-     * It reads no file.
+     * What a shutdown discards of the target, for its line (R-DLV-9): the batches in memory, those in delivery, the spilled ones and the parked keys; empty when it has none.
+     * It reads the counters and the ends of the queue and of the spill, no file and no batch.
      */
-    default Optional<SpillReport> spillReport(ClusterName target) {
+    default Optional<DiscardReport> discardReport(ClusterName target) {
         return Optional.empty();
     }
 
-    /** The spilled batches of a target, their {@code seqId} range (null without any), the time the oldest was queued, and its parked keys. */
-    record SpillReport(long batches, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt, long parkedKeys) {
+    /**
+     * The batches of a target that a shutdown discards: all open ones in memory, of which {@code inDelivery} are claimed, and the spilled ones; {@code bytes} counts the batches in memory and the spilled ones,
+     * and the range of {@code seqId}s and the time the oldest was queued cover all of them (null without any batch).
+     */
+    record DiscardReport(long inMemory, long inDelivery, long spilled, long bytes, Long fromSeqId, Long toSeqId, java.time.Instant oldestQueuedAt, long parkedKeys) {
     }
 
     /** The cluster's lost spill is cleared, by a purge or a sleep, so the cluster is no longer behind it once its queue has caught up (R-PRX-80). */
@@ -221,12 +224,6 @@ public interface SwitchyardEventStore {
      * at both calls, and moves those that are not claimed and have failed for longer than {@code maxRetryTime} to {@link #failed}; it returns them (R-DLV-5).
      */
     List<FailedBatch> expire(ClusterName target, boolean ready, Duration maxRetryTime);
-
-    /** The {@code seqId}s of the target's batches in memory that wait for a claim, including backed-off ones; the spill keeps no list of its batches (R-PRX-106). */
-    Set<Long> pendingSeqIds(ClusterName target);
-
-    /** The {@code seqId}s of the target's batches that are claimed and not yet completed or released. */
-    Set<Long> inFlightSeqIds(ClusterName target);
 
     /** The target's pending and in-flight batches in {@code seqId} order. */
     List<QueuedBatch> open(ClusterName target);

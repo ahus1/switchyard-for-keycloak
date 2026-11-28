@@ -250,7 +250,7 @@ class BehindSpillTest {
         fromBehind(green(upsert("u1"), sync("s1", "u1", false)));
         await("the key file", () -> store.stats(BEHIND).keyBytes() > 0);
         long generation = store.parkedKeysGeneration(BEHIND);
-        assertEquals(2, store.spillReport(BEHIND).orElseThrow().parkedKeys());
+        assertEquals(2, store.discardReport(BEHIND).orElseThrow().parkedKeys());
 
         var purged = store.purge(BEHIND);
 
@@ -264,7 +264,7 @@ class BehindSpillTest {
                 return list.findAny().isEmpty();
             }
         });
-        assertTrue(store.spillReport(BEHIND).isEmpty());
+        assertTrue(store.discardReport(BEHIND).isEmpty());
     }
 
     @Test
