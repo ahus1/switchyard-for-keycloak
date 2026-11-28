@@ -1,6 +1,6 @@
 # 024 Findings of the security review: tasks
 
-Status: approved.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the spill's summary first, as the shutdown's report and the failed batches build on the store it changes, then the other fixes, and the closing review.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -22,7 +22,8 @@ T-268 is done: the shutdown logs one line per cluster with counts, and the store
 T-269 is done: each cluster keeps its latest 100 failed batches, and `POST /q/switchyard/queue/failed/clear` or a purge clears them; `TargetStats` also carries `failedOpen`, the open count that the verdict and the advice read, which the plan does not name, so T-273 folds it into `D-283`.
 T-270 is done: the store's entry counts the failed attempts of its batch, `Deliverer` keeps no map per batch, and `Ingestion` counts the synchronous deliveries per target; `hasOpen` stays only as the oracle's private method, which its `blocking` uses.
 The maintainer decided that the shutdown line keeps its remedy for parked keys, as a resync from the cluster behind its spill could overwrite the serving cluster's newer changes; instead, the operations guide advises not to change that cluster directly while it is behind its spill.
-Next: T-273.
+T-273 is done: the requirements and decisions are folded into the capability files, `TM-6` names the new bounds, the record's layout in `R-PRX-68` and `R-PRX-76` is current, and the operations guide, the release notes, the PRFAQ, the feedback page and the roadmap are reviewed.
+All tasks are done, and the feature is accepted.
 
 ## Tasks
 
@@ -53,7 +54,7 @@ Next: T-273.
   The operations guide's heap sizing from about 1.6 times `switchyard.queue.memory-size` per cluster plus 40 MB, about 290 MB with the defaults (`R-DOC-52`, `D-289`), and the release notes' Upgrading line.
   Done when: `dev/ci.sh docs lint` passes.
 
-- [ ] **T-273 Closing review.**
+- [x] **T-273 Closing review.**
   The requirements and their decisions folded into the capability files, as the spec's section on restated requirements lists them (`D-278`); `TM-6` in the threat model with the bounds of the fixes; the review of the living documents against the feature's commits, including whether the remedy of `R-DLV-9` and the operations guide names a resync from the behind cluster for parked keys, as a new clone discards that cluster's own changes, with a stop to ask if it needs a change of the spec; and each of `D-279` … `D-290` folded into the requirement it shaped, as its why and alternatives, with a row in the decision log only for one that spans requirements or features.
   Prerequisites: T-267 … T-272.
   Done when: `dev/ci.sh docs lint` passes, and the spec, plan and tasks are accepted with all tasks done.

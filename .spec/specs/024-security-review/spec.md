@@ -1,6 +1,8 @@
 # 024 Findings of the security review
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [queue and delivery](../../capabilities/queue-and-delivery.md), [state and status](../../capabilities/state-and-status.md), [preflight and hardening](../../capabilities/preflight-and-hardening.md) and [docs](../../capabilities/docs.md) capabilities; this spec is history, with the review's decisions.
 
 ## Goal
 

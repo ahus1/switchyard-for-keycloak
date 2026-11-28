@@ -1,6 +1,6 @@
 # 024 Findings of the security review: technical plan
 
-Status: accepted.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Decisions continue at `D-279` and go into [decisions.md](../../decisions.md) once accepted.
