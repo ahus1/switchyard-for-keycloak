@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: draft, T-281 and T-282 added after T-280 for one metrics class per package; awaiting review.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -22,7 +22,8 @@ T-278 is done: `ArchitectureTest` holds the six rules, and the code map has the 
 T-279 is done: the operations guide and the reference name the new log categories, the release notes' Upgrading section has its line, and the code homes of the capability files, `configuration.md` included, name their packages; the accepted specs keep the names of their time.
 T-280 is done: `R-DEV-23` … `R-DEV-30` and their decisions `D-291` … `D-297` are folded into the developer guide's capability file, under the requirements they shaped, so the decision log needs no row; the roadmap lists the feature as done, and the testing page says where the proxy's tests sit and why a test that starts a ready fake cluster waits in its `@AfterAll`.
 After T-280, the maintainer asked for one metrics class per package instead of `ProxyCounters`; the spec, the plan and `D-293` are revised, and T-281 and T-282 implement and review it.
-Next: the maintainer's review of the revision, then T-281.
+The maintainer approved the revision.
+Next: T-281.
 Open questions: none.
 
 ## Tasks

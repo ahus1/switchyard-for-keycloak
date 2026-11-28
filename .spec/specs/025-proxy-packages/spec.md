@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: draft, revised after T-280 for one metrics class per package; awaiting review.
+Status: approved.
 
 ## Goal
 
