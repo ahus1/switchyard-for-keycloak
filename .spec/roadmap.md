@@ -12,6 +12,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Milestone 2g, completeness: the proxy sends the forwarding headers of Keycloak's type, so it fits into existing setups and can be taken out again without reconfiguring Keycloak, and holds device and CIBA polls, bearer requests and requests to the admin APIs for a user ([013](specs/013-completeness/spec.md)).
 - Milestone 2h, metrics: the items each node sends per type and capture state, also while asleep, and the size of each batch, on Keycloak's metrics endpoint, and the proxy's queue, delivery and replication lag on its management interface, with a dashboard and example alerts ([011](specs/011-metrics/spec.md)).
 - Milestone 2i, queue spill: the queue of the cluster that serves no traffic spills to encrypted files beyond its memory, as scratch space, not persistence, and the writes of a cluster behind its spill are forwarded, parked for a resync or dropped by their kind ([018](specs/018-queue-spill/spec.md)).
+- Queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs O(1) or O(log n) with tens of thousands of batches in memory, and a span per hold that links to the batches it waits for ([019](specs/019-queue-complexity/spec.md)).
 
 - Release: CI on every commit, and releases of the extension and the proxy as files and a container image, with checksums, signatures, SBOMs and provenance ([007](specs/007-release/spec.md)).
 - Adoption: the user docs give each reader what they need to judge and use Switchyard without the code, the tests or the specs ([008](specs/008-adoption/spec.md)).
@@ -28,7 +29,6 @@ The [PRFAQ](../docs/prfaq.md) lists what each delivered.
 
 In this order, named by their specs rather than letters, so a change of order renames nothing (`D-209`, `D-235`):
 
-- Queue complexity: indexes in the proxy's queue and a hold released by events instead of polling, so each operation costs O(1) or O(log n) with tens of thousands of batches in memory, and a span per hold that links to the batches it waits for ([019](specs/019-queue-complexity/spec.md)).
 - Login failures: brute-force detection replicated on Keycloak 26.8 and later, merged in the style of a CRDT (`L-38`, [016](specs/016-login-failures/spec.md)).
 - Hold by requests in flight: a request waits while one for the same user or session is in flight to the other cluster (`L-37`, [017](specs/017-in-flight-hold/spec.md)).
 
