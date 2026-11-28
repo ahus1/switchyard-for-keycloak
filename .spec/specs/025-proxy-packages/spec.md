@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: draft, revised after T-282 for the first round of capture reports in the state (`D-294`, `D-295`); awaiting review.
+Status: approved.
 
 ## Goal
 
