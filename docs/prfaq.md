@@ -65,21 +65,36 @@ Switch the mode back.
 Rollback uses exactly the same mechanism as the forward switch.
 
 **What do I have to do before and during the migration window?**
-Send all traffic to the clusters through the proxy, including back-channel and admin calls, take the database copy after installing and configuring the extension on every node, don't rotate realm keys, use the same public hostname on both clusters, keep the clocks of the proxy and the nodes in sync within 2 seconds, run LDAP and federation syncs only on the active cluster, and freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
+
+- Send all traffic to the clusters through the proxy, including back-channel and admin calls.
+- Take the database copy after installing and configuring the extension on every node.
+- Don't rotate realm keys.
+- Use the same public hostname on both clusters.
+- Keep the clocks of the proxy and the nodes in sync within 2 seconds.
+- Run LDAP and federation syncs only on the active cluster.
+- Freeze configuration changes to realms, clients, roles, groups, organizations, identity providers and flows.
+
 Refresh token rotation may stay on; it behaves as on a single cluster.
 
 **What is synchronized?**
-Users, including users of a user federation, with their credentials, role, group and organization memberships, consents, identity provider links and verifiable credentials; sessions, online and offline, including those of service accounts, and logouts; single-use records and revoked tokens, such as device codes and used action tokens; and the stored user and admin events.
+
+- Users, including users of a user federation, with their credentials, role, group and organization memberships, consents, identity provider links and verifiable credentials.
+- Sessions, online and offline, including those of service accounts, and logouts.
+- Single-use records and revoked tokens, such as device codes and used action tokens.
+- The stored user and admin events.
+
 The resources of user-managed access (UMA) that users own and the permissions they share are not synchronized; the proxy refuses changes to them while Switchyard records, and replicating them may follow if users ask for it.
 Realm settings, clients, roles, groups and the other structural configuration are not synchronized, which is why they are frozen during an upgrade; the proxy refuses changes to them while Switchyard records.
 
 **What is Switchyard not?**
-It is not a multi-region setup: each change reaches the proxy before the user's request completes, and the other cluster before it while a switch drains, so the latency between regions would slow down every login and refresh; it suits a planned switchover between regions, not running in both regions concurrently.
-It is temporary, for an upgrade: the freeze on structural edits is too restrictive to run two clusters side by side for long.
-It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
-Background jobs that run on both clusters, such as scheduled tasks of extensions, can still cause conflicts.
-It synchronizes state, not operations: each change carries the user's or the session's whole state, and the last write wins.
-Concurrent requests to one user or session are serialized to avoid conflicts and lost writes.
+
+- It is not a multi-region setup: each change reaches the proxy before the user's request completes, and the other cluster before it while a switch drains, so the latency between regions would slow down every login and refresh.
+  It suits a planned switchover between regions, not running in both regions concurrently.
+- It is not permanent: it is meant for an upgrade, and the freeze on structural edits is too restrictive to run two clusters side by side for long.
+- It is not active-active: the proxy sends the requests that touch a user or a session to one cluster at a time, so the two clusters never change the same data concurrently.
+  Background jobs that run on both clusters, such as scheduled tasks of extensions, can still cause conflicts.
+- It does not replay operations: each change carries the user's or the session's whole state, and the last write wins.
+  Concurrent requests to one user or session are serialized to avoid conflicts and lost writes.
 
 **What happens if the Switchyard proxy is down?**
 All public traffic passes through the proxy, so users can't reach either cluster until it is back; it is a single point of failure during the migration window, by design.
@@ -133,10 +148,13 @@ The files only save memory: a restart of the proxy still loses the queue.
 <!-- R-PRX-68, D-206 -->
 
 **What could make this fail?**
-Ignoring the operational preconditions, especially key rotation and structural edits.
-The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
-Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
-The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window; a restart keeps its mode in a state file but loses the queue, in memory and on disk; a graceful stop logs how many batches each cluster loses, and then the administrator clones the database again or resyncs the users who changed.
+
+- Ignoring the operational preconditions, especially key rotation and structural edits.
+- The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
+- Changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions.
+- The proxy itself: it runs as a single instance, so it cannot be clustered and is a single point of failure during the migration window.
+  A restart keeps its mode in a state file but loses the queue, in memory and on disk.
+  A graceful stop logs how many batches each cluster loses, and then the administrator clones the database again or resyncs the users who changed.
 
 **What are we deliberately not doing yet?**
 Switchyard switches all users at once, and leaves these directions for later:
