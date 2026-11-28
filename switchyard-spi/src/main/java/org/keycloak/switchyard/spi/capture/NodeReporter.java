@@ -252,8 +252,12 @@ public final class NodeReporter implements AutoCloseable {
                 bypassed.add(name);
             }
         }
-        return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, dispatcher.cipher().keyId(), config.dispatchTimeout().toMillis(),
-                providers, bypassed);
+        return facts(dispatcher.cipher().keyId(), config.dispatchTimeout().toMillis(), providers, bypassed);
+    }
+
+    // R-STA-9: the versions of the extension's build and of Keycloak, which the proxy's preflight compares (R-STA-10)
+    static NodeReport.Facts facts(String keyId, long dispatchTimeoutMillis, Map<String, List<String>> providers, List<String> bypassed) {
+        return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, keyId, dispatchTimeoutMillis, providers, bypassed);
     }
 
     private void send(NodeReport report) {

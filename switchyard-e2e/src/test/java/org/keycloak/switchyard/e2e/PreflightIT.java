@@ -31,8 +31,9 @@ import org.keycloak.switchyard.common.DatabaseFacts.WorkflowReason;
 /**
  * The extension's preflight endpoint reports the facts that a cluster's database holds on both versions (T-146, T-183, R-PRE-5, R-PRE-6, R-PRE-8,
  * R-PRE-10, R-PRE-14, A-64),
- * and the proxy's preflight check refuses a wake while an extension of another Switchyard release runs, and warns of a workflow
- * without blocking the cutover (T-147, scenario steps 1 and 3, R-PRE-1 … R-PRE-4, R-STA-10).
+ * and the proxy's preflight check warns of a workflow without blocking the cutover (T-147, scenario step 3, R-PRE-1 … R-PRE-4);
+ * the refusal of another Switchyard release (R-STA-10) is verified by the proxy's {@code PreflightTest} and the extension's
+ * {@code NodeReporterTest} (D-299).
  */
 class PreflightIT {
 
@@ -89,27 +90,6 @@ class PreflightIT {
     }
 
     @Test
-    void anExtensionOfAnotherReleaseRefusesAWakeAndShowsAsAnErrorInThePreflight() {
-        ProxyNode proxy = environment.proxy();
-        assertFalse(hasError(proxy.preflight(), "VERSION_MISMATCH"), "the unmodified environment has no mismatch");
-        KeycloakNode other = environment.startBlueNodeWithExtensionVersion("0.0.1");
-        try {
-            Await.until(Duration.ofMinutes(2), "the preflight reports the other release as an error", () -> hasError(proxy.preflight(), "VERSION_MISMATCH"));
-            HttpResponse<String> wake = proxy.captureResponse("RECORDING");
-            assertEquals(409, wake.statusCode(), wake.body());
-            JsonNode refusal = readTree(wake.body());
-            assertEquals("VERSION_MISMATCH", refusal.get("code").asText());
-            assertTrue(refusal.get("reason").asText().contains("0.0.1") && refusal.get("reason").asText().contains(proxy.status().get("proxyVersion").asText()),
-                    "the refusal names both versions: " + wake.body());
-            assertFalse(refusal.get("next").asText().isBlank());
-        } finally {
-            environment.stopNode(other);
-        }
-        Await.until(Duration.ofMinutes(3), "the stopped node's report is gone", () -> !hasError(proxy.preflight(), "VERSION_MISMATCH"));
-        assertEquals(200, proxy.captureResponse("RECORDING").statusCode());
-    }
-
-    @Test
     void aWorkflowThatCouldRunTwiceWarnsNamingRealmAndWorkflowAndTheCutoverProceeds() {
         ProxyNode proxy = environment.proxy();
         KeycloakNode node = environment.blueNode();
@@ -153,14 +133,6 @@ class PreflightIT {
             }
         }
         return false;
-    }
-
-    private static JsonNode readTree(String body) {
-        try {
-            return MAPPER.readTree(body);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     @Test

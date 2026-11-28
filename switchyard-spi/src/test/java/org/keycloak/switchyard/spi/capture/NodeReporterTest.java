@@ -4,8 +4,11 @@ package org.keycloak.switchyard.spi.capture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.keycloak.common.Version;
+import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.NodeReport.CacheCluster;
 import org.keycloak.switchyard.common.NodeReport.View;
 import org.keycloak.switchyard.spi.capture.NodeReporter.Membership;
@@ -31,5 +34,14 @@ class NodeReporterTest {
         assertEquals(own, NodeReporter.cacheClusters(null, 90, MEMBER));
         assertEquals(own, NodeReporter.cacheClusters(List.of(new Row("old-0", "blue", 10L)), 90, MEMBER));
         assertEquals(List.of(), NodeReporter.cacheClusters(List.of(), 90, new Membership("local", null, new View(null, List.of("local")))));
+    }
+
+    // R-STA-9, R-STA-10: the proxy refuses a node of another release by this version
+    @Test
+    void theFactsCarryTheVersionOfTheExtensionsBuild() {
+        NodeReport.Facts facts = NodeReporter.facts("key", 300, Map.of(), List.of());
+
+        assertEquals(System.getProperty("switchyard.build-version"), facts.switchyardVersion());
+        assertEquals(Version.VERSION, facts.keycloakVersion());
     }
 }

@@ -205,7 +205,7 @@ Those that do are under their requirement.
 | `R-STA-1`, `R-STA-7`, `R-STA-18`, `R-STA-23` | `StatusTest`, `StatusWritesTest`; the Keycloak versions: `OperatingIT` |
 | `R-STA-2` … `R-STA-5`, `R-STA-8`, `R-STA-12`, `R-STA-13`, `R-STA-19`, `R-STA-20` | `StatusPageTest` (no secret needed, the fields, escaped values, the headers, no version, error or control, the refresh, the logo, the verdicts, the minimal page) |
 | `R-STA-6`, `R-STA-9` | `ReadinessTest`, `StatusPageTest`, `OperatingIT` |
-| `R-STA-10` | `PreflightTest`, `PreflightIT` steps 1 and 3 |
+| `R-STA-10` | `PreflightTest` (the refusal), `NodeReporterTest` and `SwitchyardTest` (the version the extension reports is the version of its build, `D-299`) |
 | `R-STA-11` | `AdviceTest` (the advice per state), `StatusPageTest` |
 | `R-STA-14`, `R-STA-15` | `ReferencePageTest` (the codes against the reference page), the refusal tests of each endpoint |
 | `R-STA-16`, `R-STA-17` | `StateFileTest` (timeline, its limit and clearing), `FileStateStoreTest`, `OperatingIT` |
