@@ -17,7 +17,8 @@ The end-to-end change of `FederatedUsersIT` in T-268 runs in the main loop.
 The tasks are approved.
 T-272 is done: the operations guide sizes the heap at about 1.6 times `switchyard.queue.memory-size` per cluster.
 T-267 is done: the spill keeps counters and the headers of its first two unread records, and a record's header carries its size and time of acceptance as associated data.
-Next: T-271, then T-268.
+T-271 is done: a node's report removes the stale reports of its cluster, and reading the status changes nothing.
+Next: T-268.
 
 ## Tasks
 
@@ -40,7 +41,7 @@ Next: T-271, then T-268.
   Prerequisites: T-269, as both change the store.
   Done when: the plan's `DeliveryTest` and `InMemoryEventStoreTest` cases for `R-PRX-108` pass, `Deliverer` holds no map per batch, no code calls the dropped methods, and the full verify is green.
 
-- [ ] **T-271 The node reports removed on arrival.**
+- [x] **T-271 The node reports removed on arrival.**
   `NodeReports.put` removes the reports of gone nodes of the reporting node's cluster, with the log line, and `summary` only reads (`R-STA-26`, `D-288`); the release notes' Fixes line.
   Done when: the plan's `NodeReportsTest` cases pass, and the full verify is green.
 

@@ -188,6 +188,36 @@ class NodeReportsTest {
     }
 
     @Test
+    void aNodeRestartedUnderANewNameIsRemovedByTheNextReportWithoutASummary() {
+        unit.put(viewed("pod-1", "kc", "v1", List.of("pod-1", "pod-2"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("pod-2", "kc", "v1", List.of("pod-1", "pod-2"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        unit.put(viewed("pod-2", "kc", "v1", List.of("pod-1", "pod-2"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        unit.put(viewed("pod-2", "kc", "v2", List.of("pod-2", "pod-3"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("pod-3", "kc", "v2", List.of("pod-2", "pod-3"), CaptureState.RECORDING, List.of()));
+
+        assertEquals(List.of("pod-2", "pod-3"), unit.reports(ClusterName.BLUE).stream().map(e -> e.report().nodeName()).toList());
+    }
+
+    @Test
+    void summaryChangesNoReportAndReturnsTheSameTwice() {
+        unit.put(viewed("before-restart", null, null, List.of("before-restart"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("left", "kc", "v1", List.of("n1"), CaptureState.RECORDING, List.of()));
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING, List.of()));
+        clock.now = clock.now.plusMillis(1500);
+        var before = unit.reports(ClusterName.BLUE);
+
+        var first = unit.summary(ClusterName.BLUE);
+        assertEquals(before, unit.reports(ClusterName.BLUE));
+        assertEquals(first, unit.summary(ClusterName.BLUE));
+        assertEquals(before, unit.reports(ClusterName.BLUE));
+        assertEquals(List.of("kc"), first.stream().map(CacheClusterSummary::name).toList());
+    }
+
+    @Test
     void aCacheClusterOfTheDatabaseWithoutAReportIsNeverReported() {
         unit.put(viewed("n1", "kc", "v1", List.of("n1"), CaptureState.RECORDING,
                 List.of(new NodeReport.CacheCluster("kc", List.of("n1")), new NodeReport.CacheCluster("silent", List.of("s2", "s1")))));

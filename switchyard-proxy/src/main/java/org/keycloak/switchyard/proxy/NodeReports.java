@@ -61,10 +61,15 @@ public class NodeReports {
         var stored = new Stored(report, clock.instant(), Math.max(0, tookMillis));
         if (latest.putIfAbsent(key, stored) == null) {
             LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
-            return;
+        } else {
+            latest.computeIfPresent(key, (k, old) -> report.sentAt() < old.report().sentAt() ? old : stored);
+            LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
         }
-        latest.computeIfPresent(key, (k, old) -> report.sentAt() < old.report().sentAt() ? old : stored);
-        LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
+        for (Entry gone : plan(reports(report.cluster())).removed()) {
+            // only the report the plan saw, so a report that arrived meanwhile stays
+            latest.computeIfPresent(new Key(report.cluster(), gone.report().nodeName()), (k, v) -> v.report() == gone.report() ? null : v);
+            LOG.infof("Node %s of %s no longer belongs to its cache cluster, its report is removed", gone.report().nodeName(), report.cluster());
+        }
     }
 
     public List<Entry> reports(ClusterName cluster) {
@@ -81,31 +86,29 @@ public class NodeReports {
                 .toList();
     }
 
-    /**
-     * How the nodes of each cache cluster of the cluster record (R-CAP-16, R-CAP-17), sorted by name, a node without a transport last.
-     * A node that no reporting node of its cache cluster lists any more has left it, and a cache cluster that the database no longer lists is gone:
-     * their reports are removed.
-     */
-    public List<CacheClusterSummary> summary(ClusterName cluster) {
-        List<Entry> entries = reports(cluster);
+    /** The reports of the groups that the status shows and those that {@link #put} removes, by the rules of the status (R-CAP-16, R-STA-26). */
+    private record Plan(List<List<Entry>> groups, List<Entry> removed) {
+    }
+
+    private static Plan plan(List<Entry> entries) {
         var live = entries.stream().filter(e -> !e.silent()).map(Entry::report).toList();
 
-        var groups = new LinkedHashMap<String, List<Entry>>();
+        var byName = new LinkedHashMap<String, List<Entry>>();
         for (Entry e : entries) {
             String name = e.report().cacheCluster();
-            groups.computeIfAbsent(name == null ? "\0" + e.report().nodeName() : "n:" + name, k -> new ArrayList<>()).add(e);
+            byName.computeIfAbsent(name == null ? "\0" + e.report().nodeName() : "n:" + name, k -> new ArrayList<>()).add(e);
         }
 
-        var summaries = new ArrayList<CacheClusterSummary>();
-        var known = new LinkedHashSet<String>();
-        for (List<Entry> group : groups.values()) {
+        var groups = new ArrayList<List<Entry>>();
+        var removed = new ArrayList<Entry>();
+        for (List<Entry> group : byName.values()) {
             String name = group.get(0).report().cacheCluster();
             var liveGroup = group.stream().filter(e -> !e.silent()).map(Entry::report).toList();
             // without a cache cluster, no view names the node, so another live node of the cluster replaces it, such as after a restart under a new name
             if (name == null && liveGroup.isEmpty() && !live.isEmpty()
                     || name != null && liveGroup.isEmpty()
                     && live.stream().anyMatch(r -> !r.sharedDatabase().isEmpty() && r.sharedDatabase().stream().noneMatch(c -> name.equals(c.name())))) {
-                group.forEach(e -> evict(cluster, e));
+                removed.addAll(group);
                 continue;
             }
             if (name != null && !liveGroup.isEmpty()) {
@@ -114,13 +117,31 @@ public class NodeReports {
                 var kept = new ArrayList<Entry>();
                 for (Entry e : group) {
                     if (e.silent() && !inView.contains(e.report().nodeName())) {
-                        evict(cluster, e);
+                        removed.add(e);
                     } else {
                         kept.add(e);
                     }
                 }
                 group = kept;
             }
+            groups.add(group);
+        }
+        return new Plan(groups, removed);
+    }
+
+    /**
+     * How the nodes of each cache cluster of the cluster record (R-CAP-16, R-CAP-17), sorted by name, a node without a transport last.
+     * A node that no reporting node of its cache cluster lists any more has left it, and a cache cluster that the database no longer lists is gone:
+     * the summary leaves them out and the next report of a node of the cluster removes their reports.
+     */
+    public List<CacheClusterSummary> summary(ClusterName cluster) {
+        List<Entry> entries = reports(cluster);
+        var live = entries.stream().filter(e -> !e.silent()).map(Entry::report).toList();
+
+        var summaries = new ArrayList<CacheClusterSummary>();
+        var known = new LinkedHashSet<String>();
+        for (List<Entry> group : plan(entries).groups()) {
+            String name = group.get(0).report().cacheCluster();
             if (name != null) {
                 known.add(name);
             }
@@ -139,11 +160,6 @@ public class NodeReports {
 
         summaries.sort(Comparator.comparing(CacheClusterSummary::name, Comparator.nullsLast(Comparator.naturalOrder())));
         return summaries;
-    }
-
-    private void evict(ClusterName cluster, Entry entry) {
-        latest.remove(new Key(cluster, entry.report().nodeName()));
-        LOG.infof("Node %s of %s no longer belongs to its cache cluster, its report is removed", entry.report().nodeName(), cluster);
     }
 
     private static List<String> members(NodeReport report) {
