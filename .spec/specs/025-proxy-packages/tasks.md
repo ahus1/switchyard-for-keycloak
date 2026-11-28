@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: tasks
 
-Status: done, awaiting acceptance.
+Status: draft, T-283 and T-284 added after T-282 for the first round of capture reports in the state; awaiting review.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
@@ -25,7 +25,8 @@ After T-280, the maintainer asked for one metrics class per package instead of `
 The maintainer approved the revision.
 T-281 is done: five metrics classes, one per package, register their meters, `ProxyMetrics` keeps the build info, and `ProxyCounters` is gone; the check of the rendered names moved to `QueueMetricsTest`, as the plan now says; the full verify took 6:06 with 584 proxy tests.
 T-282 is done: the code map lists each metrics class in its package and names `CaptureRounds` as the example of an interface in `common`, the verification table of `observability.md` names each meter class's test, and `R-DEV-23` and `D-293` in the developer guide follow the revision; no living document names `ProxyCounters`, and the release notes need no line, as the metric names do not change.
-Next: the maintainer's acceptance.
+After T-282, the maintainer asked that `CaptureMonitor` tell the state store when the first round of capture reports is done and that the freeze own its readiness check; the spec, the plan, `D-294` and `D-295` are revised, and T-283 and T-284 implement and review it.
+Next: the maintainer's review of the revision, then T-283.
 Open questions: none.
 
 ## Tasks
@@ -73,3 +74,14 @@ Open questions: none.
   The code map's table and its example of an interface in `common`; the verification table of `observability.md`; `R-DEV-23` and `D-293` as folded into `developer-guide.md`; a search for `ProxyCounters` and `ProxyMetrics` in the living documents.
   Prerequisites: T-281.
   Done when: no living document names `ProxyCounters`, `dev/ci.sh docs lint` passes, and the spec, plan and tasks are done and awaiting acceptance.
+
+- [ ] **T-283 The first round of capture reports in the state.**
+  `State.captureRoundDone`, never written to the state file, with `captureDecided()`, and `StateStore.captureRoundDone()` in `FileStateStore` and `InMemoryStateStore`; `CaptureMonitor` calling it on a worker thread once the round and its adoption are done; `WriteGate` deciding from one snapshot of the state; `FreezeReadiness` named "write freeze decided" instead of `CaptureReadiness`; `CaptureRounds` gone (`D-294`, `D-295`).
+  `FileStateStoreTest` gains the test of the plan's tests.
+  Prerequisites: T-282.
+  Done when: no class refers to `CaptureRounds` or `CaptureReadiness`, `CaptureAdoptionTest`, `LifecycleTest` and `ArchitectureTest` pass unchanged, `/q/health/ready` lists "write freeze decided", the proxy's test count is 585, and the full verify is green.
+
+- [ ] **T-284 Closing review of the second revision.**
+  The documents of the plan's documentation for the first round in the state; a search for `CaptureRounds`, `CaptureReadiness` and "first capture reports in" in the living documents.
+  Prerequisites: T-283.
+  Done when: no living document names `CaptureRounds` or `CaptureReadiness`, `dev/ci.sh docs lint` passes, and the spec, plan and tasks are done and awaiting acceptance.

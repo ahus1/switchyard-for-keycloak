@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability
 
-Status: done, awaiting acceptance.
+Status: draft, revised after T-282 for the first round of capture reports in the state (`D-294`, `D-295`); awaiting review.
 
 ## Goal
 
@@ -60,9 +60,9 @@ These come from a count of the imports between the classes as they are today; th
 - `ProxyReadiness` splits into three readiness checks, one per capability, as SmallRye Health is ready only when every check is (user input):
   - `state`: the state file is read;
   - `routing`: the public routes serve;
-  - `ingestion`: the capture state is known from the state file, or each cluster has answered or failed its first capture report (`R-PRX-100`), which reads `state`;
+  - `freeze`: the freeze knows whether to refuse writes, as the capture state is known from the state file, or each cluster has answered or failed its first capture report (`R-PRX-100`); the freeze is the only reason the proxy waits for that round, so it owns the check, which reads only `state` (user input, after T-282);
   - the status of `/q/health/ready` stays the same; its JSON lists three named checks instead of one, which no test, doc or deployment reads;
-  - the capture check keeps its `TODO` to require the first round also with a state file, which would end its read of `state`; that change of behaviour is not part of this feature.
+  - with a state file, the check needs no round of reports, as today; the `TODO` to require the round also then is dropped (user input, after T-282).
 - `state` and `ingestion` stay apart: their only import back from `state` comes from `ProxyReadiness`, which splits, and `LifecycleRecorder`, which composes and goes to the root package; after that `ingestion` imports `state` and not the reverse.
 - The restructurings that the rules need, each a move without a change of behaviour:
   - `ProxyMetrics` is called by the capabilities and reads every capability for its gauges; it splits into one metrics class per package, which registers the meters of that package and which the package's classes call, so no capability counts through the root package (user input, after T-280, replacing an interface in `common` that `ProxyMetrics` implemented);
@@ -70,7 +70,7 @@ These come from a count of the imports between the classes as they are today; th
   - `CutoverCheck`'s and `CutoverRun`'s other uses of the status and the advice follow from these.
 - Two cycles between capabilities would remain after these moves, both through `CaptureMonitor`; each hangs on one member, so a record move and an interface break them:
   - `ingestion` and `routing`: `CutoverCheck` uses only the record `CaptureMonitor.Observed`, which moves to `common`; `Ingestion`'s call of `CutoverRun.entering()` then stays one-way;
-  - `freeze` and `ingestion`: `WriteGate` calls only `CaptureMonitor.firstRoundDone()`, which becomes the interface `CaptureRounds` in `common` that `CaptureMonitor` implements; `CaptureMonitor`'s read of `OperatorRules.hash()` then stays one-way;
+  - `freeze` and `ingestion`: `WriteGate` calls only `CaptureMonitor.firstRoundDone()`; `CaptureMonitor` tells the state store instead when the first round is done, and the freeze reads it from the state, so `CaptureMonitor`'s read of `OperatorRules.hash()` stays one-way (user input, after T-282, replacing an interface `CaptureRounds` in `common` that `CaptureMonitor` implemented);
   - with these, the capability packages import each other without a cycle, and the ArchUnit test also checks that they stay free of cycles.
 - `InMemoryEventStore` implements the ingestion rules (`R-PRX-24`, `R-PRX-25`, `R-PRX-27`, `R-PRX-82` to `R-PRX-84`) inside the queue, so it stays in `queue`; whether the rules move out of it belongs to a separate decision.
 - A type that crosses a package becomes `public`, and so do its members that the other package uses; a member that only a test reads stays package-private, with the test in the same package.

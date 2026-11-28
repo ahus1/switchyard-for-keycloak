@@ -1,6 +1,6 @@
 # 025 Proxy packages by capability: technical plan
 
-Status: done, awaiting acceptance.
+Status: draft, revised after T-282 for the first round of capture reports in the state (`D-294`, `D-295`); awaiting review.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 Decisions continue at `D-291` and go into [decisions.md](../../decisions.md) once accepted.
@@ -9,6 +9,8 @@ Decisions continue at `D-291` and go into [decisions.md](../../decisions.md) onc
 
 After T-280, the maintainer asked for one metrics class per package instead of `ProxyCounters` (user input); the spec's ideas for the plan and `R-DEV-23` say so, and `D-293` changes with them.
 The ID stays, as neither the decision nor the feature was accepted or pushed.
+
+After T-282, the maintainer asked that `CaptureMonitor` tell the state store when the first round of capture reports is done, and that the freeze, which is the only reason to wait for it, own the readiness check (user input); the spec's ideas for the plan say so, `D-294` and `D-295` change with them under their IDs, and the check's `TODO` is dropped.
 
 ## Versions
 
@@ -23,22 +25,22 @@ The packages below `org.keycloak.switchyard.proxy`, with the imports allowed bet
 
 | Package | Classes | May import |
 |---|---|---|
-| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, and the new `CaptureRounds`, `ObservedCapture` and `Blocker` | no package of the proxy |
+| `common` | `KeycloakPath`, `Mode`, `StatusCode`, `QueuedBatch`, `ClusterVersions`, `CacheClusterSummary`, `Sequencer`, `ReadinessMonitor`, `HttpClients`, `SwitchyardConfig`, `UnknownOptions`, `RateLimitedLog`, `BearerAuth`, `BearerCaller`, `Tracing`, and the new `ObservedCapture` and `Blocker` | no package of the proxy |
 | `state` | `StateStore`, `FileStateStore`, `InMemoryStateStore`, `Timeline`, and the new `StateReadiness` and `StateMetrics` | `common` |
 | `queue` | `SwitchyardEventStore`, `InMemoryEventStore`, `Deliverer`, `DeliveryWorker`, `FailedBatch`, `SegmentFiles`, `SpillCipher`, `SpillDirectory`, `SpillPayload`, `SpillCorruptException`, `ShutdownReport`, `TargetStats`, `ParkedKeyResync`, and the new `QueueMetrics` | `common`, `state` |
-| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, and the new `FreezeMetrics` | `common`, `state` |
+| `freeze` | `WriteGate`, `WriteRules`, `ScimMembersPatch`, `WriteStats`, `OperatorRules`, and the new `FreezeMetrics` and `FreezeReadiness` | `common`, `state` |
 | `routing` | `PublicRoutes`, `Routing`, `Markers`, `ForwardedParser`, `TrustedProxies`, `ExtensionPaths`, `RequestHold`, `CutoverCheck`, `CutoverRun`, and the new `Cutover`, `ForcedCutover`, `RoutingReadiness` and `RoutingMetrics` | `common`, `state`, `queue`, `freeze` |
-| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, and the new `CaptureReadiness` and `IngestionMetrics` | `common`, `state`, `queue`, `freeze`, `routing` |
+| `ingestion` | `Ingestion`, `InMemorySequencer`, `CaptureMonitor`, `NodeReports`, and the new `IngestionMetrics` | `common`, `state`, `queue`, `freeze`, `routing` |
 | the root package | `ManagementRoutes`, `Preflight`, `StatusResponse`, `Advice`, `StateBeans`, `LifecycleRecorder`, `ProxyMetrics` | every package |
 
-`ProxyReadiness` is gone; its three parts are `StateReadiness`, `RoutingReadiness` and `CaptureReadiness`.
+`ProxyReadiness` is gone; its three parts are `StateReadiness`, `RoutingReadiness` and `FreezeReadiness`.
 
 ### Restructurings
 
 Each keeps the behaviour, and each is made in the one package before the move (`D-297`):
 
 - `ProxyCounters`, an interface of the eight methods that the capabilities call on `ProxyMetrics`: `received`, `receivedParked`, `attempt`, `replicated`, `held`, `writeRefused`, `writeUnknown` and `slotUsed`; `ProxyMetrics` implements it, and `WriteGate`, `RequestHold`, `Deliverer` and `Ingestion` inject the interface; T-274 built it, and T-281 replaces it with the metrics per package below (`D-293`).
-- `CaptureRounds`, an interface with `firstRoundDone()`; `CaptureMonitor` implements it, and `WriteGate` injects the interface (`D-294`).
+- `CaptureRounds`, an interface with `firstRoundDone()`; `CaptureMonitor` implements it, and `WriteGate` injects the interface; T-274 built it, and T-283 replaces it with the first round in the state below (`D-294`).
 - The nested records move out and become top-level, with the same components, so the status JSON does not change (`D-294`):
   - `CaptureMonitor.Observed` becomes `ObservedCapture` in `common`;
   - `Advice.Blocker` becomes `Blocker` in `common`;
@@ -46,7 +48,19 @@ Each keeps the behaviour, and each is made in the one package before the move (`
 - `ProxyReadiness` splits into three `@Readiness` beans (`D-295`):
   - `StateReadiness`, named "state read": the state file is read;
   - `RoutingReadiness`, named "public routes serving": the public routes serve;
-  - `CaptureReadiness`, named "first capture reports in": the capture state is in the state file, or each cluster has answered or failed its first capture report; it keeps the `TODO` to require the first round also with a state file.
+  - `CaptureReadiness`, named "first capture reports in": the capture state is in the state file, or each cluster has answered or failed its first capture report; T-275 built it with a `TODO` to require the first round also with a state file, and T-283 replaces it with `FreezeReadiness` below and drops the `TODO`.
+
+### The first round of capture reports in the state
+
+`CaptureMonitor` tells the state store when every cluster has answered or failed its first capture report and the adoption that followed has run, and the freeze and its readiness read it from the state (`D-294`, `D-295`):
+
+- `StateStore.State` gains the component `captureRoundDone`, which is `false` at each start and is never written to the state file, so a restart waits for a new round, as today; a constructor without it keeps the callers that build a `State` unchanged, and each `with…` method carries it over.
+- `State.captureDecided()` is `capture != null || captureRoundDone`: the proxy knows whether to freeze, either from the state file or from the round; after a round that adopted nothing, such as a sleeping `BLUE` before `GREEN` exists, `capture` stays `null` and the freeze does not hold (`R-PRX-100`).
+- `StateStore.captureRoundDone()` sets it in memory, without a write to the file, and only once; `FileStateStore` and `InMemoryStateStore` implement it under their lock.
+- `CaptureMonitor` keeps its flag per cluster and calls `captureRoundDone()` on the store when the last cluster's first report and its adoption have completed, on a worker thread like the adoption, as the store's lock may wait for a write of the file; `firstRoundDone()` becomes private.
+- `WriteGate` reads one snapshot, `State state = modes.current()`, and decides `recording = state.capture() == RECORDING || !state.captureDecided()`; reading the capture state and the round from one snapshot also ends a narrow window of today's two reads, in which an adoption of `RECORDING` between them let a write through as if no cluster recorded.
+- `FreezeReadiness` in `freeze`, named "write freeze decided", is ready when the state is read and `captureDecided()`; it replaces `CaptureReadiness`, and the status of `/q/health/ready` stays the same.
+- `CaptureRounds` is gone, so `common` holds no interface that stands for another package.
 
 ### Metrics per package
 
@@ -101,7 +115,9 @@ Each keeps the behaviour, and each is made in the one package before the move (`
   - the capability packages are free of cycles;
   - a test class named after a main class, such as `WriteGateTest`, sits in that class's package (`R-DEV-27`).
 - No test changes its assertions; the `@QuarkusTest` classes in the subpackages start the same application.
-- Expected test count: the 578 of the proxy module plus the rules of `ArchitectureTest`.
+- With the first round in the state: `CaptureAdoptionTest` keeps verifying the freeze and the readiness before and after the round (`R-PRX-100`); `FileStateStoreTest` gains one test that the round is kept across the store's changes, such as a change of mode, and is `false` again after the file is read anew.
+  The window of the two reads is not reproducible in a test; one snapshot ends it by construction, and the review of `WriteGate` checks that it reads the state once.
+- Expected test count: the 578 of the proxy module plus the rules of `ArchitectureTest`; after the metrics split 584, and after the first round in the state 585.
 
 ## Documentation
 
@@ -111,6 +127,7 @@ Each keeps the behaviour, and each is made in the one package before the move (`
 - `docs/release-notes/0.3.0.md`: one line under Upgrading that the proxy's log categories now include the capability's package, such as `org.keycloak.switchyard.proxy.freeze.WriteGate`.
 - The other citations of moved or renamed types in the specs and the code comments, found by a search for each class name of the table.
 - With the metrics per package: the code map's table and its example of an interface in `common`, which names `CaptureRounds` instead of `ProxyCounters`; the verification table of `observability.md`, which names the test of each meter's class; `R-DEV-23` and `D-293` as folded into `developer-guide.md`.
+- With the first round in the state: the code map's table, without `CaptureRounds` and `CaptureReadiness` and with `FreezeReadiness`, and its sentence on an interface in `common`, which then names the state store as the place for a fact that two packages read; the code homes of `write-freeze.md`, `ingestion-and-nodes.md` and `state-and-status.md`; `D-294` and `D-295` as folded into `developer-guide.md`.
 
 ## Decisions
 
@@ -126,11 +143,13 @@ Each keeps the behaviour, and each is made in the one package before the move (`
   Why: a contributor finds a capability's meters beside its code, a capability counts without an interface standing for the root package, and the gauges read only their own package (user input, after T-280).
   Rejected: the interface `ProxyCounters` in `common` that `ProxyMetrics` implemented, which T-274 built and which kept every meter in the root package; `ProxyMetrics` in `common`, which would import every capability for its gauges; a common abstract base class, whose shared part is the registry and one tag.
   Revisit: if a meter's name or tags need to be checked across packages beyond the rendered names of `QueueMetricsTest`.
-- `D-294` The two cycles through `CaptureMonitor` and the imports of nested records of the root package end by moving the records to the package that builds them or to `common`, and by `CaptureRounds` in `common`.
-  Why: each import hangs on one record or one method, so a move or an interface of one method ends it (user input).
-  Rejected: an interface for `CutoverRun.entering()`, which the record's move makes unnecessary.
-- `D-295` The readiness splits into one check per capability, with the names of the parts of today's one name.
-  Why: SmallRye Health is ready only when every check is, so the status of `/q/health/ready` does not change, and no class of the root package needs to read three capabilities for it (user input).
+- `D-294` The two cycles through `CaptureMonitor` and the imports of nested records of the root package end by moving the records to the package that builds them or to `common`, and by `CaptureMonitor` telling the state store when the first round of capture reports is done.
+  Why: each import hangs on one record or one method; the round is a fact about the proxy's state, which the freeze reads with the capture state in one snapshot, so no interface stands for `ingestion` and the freeze cannot see a round without the adoption that ended it (user input, after T-282).
+  Rejected: the interface `CaptureRounds` in `common` that `CaptureMonitor` implemented, which T-274 built and which read the round apart from the capture state; an interface for `CutoverRun.entering()`, which the record's move makes unnecessary; writing the round to the state file, which a restart must not trust.
+- `D-295` The readiness splits into one check per capability, with the names of the parts of today's one name; the check of the first round of capture reports belongs to the freeze, named "write freeze decided".
+  Why: SmallRye Health is ready only when every check is, so the status of `/q/health/ready` does not change, and no class of the root package needs to read three capabilities for it (user input); the freeze is the only reason the proxy waits for the round (`R-PRX-100`), so its check says why the proxy is not ready (user input, after T-282).
+  Rejected: `CaptureReadiness` in `ingestion`, which T-275 built; requiring the round also with a state file, which the check's `TODO` proposed and which the freeze does not need.
+  Revisit: if something other than the freeze needs the round.
 - `D-296` A test class goes to the package of the capability it verifies, `@QuarkusTest` classes included; the root test package keeps the tests of the root package's classes and the support that several packages use.
   Why: a contributor finds a capability's tests beside its code, and most tests reach package-private members of their capability.
   Rejected: keeping every `@QuarkusTest` in the root package, which leaves most tests away from their code.
@@ -145,7 +164,7 @@ Each keeps the behaviour, and each is made in the one package before the move (`
 | `R-DEV-24`, `R-DEV-25` | `ArchitectureTest`, each rule shown to fail once on a temporary edit, such as an import of `ManagementRoutes` from `state`, with its message naming both classes and the code map |
 | `R-DEV-26`, `R-DEV-29` | The review of `docs/development/code-map.md` |
 | `R-DEV-27` | `ArchitectureTest`: a test named after a main class sits in its package; the review of the support classes |
-| `R-DEV-28` | The full verify with the same tests and assertions as before the move, and the proxy's test count; `LifecycleTest` and `CaptureAdoptionTest` for the status of `/q/health/ready`; `ManagementMetricsTest` and `ProxyMetricsTest` for the metric names, also after the metrics split; `StatusTest` for the status JSON |
+| `R-DEV-28` | The full verify with the same tests and assertions as before the move, and the proxy's test count; `LifecycleTest` and `CaptureAdoptionTest` for the status of `/q/health/ready`; `ManagementMetricsTest` and `ProxyMetricsTest` for the metric names, also after the metrics split; `StatusTest` for the status JSON; `CaptureAdoptionTest` and `FileStateStoreTest` for the first round in the state |
 | `R-DEV-30` | The review of the operations guide, the reference and the release notes; the docs job |
 
 ## Risks
