@@ -133,7 +133,7 @@ Out of scope:
   Revisit: if a persistent store is planned again (`D-206`) and needs the hold keys in its index.
 - **R-PRX-66** WHILE the mode is draining, WHEN a request to one of Keycloak's administrative APIs names a user or a session in its path, in any form that Keycloak resolves (`R-PRX-58`), THE proxy SHALL hold it as `R-PRX-19` does for that user or session:
   - the admin API and the realm's admin extensions, such as the admin console's `ui-ext` and attack detection: every pair of segments `users/{id}` below `/admin/realms/{realm}/`, and `/admin/realms/{realm}/sessions/{id}`;
-  - the admin API v2, `/admin/api/{realm}/…`, once a supported version gives it a resource for users or sessions, which 26.6.4, 26.7.5 and 26.8.2 do not (`A-73`);
+  - the admin API v2, `/admin/api/{realm}/…`, by the same pairs of segments `users/{id}` and `sessions/{id}` below the realm, so that a later version's resource for users or sessions is held without a change, although 26.6.4, 26.7.5 and 26.8.2 have none (`A-73`; user input: hold it now);
   - the SCIM API's `/realms/{realm}/scim/v2/Users/{id}`.
 
   Why every pair `users/{id}` and not a list of endpoints: the admin API, the admin console's `ui-ext`, attack detection and an extension's own endpoints all name a user this way, and a segment such as `count` after `users` names no user of a batch (`D-212`).

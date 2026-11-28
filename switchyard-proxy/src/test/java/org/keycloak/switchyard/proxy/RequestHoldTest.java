@@ -227,6 +227,13 @@ class RequestHoldTest {
     }
 
     @Test
+    void adminApiV2PathsNameTheirUserAndSession() {
+        assertEquals(Set.of("u:U1"), RequestHold.adminKeys("/admin/api/r/users/U1"));
+        assertEquals(Set.of("s:S1"), RequestHold.adminKeys("/admin/api/r/sessions/S1"));
+        assertEquals(Set.of(), RequestHold.adminKeys("/admin/api/r/clients/C1"));
+    }
+
+    @Test
     void adminPathsNameEachUserOfSeveralPairs() {
         assertEquals(Set.of("u:A", "u:B"), RequestHold.adminKeys("/admin/realms/r/users/A/x/users/B"));
     }
@@ -248,7 +255,7 @@ class RequestHoldTest {
     void otherPathsNameNothing() {
         for (String path : new String[] {
                 "/admin/realms/r/clients/x", "/admin/realms/r/users", "/admin/realms/r/users/", "/admin/realms/r",
-                "/admin/api/r/users/U1", "/realms/r/users/U1", "/realms/r/protocol/openid-connect/token", "/admin/realms/r/users/%zz"}) {
+                "/realms/r/users/U1", "/realms/r/protocol/openid-connect/token", "/admin/realms/r/users/%zz"}) {
             assertEquals(Set.of(), RequestHold.adminKeys(path), path);
         }
     }

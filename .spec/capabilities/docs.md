@@ -53,8 +53,8 @@ Out of scope:
   Rejected: a group of its own, such as `io.github.ahus1.switchyard`, until Keycloak adopts it, which needs a second rename then.
   Revisit: if Keycloak decides not to adopt Switchyard.
 - **R-DOC-33** THE README SHALL list the five limitations that matter most when judging Switchyard, with a link to the full list in the operations guide.
-- **R-DOC-57** (restated, 018) THE README's limitation of one proxy (`L-4`) SHALL say that the queue spills to disk, so it bridges a build of the new cluster that takes hours, sized from `switchyard.queue.max-size`, and that a restart still loses it; THE PRFAQ SHALL answer what happens while the new cluster is built for hours; and the feedback page's question on a lost queue SHALL also ask whether the defaults, `64M` in memory and `2G` in all, fit the time a build of the new cluster takes, and say that the spill is there.
-  The README does not say yet that the queue spills to disk (see the [report](#history)).
+- **R-DOC-57** (restated, 018) THE README's limitation of one proxy (`L-4`) SHALL stay short and need not mention the spill, because the queue spills to disk only to save memory, a restart still loses it, and so the README's description of what a restart loses holds; THE PRFAQ SHALL answer what happens while the new cluster is built for hours; and the feedback page's question on a lost queue SHALL also ask whether the defaults, `64M` in memory and `2G` in all, fit the time a build of the new cluster takes, and say that the spill is there.
+  Why: the spill bridges a build that takes hours, but it is no store; the README's reader needs to know only that a proxy restart loses the queue (user input, 023 review; was: the README says that the queue spills).
 
 ### SECURITY.md
 
@@ -90,7 +90,7 @@ Out of scope:
 - **R-DOC-23** THE operations guide SHALL say that the proxy stays in the traffic path after the upgrade until Switchyard is removed, and that the team that operates Keycloak owns it from the handover: its monitoring, its restarts and its removal.
   Why: a migration consultant hands the upgrade over, and an unowned proxy in the traffic path is a risk nobody watches.
 - **R-DOC-17** THE operations guide SHALL say how to remove Switchyard for good: let both clusters sleep, then take the extension and its options out of each Keycloak node; a sleeping cluster keeps no capture record in its database (`R-CAP-1`).
-  The guide still says that a small record of the capture state stays (see the [report](#history)).
+  The guide said that a small record of the capture state stays, which the code never did; it now says that a sleeping cluster keeps none.
 
 ### Operations guide: replication and the freeze
 
@@ -184,4 +184,4 @@ Those that do are under their requirement.
 - [018](../specs/018-queue-spill/spec.md) added the spill (`R-DOC-51` to `R-DOC-57`).
 - [020](../specs/020-slides/spec.md) named the docs' semantic anchors (`D-239`) and the project's name (`D-252`).
 - The move into this file restated `R-DOC-5`, `R-DOC-14`, `R-DOC-18`, `R-DOC-21`, `R-DOC-28`, `R-DOC-29`, `R-DOC-31` and `R-DOC-51` to what the docs say now, and `R-DOC-2` for the routing table that the architecture guide holds.
-  Two disagreements stay open: the README's `L-4` does not mention the spill (`R-DOC-57`), and the operations guide says a capture record stays after removal (`R-DOC-17`).
+  Two disagreements were open and are closed: the README's `L-4` needs no mention of the spill (`R-DOC-57`), and the operations guide now says a sleeping cluster keeps no capture record (`R-DOC-17`).

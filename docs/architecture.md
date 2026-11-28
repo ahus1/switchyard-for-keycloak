@@ -426,7 +426,7 @@ The proxy reads keys from the request, each as the extension names it in a batch
 | Any request with the `KEYCLOAK_IDENTITY` cookie | The user (`sub`) and the session (`sid`) of the cookie. |
 | The token, revocation, introspection and logout endpoints | The user and the session of the `refresh_token`, `token` or `id_token_hint` parameter. |
 | A request with `Authorization: Bearer` and a JWT of three parts | The user and the session of the token, so user info, the Account Console and custom REST endpoints are held. <!-- R-PRX-67 --> |
-| A path below `/admin/realms/{realm}/` or `/realms/{realm}/scim/v2/` | The user of each pair of segments `users/{id}` or `Users/{id}`, and the session of `sessions/{id}`, so the admin API, the Admin Console's `ui-ext`, the admin API v2, SCIM and an extension's own endpoints are held without a list per endpoint. <!-- R-PRX-66, D-212 --> |
+| A path below `/admin/realms/{realm}/`, `/admin/api/{realm}/` or `/realms/{realm}/scim/v2/` | The user of each pair of segments `users/{id}` or `Users/{id}`, and the session of `sessions/{id}`, so the admin API, the Admin Console's `ui-ext`, the admin API v2, SCIM and an extension's own endpoints are held without a list per endpoint. <!-- R-PRX-66, D-212 --> |
 | A token request with a `device_code` | The hash of the device code's single-use record, as the extension names the record in a batch. <!-- R-PRX-64 --> |
 | A token request with the CIBA grant | The realm: the store adds it to a batch's hold keys when the batch has a single-use record, as the poll's `auth_req_id` does not name the record that the extension captures. <!-- R-PRX-65, D-210 --> |
 

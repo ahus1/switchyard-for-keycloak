@@ -266,7 +266,7 @@ public class RequestHold {
 
     /**
      * The ordering keys that an admin, admin console or SCIM path names (R-PRX-58): {@code u:<id>} after each {@code users} segment
-     * below {@code admin/realms/{realm}/}, {@code s:<id>} for {@code admin/realms/{realm}/sessions/{id}} and {@code u:<id>} for
+     * below {@code admin/realms/{realm}/} or {@code admin/api/{realm}/}, {@code s:<id>} for {@code admin/realms/{realm}/sessions/{id}} (and the same below {@code admin/api}) and {@code u:<id>} for
      * {@code realms/{realm}/scim/v2/Users/{id}}; every form that Keycloak may resolve counts, a malformed path names nothing.
      */
     static Set<String> adminKeys(String path) {
@@ -279,7 +279,7 @@ public class RequestHold {
         }
         for (List<String> segments : forms) {
             int size = segments.size();
-            if (size >= 5 && segments.get(0).equals("admin") && segments.get(1).equals("realms")) {
+            if (size >= 5 && segments.get(0).equals("admin") && (segments.get(1).equals("realms") || segments.get(1).equals("api"))) {
                 for (int i = 3; i < size - 1; i++) {
                     if (segments.get(i).equals("users")) {
                         keys.add("u:" + segments.get(i + 1));

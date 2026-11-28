@@ -885,7 +885,7 @@ To remove Switchyard for good:
 4. Remove the rule that [blocks the extension's endpoints](#block-the-extensions-endpoints) once no node runs the extension.
 
 A sleeping cluster sends nothing, so there is nothing left to deliver.
-A small record of the capture state stays in Keycloak's database; Keycloak does not read it, and a later installation of Switchyard reads it as sleeping.
+A sleeping cluster keeps no record of the capture state in Keycloak's database, so removing the extension leaves nothing of it behind.
 
 ## Between upgrades
 
