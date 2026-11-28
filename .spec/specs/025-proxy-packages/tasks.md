@@ -1,0 +1,51 @@
+# 025 Proxy packages by capability: tasks
+
+Status: draft.
+
+Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the restructurings in the one package first, then the move, then the check, the docs and the closing review (`D-297`).
+A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes markdownlint, lychee and `CheckIds.java` instead.
+The coordinator then ticks the box, updates the handover, and commits.
+
+Every task follows the rules of the [001 tasks](../001-walking-skeleton/tasks.md): SPDX headers, only the tests the plan maps to the requirements it covers, and a stop with a report when the spec, the plan or a verified fact turns out to be wrong.
+No task changes a test's assertions; a test that fails after a task shows a change of behaviour, which is a stop with a report.
+The tasks run one after another, as each changes most of the proxy's files; T-274 … T-276 may go to a Sonnet sub-agent, and T-277 runs in the main loop, as its commit must hold only the move.
+
+## Handover
+
+The tasks are drafted for review.
+Next: T-274, once the tasks are approved.
+
+## Tasks
+
+- [ ] **T-274 The interfaces and the moved records, in the one package.**
+  `ProxyCounters` with the eight counting methods, implemented by `ProxyMetrics` and injected by `WriteGate`, `RequestHold`, `Deliverer` and `Ingestion` (`D-293`); `CaptureRounds` with `firstRoundDone()`, implemented by `CaptureMonitor` and injected by `WriteGate`; the top-level records `ObservedCapture`, `Blocker`, `Cutover` and `ForcedCutover` instead of `CaptureMonitor.Observed`, `Advice.Blocker`, `StatusResponse.Cutover` and `StatusResponse.ForcedCutover` (`D-294`).
+  Done when: no capability class of the plan's table refers to `ProxyMetrics` or to a nested type of `Advice`, `StatusResponse` or `CaptureMonitor` other than its own, `StatusTest` passes unchanged, and the full verify is green.
+
+- [ ] **T-275 The readiness split.**
+  `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` as three `@Readiness` beans with the plan's names instead of `ProxyReadiness`, `CaptureReadiness` with its `TODO` (`D-295`); the docs and the capability files that name `ProxyReadiness`.
+  Done when: `LifecycleTest`, `CaptureAdoptionTest` and `ReadinessTest` pass unchanged, `/q/health/ready` lists the three checks, and the full verify is green.
+
+- [ ] **T-276 The import check of the planned packages, before the move.**
+  A throwaway script under `dev/.generated/` that maps each main class to its package of the plan's table and reports each reference that the plan's allowed imports forbid, including references through fully qualified names and within one file.
+  Prerequisites: T-274, T-275.
+  Done when: the script reports no forbidden reference, or the task stops with the remaining ones; nothing is committed but the tasks' handover.
+
+- [ ] **T-277 The move.**
+  `git mv` of each main and test class to its package of the plan's tables, the package lines, the imports, and the visibility the compiler asks for, as the plan's section on the move says; nothing else (`D-296`, `D-297`, `R-DEV-23`, `R-DEV-27`, `R-DEV-28`, `R-DEV-30`).
+  Prerequisites: T-276.
+  Done when: `git show --stat -M` lists each moved file as a rename, the commit changes no line but package lines, imports and modifiers, its message lists each member that became `public` for a test alone, the proxy's test count is unchanged, and the full verify is green.
+
+- [ ] **T-278 `ArchitectureTest`.**
+  ArchUnit 1.5.1 in the root POM's properties and the proxy's test scope (`D-291`); `ArchitectureTest` with the plan's six rules and messages that name the code map's section (`R-DEV-24`, `R-DEV-25`, `R-DEV-27`, `D-292`); the code map's section on the proxy's packages, with the table, the allowed imports and the rule to ask before working around a refused import (`R-DEV-26`, `R-DEV-29`).
+  Prerequisites: T-277.
+  Done when: each rule is shown failing once on a temporary edit, reported with its message and then reverted, and the full verify is green.
+
+- [ ] **T-279 The docs of the new packages.**
+  The log categories in the operations guide and the reference, the release notes' Upgrading line (`R-DEV-30`); the code homes of the capability files; the citations of moved or renamed classes in the specs and the code comments, from a search for each class name of the plan's table.
+  Prerequisites: T-277.
+  Done when: no living document names a proxy class by its old category or a removed type, and `dev/ci.sh docs lint` passes.
+
+- [ ] **T-280 Closing review.**
+  `R-DEV-23` … `R-DEV-30` and their decisions folded into `developer-guide.md` and `decisions.md`; the review of the living documents against the feature's commits, including `AGENTS.md`, `CONTRIBUTING.md` and the developer guide.
+  Prerequisites: T-274 … T-279.
+  Done when: `dev/ci.sh docs lint` passes, and the spec, plan and tasks are accepted with all tasks done.
