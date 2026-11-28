@@ -34,6 +34,7 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
+- Proxy packages by capability: the proxy's classes move from one package into one per capability, so the code shows the boundaries of `.spec/capabilities/`, without a change of behaviour ([025](specs/025-proxy-packages/spec.md), a draft).
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
 - A `SIMULATING` capture state, a dress rehearsal of `RECORDING`: the extension captures, encrypts and sends its batches as it does while recording, and the proxy accepts and discards them, so an operator measures the real bytes, the added latency of each send, the race guard's wait and the fit of the dispatch timeout before the first wake, instead of deriving the bytes from the counts of the metrics ([011](specs/011-metrics/spec.md)).
