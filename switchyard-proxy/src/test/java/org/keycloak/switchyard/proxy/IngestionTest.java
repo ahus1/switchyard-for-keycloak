@@ -162,7 +162,7 @@ class IngestionTest {
                 valid.replaceAll("\"batchId\":\"[^\"]*\"", "\"batchId\":\"nope\""),
                 valid.replaceAll("\"batchId\":\"[^\"]*\",", ""),
                 valid.replace("\"realm\":\"master\"", "\"realm\":\"\""),
-                valid.replace("\"userIds\":[\"u1\"],", ""),
+                valid.replace("\"userIds\":[\"u1\"]", "\"userIds\":[\"u1\",null]"),
                 valid.replace("\"sessionIds\":[\"s1\"]", "\"sessionIds\":[\"s1\",null]"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":null"),
                 valid.replaceAll("\"items\":.*\\}\\]", "\"items\":[{\"nonce\":\"n\",\"body\":\"b\"}]"),
@@ -178,6 +178,18 @@ class IngestionTest {
         assertEquals(400, post(SECRET, withKeys.replace("[\"h1\"]", "[\"h1\",null]")).statusCode());
         assertEquals(blue, pending(ClusterName.BLUE));
         assertEquals(neu, pending(ClusterName.GREEN));
+    }
+
+    @Test
+    void acceptsAbsentOrEmptyUserIds() throws Exception {
+        String valid = envelope(ClusterName.BLUE);
+        for (String body : new String[] {
+                valid.replace("\"userIds\":[\"u1\"],", ""),
+                valid.replace("\"userIds\":[\"u1\"]", "\"userIds\":[]")}) {
+            long before = pending(ClusterName.GREEN);
+            assertEquals(202, post(SECRET, body).statusCode(), body);
+            assertEquals(before + 1, pending(ClusterName.GREEN));
+        }
     }
 
     @Test

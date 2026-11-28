@@ -198,6 +198,12 @@ public class ManagementRoutes {
             reject(ctx, problem);
             return;
         }
+        if (batch.userIds() == null) {
+            // R-WIRE-1: an absent list means none
+            batch = new SwitchyardBatch(batch.schemaVersion(), batch.batchId(), batch.sourceCluster(), batch.sourceVersion(), batch.keyId(),
+                    batch.realm(), batch.createdAt(), List.of(), batch.sessionIds(), batch.singleUseKeys(), batch.items(), batch.resync(),
+                    batch.unguarded());
+        }
         if (Boolean.TRUE.equals(batch.resync())) {
             Mode mode = modes.current().mode();
             if (!mode.name().equals(batch.sourceCluster().name()) && !parkedKeyResync.running(batch.sourceCluster())) {
@@ -1107,8 +1113,8 @@ public class ManagementRoutes {
         if (batch.realm() == null || batch.realm().isBlank()) {
             return "missing realm";
         }
-        if (batch.userIds() == null || batch.userIds().contains(null)) {
-            return "missing userIds";
+        if (batch.userIds() != null && batch.userIds().contains(null)) {
+            return "null in userIds";
         }
         if (batch.sessionIds() != null && batch.sessionIds().contains(null)) {
             return "null in sessionIds";
