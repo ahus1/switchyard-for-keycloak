@@ -16,7 +16,9 @@ The tasks are approved.
 T-274 is done: `ProxyCounters` and `CaptureRounds` stand between the capabilities and the root package, and the four records are top-level; `StatusCode`'s Javadoc links `Advice` and `Preflight` by their full names, so the move needs no import from `common` into the root package.
 T-275 is done: `StateReadiness`, `RoutingReadiness` and `CaptureReadiness` replace `ProxyReadiness`, and `/q/health/ready` lists them beside SmallRye's own shutdown check.
 T-276 is done: `jdeps` on the compiled classes finds no reference that the planned imports forbid; three Javadoc links that would have needed one became `{@code}` or a full name, which the task commits beside its handover.
-Next: T-277.
+T-277 is done: the move is one commit of 101 renames, and its message lists the members made `public` for tests alone; besides package lines, imports and modifiers, only `WriteGateTest`'s log category string follows `WriteGate`.
+The new order of the test classes showed that `StatusTest` left its stopped stub ready for the next test class; a commit before the move waits in its `@AfterAll` until the proxy sees `BLUE` not ready, without changing an assertion.
+Next: T-278.
 
 ## Tasks
 
@@ -33,7 +35,7 @@ Next: T-277.
   Prerequisites: T-274, T-275.
   Done when: the script reports no forbidden reference, or the task stops with the remaining ones; nothing is committed but the tasks' handover.
 
-- [ ] **T-277 The move.**
+- [x] **T-277 The move.**
   `git mv` of each main and test class to its package of the plan's tables, the package lines, the imports, and the visibility the compiler asks for, as the plan's section on the move says; nothing else (`D-296`, `D-297`, `R-DEV-23`, `R-DEV-27`, `R-DEV-28`, `R-DEV-30`).
   Prerequisites: T-276.
   Done when: `git show --stat -M` lists each moved file as a rename, the commit changes no line but package lines, imports and modifiers, its message lists each member that became `public` for a test alone, the proxy's test count is unchanged, and the full verify is green.

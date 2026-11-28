@@ -24,6 +24,18 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.ItemKind;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ObservedCapture;
+import org.keycloak.switchyard.proxy.common.ProxyCounters;
+import org.keycloak.switchyard.proxy.common.QueuedBatch;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
+import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.queue.TargetStats;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * The proxy's meters, all registered at start with fixed tag values; the gauges read the state the proxy keeps already (R-MET-9, D-218).

@@ -12,6 +12,8 @@ import io.vertx.ext.web.Route;
 import io.vertx.ext.web.Router;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.common.BearerAuth;
+import org.keycloak.switchyard.proxy.common.ConfigTest;
 
 @QuarkusTest
 class SecretTest {

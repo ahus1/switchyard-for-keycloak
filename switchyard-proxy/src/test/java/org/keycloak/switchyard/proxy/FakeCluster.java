@@ -13,29 +13,29 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 
 /** A stub cluster with a capture endpoint like the SPI's (R-WIRE-12) that the test can start late and stop. */
-final class FakeCluster {
+public final class FakeCluster {
 
     private final Vertx vertx;
     private final ClusterName name;
     private final int port;
     private HttpServer server;
-    volatile CaptureState state;
+    public volatile CaptureState state;
     volatile boolean stored;
-    volatile boolean acceptsCapture = true;
+    public volatile boolean acceptsCapture = true;
     /** The capture endpoint answers once this completes. */
-    volatile CompletableFuture<Void> hold = CompletableFuture.completedFuture(null);
-    final List<CaptureState> posts = new CopyOnWriteArrayList<>();
-    final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
-    volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
+    public volatile CompletableFuture<Void> hold = CompletableFuture.completedFuture(null);
+    public final List<CaptureState> posts = new CopyOnWriteArrayList<>();
+    public final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
+    public volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
 
     /** A request to the resync endpoint of the extension (R-RSY-8). */
-    record ResyncCall(String realm, String authorization, String body) {
+    public record ResyncCall(String realm, String authorization, String body) {
     }
 
-    record ResyncAnswer(int status, String body) {
+    public record ResyncAnswer(int status, String body) {
     }
 
-    FakeCluster(Vertx vertx, ClusterName name, int port, CaptureState state, boolean stored) {
+    public FakeCluster(Vertx vertx, ClusterName name, int port, CaptureState state, boolean stored) {
         this.vertx = vertx;
         this.name = name;
         this.port = port;
@@ -43,7 +43,7 @@ final class FakeCluster {
         this.stored = stored;
     }
 
-    void start() throws Exception {
+    public void start() throws Exception {
         server = vertx.createHttpServer().requestHandler(request -> {
             request.body().onSuccess(body -> {
                 var resync = java.util.regex.Pattern.compile("/realms/([^/]+)/switchyard/resync").matcher(request.path());
@@ -80,11 +80,11 @@ final class FakeCluster {
         }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    int port() {
+    public int port() {
         return server.actualPort();
     }
 
-    void stop() throws Exception {
+    public void stop() throws Exception {
         if (server != null) {
             server.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
             server = null;

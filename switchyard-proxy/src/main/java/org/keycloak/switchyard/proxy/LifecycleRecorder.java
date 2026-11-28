@@ -9,6 +9,10 @@ import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.queue.ShutdownReport;
+import org.keycloak.switchyard.proxy.routing.CutoverRun;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * Records the rules file in effect, the start and the graceful stop of the proxy in the timeline, so the report of an upgrade shows each restart (R-STA-21, R-STA-22).

@@ -28,6 +28,14 @@ import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.proxy.common.ClusterVersions;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.freeze.WriteStats;
+import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 @QuarkusTest
 @TestProfile(StatusPageTest.Profile.class)

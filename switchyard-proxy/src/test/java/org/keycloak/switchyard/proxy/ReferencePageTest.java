@@ -19,6 +19,8 @@ import io.smallrye.config.ConfigMapping.NamingStrategy;
 import io.smallrye.config.ConfigMappingInterface;
 import io.smallrye.config.ConfigMappingInterface.Property;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 
 /**
  * Every {@code switchyard.*} option of the proxy, apart from deprecated ones, is on the reference page, and the page names no other (R-CI-19);

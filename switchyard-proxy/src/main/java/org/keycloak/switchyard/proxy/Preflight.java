@@ -39,6 +39,18 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DatabaseFacts;
 import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
+import org.keycloak.switchyard.proxy.common.ClusterVersions;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.freeze.WriteRules;
+import org.keycloak.switchyard.proxy.freeze.WriteStats;
+import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * The preflight check (R-PRE-1 … R-PRE-9, D-172, DV-2): what the nodes' reports and the clusters' preflight endpoints say about how the deployment fits Switchyard.

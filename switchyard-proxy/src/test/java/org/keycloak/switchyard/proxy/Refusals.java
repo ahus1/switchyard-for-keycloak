@@ -8,14 +8,15 @@ import java.net.http.HttpResponse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.keycloak.switchyard.proxy.common.StatusCode;
 
 /** Reads the JSON body of a 409 or 503 refusal, which names the code, the reason and the next step (R-STA-14, R-STA-15). */
-final class Refusals {
+public final class Refusals {
 
     private Refusals() {
     }
 
-    static void assertRefusal(HttpResponse<String> response, int status, StatusCode code, String reason, String next) throws Exception {
+    public static void assertRefusal(HttpResponse<String> response, int status, StatusCode code, String reason, String next) throws Exception {
         assertEquals(status, response.statusCode(), response.body());
         assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"), response.headers().toString());
         JsonNode body = new ObjectMapper().readTree(response.body());

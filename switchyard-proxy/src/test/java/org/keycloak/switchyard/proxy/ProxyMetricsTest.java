@@ -31,8 +31,21 @@ import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.proxy.common.ConfigTest;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ObservedCapture;
+import org.keycloak.switchyard.proxy.common.QueuedBatch;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
+import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
+import org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest;
+import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
+import org.keycloak.switchyard.proxy.queue.SpillCipher;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 
-class ProxyMetricsTest {
+public class ProxyMetricsTest {
 
     private final MeterRegistry registry = new SimpleMeterRegistry();
     private final InMemoryStateStore states = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
@@ -52,7 +65,7 @@ class ProxyMetricsTest {
     }
 
     /** The proxy's meters over an empty state, for the tests of the classes that count. */
-    static ProxyMetrics create(MeterRegistry registry, SwitchyardConfig config, SwitchyardEventStore store) {
+    public static ProxyMetrics create(MeterRegistry registry, SwitchyardConfig config, SwitchyardEventStore store) {
         return new ProxyMetrics(registry, "test", new InMemoryStateStore(Mode.BLUE, Clock.systemUTC()), new ReadinessMonitor(),
                 cluster -> new ObservedCapture(null, false, "not yet"), store, config, Clock.systemUTC());
     }

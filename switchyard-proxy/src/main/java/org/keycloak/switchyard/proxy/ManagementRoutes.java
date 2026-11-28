@@ -44,6 +44,32 @@ import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
+import org.keycloak.switchyard.proxy.common.BearerAuth;
+import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
+import org.keycloak.switchyard.proxy.common.ClusterVersions;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ObservedCapture;
+import org.keycloak.switchyard.proxy.common.QueuedBatch;
+import org.keycloak.switchyard.proxy.common.RateLimitedLog;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.common.Tracing;
+import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.freeze.WriteGate;
+import org.keycloak.switchyard.proxy.freeze.WriteStats;
+import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.Ingestion;
+import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.queue.TargetStats;
+import org.keycloak.switchyard.proxy.routing.CutoverCheck;
+import org.keycloak.switchyard.proxy.routing.CutoverRun;
+import org.keycloak.switchyard.proxy.routing.RequestHold;
+import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.state.StateStore;
+import org.keycloak.switchyard.proxy.state.Timeline;
 
 /** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
 @ApplicationScoped

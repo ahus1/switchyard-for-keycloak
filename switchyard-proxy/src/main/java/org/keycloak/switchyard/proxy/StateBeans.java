@@ -10,6 +10,15 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.proxy.common.Sequencer;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
+import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
+import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.state.FileStateStore;
+import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** Wires the single-instance state seams and the clock as CDI beans (C-12). */
 @ApplicationScoped

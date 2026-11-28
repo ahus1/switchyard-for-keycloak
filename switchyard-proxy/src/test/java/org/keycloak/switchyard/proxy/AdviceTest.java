@@ -18,6 +18,15 @@ import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.proxy.common.Blocker;
+import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ObservedCapture;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.queue.TargetStats;
+import org.keycloak.switchyard.proxy.routing.CutoverCheck;
+import org.keycloak.switchyard.proxy.state.StateStore;
+import org.keycloak.switchyard.proxy.state.Timeline;
 
 /** The advice per state (R-STA-11, R-CAP-18, D-174). */
 class AdviceTest {

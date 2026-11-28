@@ -48,6 +48,15 @@ import org.keycloak.switchyard.proxy.Preflight.Check;
 import org.keycloak.switchyard.proxy.Preflight.ClusterFacts;
 import org.keycloak.switchyard.proxy.Preflight.Inputs;
 import org.keycloak.switchyard.proxy.Preflight.Status;
+import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.freeze.WriteRules;
+import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * Each check of the preflight with each status from the reports and facts it reads (R-PRE-2 … R-PRE-4, R-PRE-6, R-PRE-7, R-PRE-9, DV-2),

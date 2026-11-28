@@ -4,15 +4,15 @@ package org.keycloak.switchyard.proxy;
 import java.nio.charset.StandardCharsets;
 
 /** Stand-ins for an item's nonce and encrypted body, which the proxy never reads. */
-final class TestBodies {
+public final class TestBodies {
 
-    static final byte[] NONCE = bytes("nonce");
-    static final byte[] BODY = bytes("body");
+    public static final byte[] NONCE = bytes("nonce");
+    public static final byte[] BODY = bytes("body");
 
     private TestBodies() {
     }
 
-    static byte[] bytes(String text) {
+    public static byte[] bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 }

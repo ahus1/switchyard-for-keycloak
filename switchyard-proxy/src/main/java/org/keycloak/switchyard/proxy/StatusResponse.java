@@ -11,6 +11,13 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.ResyncRequest;
+import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.freeze.WriteRules;
+import org.keycloak.switchyard.proxy.routing.Cutover;
+import org.keycloak.switchyard.proxy.routing.ForcedCutover;
+import org.keycloak.switchyard.proxy.state.Timeline;
 
 /**
  * Body of {@code GET /q/switchyard/status} (R-STA-1); it never carries item contents.

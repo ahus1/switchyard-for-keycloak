@@ -38,6 +38,10 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.proxy.common.ClusterVersions;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * The audit lines of the management interface name the caller and the change (R-LOG-1), failed authentication logs at most once a minute per address (R-LOG-2),
