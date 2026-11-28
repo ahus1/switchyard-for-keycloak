@@ -1,6 +1,6 @@
 # 024 Findings of the security review
 
-Status: draft.
+Status: accepted.
 
 ## Goal
 
@@ -53,6 +53,8 @@ Out of scope:
   Why: once the operator has resynced the failed batches or decided not to, the status and its verdict show what is still open, without a restart that loses the queue.
 
 ## Restated and withdrawn from earlier specs
+
+The closing task folds these into the capability files: `R-PRX-37`, `R-PRX-106` and `R-PRX-107` into [queue and delivery](../../capabilities/queue-and-delivery.md), `R-STA-25` into [state and status](../../capabilities/state-and-status.md), and `R-LOG-1` into [preflight and hardening](../../capabilities/preflight-and-hardening.md).
 
 - **R-PRX-37** (restated) WHEN the proxy receives an authenticated `POST /q/switchyard/queue/purge` that names a target cluster, THE PROXY SHALL remove every batch queued for that cluster that is not in delivery, delete its spill files and the key file, empty its list of failed batches and its omitted count (`R-STA-25`), log an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and respond with the same.
   Why: a purge precedes a new clone of that cluster, which holds the changes of its failed batches, so they need no resync.
