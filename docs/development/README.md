@@ -8,6 +8,7 @@ The [architecture guide](../architecture.md) explains how Switchyard works, and 
 | [Code map](code-map.md) | You touch code you have not worked on, and need its module and package. |
 | [Testing](testing.md) | You add, change or remove a test. |
 | [Pitfalls](pitfalls.md) | You change capture, apply or the tests' environment. |
+| [Keeping the documents current](keeping-docs-current.md) | Your change is visible to users or operators, or you finish a task or a feature. |
 | [Researching Keycloak's internals](keycloak-research.md) | Your change depends on how Keycloak behaves inside, or a new Keycloak version comes out. |
 | [Recipe: a new item type](recipes/new-item-type.md) | You replicate a new kind of data. |
 | [Recipe: a new endpoint, status code or refusal of the proxy](recipes/new-proxy-endpoint.md) | You add something the proxy answers or reports. |

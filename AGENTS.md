@@ -38,6 +38,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 | An option | [New option](docs/development/recipes/new-option.md) |
 | A Keycloak version added or dropped | [New Keycloak minor](docs/development/recipes/new-keycloak-minor.md) |
 | A requirement, decision or other ID | [New requirement](docs/development/recipes/new-requirement.md) |
+| A change users or operators notice, or finishing a task or feature | [Keeping the documents current](docs/development/keeping-docs-current.md) |
 | A slide deck | [Slides' README](docs/slides/README.md) |
 
 ## Ignore
@@ -62,11 +63,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
   Coding and testing sub-agents always use Sonnet, currently `claude-sonnet-5.5`.
 - Tasks that depend on Keycloak internals (SPI, sessions, credentials, transactions) run in the main loop, because most of their time goes to builds and source research, and mistakes show up late.
   Well-specified tasks with fast tests, such as the Quarkus and Vert.x proxy tasks, go to Sonnet sub-agents, in parallel when they do not depend on each other; the coordinator reviews and commits.
-- Keep the release notes current: a change that users or operators notice, such as an option, an endpoint, a code, a behaviour, a fix or an upgrade step, adds its line to `docs/release-notes/<next version>.md` in the same commit, under Highlights, Fixes, Upgrading or Known issues.
-- Keep the living documents current: a feature's last task reviews them against the feature's commits before the feature is accepted, and updates what the feature changed: the release notes, `README.md`, `docs/prfaq.md`, the architecture and operations guides, `docs/reference.md`, the threat model, `.spec/known-limitations.md`, `.spec/personas.md`, `.spec/roadmap.md`, `docs/feedback.md`, the developer guide and this file.
-- Keep `docs/feedback.md` current: add a question when a decision waits for users' experience, link it to its limitation or roadmap item, phrase it for operators, and remove it once a decision answers it.
-- Keep `docs/threat-model.md` current: update it in the same change when a task adds or changes a trust path, an endpoint, replicated data, a limitation or a mitigation, and remove threats that no longer apply.
-  Threat IDs (`TM-*`) are never reused; a removed ID stays retired.
+- Keep the documents current: [Keeping the documents current](docs/development/keeping-docs-current.md) lists what a change and a feature's last task update, such as the release notes, the capability files, the threat model and `docs/feedback.md`.
 - Commits are signed off (`git commit -s`).
 - The first line of a commit is `NNN T-xxx: what now holds`, for a task of feature NNN; `NNN: ...` for the feature's spec, plan, tasks and fixes outside a task; and a plain sentence without a prefix for work that belongs to no feature.
   It names the result in the present tense, not the activity, and has no Conventional Commits type such as `feat(proxy):`.
@@ -75,7 +72,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
   Squash a commit into an earlier one when it only fixes, rewords or completes that change, so each commit stays one logical change with one reason; keep it separate when it records its own decision or reason.
 - Never commit `attic/` additions or IDE files (`.idea/`).
 - No secrets, keys or certificates in the repository; the dev environment and tests generate them at runtime (git-ignored `dev/.generated/` or in memory).
-- Pull Docker Hub images through Google's mirror (`mirror.gcr.io/library/postgres`, `mirror.gcr.io/jaegertracing/jaeger`), never from Docker Hub directly; images with a registry of their own, such as `quay.io/keycloak` and the Red Hat Hardened Images on `registry.access.redhat.com/hi`, come from that registry, because Docker Hub limits pulls (`D-137`).
+- Pull images as [Pitfalls](docs/development/pitfalls.md#docker-hub-limits-pulls) says: Docker Hub images through Google's mirror, never from Docker Hub directly (`D-137`).
 - Never use bash `/dev/tcp` sockets (for example `exec 3<>/dev/tcp/host/port`), not in scripts and not in ad hoc probes: endpoint security flags them as a reverse shell and quarantines the machine.
   Use `curl`, or small Java programs run inside containers that have no `curl`.
 

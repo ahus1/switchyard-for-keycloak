@@ -106,6 +106,6 @@ A weekly workflow opens an issue when one of them has a release that is a week o
 ## Pull requests
 
 - Link the issue the pull request closes, and the spec it implements or changes.
-- Add a line to the coming release notes in `docs/release-notes/` when users or operators notice the change.
+- Update the documents as [Keeping the documents current](docs/development/keeping-docs-current.md) lists, such as the coming release notes in `docs/release-notes/` when users or operators notice the change.
 - Keep each commit to one logical change, with a message that says why.
 - Sign off each commit with `git commit -s`, which certifies the [Developer Certificate of Origin](https://developercertificate.org/); CI checks it.

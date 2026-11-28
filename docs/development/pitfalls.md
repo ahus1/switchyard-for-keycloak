@@ -54,3 +54,9 @@ When you hit a new one, add it here in the same change.
 - **Cause:** Keycloak refuses a used token only when it was issued before the client session's last refresh, and compares both in whole seconds; within the same second it takes the used token for the current one and accepts it.
 - **Resolution:** wait for the next second before the refresh that replaces a token the test later expects to be refused, as `FlowsIT.rotatedRefreshTokensSurviveASwitchAndARollback` does.
   A refused reuse also detaches the client's session, so a test that checks a refusal and then refreshes the same session needs a second sign-in.
+
+## Docker Hub limits pulls
+
+- **Symptom:** a test, the dev environment or CI fails to pull an image with a rate-limit error, only sometimes.
+- **Cause:** Docker Hub limits the pulls of anonymous clients, and the CI runners and developers share addresses.
+- **Resolution:** pull Docker Hub images through Google's mirror, such as `mirror.gcr.io/library/postgres` and `mirror.gcr.io/jaegertracing/jaeger`, never from Docker Hub directly; images with a registry of their own, such as `quay.io/keycloak` and the Red Hat Hardened Images on `registry.access.redhat.com/hi`, come from that registry (`D-137`).
