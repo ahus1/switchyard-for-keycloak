@@ -95,9 +95,7 @@ Out of scope:
 - **R-SPI-45** WHEN the SPI builds a batch, including a resync batch, THE SPI SHALL set `sourceVersion` to the Keycloak version of its node (`D-65`).
   Why: the SPI that applies the batch can then decide on conversions between versions, like the one for single-use objects, while only the proxy saw the source's version before; the header `Switchyard-Keycloak-Version` stays for the proxy's status (`D-65`).
   Rejected: the proxy forwarding the header on delivery, which ties the version to the transport instead of the batch, and is lost for a batch that a later JDBC queue stores.
-- **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
-- **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
-- **R-SPI-59** WHILE applying a batch (`C-7`), THE SPI SHALL capture nothing through the wrapped user provider, the user model proxies or the wrapped federated storage.
+- **R-SPI-4**, **R-SPI-5** and **R-SPI-59**, the guard that keeps an apply from being captured again (`C-7`), live in the [apply and resync capability](apply-and-resync.md).
 - **R-SPI-13** (withdrawn) WHEN the SPI prepares a batch, THE SPI SHALL take a JVM-local lock for each of the batch's user IDs, in a fixed order, before reading any snapshot, and release them only after the proxy has acknowledged the batch, the dispatch has failed or timed out, or the transaction has rolled back (`C-3`).
   Removed in 003: the guard replaces the JVM-local user locks (`D-31`).
 - **R-SPI-14** (withdrawn) WHEN two transactions on the same node capture the same user, THE SPI SHALL send their batches in the order in which they read their snapshots, so that the later snapshot receives the higher `seqId` (`C-3`, `C-4`).

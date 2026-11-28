@@ -143,7 +143,9 @@ Out of scope:
 - **R-APL-10** WHILE applying a batch, THE SPI SHALL write to the target's event store only the stored events that the batch carries (`R-APL-19`), and call no event listeners.
   (As restated by 005; the 001 text wrote no entries to the target's event store, specific to Milestone 1.)
 - **R-SPI-4** WHILE the `KeycloakSession` carries the attribute `MIRROR_INBOUND_APPLY`, THE SPI SHALL capture nothing (`C-7`).
+- **R-SPI-5** WHEN a user session that an inbound apply created produces an event covered by `R-SPI-1` … `R-SPI-3` outside an inbound apply, THE SPI SHALL capture it like any other event (`C-7`).
 - **R-SPI-59** WHILE applying a batch (`C-7`), THE SPI SHALL capture nothing through the wrapped user provider, the user model proxies or the wrapped federated storage.
+- **R-SPI-16**, which also makes the extension reject every apply request while it lacks its shared secret, cluster name or proxy URL, lives in the [capture capability](capture.md#configuration).
 
 ### The administrator's resync
 
