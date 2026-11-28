@@ -70,7 +70,9 @@ public class HoldTest {
                     "switchyard.hold.timeout", HOLD_TIMEOUT.toMillis() + "ms",
                     "switchyard.hold.max-requests", "2",
                     "quarkus.otel.sdk.disabled", "false",
-                    "quarkus.otel.simple", "true");
+                    "quarkus.otel.simple", "true",
+                    // without a metric reader, the stop skips the 5 s wait of https://github.com/quarkusio/quarkus/pull/56352; remove with Quarkus 3.40.2
+                    "quarkus.otel.metrics.exporter", "none");
         }
     }
 
