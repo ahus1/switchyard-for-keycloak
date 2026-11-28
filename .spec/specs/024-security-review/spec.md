@@ -41,7 +41,7 @@ Out of scope:
 
 ### Queue
 
-- **R-PRX-106** WHILE a target's queue spills, THE proxy SHALL keep in memory a summary per spill file, not data per spilled batch, and keep in each batch's record what the read-back and the accounting need, such as its size and its time of acceptance, so the heap that the spill takes does not grow with the number of spilled batches.
+- **R-PRX-106** WHILE a target's queue spills, THE proxy SHALL keep in memory a summary of the spill, not data per spilled batch, and keep in each batch's record what the read-back and the accounting need, such as its size and its time of acceptance, so the heap that the spill takes does not grow with the number of spilled batches.
   The status's counts of `R-STA-23`, the oldest batch's age, and the purge's number of batches and `seqId` range (`R-PRX-37`) SHALL stay exact.
   Why not a bound on the number of spilled batches: a second limit that operators would size, while the data in memory is not needed (user input).
 
