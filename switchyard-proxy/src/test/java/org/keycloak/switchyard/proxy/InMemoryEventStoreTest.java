@@ -503,7 +503,7 @@ class InMemoryEventStoreTest {
 
         assertEquals(List.of(a, b), ids(store.claimNext(ClusterName.GREEN, 2)));
         assertEquals(List.of(c), ids(store.claimNext(ClusterName.GREEN, 2)));
-        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null),
+        assertEquals(new TargetStats(0, 3, 0, 0, 0, 0, 0, 0, 0, 0, java.util.OptionalLong.of(a), java.util.Optional.of(accepted), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null),
                 store.stats(ClusterName.GREEN));
     }
 
@@ -553,6 +553,47 @@ class InMemoryEventStoreTest {
         assertEquals(1, stats.delivered());
         assertEquals(0, stats.pending() + stats.inFlight());
         assertTrue(stats.oldestPendingSeqId().isEmpty());
+    }
+
+    // R-STA-25, D-282
+    @Test
+    void theListOfFailedBatchesKeepsTheLatest100InTheOrderTheyFailedAndCountsTheOthers() {
+        ClusterName green = ClusterName.GREEN;
+        List<Long> stored = new java.util.ArrayList<>();
+        for (int i = 0; i < 105; i++) {
+            stored.add(store.store(batch(ClusterName.BLUE, "u" + i)));
+        }
+        // 50 batches fail in the opposite order of their seqIds, then 55 give up
+        for (int i = 0; i < 50; i++) {
+            long seqId = stored.get(104 - i);
+            assertTrue(store.claim(green, seqId).isPresent());
+            store.complete(seqId, DeliveryOutcome.FAILED, "bad");
+        }
+        for (int i = 0; i < 55; i++) {
+            long seqId = stored.get(54 - i);
+            assertTrue(store.claim(green, seqId).isPresent());
+            store.release(seqId, Duration.ofSeconds(1), "boom");
+        }
+        store.expire(green, true, Duration.ofSeconds(5));
+        clock.advance(Duration.ofSeconds(6));
+        assertEquals(55, store.expire(green, true, Duration.ofSeconds(5)).size());
+
+        assertEquals(100, store.failed(green).size());
+        TargetStats stats = store.stats(green);
+        assertEquals(105, stats.failed());
+        assertEquals(5, stats.failedOmitted());
+        assertEquals(105, stats.failedOpen());
+        assertEquals(stored.get(104 - 5), store.failed(green).getFirst().seqId(), "the five earliest failures are left out");
+        assertEquals(stored.get(54), store.failed(green).getLast().seqId(), "the batches that gave up fail in the order of their seqIds");
+
+        assertEquals(105, store.clearFailed(green));
+        assertEquals(List.of(), store.failed(green));
+        stats = store.stats(green);
+        assertEquals(105, stats.failed());
+        assertEquals(0, stats.failedOmitted());
+        assertEquals(0, stats.failedOpen());
+        assertEquals(0, store.clearFailed(green));
+        assertEquals(0, store.clearFailed(ClusterName.BLUE));
     }
 
     @Test

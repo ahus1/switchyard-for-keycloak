@@ -161,6 +161,7 @@ class StatusTest {
         assertEquals(pendingBefore + 2, target.get("pending").asLong());
         assertEquals(deliveredBefore + 1, target.get("delivered").asLong());
         assertEquals(failedBefore + 1, target.get("failed").asLong());
+        assertEquals(0, target.get("failedBatchesOmitted").asLong());
         assertEquals(0, target.get("inFlight").asLong());
         assertEquals("connection refused", target.get("lastError").asText());
         assertTrue(target.get("oldestPendingSeqId").asLong() <= third);

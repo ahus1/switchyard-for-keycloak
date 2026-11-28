@@ -19,7 +19,8 @@ T-272 is done: the operations guide sizes the heap at about 1.6 times `switchyar
 T-267 is done: the spill keeps counters and the headers of its first two unread records, and a record's header carries its size and time of acceptance as associated data.
 T-271 is done: a node's report removes the stale reports of its cluster, and reading the status changes nothing.
 T-268 is done: the shutdown logs one line per cluster with counts, and the store no longer lists `seqId`s.
-Next: T-269.
+T-269 is done: each cluster keeps its latest 100 failed batches, and `POST /q/switchyard/queue/failed/clear` or a purge clears them; `TargetStats` also carries `failedOpen`, the open count that the verdict and the advice read, which the plan does not name, so T-273 folds it into `D-283`.
+Next: T-270.
 
 ## Tasks
 
@@ -32,7 +33,7 @@ Next: T-269.
   Prerequisites: T-267, as the report reads the spill's summary.
   Done when: the plan's `ShutdownReportTest` and `FederatedUsersIT` cases pass, no main or test code calls the dropped methods, and the full verify is green.
 
-- [ ] **T-269 The bounded list of failed batches and its clearing.**
+- [x] **T-269 The bounded list of failed batches and its clearing.**
   `Queue.failed` as a deque of 100 with `failedOmitted` and `failedTotal`, filled by one method from the three sources (`R-STA-25`, `D-282`); `TargetStats.failedOmitted`, `StatusResponse.failedBatchesOmitted`, and the open count in the verdict, the advice and the status page's problem note (`D-283`); `clearFailed` and `POST /q/switchyard/queue/failed/clear` with its log line (`R-PRX-107`, `R-LOG-1`, `D-285`); the purge's clearing and `failedBatches` in `Purged`, `PurgeResponse` and its log line (`R-PRX-37`); the oracle's bound and clearing (`D-284`); the reference's endpoint, fields and purge answer, the operations guide's failed dispatches and runbook, and the release notes' Highlights, Fixes and Upgrading lines.
   Prerequisites: T-268, as both change the store and its oracle.
   Done when: the plan's `InMemoryEventStoreTest`, `PurgeTest`, `FailedClearTest`, `AdviceTest`, `StatusTest` and `EventStoreEquivalenceTest` cases for `R-STA-25`, `R-PRX-107` and `R-PRX-37` pass, and the full verify is green.

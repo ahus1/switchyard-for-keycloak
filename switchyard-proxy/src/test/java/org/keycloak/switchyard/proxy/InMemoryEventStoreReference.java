@@ -112,7 +112,25 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
 
     private static final class Queue {
         final ConcurrentSkipListMap<Long, Entry> open = new ConcurrentSkipListMap<>();
-        final ConcurrentSkipListMap<Long, FailedBatch> failed = new ConcurrentSkipListMap<>();
+        final java.util.ArrayDeque<FailedBatch> failed = new java.util.ArrayDeque<>();
+        long failedOmitted;
+        long failedTotal;
+
+        void fail(FailedBatch batch) {
+            if (failed.size() == 100) {
+                failed.removeFirst();
+                failedOmitted++;
+            }
+            failed.addLast(batch);
+            failedTotal++;
+        }
+
+        long clearFailed() {
+            long open = failed.size() + failedOmitted;
+            failed.clear();
+            failedOmitted = 0;
+            return open;
+        }
         long delivered;
         long memoryBytes;
         long lostBatches;
@@ -804,7 +822,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (outcome == DeliveryOutcome.APPLIED) {
                 queue.delivered++;
             } else {
-                queue.failed.put(seqId, new FailedBatch(
+                queue.fail(new FailedBatch(
                         seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
                         BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync()));
                 queue.lastError = reason;
@@ -851,7 +869,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
                     String reason = "gave up after " + maxRetryTime + " of failing deliveries: " + queue.lastError;
                     FailedBatch failed = new FailedBatch(entry.seqId, entry.batch.batchId(), entry.batch.realm(), entry.batch.sourceCluster(), reason,
                             BatchSummary.of(entry.batch.batchId(), entry.batch.realm(), entry.batch.items()).resync());
-                    queue.failed.put(entry.seqId, failed);
+                    queue.fail(failed);
                     expired.add(failed);
                 }
             }
@@ -917,7 +935,14 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (spill.keyFile != null) {
                 retireKeys(spill);
             }
-            return new Purged(count, from, to, keys);
+            return new Purged(count, from, to, keys, queue.clearFailed());
+        }
+    }
+
+    @Override
+    public long clearFailed(ClusterName target) {
+        synchronized (lock) {
+            return queues.get(target).clearFailed();
         }
     }
 
@@ -933,7 +958,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
             if (oldestAccepted.isEmpty() && !spill.spilled.isEmpty()) {
                 oldestAccepted = Optional.of(spill.spilled.values().iterator().next().acceptedAt());
             }
-            return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failed.size(), queue.rejected,
+            return new TargetStats(queue.open.size() - inFlight + spill.spilled.size(), inFlight, queue.delivered, queue.failedTotal, queue.failedOmitted, queue.failed.size() + queue.failedOmitted, queue.rejected,
                     queue.droppedItems, queue.echoedLogouts, countedBytes(queue), oldest, oldestAccepted,
                     queue.memoryBytes, spill.spilledBytes, spill.episode == null ? 0 : spill.episode.files().diskBytes(), spill.episode == null ? 0 : spill.episode.files().unreadBytes(), spill.spilled.size(), queue.lostBatches, behindSpill(queue), spill.episode != null, spill.lost, spill.parkedKeys, spill.lostKeys,
                     spill.keyBytes, Map.copyOf(queue.behindItems), queue.lastError);
@@ -943,7 +968,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
     @Override
     public List<FailedBatch> failed(ClusterName target) {
         synchronized (lock) {
-            return List.copyOf(queues.get(target).failed.values());
+            return List.copyOf(queues.get(target).failed);
         }
     }
 
@@ -1173,7 +1198,7 @@ public final class InMemoryEventStoreReference implements SwitchyardEventStore {
         String reason = "the write to the spill failed: " + cause;
         FailedBatch failed = new FailedBatch(work.seqId(), work.batch().batchId(), work.batch().realm(), work.batch().sourceCluster(), reason,
                 BatchSummary.of(work.batch().batchId(), work.batch().realm(), work.batch().items()).resync());
-        queue.failed.put(work.seqId(), failed);
+        queue.fail(failed);
         queue.lastError = reason;
         endIfDrained(spill);
         return failed;

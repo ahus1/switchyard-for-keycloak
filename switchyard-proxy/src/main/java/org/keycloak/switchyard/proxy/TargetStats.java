@@ -11,6 +11,9 @@ import java.util.OptionalLong;
  *
  * @param pending           batches that wait for a claim, including backed-off ones
  * @param inFlight          batches that are claimed and not yet completed or released
+ * @param failed            every batch that failed since the proxy started (R-STA-25)
+ * @param failedOmitted     the failed batches the list of failed batches left out since it was last cleared (R-STA-25)
+ * @param failedOpen        the failed batches not yet cleared, the list's size plus {@code failedOmitted}, which the verdict and the advice use (D-283)
  * @param rejected          batches refused because the queue was full (R-DLV-10)
  * @param droppedItems      items dropped from batches queued for this target because a logout supersedes them (R-PRX-26)
  * @param echoedLogouts     logouts queued for this target as the echo of a logout that came from it (R-PRX-27, D-55)
@@ -37,6 +40,8 @@ public record TargetStats(
         long inFlight,
         long delivered,
         long failed,
+        long failedOmitted,
+        long failedOpen,
         long rejected,
         long droppedItems,
         long echoedLogouts,

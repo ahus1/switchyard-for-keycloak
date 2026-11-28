@@ -27,7 +27,7 @@ class AdviceTest {
 
     private static Advice.ClusterInput cluster(boolean ready, CaptureState reported, long pending, long failed, long rejected) {
         var report = reported == null ? null : new CaptureReport(ClusterName.BLUE, new CaptureRecord(reported, 1L), true, 5L, REFRESH);
-        var stats = new TargetStats(pending, 0, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
+        var stats = new TargetStats(pending, 0, 0, failed, 0, failed, rejected, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
         return new Advice.ClusterInput(ready, new CaptureMonitor.Observed(report, ready, null), stats, pending);
     }
 
@@ -211,6 +211,20 @@ class AdviceTest {
         assertTrue(Advice.sentence(steps.get(0), c -> 0, NOW).contains("/q/switchyard/status"));
         var failed = advice(state(Mode.BLUE, CaptureState.RECORDING, null), healthy(), cluster(true, CaptureState.RECORDING, 0, 1, 0));
         assertEquals(ClusterName.GREEN, failed.get(0).cluster());
+    }
+
+    // D-283
+    @Test
+    void clearedFailedBatchesNoLongerAdviseAResyncOrBlockTheSwitch() {
+        var stats = new TargetStats(0, 0, 0, 7, 0, 0, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
+        var cleared = new Advice.ClusterInput(true, healthy().observed(), stats, 0);
+        var state = state(Mode.BLUE, CaptureState.RECORDING, null);
+        assertTrue(advice(state, healthy(), cleared).stream().noneMatch(s -> s.code() == StatusCode.RESYNC));
+        assertTrue(step(advice(state, healthy(), cleared), StatusCode.SWITCH).blockedBy().isEmpty());
+        var omittedOnly = new TargetStats(0, 0, 0, 107, 7, 7, 0, 0, 0, 0, OptionalLong.empty(), Optional.empty(), 0, 0, 0, 0, 0, 0, false, false, false, 0, 0, 0, java.util.Map.of(), null);
+        var open = new Advice.ClusterInput(true, healthy().observed(), omittedOnly, 0);
+        assertEquals(ClusterName.GREEN, advice(state, healthy(), open).get(0).cluster());
+        assertEquals(List.of(new Advice.Blocker(StatusCode.FAILED_BATCHES, ClusterName.GREEN)), step(advice(state, healthy(), open), StatusCode.SWITCH).blockedBy());
     }
 
     @Test

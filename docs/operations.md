@@ -859,7 +859,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"target":"BLUE"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
 ```
 
-The proxy removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, logs an `INFO` line with the number of batches, their `seqId` range and the number of parked keys, and answers with the same.
+The proxy removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and answers with the same.
 A purge also clears the status's note that the cluster lost spilled batches and needs a new clone.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The purge is also an escape hatch when the queue of a stopped cluster fills up before you clone its successor.
@@ -1129,12 +1129,12 @@ The reference lists [all log messages](reference.md#log-messages) that ask for a
 
 The counters of the status JSON fall into three kinds:
 
-- **Lost unless resynced**: `rejected`, batches the proxy refused because the queue was full; `failed`, batches the other cluster refused, listed in `failedBatches`; and, outside the counters, a batch that the proxy discarded on shutdown and a batch the race guard sent without its lock, each with a log line.
+- **Lost unless resynced**: `rejected`, batches the proxy refused because the queue was full; `failed`, batches the other cluster refused, listed in `failedBatches`, the latest 100 of them; and, outside the counters, a batch that the proxy discarded on shutdown and a batch the race guard sent without its lock, each with a log line.
   The other cluster misses these changes until you [resync](#failed-dispatches-and-resync) them from the active cluster.
 - **Delayed**: `pending` and `inFlight`, batches on their way; the proxy delivers them once the cluster is ready, in order.
 - **Superseded on purpose**: `droppedItems`, session updates that a later sign-out replaced; nothing to do.
 
-The proxy keeps these counters and its list of failed batches in memory, with its queue, so they all reset when it restarts: after a restart, `failed` at `0` does not mean that nothing failed before it, so read the previous run's log for `rejected batch` lines.
+The proxy keeps these counters and its list of failed batches in memory, with its queue, so they all reset when it restarts, and clearing the list resets the list only: after a restart, `failed` at `0` does not mean that nothing failed before it, so read the previous run's log for `rejected batch` lines.
 
 ### After a proxy restart
 
@@ -1219,7 +1219,7 @@ The proxy then logs only when the queue becomes full and when it accepts batches
 A full queue usually means the other cluster has not been ready for a long time; resync once its queue drains.
 
 The proxy retries a batch whose delivery fails with an error or a status other than `204` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
-When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches`, and logs the body to resync:
+When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches` among the latest 100, and logs the body to resync:
 
 ```text
 WARN  [org.keycloak.switchyard.proxy.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
@@ -1283,6 +1283,18 @@ Resync those users and sessions with a body you write yourself, for example `{"u
 
 Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the proxy logs a `WARN` line `Cluster … rejected batch …` with the reason and the body to resync them, which the status JSON lists as `resync` too.
 Fix the cause, usually a structural change that broke the freeze or a different [encryption key](#the-encryption-key), and resync with that body.
+
+The status keeps the latest 100 failed batches of each cluster in `failedBatches`, in the order they failed, and counts the earlier ones in `failedBatchesOmitted`; the proxy's log has the line and the body of every failure.
+While either one is not empty, the cluster's verdict is `PROBLEM` with `FAILED_BATCHES`, the advice asks for a resync, and a switch to that cluster is blocked, as the status page's note shows; `failed` keeps counting every failure since the proxy started.
+After you resynced the users and sessions of the failed batches, clear the list so that the verdict, the advice and the switch no longer wait for it:
+
+```shell
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
+  --data '{"target":"GREEN"}' "$MANAGEMENT_URL/q/switchyard/queue/failed/clear"
+```
+
+The proxy answers `200` with the number of failed batches it cleared, logs an `INFO` line with that number and the address that asked, and keeps `failed`; clearing never refuses, whatever the mode or the cluster's readiness, and a purge of the cluster's queue clears the list as well.
+Clear the list only after you resynced every failed batch, those beyond the latest 100 included: read their lines in the proxy's log, as the status lists only the latest 100.
 
 ## The race guard
 

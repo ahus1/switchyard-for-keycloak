@@ -250,20 +250,24 @@ public interface SwitchyardEventStore {
      * Removes the target's pending batches, backed-off ones included, those in its spill too, and leaves those in flight alone (R-PRX-37).
      * It also drops the parked keys of the target's cluster and its key file, resets the spill's accounting and clears its loss; the target's writer deletes the files,
      * outside the queue's lock.
-     * Returns how many batches it removed, their {@code seqId} range, and how many parked keys it dropped.
+     * It also empties the target's list of failed batches (R-PRX-37).
+     * Returns how many batches it removed, their {@code seqId} range, how many parked keys it dropped, and how many failed batches it cleared.
      */
     Purged purge(ClusterName target);
 
     /** The outcome of {@link #purge}; the range is null when no batch was removed. */
-    record Purged(long count, Long fromSeqId, Long toSeqId, long parkedKeys) {
+    record Purged(long count, Long fromSeqId, Long toSeqId, long parkedKeys, long failedBatches) {
 
         public Purged(long count, Long fromSeqId, Long toSeqId) {
-            this(count, fromSeqId, toSeqId, 0);
+            this(count, fromSeqId, toSeqId, 0, 0);
         }
     }
 
     TargetStats stats(ClusterName target);
 
-    /** Failed batches of the target in {@code seqId} order. */
+    /** The latest failed batches of the target, at most 100, in the order they failed (R-STA-25). */
     List<FailedBatch> failed(ClusterName target);
+
+    /** Empties the target's list of failed batches and its omitted count, keeps the count of all failures, and returns how many failed batches were open (R-PRX-107). */
+    long clearFailed(ClusterName target);
 }

@@ -225,6 +225,7 @@ class ManagementLogTest {
         assertEquals(200, post("/q/switchyard/queue/purge", "{\"target\":\"GREEN\"}", SECRET).statusCode());
         assertSingle(matching("Purge by"), "INFO Purge by 127.0.0.1: target GREEN, ");
         assertTrue(matching("Purge by").get(0).contains(" batches dropped"));
+        assertTrue(matching("Purge by").get(0).endsWith(" parked keys dropped, 0 failed batches cleared"), matching("Purge by").get(0));
     }
 
     private void awaitReadyKeepingBlue() {

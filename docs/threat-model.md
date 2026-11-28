@@ -9,7 +9,7 @@ The [known limitations](../.spec/known-limitations.md) and the [Keycloak follow-
 In scope:
 
 - the proxy's public listener, which carries all Keycloak traffic;
-- the proxy's management interface, with the ingestion, node reports, status, cutover, capture, purge and timeline endpoints, the status page, the metrics and the health endpoints;
+- the proxy's management interface, with the ingestion, node reports, status, cutover, capture, purge, failed-batches and timeline endpoints, the status page, the metrics and the health endpoints;
 - the proxy's state file;
 - the Switchyard extension inside each Keycloak node (the provider JAR from `switchyard-spi`): its capture, its apply, capture and resync endpoints, its capture record, and the metrics it adds to Keycloak's;
 - the trace data that the extension and the proxy export;
@@ -46,7 +46,7 @@ Out of scope:
 | Boundary | Callers | Authentication |
 |---|---|---|
 | Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none, and refuses frozen and unknown writes while Switchyard records |
-| Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge, reload of the rules file) | Shared secret as a bearer token |
+| Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge, clearing of failed batches, reload of the rules file) | Shared secret as a bearer token |
 | Status page (`:9000/`) | Operators with a browser | None; read-only |
 | Metrics (`:9000/q/metrics`) | Prometheus | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy | Shared secret as a bearer token |
@@ -124,7 +124,8 @@ An attacker, or simply a long outage of the target, can fill the queue; a restar
 An attacker with the secret switches the traffic, for example back to the old version; puts Switchyard to sleep, so changes silently stop reaching the other cluster; purges a cluster's queue, so the changes in it never arrive; or clears the timeline, to hide earlier changes.
 
 - Mitigation: the secret; <!-- R-PRX-13, R-CAP-6 --> only the allowed transitions between modes, and none to a cluster that is not ready or has pending batches. <!-- R-PRX-12 -->
-- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to or of a cluster that is ready; <!-- R-CAP-10, R-PRX-38 --> no switch unless both clusters record; <!-- R-CAP-11 --> the proxy and each node log every capture change, the proxy logs every cutover, capture change and purge, done or refused, with the caller's address and the old and the new state, and a purge with the number of batches and their `seqId` range; <!-- R-LOG-1 --> the status shows the desired and each cluster's capture state.
+- Mitigation: no capture change and no purge while draining, and no purge of the cluster the mode routes to or of a cluster that is ready; <!-- R-CAP-10, R-PRX-38 --> no switch unless both clusters record; <!-- R-CAP-11 --> the proxy and each node log every capture change, the proxy logs every cutover, capture change and purge and clearing of failed batches, done or refused, with the caller's address and the old and the new state, and a purge with the number of batches and their `seqId` range; <!-- R-LOG-1 --> the status shows the desired and each cluster's capture state.
+- Residual: whoever holds the secret can clear a cluster's list of failed batches, so the verdict, the advice and the switch stop waiting for batches that were not resynced; `failed` keeps its count, the proxy logs the caller's address and the number cleared, and the log has the body of every failure. <!-- R-PRX-107 -->
 - Mitigation: the timeline in the state file keeps each change of mode and capture state with the caller's address, and only an operator clears it, which starts the new timeline with the clearing and the caller's address and logs it. <!-- R-STA-16, R-STA-17 -->
 - Mitigation: `"force": true` skips only the waits and refusals for pending batches, and the proxy logs it, keeps the pending users and sessions for a resync and records the pending count in the timeline. <!-- R-PRX-46 -->
 - Residual: as for `TM-1`; with the secret, an attacker can force a switch while batches are pending, and a batch that the proxy delivers afterwards can overwrite a newer change of the same user on the new cluster. <!-- L-32 -->

@@ -150,6 +150,9 @@ public class ManagementRoutes {
         router.post("/q/switchyard/queue/purge")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::purge, false);
+        router.post("/q/switchyard/queue/failed/clear")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
+                .blockingHandler(this::clearFailed, false);
     }
 
     private void authenticate(RoutingContext ctx) {
@@ -257,7 +260,7 @@ public class ManagementRoutes {
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
                     hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
-                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, captureStatus(cluster),
+                    stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, stats.failedOmitted(), captureStatus(cluster),
                     nodeReports.reports(cluster).stream()
                             .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().cacheCluster(),
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
@@ -549,7 +552,7 @@ public class ManagementRoutes {
             codes.add(StatusCode.NOT_READY);
             return new Verdict(Level.Problem, codes, reasons.get(0));
         }
-        int failed = store.failed(cluster).size();
+        long failed = store.stats(cluster).failedOpen();
         if (failed > 0) {
             codes.add(StatusCode.FAILED_BATCHES);
             reasons.add(failed + (failed == 1 ? " batch" : " batches") + " could not be applied; the status JSON names them");
@@ -1029,6 +1032,25 @@ public class ManagementRoutes {
         return names.stream().map(name -> LogValues.quote(name, 200)).collect(Collectors.joining(",", "[", "]"));
     }
 
+    private void clearFailed(RoutingContext ctx) {
+        String caller = caller(ctx);
+        ClusterName target;
+        try {
+            target = ClusterName.valueOf(mapper.readTree(ctx.body().buffer().getBytes()).path("target").asText());
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "missing or unknown target");
+            return;
+        }
+        long cleared = store.clearFailed(target);
+        LOG.infof("Clearing of failed batches by %s: target %s, %d failed batches cleared", caller, target, cleared);
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new ClearFailedResponse(target, cleared)));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
     private void purge(RoutingContext ctx) {
         synchronized (cutoverRun.stateChange()) {
             purgeTarget(ctx);
@@ -1061,17 +1083,20 @@ public class ManagementRoutes {
             return;
         }
         SwitchyardEventStore.Purged purged = store.purge(target);
-        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s, %d parked keys dropped", caller, target, purged.count(),
-                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId(), purged.parkedKeys());
+        LOG.infof("Purge by %s: target %s, %d batches dropped, seqId range %s, %d parked keys dropped, %d failed batches cleared", caller, target, purged.count(),
+                purged.count() == 0 ? "none" : purged.fromSeqId() + " to " + purged.toSeqId(), purged.parkedKeys(), purged.failedBatches());
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId(), purged.parkedKeys())));
+                    .end(mapper.writeValueAsString(new PurgeResponse(target, purged.count(), purged.fromSeqId(), purged.toSeqId(), purged.parkedKeys(), purged.failedBatches())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
     }
 
-    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId, long parkedKeys) {
+    record PurgeResponse(ClusterName target, long purged, Long fromSeqId, Long toSeqId, long parkedKeys, long failedBatches) {
+    }
+
+    record ClearFailedResponse(ClusterName target, long cleared) {
     }
 
     /** Answers 409 and logs the refusal with the caller and what it asked for, at WARN. */

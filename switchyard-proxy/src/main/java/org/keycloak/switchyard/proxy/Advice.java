@@ -82,7 +82,7 @@ public final class Advice {
 
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = clusters.get(cluster).stats();
-            if (stats.failed() > 0 || stats.rejected() > 0) {
+            if (stats.failedOpen() > 0 || stats.rejected() > 0) {
                 steps.add(new Step(StatusCode.RESYNC, cluster, STATUS_COMMAND, List.of(), null));
             }
         }
@@ -147,7 +147,7 @@ public final class Advice {
         Mode switchTo = Mode.valueOf(other.name());
         var blockedBy = new ArrayList<>(blockers(mode, switchTo, clusters));
         blockedBy.addAll(0, versionBlockers(clusters));
-        if (otherInput.stats().failed() > 0) {
+        if (otherInput.stats().failedOpen() > 0) {
             blockedBy.add(new Blocker(StatusCode.FAILED_BATCHES, other));
         }
         for (ClusterName cluster : ClusterName.values()) {
