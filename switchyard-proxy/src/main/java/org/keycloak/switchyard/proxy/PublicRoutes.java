@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import io.vertx.core.Future;
+import io.vertx.core.Handler;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -25,6 +26,7 @@ import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.HostAndPort;
+import io.vertx.core.streams.ReadStream;
 import io.vertx.ext.web.Router;
 import io.vertx.httpproxy.Body;
 import io.vertx.httpproxy.HttpProxy;
@@ -78,6 +80,7 @@ public class PublicRoutes {
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
     private volatile boolean registered;
     private final Map<HttpServerRequest, CutoverRun.Admission> admitted = new ConcurrentHashMap<>();
+    private final Map<HttpServerRequest, Promise<Void>> closed = new ConcurrentHashMap<>();
 
     void register(@Observes Router router) {
         trustedProxies = TrustedProxies.parse(config.trustedProxies().orElse(List.of()));
@@ -114,7 +117,13 @@ public class PublicRoutes {
         });
         router.route().handler(ctx -> {
             HttpServerRequest incoming = ctx.request();
-            ctx.addEndHandler(done -> release(incoming));
+            Promise<Void> gone = Promise.promise();
+            closed.put(incoming, gone);
+            ctx.addEndHandler(done -> {
+                closed.remove(incoming);
+                gone.tryComplete();
+                release(incoming);
+            });
             proxy.handle(incoming);
         });
         registered = true;
@@ -169,7 +178,9 @@ public class PublicRoutes {
             if (LOGOUT_PATH.matcher(path).matches()) {
                 keys.addAll(RequestHold.parameterKeys(queryOf(request.getURI())));
             }
-            return hold.await(target, keys);
+            Promise<Void> gone = closed.get(incoming);
+            // the request ended before its form was read, so its hold ends at once
+            return hold.await(target, keys, gone == null ? Future.succeededFuture() : gone.future());
         });
     }
 
@@ -222,23 +233,39 @@ public class PublicRoutes {
         String path = pathOf(request.getURI());
         boolean token = TOKEN_PATH.matcher(path).matches();
         if (request.getMethod() != HttpMethod.POST || !(token || draining && (HOLD_FORM_PATH.matcher(path).matches() || Routing.isSamlEndpoint(path)))
-                || contentType == null || !contentType.regionMatches(true, 0, FORM, 0, FORM.length()) || length == null) {
+                || contentType == null || !contentType.regionMatches(true, 0, FORM, 0, FORM.length()) || request.getBody() == null) {
             return Future.succeededFuture(Form.NONE);
         }
-        long size;
-        try {
-            size = Long.parseLong(length.trim());
-        } catch (NumberFormatException e) {
-            return Future.succeededFuture(Form.NONE);
+        long limit = config.tokenBodyLimit().asLongValue();
+        if (length != null) {
+            long size;
+            try {
+                size = Long.parseLong(length.trim());
+            } catch (NumberFormatException e) {
+                return Future.succeededFuture(Form.NONE);
+            }
+            if (size < 0 || size > limit) {
+                return Future.succeededFuture(Form.NONE);
+            }
         }
-        if (size < 0 || size > config.tokenBodyLimit().asLongValue()) {
-            return Future.succeededFuture(Form.NONE);
-        }
+        // without a length (HTTP/2, chunked HTTP/1.1) the limit applies to what arrives (R-PRX-103, D-274)
+        ReadStream<Buffer> source = request.getBody().stream();
         var buffer = Buffer.buffer();
         var done = Promise.<Buffer>promise();
-        request.getBody().stream().handler(buffer::appendBuffer).endHandler(v -> done.tryComplete(buffer))
-                .exceptionHandler(done::tryFail).resume();
+        source.handler(chunk -> {
+            buffer.appendBuffer(chunk);
+            if (buffer.length() > limit) {
+                source.pause();
+                done.tryComplete(null);
+            }
+        }).endHandler(v -> done.tryComplete(buffer)).exceptionHandler(done::tryFail).resume();
         return done.future().map(body -> {
+            if (body == null) {
+                request.setBody(Body.body(new ReplayStream(buffer, source), -1));
+                return Form.NONE;
+            }
+            request.headers().remove("Transfer-Encoding");
+            request.proxiedRequest().headers().remove("Transfer-Encoding");
             String text = body.toString(StandardCharsets.UTF_8);
             Markers.Stripped stripped = token ? Markers.stripTokenBody(text) : null;
             if (stripped == null || stripped.marker() == null) {
@@ -248,6 +275,64 @@ public class PublicRoutes {
             request.setBody(Body.body(Buffer.buffer(stripped.value(), "UTF-8")));
             return new Form(stripped.marker(), stripped.value());
         });
+    }
+
+    /** A stream that delivers what was read, then the rest of the source, which stays paused until the first {@code resume}. */
+    private static final class ReplayStream implements ReadStream<Buffer> {
+        private final ReadStream<Buffer> source;
+        private Buffer prefix;
+        private Handler<Buffer> handler;
+        private Handler<Void> end;
+        private Handler<Throwable> exception;
+        private boolean attached;
+
+        ReplayStream(Buffer prefix, ReadStream<Buffer> source) {
+            this.prefix = prefix;
+            this.source = source;
+        }
+
+        @Override
+        public ReadStream<Buffer> exceptionHandler(Handler<Throwable> handler) {
+            exception = handler;
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> handler(Handler<Buffer> handler) {
+            this.handler = handler;
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> endHandler(Handler<Void> handler) {
+            end = handler;
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> pause() {
+            source.pause();
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> resume() {
+            if (!attached) {
+                attached = true;
+                source.handler(handler).endHandler(end).exceptionHandler(exception);
+                if (handler != null) {
+                    handler.handle(prefix);
+                }
+                prefix = null;
+            }
+            source.resume();
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> fetch(long amount) {
+            return resume();
+        }
     }
 
     /** Whether a query or a form body names the parameter, with any value. */

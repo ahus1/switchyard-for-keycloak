@@ -41,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -72,6 +73,7 @@ class HoldTest {
 
     private static Vertx vertx;
     private static final AtomicInteger FORWARDED = new AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicReference<String> LAST_BODY = new java.util.concurrent.atomic.AtomicReference<>();
     private static final List<HttpServer> STUBS = new java.util.ArrayList<>();
 
     @TestHTTPResource
@@ -106,8 +108,10 @@ class HoldTest {
                     return;
                 }
                 FORWARDED.incrementAndGet();
-                request.resume();
-                request.end().onComplete(v -> request.response().setStatusCode(204).end());
+                request.body().onComplete(body -> {
+                    LAST_BODY.set(body.succeeded() ? body.result().toString() : null);
+                    request.response().setStatusCode(204).end();
+                });
             }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS));
         }
     }
@@ -228,6 +232,71 @@ class HoldTest {
     void holdsATokenParameterUntilTheBatchIsDelivered(String path, String parameter) throws Exception {
         long seqId = queue("other-" + UUID.randomUUID(), session);
         assertHeldUntilDelivered(post(path, parameter, token()), seqId);
+    }
+
+    /** Sends a form without {@code Content-Length}: in DATA frames over HTTP/2, or chunked over HTTP/1.1. */
+    private CompletableFuture<Integer> postWithoutLength(boolean http2, String body) {
+        var status = new CompletableFuture<Integer>();
+        if (!http2) {
+            http.sendAsync(HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + "/realms/r/protocol/openid-connect/token"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofString(body))).build(), HttpResponse.BodyHandlers.discarding())
+                    .whenComplete((response, e) -> {
+                        if (e != null) {
+                            status.completeExceptionally(e);
+                        } else {
+                            status.complete(response.statusCode());
+                        }
+                    });
+            return status;
+        }
+        var client = vertx.createHttpClient(new io.vertx.core.http.HttpClientOptions()
+                .setProtocolVersion(io.vertx.core.http.HttpVersion.HTTP_2).setHttp2ClearTextUpgrade(false));
+        client.request(new io.vertx.core.http.RequestOptions().setHost("localhost").setPort(publicUrl.getPort())
+                .setMethod(io.vertx.core.http.HttpMethod.POST).setURI("/realms/r/protocol/openid-connect/token"))
+                .compose(request -> {
+                    request.putHeader("Content-Type", "application/x-www-form-urlencoded").setChunked(true);
+                    return request.send(io.vertx.core.buffer.Buffer.buffer(body));
+                }).onSuccess(response -> status.complete(response.statusCode())).onFailure(status::completeExceptionally);
+        return status.whenComplete((v, e) -> client.close());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void holdsAFormWithoutALengthAndStripsItsMarker(boolean http2) throws Exception {
+        long seqId = queue("other-" + UUID.randomUUID(), session);
+        var response = postWithoutLength(http2, "grant_type=authorization_code&code=abc~sy-green&refresh_token="
+                + URLEncoder.encode(token(), StandardCharsets.UTF_8));
+        awaitHeld(() -> hold.held(ClusterName.GREEN) == heldBefore + 1);
+        Thread.sleep(150);
+        assertFalse(response.isDone());
+        assertEquals(0, FORWARDED.get());
+        deliver(seqId);
+        assertEquals(204, response.get(5, TimeUnit.SECONDS));
+        assertEquals(timeoutsBefore, hold.timeouts(ClusterName.GREEN));
+        assertTrue(LAST_BODY.get().startsWith("grant_type=authorization_code&code=abc&refresh_token="), LAST_BODY.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void forwardsAFormWithoutALengthPastTheLimitWhole(boolean http2) throws Exception {
+        long seqId = queue(user, session);
+        String body = "grant_type=authorization_code&code=abc~sy-green&padding=" + "x".repeat(70 * 1024);
+        assertEquals(204, postWithoutLength(http2, body).get(5, TimeUnit.SECONDS));
+        assertEquals(body, LAST_BODY.get());
+        assertEquals(heldBefore, hold.held(ClusterName.GREEN));
+        deliver(seqId);
+    }
+
+    @Test
+    void freesTheSlotOfAHeldRequestWhoseClientDisconnects() throws Exception {
+        long seqId = queue(user, session);
+        var response = get("KEYCLOAK_IDENTITY=" + token());
+        awaitHeld(() -> hold.current(ClusterName.GREEN) == 1);
+        response.cancel(true);
+        Awaitility.await().atMost(Duration.ofMillis(500)).pollInterval(Duration.ofMillis(10)).until(() -> hold.current(ClusterName.GREEN) == 0);
+        assertEquals(timeoutsBefore, hold.timeouts(ClusterName.GREEN));
+        deliver(seqId);
     }
 
     @Test

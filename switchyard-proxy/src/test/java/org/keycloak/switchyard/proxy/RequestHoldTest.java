@@ -110,6 +110,23 @@ class RequestHoldTest {
     }
 
     @Test
+    void aHeldRequestWhoseConnectionClosesFreesItsSlotAtOnce() throws Exception {
+        store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        RequestHold hold = hold("1");
+        io.vertx.core.Promise<Void> gone = io.vertx.core.Promise.promise();
+
+        Future<Void> held = hold.await(ClusterName.GREEN, Set.of("u:a"), gone.future());
+        assertEquals(1, hold.current(ClusterName.GREEN));
+        gone.complete();
+        wait(held);
+
+        assertEquals(0, hold.current(ClusterName.GREEN));
+        assertEquals(0, held("GREEN", "timeout"));
+        wait(hold.await(ClusterName.GREEN, Set.of("u:a"), io.vertx.core.Promise.<Void>promise().future()));
+        assertEquals(0, hold.overflows(ClusterName.GREEN));
+    }
+
+    @Test
     void aHeldRequestAsksAgainAtEachEndUntilNoBatchIsLeft() throws Exception {
         long first = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
         long second = store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "b"));

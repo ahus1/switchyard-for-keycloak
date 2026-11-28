@@ -86,6 +86,11 @@ public class RequestHold {
 
     /** Completes when no open batch for the target names any of the keys, or when the hold timeout has passed; it never fails. */
     Future<Void> await(ClusterName target, Set<String> keys) {
+        return await(target, keys, Promise.<Void>promise().future());
+    }
+
+    /** As {@link #await(ClusterName, Set)}, and also completes, freeing its slot, when {@code gone} completes, as the request's connection closed (R-PRX-98). */
+    Future<Void> await(ClusterName target, Set<String> keys, Future<Void> gone) {
         Optional<CompletionStage<Void>> blocking = keys.isEmpty() ? Optional.empty() : store.blocking(target, keys);
         if (blocking.isEmpty()) {
             return Future.succeededFuture();
@@ -102,6 +107,7 @@ public class RequestHold {
         Hold hold = new Hold(target, keys, c, vertx.getOrCreateContext(), span);
         hold.timer = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> hold.finish(true));
         hold.waitFor(blocking.get());
+        gone.onSuccess(v -> hold.cancel());
         return hold.done.future();
     }
 
@@ -166,7 +172,15 @@ public class RequestHold {
             }
         }
 
+        void cancel() {
+            context.runOnContext(x -> finish(false, "cancelled"));
+        }
+
         void finish(boolean expired) {
+            finish(expired, null);
+        }
+
+        private void finish(boolean expired, String outcome) {
             if (finished) {
                 return;
             }
@@ -181,7 +195,7 @@ public class RequestHold {
             }
             metrics.held(target, timedOut);
             counters.current.decrementAndGet();
-            tracing.endHold(span, timedOut ? "timeout" : "released");
+            tracing.endHold(span, outcome != null ? outcome : timedOut ? "timeout" : "released");
             done.complete();
         }
     }

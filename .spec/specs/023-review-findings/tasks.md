@@ -45,7 +45,7 @@ Next: T-260, the clocks gate the wake and the cutover, for a Sonnet sub-agent; T
   `CaptureMonitor`'s first round, `WriteGate` and `ProxyReadiness` without a state file (`R-PRX-100`, `D-270`); the architecture guide's section on the freeze and the reference's readiness.
   Done when: the plan's `CaptureAdoptionTest` and `WriteGateTest` cases pass, and the full verify is green.
 
-- [ ] **T-263 Forms without a length, and held requests that disconnect.**
+- [x] **T-263 Forms without a length, and held requests that disconnect.**
   `readForm` over HTTP/2 and chunked HTTP/1.1 (`R-PRX-103`, `D-274`); the hold's cancellation on a closed connection (`R-PRX-98`), and whether the cancellation also removes the batch's registration, for the plan's last risk.
   Done when: the plan's `HoldTest` and `RequestHoldTest` cases pass, and the full verify is green.
 
