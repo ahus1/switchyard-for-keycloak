@@ -121,7 +121,7 @@ The resync endpoint answers:
 | `400` | The body is not a valid resync request. |
 | `401`, `403` | The token is missing or expired, or the administrator lacks `manage-users` in the realm. |
 | `409` | The proxy refused it: the mode is draining, or the active cluster is not the one that sent it; or, with the error `sleeping`, Switchyard sleeps on this node. |
-| `502` | The extension could not reach the proxy; try again. |
+| `502` | The extension could not reach the proxy, or the proxy did not answer within the dispatch timeout; try again. |
 | `503` | The extension is not configured on this cluster, or, with the error `locked`, the rows of the users or sessions stayed locked for the dispatch timeout; try again. |
 
 ### Internal to Switchyard

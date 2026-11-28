@@ -190,6 +190,33 @@ class ResyncIT {
         }
     }
 
+    // R-RSY-10, D-269: the resync waits for the proxy only as long as a live dispatch, so the user's live writes do not wait longer
+    @Test
+    void resyncAgainstAStalledProxyGivesUpWithinTheDispatchTimeout() {
+        KeycloakNode blueNode = environment.blueNode();
+        TestUser user = createUser(blueNode);
+        awaitDelivered();
+        String path = REALM_PATH + "/users/" + user.id();
+        environment.proxy().pause();
+        try {
+            long start = System.nanoTime();
+            HttpResponse<String> response = blueNode.admin().send("POST", RESYNC, "{\"users\":[\"" + user.id() + "\"]}");
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertEquals(502, response.statusCode(), response.body());
+            assertTrue(response.body().contains("request the resync again"), response.body());
+            // the tests' dispatch timeout is 2s; before R-RSY-10 the resync waited 10s
+            assertTrue(took.compareTo(Duration.ofSeconds(6)) < 0, "the resync took " + took);
+
+            ObjectNode representation = (ObjectNode) blueNode.admin().get(path);
+            representation.put("firstName", "Live");
+            blueNode.admin().put(path, representation);
+            assertEquals("Live", blueNode.admin().get(path).get("firstName").asText(), "the live write of the same user");
+        } finally {
+            environment.proxy().unpause();
+        }
+        awaitDelivered();
+    }
+
     @Test
     void invalidAndUnauthorizedRequestsAreRejected() throws IOException, InterruptedException {
         KeycloakNode blueNode = environment.blueNode();

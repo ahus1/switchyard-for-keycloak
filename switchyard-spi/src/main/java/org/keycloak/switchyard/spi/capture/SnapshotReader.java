@@ -13,6 +13,7 @@ import java.util.TreeMap;
 import org.keycloak.credential.CredentialModel;
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
+import org.keycloak.models.ClientScopeModel;
 import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.OrganizationModel;
@@ -170,14 +171,16 @@ final class SnapshotReader {
                 credential.getSecretData(), credential.getCredentialData());
     }
 
-    // A consent may grant the client itself as a scope; the snapshot names it by its client ID, which the target resolves after the realm's scopes.
+    // R-SPI-71, D-267: a consent may grant the client itself as a scope, which a flag tells from a client scope of the same name
     private static ConsentSnapshot consent(UserConsentModel consent) {
         ClientModel client = consent.getClient();
+        boolean clientGranted = consent.getGrantedClientScopes().stream().anyMatch(scope -> scope.getId().equals(client.getId()));
         List<String> scopes = consent.getGrantedClientScopes().stream()
-                .map(scope -> scope.getId().equals(client.getId()) ? client.getClientId() : scope.getName())
+                .filter(scope -> !scope.getId().equals(client.getId()))
+                .map(ClientScopeModel::getName)
                 .sorted()
                 .toList();
-        return new ConsentSnapshot(client.getClientId(), scopes);
+        return new ConsentSnapshot(client.getClientId(), scopes, clientGranted ? Boolean.TRUE : null);
     }
 
     static SessionSync session(UserSessionModel userSession) {

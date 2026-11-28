@@ -426,7 +426,10 @@ final class UserWriter {
             ClientModel client = client(snapshot.clientId());
             UserConsentModel consent = new UserConsentModel(client);
             for (String name : snapshot.clientScopes() == null ? List.<String>of() : snapshot.clientScopes()) {
-                consent.addGrantedClientScope(clientScope(client, name));
+                consent.addGrantedClientScope(clientScope(name));
+            }
+            if (Boolean.TRUE.equals(snapshot.clientGranted())) {
+                consent.addGrantedClientScope(client);
             }
             wanted.put(client.getId(), consent);
         }
@@ -445,12 +448,9 @@ final class UserWriter {
         }
     }
 
-    // The source names the client itself by its client ID (see SnapshotReader).
-    private ClientScopeModel clientScope(ClientModel client, String name) {
-        ClientScopeModel scope = name == null || name.isBlank() ? null : KeycloakModelUtils.getClientScopeByName(realm, name);
-        if (scope == null && client.getClientId().equals(name)) {
-            scope = client;
-        }
+    // R-SPI-71: only the realm's client scopes; the client itself comes as the snapshot's flag
+    private ClientScopeModel clientScope(String name) {
+        ClientScopeModel scope = name == null || name.isBlank() ? null : realm.getClientScopesStream().filter(s -> name.equals(s.getName())).findFirst().orElse(null);
         if (scope == null) {
             throw new NotApplicableException("client scope " + name + " does not exist");
         }

@@ -27,8 +27,6 @@ public final class Dispatcher {
 
     private static final Logger LOG = Logger.getLogger(Dispatcher.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    // The administrator waits for the proxy's outcome, which includes the delivery attempt (R-RSY-2, R-ING-1).
-    static final Duration RESYNC_TIMEOUT = Duration.ofSeconds(10);
 
     private final SwitchyardConfig config;
     private final Guard guard;
@@ -126,9 +124,10 @@ public final class Dispatcher {
 
     /**
      * Sends a resync batch and returns the proxy's response; unlike {@link #send}, a failure reaches the caller (R-RSY-2).
+     * It waits the dispatch timeout, as a live dispatch does, so the guard's locks last no longer (R-RSY-10, D-269).
      */
     HttpResponse<String> resync(byte[] body) throws IOException, InterruptedException {
-        return http.send(request(body, RESYNC_TIMEOUT), HttpResponse.BodyHandlers.ofString());
+        return http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.ofString());
     }
 
     // R-TRC-1: the context of the current span, which is the dispatch span

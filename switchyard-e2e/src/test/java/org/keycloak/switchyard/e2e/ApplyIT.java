@@ -321,6 +321,41 @@ class ApplyIT {
         Await.until(SharedEnvironment.TIMEOUT, "the notes removed", () -> "t|f|f||".equals(environment.queryGreenDatabase(query).trim()));
     }
 
+    /** R-SPI-71: a consent that grants a client and a scope of the same name replicates both, as BLUE's snapshot tells them apart. */
+    @Test
+    void consentOfAClientNamedLikeAScopeReplicatesBoth() {
+        KeycloakNode blue = environment.blueNode();
+        KeycloakNode green = environment.greenNode();
+        String twin = "twin-" + UUID.randomUUID();
+        for (KeycloakNode node : List.of(blue, green)) {
+            node.admin().post("/" + SwitchyardEnvironment.REALM + "/client-scopes", Map.of("name", twin, "protocol", "openid-connect"));
+            node.admin().post("/" + SwitchyardEnvironment.REALM + "/clients", Map.of("clientId", twin, "consentRequired", true));
+        }
+        String userId = UUID.randomUUID().toString();
+        UserUpsert granted = with(full(userId, "gus-" + userId, 0, List.of(), Map.of(), List.of(), List.of(), List.of(), null, null, null), null, null,
+                null, null, List.of(new ConsentSnapshot(twin, List.of(twin), true)), null, null, null);
+        assertApplied(apply(blue, environment.secrets().switchyardSecret(), batch(granted)));
+        String path = "/" + SwitchyardEnvironment.REALM + "/users/" + userId;
+        assertEquals(List.of(twin, twin), grantedScopes(blue, path, twin), "the client and the scope on BLUE");
+
+        // a change on BLUE sends the user's snapshot, with its consents, to GREEN
+        ObjectNode user = (ObjectNode) blue.admin().get(path);
+        user.put("firstName", "Gus");
+        blue.admin().put(path, user);
+        Await.until(SharedEnvironment.TIMEOUT, "the user on GREEN", () -> green.admin().send("GET", path, "").statusCode() == 200
+                && "Gus".equals(green.admin().get(path).path("firstName").asText()));
+        assertEquals(List.of(twin, twin), grantedScopes(green, path, twin), "the client and the scope on GREEN");
+    }
+
+    private static List<String> grantedScopes(KeycloakNode node, String path, String clientId) {
+        for (JsonNode consent : node.admin().get(path + "/consents")) {
+            if (clientId.equals(consent.get("clientId").asText())) {
+                return texts(consent.get("grantedClientScopes"), null);
+            }
+        }
+        return List.of();
+    }
+
     @Test
     void logoutRemovesTheSessionAndAcceptsAnAbsentOne() {
         String secret = environment.secrets().switchyardSecret();

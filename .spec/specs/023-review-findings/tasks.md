@@ -13,8 +13,8 @@ The tasks of the extension and of the end-to-end tests run in the main loop, as 
 
 ## Handover
 
-T-258 is done: the apply clears the user's fields that the reader always fills, and replaces the sessions' notes; no code set `mirrored_from_peer`, so `R-APL-31` and `D-268` lost their exception (`D-268`).
-Next: T-259, the client's own consent and the resync's timeout, in the main loop.
+T-259 is done: a consent carries the client's own grant as `clientGranted`, and the writer resolves the scopes among the realm's client scopes only, as `KeycloakModelUtils.getClientScopeByName` falls back to a client; a resync waits the dispatch timeout.
+Next: T-260, the clocks gate the wake and the cutover, for a Sonnet sub-agent; T-262, T-263 and T-264 may run in parallel with it.
 
 ## Tasks
 
@@ -27,7 +27,7 @@ Next: T-259, the client's own consent and the resync's timeout, in the main loop
   Prerequisites: T-257, as both change `ApplyResource`'s callers.
   Done when: the plan's `ApplyIT` cases for `R-APL-30` and `R-APL-31` pass, and the full verify is green.
 
-- [ ] **T-259 The client's own consent and the resync's timeout.**
+- [x] **T-259 The client's own consent and the resync's timeout.**
   `ConsentSnapshot.clientGranted`, the reader and the writer (`R-SPI-71`, `D-267`); `Dispatcher.resync` with the dispatch timeout and its `502` (`R-RSY-10`, `D-269`).
   Prerequisites: T-258.
   Done when: the plan's `ApplyIT` case for `R-SPI-71` and `ResyncIT` case for `R-RSY-10` pass, and the full verify is green.

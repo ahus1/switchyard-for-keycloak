@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.capture;
 
 import java.io.IOException;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -176,6 +177,8 @@ public final class Resync {
             return new Outcome(response.statusCode(), response.headers().firstValue("Content-Type").orElse("text/plain"), response.body());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
+        } catch (HttpTimeoutException e) {
+            return error(502, "dispatch_failed", "the proxy did not answer within the dispatch timeout; request the resync again");
         } catch (IOException e) {
             return error(502, "dispatch_failed", "the proxy could not be reached: " + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
