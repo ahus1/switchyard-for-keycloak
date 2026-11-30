@@ -209,7 +209,7 @@ Logins and refresh tokens, both ways, so a rollback keeps them
 
 ### <noto-bust-in-silhouette class="sy-icon" />Users
 
-Profiles, passwords and roles
+User profiles, passwords and roles
 
 </div>
 <div class="sy-tile">

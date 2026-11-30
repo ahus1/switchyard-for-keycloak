@@ -173,7 +173,7 @@ Logins, refreshes and offline sessions, with their IDs, so tokens stay valid on 
 
 ### <noto-bust-in-silhouette class="sy-icon" />Users
 
-Profiles, roles, groups and federation links
+User profiles, roles, groups and federation links
 
 </div>
 <div class="sy-tile">
@@ -379,7 +379,7 @@ section: Demo
 1. Log in to the account console on BLUE
 2. Start GREEN on a clone, on the new version
 3. Run the preflight check, switch to GREEN, and reload
-4. Change the profile on GREEN
+4. Change the user profile on GREEN
 5. Roll back to BLUE, and find the change
 
 <!--
