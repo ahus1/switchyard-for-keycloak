@@ -64,7 +64,7 @@ section: The switch
 # Switch with one call, and back the same way
 
 - Sessions and refresh tokens survive the switch
-- Profiles, credentials, consents and memberships stay in sync
+- User profiles, credentials, consents and memberships stay in sync
 - Realm settings, clients, roles and groups stay frozen during the upgrade
 - Applications need no changes
 - Upgrades between Keycloak 26.6, 26.7 and 26.8, each tested end-to-end
