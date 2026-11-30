@@ -2,7 +2,8 @@
 # Builds each deck's web page and exports its PDF in both modes; the CI job slides and dev/ci.sh call it (R-SLD-2, R-SLD-9, D-242).
 # Usage: ci-slides.sh
 # Needs Node.js with npm of the version in .nvmrc on the PATH; the first run downloads Playwright's Chromium.
-# The results are in docs/slides/dist/<deck>/ (the web page) and docs/slides/dist/<deck>.pdf and <deck>-dark.pdf, which git ignores.
+# The results are in docs/slides/dist/<deck>/ (the web page) and docs/slides/dist/switchyard-<deck>-<title>.pdf and its -dark.pdf, which git ignores;
+# deck.mjs names them and puts the version in the footer (R-SLD-16).
 set -euo pipefail
 cd "$(dirname "$0")/../../docs/slides"
 
@@ -26,7 +27,7 @@ fi
 
 for deck in "${decks[@]}"; do
   echo "=== $deck"
-  npx slidev build "$deck.md" --out "dist/$deck" --base ./
-  npx slidev export "$deck.md" --format pdf --output "dist/$deck.pdf"
-  npx slidev export "$deck.md" --format pdf --dark --output "dist/$deck-dark.pdf"
+  node deck.mjs build "$deck"
+  node deck.mjs export "$deck"
+  node deck.mjs export "$deck" --dark
 done

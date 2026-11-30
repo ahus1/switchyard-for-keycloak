@@ -1,6 +1,7 @@
-// Asks which deck to present or export, and runs Slidev on it.
-// Usage: node deck.mjs [export] [<deck>] [<Slidev options>], for example `npm start`, `npm start -- pitch --port 3031`
+// Asks which deck to present, export or build, and runs Slidev on it.
+// Usage: node deck.mjs [export|build] [<deck>] [<Slidev options>], for example `npm start`, `npm start -- pitch --port 3031`
 // or `npm run export -- conference --dark`.
+// The export is dist/switchyard-<deck>-<title>.pdf, the build dist/<deck>/; both show the version in the footer (R-SLD-16).
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -9,6 +10,16 @@ import { fileURLToPath } from 'node:url';
 
 process.chdir(dirname(fileURLToPath(import.meta.url)));
 const windows = process.platform === 'win32';
+
+const git = (...gitArgs) => {
+  const result = spawnSync('git', gitArgs, { encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.trim() : '';
+};
+// the date and commit of the slides' last change, so a shared PDF tells which version it is
+const version = git('log', '-1', '--format=%cs %h', '--', '.') || 'unknown version';
+process.env.VITE_SWITCHYARD_SLIDES_VERSION = git('status', '--porcelain', '--', '.') ? `${version} (modified)` : version;
+const slug = (text) =>
+  text.normalize('NFKD').toLowerCase().replace(/['\u2019]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 const decks = readdirSync('.')
   .filter((file) => file.endsWith('.md') && !['README.md', 'LICENSE.md'].includes(file))
@@ -19,10 +30,7 @@ const decks = readdirSync('.')
   .sort((a, b) => a.name.localeCompare(b.name));
 
 let args = process.argv.slice(2);
-const exporting = args[0] === 'export';
-if (exporting) {
-  args = args.slice(1);
-}
+const mode = ['export', 'build'].includes(args[0]) ? args.shift() : 'present';
 let deck = decks.find((d) => d.name === args[0]?.replace(/\.md$/, ''));
 if (deck) {
   args = args.slice(1);
@@ -34,7 +42,7 @@ if (deck) {
 if (!deck) {
   decks.forEach((d, i) => console.log(`${i + 1}) ${d.name.padEnd(16)} ${d.title}`));
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = (await prompt.question(`Which deck to ${exporting ? 'export' : 'present'}? `)).trim();
+  const answer = (await prompt.question(`Which deck to ${mode}? `)).trim();
   prompt.close();
   deck = decks[Number(answer) - 1] ?? decks.find((d) => d.name === answer);
   if (!deck) {
@@ -52,8 +60,10 @@ if (!existsSync('node_modules')) {
     process.exit(status);
   }
 }
-const dark = exporting && args.includes('--dark');
-const slidev = exporting
-  ? ['export', `${deck.name}.md`, '--output', `dist/${deck.name}${dark ? '-dark' : ''}.pdf`, ...args]
-  : [`${deck.name}.md`, ...args];
+const pdf = `dist/switchyard-${deck.name}-${slug(deck.title)}${args.includes('--dark') ? '-dark' : ''}.pdf`;
+const slidev = {
+  present: [`${deck.name}.md`, ...args],
+  export: ['export', `${deck.name}.md`, '--output', pdf, ...args],
+  build: ['build', `${deck.name}.md`, '--out', `dist/${deck.name}`, '--base', './', ...args],
+}[mode];
 process.exit(run('npx', ['slidev', ...slidev]));

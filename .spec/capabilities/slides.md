@@ -66,6 +66,7 @@ The decision makers' deck is finished first; the conference talk follows.
 - **R-SLD-13** THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
 - **R-SLD-14** THE theme SHALL offer the slide types of the Style section as layouts or `sy-` classes, and EACH deck SHALL use emojis only as its audience allows: none for decision makers, and elsewhere as pictograms next to the word they illustrate, never in place of it (user input).
 - **R-SLD-15** THE screenshots of the demo's steps and of the Grafana dashboard, and a recording of the demo, SHALL come from a scripted scenario in the sandbox, which a CI job runs on demand and whose output it keeps as artifacts, so they can be made again when the product, the dashboard or the story changes (user input).
+- **R-SLD-16** THE export SHALL name each PDF `switchyard-<deck>-<title>.pdf`, with the deck's title in lowercase and dashed, and `-dark` before `.pdf` in the dark mode, and the footer of each slide SHALL show the date and commit of the slides' last change, so a PDF shared with others tells what it is and which version (user input).
 
 ## Style
 
@@ -126,6 +127,7 @@ The decks have no automated test of their content, as the docs have none (`C-15`
 | `R-SLD-13` | Review: the footer, the README and `docs/slides/LICENSE.md` |
 | `R-SLD-14` | The check for emojis in the decision makers' deck; review, Design perspective, on the slide types rendered in both modes |
 | `R-SLD-15` | The `slides-media` workflow, run on demand: its artifacts hold each demo step and each chosen panel in both modes, and the video |
+| `R-SLD-16` | The `slides` job's artifact: the PDFs' names and footers |
 
 ## History
 

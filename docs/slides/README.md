@@ -24,7 +24,8 @@ To skip the question, name the deck, and add Slidev's options after it, for exam
 
 The browser opens the deck; press `o` for the overview and open the presenter view with the speaker notes from the menu at the bottom left.
 The moon button in the menu switches between the light mode, for projectors and print, and the dark mode, for dim rooms and screen recordings; the deck starts in the browser's mode.
-`npm run export` asks the same way and writes the deck's PDF to `dist/<deck>.pdf`, which git ignores; `npm run export -- pitch --dark` writes `dist/pitch-dark.pdf` in the dark mode.
+`npm run export` asks the same way and writes the deck's PDF to `dist/switchyard-<deck>-<title>.pdf`, which git ignores, such as `dist/switchyard-pitch-upgrade-and-roll-back-keycloak-while-your-users-stay-logged-in.pdf`; `npm run export -- pitch --dark` writes the same name with `-dark` before `.pdf`.
+The footer shows the date and commit of the slides' last change, with `(modified)` while you have uncommitted changes in `docs/slides/`, so a shared PDF tells which version it is.
 
 ## What is where
 
