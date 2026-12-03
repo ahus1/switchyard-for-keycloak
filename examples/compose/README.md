@@ -30,21 +30,22 @@ You need Docker Compose v2 or Podman Compose, and nothing else.
 2. Remove what an earlier run left, build the images, create the certificates and the secrets, and start the example:
 
    ```shell
-   docker compose --profile '*' down -v
-   docker compose --profile '*' build
-   docker compose run --rm setup
+   docker compose --profile green down -v
+   docker compose --profile green --profile setup build
+   docker compose --profile setup run --rm setup
    docker compose up -d
    ```
 
    The first command deletes the containers, the databases and the proxy's state of an earlier run, and does nothing on a first run.
    The second builds every image again, as `docker compose up` would reuse an image of an earlier run even when the extension or the proxy has changed since; this takes a few minutes.
-   With Podman, use `podman compose` instead of `docker compose`.
+   With Podman, use `podman compose` instead of `docker compose`, whether it calls `docker-compose` or `podman-compose`.
+   The commands name the profile of each service that `docker compose up` does not start: `green` for `GREEN`, and `setup` and `clone` for the one-shot services, because `podman-compose` does not enable a profile when a command names its service.
 
 3. Open <https://switchyard.localhost:8443/realms/demo/account>, accept the browser's warning for the generated certificate authority, and log in as `test` with the password `password`.
    The logo at the top shows the cluster that serves the page: `BLUE`.
 
 The `setup` service creates a certificate authority, the certificates and the secrets in `.generated/`, which is ignored by Git, and keeps them when you run it again.
-`docker compose run --rm setup --force` starts over; run `docker compose down -v` before, because the databases hold the old secrets.
+`docker compose --profile setup run --rm setup --force` starts over; run `docker compose --profile green down -v` before, because the databases hold the old secrets.
 
 Keycloak needs a minute to start.
 Check that both the proxy and `BLUE` are ready:
@@ -56,33 +57,33 @@ bin/status.sh
 `targets.BLUE.ready` is `true` once Keycloak runs.
 The management interface also serves a status page for a browser at <https://switchyard.localhost:9000/>, which needs no secret.
 
-Stop the example with `docker compose --profile '*' down`; add `-v` to delete the databases and the proxy's state as well.
+Stop the example with `docker compose --profile green down`; add `-v` to delete the databases and the proxy's state as well.
 To start over, run step 2 again.
 
 ## Developer mode
 
 In a checkout, the example builds the extension and the proxy from the checkout, so you can try a change, or a commit that has no release.
 It needs Java 21 or later and the same Docker or Podman; the Maven wrapper brings Maven.
-The checkout has no `.env` file, so Compose reads `compose.yaml` alone, which builds the Keycloak images with the extension from `switchyard-spi/target/` and the proxy image from `switchyard-proxy/target/image/`.
+In a checkout, `compose.yaml` builds the Keycloak images with the extension from `switchyard-spi/target/` and the proxy image from `switchyard-proxy/target/image/`; the ZIP's `compose.yaml` takes the published proxy image of its release instead.
 
 From the repository root:
 
 ```shell
 ./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests
 cd examples/compose
-docker compose --profile '*' down -v
-docker compose --profile '*' build
-docker compose run --rm setup
+docker compose --profile green down -v
+docker compose --profile green --profile setup build
+docker compose --profile setup run --rm setup
 docker compose up -d
 ```
 
-After a change, build again and run `docker compose up -d --build`; after a change to `setup/`, run `docker compose run --rm --build setup --force`; to replace only `GREEN`, see [Rebuild GREEN](#rebuild-green).
+After a change, build again and run `docker compose up -d --build`; after a change to `setup/`, run `docker compose --profile setup run --rm --build setup --force`; to replace only `GREEN`, see [Rebuild GREEN](#rebuild-green).
 If the JAR of the extension is missing, the build of the Keycloak images fails with a message that names the Maven command above.
 The proxy and the extension always come from the same release or the same commit.
 
 ## Choose the versions and the realm
 
-`.env` in this directory, or the environment, sets the variables below; the ZIP's `.env` also sets `COMPOSE_FILE`, which adds `compose.dist.yaml`, so keep that line.
+`.env` in this directory, or the environment, sets the variables below.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -166,7 +167,7 @@ Only the Keycloak nodes hold the key.
 
 | What you see | Cause and fix |
 |---|---|
-| The status shows a cluster `ready: false`, or a switch is refused with a reason that says the capture endpoint answers `401`. | The extension and the proxy have different secrets. Run `setup --force` and `docker compose down -v`, or set the same secret on both. |
+| The status shows a cluster `ready: false`, or a switch is refused with a reason that says the capture endpoint answers `401`. | The extension and the proxy have different secrets. Run `setup --force` and `docker compose --profile green down -v`, or set the same secret on both. |
 | The same, with `capture` not `reachable` and no `401`; or the extension's log shows a failed TLS handshake when it calls the proxy; or the proxy's debug log shows an `SSLHandshakeException`. | A side does not trust the authority that signed the other's certificate: check `JAVA_TOOL_OPTIONS` of the proxy and `--truststore-paths` of Keycloak, and that the certificate names the host in the URL. |
 | A batch is `failed` in the status, with `failedBatches` showing a reason the receiving cluster gave with `422`. | The clusters have different encryption keys. The proxy cannot tell, and the receiving cluster cannot decrypt the batch and rejects it. Give both the same key, and resync. |
 | The browser shows a warning. | The browser does not know the generated authority. Accept it for this example, or import `.generated/certs/ca.pem` into your browser or your system. |
@@ -199,14 +200,14 @@ In production, you promote a read replica of the database instead of the dump an
    Copy the database of `BLUE` to `GREEN`, with the discovery rows and the certificate of `BLUE`'s JGroups nodes removed, so `GREEN` does not join `BLUE`'s Infinispan cluster:
 
    ```shell
-   docker compose run --rm clone
+   docker compose --profile clone run --rm clone
    ```
 
 4. **Start GREEN.**
    `GREEN` is in the profile `green`, so `docker compose up` does not start it:
 
    ```shell
-   docker compose up -d --build kc-green
+   docker compose --profile green up -d --build kc-green
    ```
 
    `GREEN` migrates the database, which takes a minute.
@@ -238,7 +239,7 @@ In production, you promote a read replica of the database instead of the dump an
    bin/sleep.sh
    ```
 
-   Then stop `GREEN` with `docker compose rm -sf kc-green`, or keep running on it after a switch and stop `BLUE`, wait until the status shows the stopped cluster as not ready, and [purge its queue](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return), here `GREEN`'s:
+   Then stop `GREEN` with `docker compose --profile green down kc-green`, or keep running on it after a switch and stop `BLUE`, wait until the status shows the stopped cluster as not ready, and [purge its queue](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return), here `GREEN`'s:
 
    ```shell
    bin/purge.sh GREEN
@@ -265,9 +266,9 @@ It reads the settings from `.generated/sandbox.env`, or from `SANDBOX_ENV_FILE`,
 While the mode is `BLUE`, rebuild `GREEN` from a fresh clone, for example after a change to the extension or to try another version:
 
 ```shell
-docker compose rm -sf kc-green
-docker compose run --rm clone
-docker compose up -d --build kc-green
+docker compose --profile green down kc-green
+docker compose --profile clone run --rm clone
+docker compose --profile green up -d --build kc-green
 ```
 
 `BLUE` and the proxy keep running.
@@ -282,7 +283,7 @@ Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so d
 |---|---|
 | `../smoke-test.sh` | The smoke test, see [Smoke test](#smoke-test). |
 | `compose.yaml` | The services: `postgres`, `kc-blue`, `kc-green` (profile `green`), `proxy`, `clone` (profile `clone`) and `setup` (profile `setup`). |
-| `compose.dist.yaml`, `.env` | In the distribution ZIP only: replace the proxy's build with the published image of the release, and make Compose read both files. |
+| `.env` | In the distribution ZIP only: the versions and the realm to choose, commented out. |
 | `bin/` | The helper scripts, which call the proxy's management API and print each request; in a checkout, links to the scripts in `dev/`. |
 | `setup/` | The helper container: a Red Hat UBI image with `openssl`, and `setup.sh`, which creates `.generated/`. |
 | `keycloak/` | The Dockerfile of both clusters and the theme. |

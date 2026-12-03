@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# Added by the distribution ZIP of Switchyard ${project.version}; .env makes Compose read it after compose.yaml.
-# The extension JAR comes from the ZIP's root, which is the build context of the Keycloak images,
-# and the proxy from the published image of the same release.
-services:
-  proxy:
-    build: !reset null
-    image: quay.io/ahus1/switchyard:${project.version}
-    pull_policy: missing

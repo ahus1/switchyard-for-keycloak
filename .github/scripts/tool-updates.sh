@@ -75,6 +75,7 @@ check lychee lycheeverse/lychee "$LYCHEE_VERSION" lychee-
 check actionlint rhysd/actionlint "$ACTIONLINT_VERSION" ''
 check minikube kubernetes/minikube "$MINIKUBE_VERSION" ''
 check zizmor zizmorcore/zizmor "$ZIZMOR_VERSION" ''
+check podman-compose containers/podman-compose "$PODMAN_COMPOSE_VERSION" ''
 check_node
 
 echo "$behind tool(s) behind their latest release"

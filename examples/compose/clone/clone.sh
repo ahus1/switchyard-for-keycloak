@@ -9,4 +9,4 @@ psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS green WITH (FORC
 pg_dump -Fc blue | pg_restore -d green --no-owner --exit-on-error
 # Without this, GREEN finds BLUE's nodes in the copied discovery table and may join their Infinispan cluster.
 psql -d green -v ON_ERROR_STOP=1 -c "DELETE FROM jgroups_ping" -c "DELETE FROM server_config WHERE server_config_key = 'crt_jgroups'"
-echo "Done; start GREEN with: docker compose up -d --build kc-green"
+echo "Done; start GREEN with: docker compose --profile green up -d --build kc-green"

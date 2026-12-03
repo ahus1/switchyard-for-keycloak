@@ -70,6 +70,9 @@ check_pinned() {
   if command -v zizmor >/dev/null; then
     warn_version zizmor "$ZIZMOR_VERSION" "$(zizmor --version 2>&1 | first_version)"
   fi
+  if command -v podman-compose >/dev/null; then
+    warn_version podman-compose "$PODMAN_COMPOSE_VERSION" "$(podman-compose --version 2>&1 | first_version)"
+  fi
 }
 check_pinned
 
@@ -123,7 +126,7 @@ job_upgrade-paths() {
 }
 
 job_compose() {
-  require java unzip curl lychee || return 1
+  require java unzip curl lychee podman-compose || return 1
   require_compose || return 1
   local status=0
   .github/scripts/ci-compose.sh || status=$?

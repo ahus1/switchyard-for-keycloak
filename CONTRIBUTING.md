@@ -100,7 +100,7 @@ dev/ci.sh docs
 `dev/ci.sh slides-media` runs only when you name it; it starts the sandbox for the decks' screenshots, see [Testing](docs/development/testing.md#screenshots-and-the-recording).
 It fails a job whose tool is missing rather than skipping it, and writes each job's log to `dev/.generated/ci/`.
 
-CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor at its version there.
+CI downloads lychee, actionlint and minikube at the versions and checksums in `.github/tools.env`, and installs zizmor and podman-compose at their versions there.
 A weekly workflow opens an issue when one of them has a release that is a week old; update the version and its checksum together.
 
 ## Pull requests

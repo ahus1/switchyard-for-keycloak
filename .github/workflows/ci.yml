@@ -160,6 +160,10 @@ jobs:
           tar xzf lychee.tar.gz -C "$RUNNER_TEMP/bin" --strip-components=1 --wildcards '*/lychee'
           rm lychee.tar.gz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: podman-compose
+        run: |
+          . .github/tools.env
+          pipx install "podman-compose==$PODMAN_COMPOSE_VERSION"
       - run: .github/scripts/ci-compose.sh
       - if: failure()
         run: .github/scripts/ci-compose.sh collect "$RUNNER_TEMP/compose.log"

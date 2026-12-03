@@ -2,7 +2,7 @@
 # Runs the Compose example from the unpacked ZIP, with the proxy image built here and tagged as the published one (R-CMP-4);
 # the CI job compose and dev/ci.sh call it (R-DEV-15).
 # Usage: ci-compose.sh [collect FILE | down]
-# Needs Docker with Compose, lychee and the Java of the build. The ZIP is unpacked into dev/.generated/ci/compose, which is git-ignored.
+# Needs Docker with Compose, podman-compose, lychee and the Java of the build. The ZIP is unpacked into dev/.generated/ci/compose, which is git-ignored.
 # A run starts by tearing down the containers and volumes of an earlier run of the same directory and removing it,
 # so a rerun starts from an empty database. "down" does that alone, "collect" writes the example's logs into FILE.
 set -euo pipefail
@@ -50,7 +50,13 @@ example="$PWD/$work/dist/switchyard-$version/examples/compose"
 lychee --no-progress "$work/dist/**/*.md"
 
 cd "$example"
-docker compose run --rm setup
+docker compose --profile setup run --rm setup
+# podman-compose reads neither COMPOSE_FILE from .env nor the tag !reset, so the ZIP has one file that it reads as Docker Compose does
+podman-compose --profile green --profile clone --profile setup config > .generated/podman-compose.yaml
+if ! grep -q "image: quay.io/ahus1/switchyard:$version" .generated/podman-compose.yaml || grep -q "switchyard-proxy/target" .generated/podman-compose.yaml; then
+  echo "podman-compose does not read the published proxy image from the ZIP's compose.yaml, see $example/.generated/podman-compose.yaml" >&2
+  exit 1
+fi
 docker compose up -d
 
 # shellcheck source=/dev/null
@@ -69,8 +75,8 @@ ready() {
 ready BLUE
 # one node per cluster, which records once the capture state is stored
 bin/wake.sh
-docker compose run --rm clone
-docker compose up -d kc-green
+docker compose --profile clone run --rm clone
+docker compose --profile green up -d kc-green
 ready GREEN
 
 ../smoke-test.sh

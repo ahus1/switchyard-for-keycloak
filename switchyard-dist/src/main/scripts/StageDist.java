@@ -56,7 +56,8 @@ public class StageDist {
         }
         copy(repo.resolve("LICENSE.txt"), out.resolve("LICENSE.txt"));
         write(out.resolve("README.md"), filter(read(assembly.resolve("README.md")), version));
-        write(out.resolve("examples/compose/compose.dist.yaml"), filter(read(assembly.resolve("compose.dist.yaml")), version));
+        Path compose = out.resolve("examples/compose/compose.yaml");
+        write(compose, publishedProxyImage(read(compose), version));
         write(out.resolve("examples/compose/.env"), filter(read(assembly.resolve("dist.env")), version));
         // the checkout's tag is the POM's version, which is the release's version in the ZIP
         Path kustomization = repo.resolve("examples/kubernetes/kustomization.yaml");
@@ -67,6 +68,23 @@ public class StageDist {
                 write(p, rewriteLinks(read(p), out, repo, p, version));
             }
         }
+    }
+
+    // The ZIP's example pulls the proxy image of the release instead of building it, in the one file that every Compose
+    // implementation reads: podman-compose reads neither COMPOSE_FILE from .env nor the tag !reset of a second file.
+    private static String publishedProxyImage(String compose, String version) {
+        String build = """
+                    build:
+                      context: ../../switchyard-proxy/target/image
+                    image: switchyard-example/proxy:dev
+                """;
+        if (!compose.contains(build)) {
+            throw new IllegalStateException("The proxy's build in examples/compose/compose.yaml has changed; update StageDist.publishedProxyImage");
+        }
+        return compose.replace(build, """
+                    image: quay.io/ahus1/switchyard:%s
+                    pull_policy: missing
+                """.formatted(version));
     }
 
     private static String filter(String text, String version) {

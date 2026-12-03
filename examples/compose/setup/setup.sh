@@ -16,7 +16,7 @@ case "${1:-}" in
 esac
 
 if [ ! -d "$dir" ]; then
-  echo "$dir is not mounted; run this script with: docker compose run --rm setup" >&2
+  echo "$dir is not mounted; run this script with: docker compose --profile setup run --rm setup" >&2
   exit 1
 fi
 
