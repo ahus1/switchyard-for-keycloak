@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sets the outputs code, markdown, workflows, compose, kubernetes, slides and matrix from the files that changed between two commits
 # (R-CI-3, D-146, D-169).
+# It names each file and the outputs it sets on stderr.
 # Usage: changes.sh <base> <head> <always> [<examples-and-matrix>]
 # With <always> true, as for a run by hand or the nightly run, every output is true (D-154); with <examples-and-matrix> true,
 # as for a pull request with the label full-ci, compose, kubernetes, slides and matrix are true.
@@ -14,6 +15,7 @@ full=${4:-false}
 if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   # no successful run yet, or its commit is gone: treat everything as changed
   files=$(git ls-files)
+  echo "changes.sh: no usable base '$base', so all files count as changed" >&2
 else
   files=$(git diff --name-only "$base" "$head")
 fi
@@ -25,43 +27,51 @@ compose=false
 kubernetes=false
 slides=false
 matrix=false
+# sets an output to true and remembers it for the line that names the file, which goes to stderr so the outputs stay clean
+on() {
+  printf -v "$1" true
+  [[ " ${hit[*]:-} " == *" $1 "* ]] || hit+=("$1")
+}
+
 while IFS= read -r file; do
   [[ -z "$file" ]] && continue
+  hit=()
   case "$file" in
-    switchyard-*/*.md) markdown=true; code=true ;; # ships in a module, like the README of the ZIP
-    docs/reference.md) markdown=true; code=true ;; # the options tests read it (R-CI-19)
-    *.md) markdown=true ;;
-    docs/logo/switchyard.svg) code=true ;; # the proxy's status page serves it
-    */.markdownlint-cli2.jsonc) markdown=true ;; # a directory's own settings of the Markdown checks
+    switchyard-*/*.md) on markdown; on code ;; # ships in a module, like the README of the ZIP
+    docs/reference.md) on markdown; on code ;; # the options tests read it (R-CI-19)
+    *.md) on markdown ;;
+    docs/logo/switchyard.svg) on code ;; # the proxy's status page serves it
+    */.markdownlint-cli2.jsonc) on markdown ;; # a directory's own settings of the Markdown checks
     .spec/* | docs/* | .github/ISSUE_TEMPLATE/* | .github/DISCUSSION_TEMPLATE/*) ;;
     # the tools and settings of the Markdown checks
-    package.json | package-lock.json | .markdownlint-cli2.jsonc | lychee.toml | .github/markdownlint/* | .github/scripts/CheckIds.java) markdown=true ;;
+    package.json | package-lock.json | .markdownlint-cli2.jsonc | lychee.toml | .github/markdownlint/* | .github/scripts/CheckIds.java) on markdown ;;
     # CheckIds compares the default upgrade path with the POM
-    pom.xml | .github/supported-versions.json) markdown=true; code=true ;;
+    pom.xml | .github/supported-versions.json) on markdown; on code ;;
     # the pinned tools that the Compose, Kubernetes, docs and lint jobs download; code stays false
-    .github/tools.env) markdown=true ;;
+    .github/tools.env) on markdown ;;
     # the Node.js version of the docs and slides jobs; code stays false
-    .nvmrc) markdown=true ;;
-    *) code=true ;;
+    .nvmrc) on markdown ;;
+    *) on code ;;
   esac
   case "$file" in
-    .github/workflows/* | .github/dependabot.yml | .github/tools.env | *.sh) workflows=true ;;
+    .github/workflows/* | .github/dependabot.yml | .github/tools.env | *.sh) on workflows ;;
   esac
   case "$file" in
     # the decks, the logo that they show, the Node version of the build, and its script
-    docs/slides/* | docs/logo/* | .nvmrc | .github/scripts/ci-slides.sh) slides=true ;;
+    docs/slides/* | docs/logo/* | .nvmrc | .github/scripts/ci-slides.sh) on slides ;;
   esac
   case "$file" in
     # the jobs themselves and this filter
-    .github/workflows/ci.yml | .github/scripts/changes.sh) compose=true; kubernetes=true; slides=true; matrix=true ;;
+    .github/workflows/ci.yml | .github/scripts/changes.sh) on compose; on kubernetes; on slides; on matrix ;;
     # the Kubernetes example reuses the Compose example's setup and the smoke test
-    examples/compose/* | examples/*.sh) compose=true; kubernetes=true ;;
+    examples/compose/* | examples/*.sh) on compose; on kubernetes ;;
     # the ZIP that the Compose job unpacks, and the helper scripts that its bin/ links to
-    switchyard-dist/* | dev/*) compose=true ;;
-    examples/kubernetes/*) kubernetes=true ;;
-    .github/tools.env) compose=true; kubernetes=true ;;
-    .github/supported-versions.json) matrix=true ;;
+    switchyard-dist/* | dev/*) on compose ;;
+    examples/kubernetes/*) on kubernetes ;;
+    .github/tools.env) on compose; on kubernetes ;;
+    .github/supported-versions.json) on matrix ;;
   esac
+  echo "changes.sh: $file -> ${hit[*]:-no output}" >&2
 done <<< "$files"
 
 if [[ "$always" == "true" ]]; then
@@ -70,12 +80,14 @@ if [[ "$always" == "true" ]]; then
   workflows=true
   slides=true
   full=true
+  echo "changes.sh: always is true, so code, markdown, workflows, slides, compose, kubernetes and matrix are true" >&2
 fi
 if [[ "$full" == "true" ]]; then
   compose=true
   kubernetes=true
   slides=true
   matrix=true
+  echo "changes.sh: full is true, so compose, kubernetes, slides and matrix are true" >&2
 fi
 
 {
