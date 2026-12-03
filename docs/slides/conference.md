@@ -166,28 +166,32 @@ section: The idea
 
 ### <noto-cookie class="sy-icon" />Sessions
 
-Logins, refreshes and offline sessions, with their IDs, so tokens stay valid on the other cluster
+Logins, refreshes and offline sessions, with their IDs, so tokens stay valid on the other cluster.
 
 </div>
 <div class="sy-tile sy-tile-wide">
 
 ### <noto-bust-in-silhouette class="sy-icon" />Users
 
-User profiles, roles, groups and federation links
+User profiles, federation links.
+
+Role, group and organisation memberships.
+
+Recorded user and admin events.
 
 </div>
 <div class="sy-tile">
 
 ### <noto-key class="sy-icon" />Credentials
 
-Passwords, OTP and passkeys
+Passwords, OTP and passkeys.
 
 </div>
 <div class="sy-tile">
 
 ### <noto-door class="sy-icon" />Logouts
 
-Ended on both clusters
+Ended on both clusters.
 
 </div>
 </div>
