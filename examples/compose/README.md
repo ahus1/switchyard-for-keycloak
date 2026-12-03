@@ -27,14 +27,17 @@ You need Docker Compose v2 or Podman Compose, and nothing else.
    cd switchyard-*/examples/compose
    ```
 
-2. Create the certificates and the secrets, and start the example:
+2. Remove what an earlier run left, build the images, create the certificates and the secrets, and start the example:
 
    ```shell
+   docker compose --profile '*' down -v
+   docker compose --profile '*' build
    docker compose run --rm setup
    docker compose up -d
    ```
 
-   The first start builds the images, which takes a few minutes.
+   The first command deletes the containers, the databases and the proxy's state of an earlier run, and does nothing on a first run.
+   The second builds every image again, as `docker compose up` would reuse an image of an earlier run even when the extension or the proxy has changed since; this takes a few minutes.
    With Podman, use `podman compose` instead of `docker compose`.
 
 3. Open <https://switchyard.localhost:8443/realms/demo/account>, accept the browser's warning for the generated certificate authority, and log in as `test` with the password `password`.
@@ -54,6 +57,7 @@ bin/status.sh
 The management interface also serves a status page for a browser at <https://switchyard.localhost:9000/>, which needs no secret.
 
 Stop the example with `docker compose --profile '*' down`; add `-v` to delete the databases and the proxy's state as well.
+To start over, run step 2 again.
 
 ## Developer mode
 
@@ -66,6 +70,8 @@ From the repository root:
 ```shell
 ./mvnw -B -pl switchyard-spi,switchyard-proxy -am package -DskipTests
 cd examples/compose
+docker compose --profile '*' down -v
+docker compose --profile '*' build
 docker compose run --rm setup
 docker compose up -d
 ```
