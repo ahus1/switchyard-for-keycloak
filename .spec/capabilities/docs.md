@@ -58,7 +58,7 @@ Out of scope:
 
 ### SECURITY.md
 
-- **R-DOC-34** `SECURITY.md` SHALL say which Switchyard releases get security fixes, at first only the latest release, next to the pointer to Keycloak's policy for reporting a vulnerability.
+- **R-DOC-34** `SECURITY.md` SHALL say which Switchyard releases get security fixes, at first only the latest release, next to the link that reports a vulnerability privately through GitHub's security advisories, the only channel for reports about Switchyard, and says that a vulnerability in Keycloak itself goes to Keycloak's security policy.
 
 ### Operations guide: concepts and preconditions
 

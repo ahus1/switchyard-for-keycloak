@@ -2,8 +2,9 @@
 
 ## Reporting a vulnerability
 
-Switchyard follows [Keycloak's security policy](https://www.keycloak.org/security), for vulnerabilities in Switchyard as well as in Keycloak itself.
-Report them privately as the policy describes, and don't open a public issue.
+[Report a vulnerability](https://github.com/ahus1/switchyard-for-keycloak/security/advisories/new) privately through GitHub's security advisories, and don't open a public issue.
+Only the maintainers see the report.
+Report a vulnerability in Keycloak itself to the [Keycloak security team](https://www.keycloak.org/security), not here.
 
 ## Supported releases
 

@@ -47,7 +47,7 @@ Out of scope:
 
 ### Security reports
 
-- Private vulnerability reporting through GitHub's security advisories, linked from `SECURITY.md`.
+- Switch on private vulnerability reporting in the repository's settings as soon as the repository is public, since GitHub offers it only for public repositories; `SECURITY.md` already links to it as the only channel for reports, and the link does not work until then.
 
 ### CI
 
