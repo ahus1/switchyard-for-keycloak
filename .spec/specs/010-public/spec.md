@@ -29,7 +29,6 @@ Out of scope:
 - The README states who maintains Switchyard and how mature it is, so readers don't take it for an official part of Keycloak while it is a separate project (`D-157`).
 - The licences checked for everything that ships or is published: the NOTICE files of the shaded extension JAR and the proxy image, the redistribution terms of the Red Hat Hardened Images base image, and the fonts and icons of the slides.
 - Contributions made with AI assistants checked against the Linux Foundation's generative AI policy, in case Switchyard moves under the CNCF, and the contributor guide saying how contributors disclose them.
-- A statement of how fast Switchyard follows a new Keycloak minor, in `SUPPORT.md` or the operations guide's supported versions, since each minor can break the extension and adopters will expect it to follow.
 
 ### Supply chain
 
