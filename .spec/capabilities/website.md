@@ -49,11 +49,13 @@ Out of scope:
 - **R-WEB-10** THE website's repository SHALL let a contributor preview the site with `npm install`, `npm run build` and `npm start`, and its README SHALL explain these and the two variables of `R-WEB-7`.
 - **R-WEB-11** THE landing page and the page that lists the decks SHALL link an imprint in their footer, for now the maintainer's, [www.ahus1.de/impressum](https://www.ahus1.de/impressum) (user input).
   Why: the website needs an imprint, and the project has no legal entity of its own yet.
+- **R-WEB-12** THE site SHALL publish `/slides/third-party-notices.txt`, which lists each package that a deck's JavaScript bundle contains with its version, its licence and its licence text, SHALL link it from `/slides/`, and its build SHALL generate it from the bundles, and SHALL NOT publish source maps.
+  Why: MIT, ISC and Apache-2.0 require the notice and the licence text to travel with the copies, and the minified bundles strip the notices.
+  The check before publishing found 41 packages, all under MIT, ISC or Apache-2.0; `dompurify`, `elkjs`, `khroma` and `zigpty`, whose licences needed a look, are not in the decks' bundles.
 
 ## Open
 
 - The user docs as pages, and the navigation's link to them.
-- Checking the packages and licences in a built deck before the site goes live, which [010](../specs/010-public/spec.md#before-publishing-the-website) lists.
 
 ## Verification
 
@@ -69,8 +71,10 @@ The site has no automated test, as the docs have none (`C-15`); a review looks a
 | `R-WEB-9` | Review: `public/fonts/` after a build |
 | `R-WEB-10` | Following the website's README on a clean checkout |
 | `R-WEB-11` | Review: the footer of the landing page and of `/slides/` |
+| `R-WEB-12` | `npm run build`; `/slides/third-party-notices.txt` lists the packages, and no `.map` file is in `public/` |
 
 ## History
 
 - The landing page replaced a redirect to the repository, in the website's first commits of 2026-12-04.
+- The licence check of the decks' bundles, before the site goes live, became the third-party notices (`R-WEB-12`).
 - The slides' [capability](slides.md) holds the decks the site publishes.

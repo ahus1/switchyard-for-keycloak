@@ -20,12 +20,6 @@ Out of scope:
 
 ## Ideas
 
-### Before publishing the website
-
-- The live HTML decks published on the homepage, as the PDFs are today; a deck then ships its JavaScript bundle and fonts, so the publishing step checks them first.
-  - The packages in a built deck's output and their licences, since `dompurify` is dual-licensed under MPL-2.0 or Apache-2.0, `elkjs` under EPL-2.0 or GPL-3.0-or-later, and `khroma` and `zigpty` name no licence in their metadata.
-  - The bundle keeps the copyright notices that MIT, ISC and BSD require, or the site links a page of third-party notices, and the OFL fonts' notices.
-
 ### Supply chain
 
 - Build provenance attestations for each file of a release and a snapshot, and for the container image per architecture, verified with `gh attestation verify`, as `R-REL-6` first asked; respins attest their image too (`D-152`).
