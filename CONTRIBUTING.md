@@ -13,8 +13,7 @@ The [developer guide](docs/development/README.md) maps the code, explains the te
 - **Feature**: something Switchyard should do, with the value it brings and what it should not do.
 - **Task**: any other change, such as documentation, tests, the build or a dependency.
 
-Report a vulnerability privately as the [security policy](SECURITY.md) describes, never in an issue.
-Ask questions, and tell us about upgrades that worked, in [GitHub Discussions](https://github.com/ahus1/switchyard-for-keycloak/discussions).
+For questions, reports of upgrades that worked, and vulnerabilities, which you report privately and never in an issue, see [`SUPPORT.md`](SUPPORT.md).
 The [feedback page](docs/feedback.md) lists the questions where your answer decides what comes next.
 
 ## How a change flows
