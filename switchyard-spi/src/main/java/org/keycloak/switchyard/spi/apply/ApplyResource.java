@@ -33,6 +33,7 @@ import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
+import org.keycloak.common.util.Time;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
@@ -220,7 +221,7 @@ final class ApplyResource implements RealmResourceProvider {
         }
         boolean[] ran = {false};
         Guard.Work work = (applying, applyingRealm, rows) -> {
-            if (applyBy != null && System.currentTimeMillis() > applyBy) {
+            if (applyBy != null && Time.currentTimeMillis() > applyBy) {
                 throw new TooLate();
             }
             ran[0] = true;
@@ -240,7 +241,7 @@ final class ApplyResource implements RealmResourceProvider {
                 FENCE.unguarded(session, realm.getId(), work);
             } else {
                 // R-DLV-18, D-265: the rows first, so a later batch of the same user or session waits for this one; then the time
-                long left = applyBy - System.currentTimeMillis();
+                long left = applyBy - Time.currentTimeMillis();
                 if (left <= 0 || !FENCE.run(session, realm.getId(), users(items), sessions(items), System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(left), work)) {
                     return tooLate(batch, realm, applyBy);
                 }
@@ -280,7 +281,7 @@ final class ApplyResource implements RealmResourceProvider {
     }
 
     private Response tooLate(SwitchyardBatch batch, RealmModel realm, long applyBy) {
-        long late = System.currentTimeMillis() - applyBy;
+        long late = Time.currentTimeMillis() - applyBy;
         if (LATE_APPLIES.allow("late")) {
             LOG.warnf("Refused batch %s from %s for realm %s, as it could not apply before %s (%d ms late), so the proxy will retry it;"
                             + " if this repeats, check that the clocks of the proxy and of this cluster agree; further refusals are not logged for a minute",

@@ -123,7 +123,7 @@ public final class NodeReporter implements AutoCloseable {
         List<NodeReport.CacheCluster> shared = sharedDatabase(membership);
         return new NodeReport(config.cluster(), membership.nodeName(), dispatcher.capture().report().record().state(),
                 dispatcher.capture().refreshIntervalMillis(), membership.cacheCluster(), membership.view(), shared,
-                facts(session.getKeycloakSessionFactory(), config), System.currentTimeMillis());
+                facts(session.getKeycloakSessionFactory(), config), Time.currentTimeMillis());
     }
 
     record Membership(String nodeName, String cacheCluster, NodeReport.View view) {
@@ -262,7 +262,7 @@ public final class NodeReporter implements AutoCloseable {
 
     private void send(NodeReport built) {
         // stamped when the request is made, not when the report was built, so a slow build is no clock difference
-        NodeReport report = built.withSentAt(System.currentTimeMillis());
+        NodeReport report = built.withSentAt(Time.currentTimeMillis());
         HttpRequest request = HttpRequest.newBuilder(url)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")

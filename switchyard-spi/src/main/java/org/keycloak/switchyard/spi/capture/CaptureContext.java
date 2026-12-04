@@ -18,6 +18,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
 import org.keycloak.Config;
 import org.keycloak.common.Version;
+import org.keycloak.common.util.Time;
 import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
@@ -347,7 +348,7 @@ public final class CaptureContext {
             return;
         }
         singleUse(session, dispatcher, key, false,
-                (wireKey, previous) -> new SingleUsePut(wireKey, System.currentTimeMillis() + lifespanSeconds * 1000, copy(notes)));
+                (wireKey, previous) -> new SingleUsePut(wireKey, Time.currentTimeMillis() + lifespanSeconds * 1000, copy(notes)));
     }
 
     /** Records a single-use record written with {@code putIfAbsent}, without notes (R-SPI-34). */
@@ -357,7 +358,7 @@ public final class CaptureContext {
             return;
         }
         singleUse(session, dispatcher, key, true,
-                (wireKey, previous) -> new SingleUsePut(wireKey, System.currentTimeMillis() + lifespanSeconds * 1000, null));
+                (wireKey, previous) -> new SingleUsePut(wireKey, Time.currentTimeMillis() + lifespanSeconds * 1000, null));
     }
 
     /** Records a single-use record written with {@code replace}, which keeps its lifespan (R-SPI-34, D-42). */
@@ -391,7 +392,7 @@ public final class CaptureContext {
             return;
         }
         singleUse(session, dispatcher, id + SingleUseKeys.REVOKED_SUFFIX, atOnce,
-                (key, previous) -> new TokenRevoke(id, System.currentTimeMillis() + lifespanSeconds * 1000));
+                (key, previous) -> new TokenRevoke(id, Time.currentTimeMillis() + lifespanSeconds * 1000));
     }
 
     private static boolean revoked(String key) {
@@ -610,7 +611,7 @@ public final class CaptureContext {
                 .map(item -> cipher.seal(SwitchyardBatch.SCHEMA_VERSION, realm.getName(), Version.VERSION, item))
                 .toList();
         return new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, batchId, dispatcher.config().cluster(), Version.VERSION, cipher.keyId(), realm.getName(),
-                System.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), sealed, resync, unguarded ? Boolean.TRUE : null);
+                Time.currentTimeMillis(), userIds(items), sessionIds(items), singleUseKeys(items), sealed, resync, unguarded ? Boolean.TRUE : null);
     }
 
     // CA-9: the proxy orders by the key's hash, which does not reveal the key

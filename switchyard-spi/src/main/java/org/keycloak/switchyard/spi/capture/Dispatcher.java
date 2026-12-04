@@ -13,6 +13,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
+import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.ItemCipher;
@@ -46,7 +47,7 @@ public final class Dispatcher {
     Dispatcher(SwitchyardConfig config, Guard guard) {
         this.config = config;
         this.guard = guard;
-        this.capture = new CaptureSwitch(config, System::currentTimeMillis);
+        this.capture = new CaptureSwitch(config, Time::currentTimeMillis);
         this.cipher = new ItemCipher(config.encryptionKey());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
     }

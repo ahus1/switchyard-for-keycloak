@@ -4,6 +4,7 @@ package org.keycloak.switchyard.spi.apply;
 import java.util.List;
 import java.util.Map;
 
+import org.keycloak.common.util.Time;
 import org.keycloak.models.AuthenticatedClientSessionModel;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
@@ -91,7 +92,7 @@ final class BatchApplier {
                 store.replace(key, notes);
                 continue;
             }
-            long left = item.expiresAt() - System.currentTimeMillis();
+            long left = item.expiresAt() - Time.currentTimeMillis();
             if (left > 0) {
                 store.put(key, (left + 999) / 1000, notes);
             }
@@ -100,7 +101,7 @@ final class BatchApplier {
 
     // R-APL-17: skipped once expired, as the token is then rejected anyway
     private void revokeToken(TokenRevoke item) {
-        long left = item.expiresAt() == null ? 0 : item.expiresAt() - System.currentTimeMillis();
+        long left = item.expiresAt() == null ? 0 : item.expiresAt() - Time.currentTimeMillis();
         if (left > 0) {
             RevokedTokens.put(session, item.tokenId(), (left + 999) / 1000);
         }

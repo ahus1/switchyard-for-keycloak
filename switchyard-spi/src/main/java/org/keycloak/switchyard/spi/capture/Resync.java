@@ -21,6 +21,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
 import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
+import org.keycloak.common.util.Time;
 import org.keycloak.events.EventStoreProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -225,7 +226,7 @@ public final class Resync {
 
     // R-RSY-5: only what the source still has, so a resync never revokes a token that was not revoked
     private static void addRevokedTokens(KeycloakSession session, List<ResyncRequest.RevokedToken> tokens, List<SwitchyardPayload> items) {
-        long now = System.currentTimeMillis();
+        long now = Time.currentTimeMillis();
         for (ResyncRequest.RevokedToken token : tokens) {
             if (token.expiresAt() > now && RevokedTokens.contains(session, token.id())) {
                 items.add(new TokenRevoke(token.id(), token.expiresAt()));
