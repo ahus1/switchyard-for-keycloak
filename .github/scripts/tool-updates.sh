@@ -73,6 +73,7 @@ Update \`.nvmrc\`, then build and export the decks in \`docs/slides\` with the n
 
 check lychee lycheeverse/lychee "$LYCHEE_VERSION" lychee-
 check actionlint rhysd/actionlint "$ACTIONLINT_VERSION" ''
+check trivy aquasecurity/trivy "$TRIVY_VERSION" ''
 check minikube kubernetes/minikube "$MINIKUBE_VERSION" ''
 check zizmor zizmorcore/zizmor "$ZIZMOR_VERSION" ''
 check podman-compose containers/podman-compose "$PODMAN_COMPOSE_VERSION" ''

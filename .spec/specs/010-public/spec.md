@@ -22,10 +22,6 @@ Out of scope:
 
 ### Before the repository goes public
 
-- A secret scan in the release and the nightly workflows, which fails the run before anything is published: Trivy's secret scanner checks the files of the ZIP, including the JARs, and the proxy image built for `amd64` and loaded locally, since `build-image.sh` builds and pushes in one step today.
-  - Trivy reads both the image's layers and the files, works offline and found nothing in a manual scan of 2026-11-24, so it needs no allowlist; TruffleHog verifies its findings with the providers' services and reported unverified false positives, the JDBC URLs of the docs and the Compose example and the base image's RPM database.
-  - Trivy is pinned with its version and checksum in `.github/tools.env` and downloaded as a release binary, as lychee is (`D-187`), and not through `aquasecurity/trivy-action`, since Trivy's actions and one of its releases were compromised in March 2026.
-  - Alternative: Gitleaks, a single binary without network access, which needs the image exported to scan it.
 - The licences checked for everything that ships or is published: the NOTICE files of the shaded extension JAR and the proxy image, and the redistribution terms of the Red Hat Hardened Images base image; the fonts and icons of the slides are noted in `docs/slides/LICENSE.md`, and the dependencies that the JARs bundle are already checked against the CNCF's allowlist by `.github/scripts/check-licenses.sh`, with the exceptions in `.github/license-exceptions.txt`.
 
 ### Supply chain
