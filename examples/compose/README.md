@@ -39,7 +39,8 @@ You need Docker Compose v2 or Podman Compose, and nothing else.
    The first command deletes the containers, the databases and the proxy's state of an earlier run, and does nothing on a first run.
    The second builds every image again, as `docker compose up` would reuse an image of an earlier run even when the extension or the proxy has changed since; this takes a few minutes.
    With Podman, use `podman compose` instead of `docker compose`, whether it calls `docker-compose` or `podman-compose`.
-   The commands name the profile of each service that `docker compose up` does not start: `green` for `GREEN`, and `setup` and `clone` for the one-shot services, because `podman-compose` does not enable a profile when a command names its service.
+   If `podman compose` calls `docker-compose` and stops with "failed to connect to the docker API", start Podman's API socket once with `systemctl --user enable --now podman.socket`.
+   The commands name the profile of each service that `up` does not start (`green`, `setup` and `clone`), so they work with both `docker compose` and `podman compose`.
 
 3. Open <https://switchyard.localhost:8443/realms/demo/account>, accept the browser's warning for the generated certificate authority, and log in as `test` with the password `password`.
    The logo at the top shows the cluster that serves the page: `BLUE`.
