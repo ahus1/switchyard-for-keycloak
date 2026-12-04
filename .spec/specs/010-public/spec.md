@@ -64,7 +64,7 @@ From a review of what a public project needs besides the code of conduct (`R-DOC
 - `GOVERNANCE.md`: how decisions are made, through the specifications and their reviews, how a contributor becomes a maintainer, and the path to a sub-project of Keycloak (`D-157`), modelled on Keycloak's governance.
 - Rulesets on `main`: the CI checks required before a merge, a check that every commit of a pull request is signed off (DCO), and no force pushes or deletion; the release branches get the same.
 - Labels for newcomers, `good first issue` and `help wanted`, and a few area labels, such as `proxy`, `extension` and `docs`, which the issue forms set where they can.
-- The repository's description, its topics, such as `keycloak`, `blue-green-deployment` and `zero-downtime`, and a social preview image made from the [logo](../../../docs/logo/README.md).
+- A social preview image made from the [logo](../../../docs/logo/README.md), which the settings accept only once the repository is public.
 - The OpenSSF Best Practices badge, next to the Scorecard's, once the project meets its passing criteria.
 
 ### Visibility
