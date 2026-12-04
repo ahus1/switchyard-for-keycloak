@@ -12,29 +12,29 @@ const seg = (a: string, b: string, fwd: boolean) => fwd ? `M${a} L${b}` : `M${b}
 </script>
 
 <template>
-  <svg class="sy-hiw" viewBox="-6 -4 1224 468" role="img" aria-label="Browsers and applications reach the Switchyard proxy, which sends their traffic to BLUE, the current version, and replays each change of BLUE on GREEN, the new version on a clone; after the switch, it sends the traffic to GREEN and replays GREEN's changes on BLUE">
+  <svg class="sy-hiw" viewBox="-4 -4 808 552" role="img" aria-label="Browsers and applications reach the Switchyard proxy, which sends their traffic to BLUE, the current version, and replays each change of BLUE on GREEN, the new version on a clone; after the switch, it sends the traffic to GREEN and replays GREEN's changes on BLUE">
     <defs>
       <marker id="sy-hiw-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="head" /></marker>
     </defs>
-    <rect class="box" x="426" y="0" width="360" height="66" rx="14" /><text x="606" y="43">Browsers and applications</text>
-    <line class="line" x1="606" y1="66" x2="606" y2="146" />
-    <rect class="box" x="406" y="150" width="400" height="300" rx="14" /><text class="name" x="606" y="200">Switchyard proxy</text>
-    <text class="small" x="606" y="350">replays each change</text>
-    <text class="small" x="606" y="378">on the other cluster</text>
-    <path class="line" :class="{ off: green }" d="M406,200 L264,200" /><text x="335" y="186">traffic</text>
-    <path class="line" :class="{ off: !green }" d="M806,200 L948,200" /><text x="877" y="186">traffic</text>
-    <path class="line flow" :d="seg('264,300', '948,300', !green)" /><text x="335" y="340">changes</text><text x="877" y="340">changes</text>
-    <g class="cluster blue" :class="{ on: !green }"><rect x="10" y="150" width="250" height="300" rx="14" /><text class="name" x="135" y="200">BLUE</text><text class="small" x="135" y="232">current version</text>
-      <rect class="node" x="35" y="300" width="200" height="110" rx="8" /><text x="135" y="347">Keycloak</text><text class="small" x="135" y="380">with the extension</text></g>
-    <g class="cluster green" :class="{ on: green }"><rect x="952" y="150" width="250" height="300" rx="14" /><text class="name" x="1077" y="200">GREEN</text><text class="small" x="1077" y="232">new version,</text><text class="small" x="1077" y="260">on a clone</text>
-      <rect class="node" x="977" y="300" width="200" height="110" rx="8" /><text x="1077" y="347">Keycloak</text><text class="small" x="1077" y="380">with the extension</text></g>
+    <rect class="box" x="290" y="0" width="220" height="84" rx="14" /><text x="400" y="36">Browsers and</text><text x="400" y="68">applications</text>
+    <line class="line" x1="400" y1="84" x2="400" y2="136" />
+    <rect class="box" x="290" y="140" width="220" height="400" rx="14" /><text class="name" x="400" y="190">Switchyard</text><text class="name" x="400" y="222">proxy</text>
+    <text class="small" x="400" y="430">replays each</text><text class="small" x="400" y="458">change on the</text><text class="small" x="400" y="486">other cluster</text>
+    <path class="line" :class="{ off: green }" d="M290,270 L180,270" /><text class="lbl" x="235" y="256">traffic</text>
+    <path class="line" :class="{ off: !green }" d="M510,270 L620,270" /><text class="lbl" x="565" y="256">traffic</text>
+    <path class="line flow" :d="seg('160,370', '640,370', !green)" /><text class="lbl" x="225" y="356">changes</text><text class="lbl" x="575" y="356">changes</text>
+    <g class="cluster blue" :class="{ on: !green }"><rect x="0" y="140" width="180" height="400" rx="14" /><text class="name" x="90" y="190">BLUE</text><text class="small" x="90" y="222">current version</text>
+      <rect class="node" x="15" y="310" width="150" height="120" rx="8" /><text x="90" y="372">Keycloak</text><text class="small lbl" x="90" y="405">with extension</text></g>
+    <g class="cluster green" :class="{ on: green }"><rect x="620" y="140" width="180" height="400" rx="14" /><text class="name" x="710" y="190">GREEN</text><text class="small" x="710" y="222">new version,</text><text class="small" x="710" y="250">on a clone</text>
+      <rect class="node" x="635" y="310" width="150" height="120" rx="8" /><text x="710" y="372">Keycloak</text><text class="small lbl" x="710" y="405">with extension</text></g>
   </svg>
 </template>
 
 <style scoped>
-.sy-hiw { display: block; width: 100%; margin-top: 0.6rem; font-family: inherit; }
+.sy-hiw { display: block; width: 100%; max-height: 24rem; margin-top: 0.6rem; font-family: inherit; }
 .sy-hiw text { fill: var(--sy-text); font-size: 26px; text-anchor: middle; }
 .sy-hiw .small { font-size: 23px; fill: var(--sy-muted); }
+.sy-hiw .lbl { font-size: 21px; }
 .sy-hiw .tiny { font-size: 19px; fill: var(--sy-muted); }
 .sy-hiw .name { font-size: 28px; font-weight: 600; }
 .sy-hiw .line { stroke: var(--sy-text); stroke-width: 2.5; fill: none; marker-end: url(#sy-hiw-arrow); transition: stroke 0.4s; }
