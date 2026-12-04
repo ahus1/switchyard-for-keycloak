@@ -31,7 +31,9 @@ The public host name is the proxy's Service name inside the cluster, `proxy.swit
    ```
 
    On minikube, run `minikube image load` for these two images; on another cluster, push them to a registry it reads, and change `spec.image` in [`keycloak-blue.yaml`](keycloak-blue.yaml) and [`keycloak-green.yaml`](keycloak-green.yaml).
+   <!-- checkout-only:start -->
    In a checkout, build the extension and the proxy first, as in the [Compose example's developer mode](../compose/README.md#developer-mode), and use `switchyard-proxy/target/image` for the proxy's image.
+   <!-- checkout-only:end -->
    The release's ZIP sets the proxy image's tag in [`kustomization.yaml`](kustomization.yaml) to its own release, which is the published image `quay.io/ahus1/switchyard`.
 
 2. Create the namespace, the certificates and the secrets; from here on, run the commands in `examples/kubernetes`.
@@ -148,6 +150,7 @@ In production:
 The public host name appears in four places, which must match: the proxy's certificate, `spec.hostname.hostname` of both clusters, `PUBLIC_URL` and `MANAGEMENT_URL` of the smoke test, and the URL that users open.
 To serve users outside the cluster, pick the name users resolve, run the setup with `SWITCHYARD_HOST` set to it, change the other three, and expose the Service `proxy` with a `LoadBalancer` or a TCP passthrough of your Ingress controller, because the proxy terminates TLS itself.
 
+<!-- checkout-only:start -->
 ## Developer mode
 
 `ci.sh` is the developer mode too.
@@ -155,3 +158,4 @@ In a checkout, run `examples/kubernetes/ci.sh`: it builds the extension and the 
 It runs `kubectl` in that profile's context only and leaves your current context as it is; set `MINIKUBE_PROFILE=<name>` to use another profile.
 It builds the three images, loads them into the cluster, and runs steps 2 to 6.
 `ci.sh collect <directory>` writes the logs and the events of the namespace into the directory.
+<!-- checkout-only:end -->

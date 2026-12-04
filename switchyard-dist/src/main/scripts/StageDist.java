@@ -21,6 +21,8 @@ public class StageDist {
     // the logo and its page, which are for people who use the logo, the developer guide, which needs a checkout, and the slide decks, which build from a checkout
     private static final Set<String> EXCLUDED_DOCS_FOLDERS = Set.of("logo", "development", "slides");
     // helper scripts that need a checkout
+    private static final String CHECKOUT_ONLY_START = "<!-- checkout-only:start -->";
+    private static final String CHECKOUT_ONLY_END = "<!-- checkout-only:end -->";
     private static final Pattern LINK = Pattern.compile("(\\]\\()([^)\\s]+)((?:\\s+\"[^\"]*\")?\\))");
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");
 
@@ -67,7 +69,7 @@ public class StageDist {
 
         try (Stream<Path> files = Files.walk(out)) {
             for (Path p : (Iterable<Path>) files.filter(f -> f.toString().endsWith(".md"))::iterator) {
-                write(p, rewriteLinks(read(p), out, repo, p, version));
+                write(p, rewriteLinks(stripCheckoutOnly(read(p), p), out, repo, p, version));
             }
         }
     }
@@ -91,6 +93,34 @@ public class StageDist {
 
     private static String filter(String text, String version) {
         return text.replace("${project.version}", version);
+    }
+
+    // What only a checkout can do, such as a build with the Maven wrapper, sits between two marker lines in the example's
+    // READMEs, and the ZIP, which has no wrapper and no sources, leaves it out.
+    private static String stripCheckoutOnly(String markdown, Path file) {
+        StringBuilder result = new StringBuilder();
+        boolean skipping = false;
+        for (String line : markdown.split("\n", -1)) {
+            String trimmed = line.strip();
+            if (trimmed.equals(CHECKOUT_ONLY_START)) {
+                if (skipping) {
+                    throw new IllegalStateException(file + " starts a checkout-only part inside another");
+                }
+                skipping = true;
+            } else if (trimmed.equals(CHECKOUT_ONLY_END)) {
+                if (!skipping) {
+                    throw new IllegalStateException(file + " ends a checkout-only part that it did not start");
+                }
+                skipping = false;
+            } else if (!skipping) {
+                result.append(line).append('\n');
+            }
+        }
+        if (skipping) {
+            throw new IllegalStateException(file + " does not end its checkout-only part");
+        }
+        result.setLength(result.length() - 1);
+        return result.toString().replaceAll("\n{3,}", "\n\n");
     }
 
     private static String rewriteLinks(String markdown, Path zip, Path repo, Path file, String version) {

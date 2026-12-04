@@ -151,6 +151,11 @@ Out of scope:
 - **R-DOC-38** THE threat model SHALL cover, in the same change as each, the extension's preflight endpoint, the proxy's endpoint for the per-node reports, the forced cutover, the option that requires the shared secret for the status (`R-STA-12`), and the user and session IDs in the proxy's log.
 - **R-DOC-56** THE threat model SHALL cover the spill files: the bodies stay encrypted end to end (`D-97`), and the clear fields, such as user and session IDs (`D-179`), are encrypted under the proxy's key in memory; the extension's endpoint for the proxy's resync: a caller with the shared secret can make a cluster send the current state of named users and sessions to the proxy, which it can already make it apply (`C-8`), and the bodies stay encrypted end to end; and that a flooded queue fills the spill's disk up to `switchyard.queue.max-size` instead of the heap, and the queue of the serving cluster up to `switchyard.queue.memory-size`.
 
+- **R-DOC-59** THE distribution ZIP's READMEs of the examples SHALL NOT hold what only a checkout can do, such as the developer mode's build with the Maven wrapper: a README marks such a part between the lines `<!-- checkout-only:start -->` and `<!-- checkout-only:end -->`, `StageDist.java` leaves it out of the ZIP, and fails the build when the markers do not pair.
+  Why: the ZIP has no wrapper and no sources, so the steps fail there, and a reader who does not know the developer mode takes them for part of the example; one README with marked parts stays one copy, where a second README would drift.
+  Rejected: a second README for the ZIP (the copies drift), and moving the part into `docs/development/` with a pointer (the ZIP's pointer becomes a link to GitHub that still puzzles, and a checkout's reader loses the steps beside the example).
+  Revisit if the ZIP gets the sources or the wrapper.
+
 ### Release notes
 
 - **R-DOC-54** THE release notes of 0.3.0 SHALL say under Highlights that the queue of a cluster which takes no batches for hours, such as a new cluster being built, spills to disk instead of the heap, so it bridges the build without a resync; and under Upgrading that a proxy whose spill directory cannot be written refuses to start, so a deployment with a read-only root filesystem needs a volume for it or an empty `switchyard.queue.spill-directory`, and that `switchyard.queue.max-size` now bounds memory and disk together: an operator who raised it to hold more in memory sets `switchyard.queue.memory-size` instead, as with the spill off only that bounds the queue.
@@ -176,6 +181,7 @@ Those that do are under their requirement.
 | `R-DOC-15` | `CheckIds.java`, which fails on an ID outside an HTML comment in `README.md`, `SECURITY.md` or `docs/`, apart from the spike reports and the release notes |
 | `R-DOC-14` | `ReferencePageTest` in both modules for the options (`R-CI-19`), `MetricsIT` for the metrics (`R-TST-6`), review for the rest |
 | `R-DOC-30` | the findings in the 008 plan's "Custom extensions" |
+| `R-DOC-59` | the `compose` job, which fails when the unpacked ZIP's READMEs hold a marker or a "Developer mode" heading |
 | every other `R-DOC-*` here | the review of each page against its persona, markdownlint, lychee and `CheckIds` |
 
 ## History
@@ -193,3 +199,4 @@ Those that do are under their requirement.
 - The move into this file restated `R-DOC-5`, `R-DOC-14`, `R-DOC-18`, `R-DOC-21`, `R-DOC-28`, `R-DOC-29`, `R-DOC-31` and `R-DOC-51` to what the docs say now, and `R-DOC-2` for the routing table that the architecture guide holds.
   Two disagreements were open and are closed: the README's `L-4` needs no mention of the spill (`R-DOC-57`), and the operations guide now says a sleeping cluster keeps no capture record (`R-DOC-17`).
 - [024](../specs/024-security-review/spec.md) restated `R-DOC-52` for the heap of the batches in memory, with `D-289`.
+- The ZIP's examples leave out their checkout-only parts, such as the developer mode (`R-DOC-59`).

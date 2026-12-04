@@ -47,6 +47,12 @@ mkdir -p "$work/dist"
 unzip -q "switchyard-dist/target/release/switchyard-$version.zip" -d "$work/dist"
 example="$PWD/$work/dist/switchyard-$version/examples/compose"
 
+# R-DOC-59: the ZIP has no wrapper and no sources, so it holds no checkout-only part
+if grep -rniE 'checkout-only|^#+ developer mode' "$work/dist" --include='*.md'; then
+  echo "the ZIP's READMEs hold a checkout-only part" >&2
+  exit 1
+fi
+
 lychee --no-progress "$work/dist/**/*.md"
 
 cd "$example"

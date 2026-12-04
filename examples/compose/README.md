@@ -61,6 +61,7 @@ The management interface also serves a status page for a browser at <https://swi
 Stop the example with `docker compose --profile green down`; add `-v` to delete the databases and the proxy's state as well.
 To start over, run step 2 again.
 
+<!-- checkout-only:start -->
 ## Developer mode
 
 In a checkout, the example builds the extension and the proxy from the checkout, so you can try a change, or a commit that has no release.
@@ -81,6 +82,7 @@ docker compose up -d
 After a change, build again and run `docker compose up -d --build`; after a change to `setup/`, run `docker compose --profile setup run --rm --build setup --force`; to replace only `GREEN`, see [Rebuild GREEN](#rebuild-green).
 If the JAR of the extension is missing, the build of the Keycloak images fails with a message that names the Maven command above.
 The proxy and the extension always come from the same release or the same commit.
+<!-- checkout-only:end -->
 
 ## Choose the versions and the realm
 
