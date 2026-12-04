@@ -17,7 +17,7 @@ section: The timeline
 
 <div class="sy-note">
 
-A no-go at any step means: back to BLUE, start over.
+A no-go at any step allows you to go back to BLUE and safely start over.
 
 </div>
 
