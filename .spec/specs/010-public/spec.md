@@ -20,9 +20,12 @@ Out of scope:
 
 ## Ideas
 
-### Before the repository goes public
+### Before publishing the website
 
 - The licences checked for everything that ships or is published: the NOTICE files of the shaded extension JAR and the proxy image, and the redistribution terms of the Red Hat Hardened Images base image; the fonts and icons of the slides are noted in `docs/slides/LICENSE.md`, and the dependencies that the JARs bundle are already checked against the CNCF's allowlist by `.github/scripts/check-licenses.sh`, with the exceptions in `.github/license-exceptions.txt`.
+- The live HTML decks published on the homepage, as the PDFs are today; a deck then ships its JavaScript bundle and fonts, so the publishing step checks them first.
+  - The packages in a built deck's output and their licences, since `dompurify` is dual-licensed under MPL-2.0 or Apache-2.0, `elkjs` under EPL-2.0 or GPL-3.0-or-later, and `khroma` and `zigpty` name no licence in their metadata.
+  - The bundle keeps the copyright notices that MIT, ISC and BSD require, or the site links a page of third-party notices, and the OFL fonts' notices.
 
 ### Supply chain
 
