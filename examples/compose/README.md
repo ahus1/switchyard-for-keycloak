@@ -19,7 +19,7 @@ Don't expose the example to a network, and don't reuse its settings in productio
 You need Docker Compose v2 or Podman Compose, and nothing else.
 
 1. Download and unpack the ZIP of the latest [release](https://github.com/ahus1/switchyard-for-keycloak/releases), which holds this example with the extension and points to the published proxy image of the same release.
-   While the repository is private, download it with the GitHub CLI:
+   Download it from the release page, or with the GitHub CLI:
 
    ```shell
    gh release download --repo ahus1/switchyard-for-keycloak --pattern 'switchyard-*.zip'

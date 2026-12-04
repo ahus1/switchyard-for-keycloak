@@ -170,7 +170,7 @@ The [roadmap](../.spec/roadmap.md#not-scheduled) lists these with what they woul
 **When can I download a release?**
 Now: the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) hold each version's extension and proxy, with their checksums and SBOMs ([007 spec](../.spec/specs/007-release/spec.md)).
 The pre-release [`nightly`](https://github.com/ahus1/switchyard-for-keycloak/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI, to check whether a bug is fixed, not for production.
-While the repository is private, the releases are visible to preview users with read access to it; the [operations guide](operations.md#download) says how to verify the files.
+The [operations guide](operations.md#download) says how to verify the files.
 
 **What has been delivered so far?**
 Switchyard is ready for a first trial migration in a test environment: it keeps users and sessions in sync between two clusters of several nodes each, and switches traffic between them and back while users keep their sessions.

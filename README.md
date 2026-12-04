@@ -43,14 +43,13 @@ The [sandbox guide](docs/sandbox.md) walks you through it step by step, includin
 
 ## Download
 
-While the repository is private, the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) are visible to preview users with read access to it.
-Each release holds the Switchyard extension for Keycloak's `providers` directory, the proxy as a single JAR, a ZIP with both, and their checksums and SBOMs.
+Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds the Switchyard extension for Keycloak's `providers` directory, the proxy as a single JAR, a ZIP with both, and their checksums and SBOMs.
 The proxy is also the public container image `quay.io/ahus1/switchyard`.
 The [operations guide](docs/operations.md#download) says how to verify the files and run the image, and which Keycloak versions each release supports.
 
 ## Status
 
-Switchyard is a young project under active development, and its first releases go to preview users; see [Download](#download).
+Switchyard is a young project under active development.
 Expect bugs in early releases: test an upgrade and the rollback thoroughly in a rehearsal before you rely on them in production, and tell us how it went in the [experience reports](https://github.com/ahus1/switchyard-for-keycloak/discussions/new?category=experience-reports).
 It supports upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases; see [Supported Keycloak versions](docs/supported-versions.md).
 

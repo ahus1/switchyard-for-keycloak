@@ -69,8 +69,6 @@ From a review of what a public project needs besides the code of conduct (`R-DOC
 
 ### Visibility
 
-- Preview users no longer need read access to the repository to download a release (`D-153`).
-
 - Announce Switchyard to the Keycloak community, for example in the Keycloak mailing list and in Discussions; no spec plans this yet.
 
 ### Outreach and later documentation

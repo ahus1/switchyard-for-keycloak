@@ -251,7 +251,6 @@ Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds:
 - `switchyard-<version>.zip` with both JARs, the user docs, the examples, the helper scripts, the licence and the licences of the libraries the JARs bundle;
 - a CycloneDX SBOM, `.cdx.json`, for each JAR and the ZIP, and a SHA-256 checksum, `.sha256`, for each file.
 
-While the repository is private, a release is visible to the preview users who have read access to it.
 The pre-release [`nightly`](https://github.com/ahus1/switchyard-for-keycloak/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI with every upgrade path and both examples; use it to check whether a bug is fixed, not in production.
 
 Download the files with their checksums into one directory, and verify them before you install them:
@@ -264,7 +263,7 @@ To build Switchyard from source, see the [contributing guide](../CONTRIBUTING.md
 
 ### The container image
 
-The proxy is also a container image, `quay.io/ahus1/switchyard`, public also while the repository is private, for `amd64` and `arm64`:
+The proxy is also a container image, `quay.io/ahus1/switchyard`, for `amd64` and `arm64`:
 
 - `<version>`, such as `0.1.0`, the latest build of that release; it moves when a respin rebuilds the release on a newer base image;
 - `<version>-<n>`, the `n`-th respin of that release, which never moves;
@@ -286,7 +285,6 @@ RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true
 
 `<sum>` is the first word of the release's `switchyard-spi-<version>.jar.sha256`.
 The builder downloads the JAR, refuses it if the checksum differs, and reuses the layer until you change the line; `ADD --checksum` needs Docker with BuildKit or another builder that supports it.
-While the repository is private, the URL needs a login, so download the JAR with `gh release download` and `COPY` it into the image instead, as the [Compose example's Dockerfile](../examples/compose/keycloak/Dockerfile) does.
 Your own provider JARs go into the same directory, next to the extension.
 
 Without a custom image, copy the JAR into Keycloak's `providers` directory and run `kc.sh build`, or start without `--optimized`.
