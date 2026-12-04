@@ -37,6 +37,7 @@ Milestones:
 
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
+  Clients are a good first kind: a new application, a changed redirect URI and a rotated client secret are edits that cannot wait for a window, and Keycloak writes a client's secret expiry itself at a login, which the freeze cannot refuse (`L-44`).
 - A `SIMULATING` capture state, a dress rehearsal of `RECORDING`: the extension captures, encrypts and sends its batches as it does while recording, and the proxy accepts and discards them, so an operator measures the real bytes, the added latency of each send, the race guard's wait and the fit of the dispatch timeout before the first wake, instead of deriving the bytes from the counts of the metrics ([011](specs/011-metrics/spec.md)).
   Cost: a third capture state in the operator's API, the status, the capture record and every check of the state, and the same load on Keycloak's requests as recording, since the extension does the same work.
   It waits until operators find the counts too coarse.

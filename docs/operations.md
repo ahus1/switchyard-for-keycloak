@@ -552,6 +552,11 @@ It sorts each write into one of three kinds, by the rules of your [rules file](#
   Organization invitations are frozen, because Switchyard does not replicate them; an invitation sent before the window and accepted during it stays pending on the other cluster, which is harmless, as the membership it grants is replicated. <!-- R-PRX-55 -->
 - **Unknown** writes match no rule, for example the writes to the endpoints of your own extensions, and are refused while Switchyard records, so an endpoint that the built-in rules miss cannot change one cluster only. <!-- R-PRX-57 -->
 
+Keycloak also writes some frozen data itself while it serves a login, which no rule can refuse.
+A client with a secret rotation policy gets the expiry of its secret at its first authorization or token request, on the cluster that serves it, so the two clusters can disagree on when a secret expires.
+A rotation itself happens only when a client is updated or registered, which the proxy refuses.
+Before the window, let each client with a rotation policy authenticate once, so the expiry exists in the database that the clone copies, or leave the policy off during the window. <!-- L-44 -->
+
 The proxy decides on the path as Keycloak resolves it, so an encoded or dotted path cannot turn a frozen write into an open one.
 
 ### What callers see
