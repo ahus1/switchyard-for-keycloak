@@ -5,6 +5,7 @@
 # unless .github/license-exceptions.txt lists it, and when that file lists a dependency that no longer needs it.
 # It reads the CycloneDX SBOMs of the modules, target/bom.json, so run it after a build that reaches the package phase;
 # the CI jobs verify, and the nightly and release workflows call it.
+# It also fails when a file of the release has no licence or NOTICE file (R-REL-18).
 # A component under several licences passes when one of them is allowed, as Maven's licence lists mean "or".
 # Usage: check-licenses.sh
 set -euo pipefail
@@ -58,6 +59,25 @@ for coordinate in "${!excepted[@]}"; do
     failed=1
   fi
 done
+
+# Apache-2.0 section 4(d): each file of the release carries the licence and the NOTICE file
+release=switchyard-dist/target/release
+check_notice() {
+  local pattern=$1 licence=$2 notice=$3 file listing wanted
+  for file in $pattern; do
+    [ -e "$file" ] || { echo "No $pattern to check" >&2; failed=1; continue; }
+    listing=$(unzip -Z1 "$file")
+    for wanted in "$licence" "$notice"; do
+      if ! grep -qE "^$wanted\$" <<< "$listing"; then
+        echo "$file has no $wanted" >&2
+        failed=1
+      fi
+    done
+  done
+}
+check_notice "$release/switchyard-spi-*.jar" META-INF/LICENSE.txt META-INF/NOTICE
+check_notice "$release/switchyard-proxy-*-runner.jar" META-INF/switchyard/LICENSE META-INF/switchyard/NOTICE
+check_notice "$release/switchyard-[0-9]*.zip" '[^/]+/LICENSE.txt' '[^/]+/NOTICE'
 
 [ "$failed" = 0 ] || exit 1
 echo "$checked bundled dependencies are under the CNCF allowlist or have an exception"

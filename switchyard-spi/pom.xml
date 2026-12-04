@@ -84,6 +84,14 @@
                 <directory>src/main/resources</directory>
             </resource>
             <resource>
+                <directory>${project.basedir}/..</directory>
+                <includes>
+                    <include>LICENSE.txt</include>
+                    <include>NOTICE</include>
+                </includes>
+                <targetPath>META-INF</targetPath>
+            </resource>
+            <resource>
                 <!-- R-STA-9: the extension's own version -->
                 <directory>src/main/resources-filtered</directory>
                 <filtering>true</filtering>

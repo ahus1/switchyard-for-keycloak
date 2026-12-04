@@ -92,6 +92,10 @@
             <resource>
                 <directory>src/main/resources</directory>
             </resource>
+            <!-- the licence and the notices of the bundled dependencies, which Apache-2.0 section 4(d) asks a redistribution to keep; Quarkus drops META-INF/LICENSE and NOTICE from an uber JAR -->
+            <resource>
+                <directory>${project.build.directory}/generated-notice</directory>
+            </resource>
             <!-- the status page's logo, from the one copy in docs/logo -->
             <resource>
                 <directory>${project.basedir}/../docs/logo</directory>
@@ -123,6 +127,49 @@
                 </executions>
             </plugin>
             <plugin>
+                <!-- the NOTICE files of the bundled Apache-licensed dependencies; the Jakarta APIs' NOTICE.md files are not Apache notices -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>unpack-notices</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>unpack-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <includeScope>runtime</includeScope>
+                            <includes>META-INF/NOTICE,META-INF/NOTICE.txt</includes>
+                            <useSubDirectoryPerArtifact>true</useSubDirectoryPerArtifact>
+                            <outputDirectory>${project.build.directory}/notices</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>notice</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <mkdir dir="${project.build.directory}/generated-notice/META-INF/switchyard"/>
+                                <copy file="${project.basedir}/../LICENSE.txt" tofile="${project.build.directory}/generated-notice/META-INF/switchyard/LICENSE"/>
+                                <concat destfile="${project.build.directory}/generated-notice/META-INF/switchyard/NOTICE" fixlastline="true" eol="lf">
+                                    <fileset file="${project.basedir}/../NOTICE"/>
+                                    <fileset dir="${project.build.directory}/notices" includes="**/META-INF/NOTICE,**/META-INF/NOTICE.txt"/>
+                                </concat>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>license-maven-plugin</artifactId>
             </plugin>
@@ -148,6 +195,8 @@
                                 <copy file="${project.build.directory}/${project.build.finalName}-runner.jar"
                                       tofile="${project.build.directory}/image/switchyard-proxy.jar"/>
                                 <copy file="${project.build.directory}/licenses/THIRD-PARTY.txt" todir="${project.build.directory}/image"/>
+                                <copy file="${project.basedir}/../LICENSE.txt" todir="${project.build.directory}/image"/>
+                                <copy file="${project.build.directory}/generated-notice/META-INF/switchyard/NOTICE" todir="${project.build.directory}/image"/>
                                 <mkdir dir="${project.build.directory}/image/data"/>
                                 <mkdir dir="${project.build.directory}/image/spill"/>
                             </target>

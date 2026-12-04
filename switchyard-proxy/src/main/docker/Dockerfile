@@ -9,7 +9,7 @@ LABEL org.opencontainers.image.title="Switchyard proxy" \
       org.opencontainers.image.source="https://github.com/ahus1/switchyard-for-keycloak" \
       org.opencontainers.image.url="https://github.com/ahus1/switchyard-for-keycloak"
 
-COPY THIRD-PARTY.txt /licenses/THIRD-PARTY.txt
+COPY LICENSE.txt NOTICE THIRD-PARTY.txt /licenses/
 COPY switchyard-proxy.jar /opt/switchyard/switchyard-proxy.jar
 # The base image has no shell, so the state and spill directories come from the build context, owned by the image's user
 COPY --chown=65532:0 data/ /home/build/data/

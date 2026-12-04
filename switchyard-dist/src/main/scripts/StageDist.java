@@ -55,6 +55,8 @@ public class StageDist {
             }
         }
         copy(repo.resolve("LICENSE.txt"), out.resolve("LICENSE.txt"));
+        // the root NOTICE plus the NOTICE files of the dependencies that the proxy bundles
+        copy(repo.resolve("switchyard-proxy/target/generated-notice/META-INF/switchyard/NOTICE"), out.resolve("NOTICE"));
         write(out.resolve("README.md"), filter(read(assembly.resolve("README.md")), version));
         Path compose = out.resolve("examples/compose/compose.yaml");
         write(compose, publishedProxyImage(read(compose), version));
