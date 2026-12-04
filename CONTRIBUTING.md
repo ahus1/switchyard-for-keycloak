@@ -50,6 +50,9 @@ The compiler runs Error Prone, which fails the build on its default errors and o
 
 The version on `main` is always `999.0.0-SNAPSHOT`; a release sets its version on a branch of its own.
 
+The dependencies that the JARs bundle must be under a licence of the [CNCF's allowlist](https://github.com/cncf/foundation/blob/main/policies-guidance/allowed-third-party-license-policy.md), such as Apache-2.0, MIT or BSD, in case Switchyard joins the CNCF.
+`.github/scripts/check-licenses.sh` checks it after a build, and `dev/ci.sh verify` runs it; a dependency under another licence needs a line with the reason in [`.github/license-exceptions.txt`](.github/license-exceptions.txt).
+
 ## Tests
 
 The full verify runs the unit tests and the end-to-end tests, which start Keycloak, PostgreSQL and the proxy in containers through Testcontainers:

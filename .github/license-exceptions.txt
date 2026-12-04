@@ -1,0 +1,12 @@
+# Bundled dependencies whose licence is not on the CNCF Allowlist License Policy, read by .github/scripts/check-licenses.sh.
+# One per line: group:artifact | licence | why it is acceptable.
+# The CNCF's Governing Board approves such licences per project, so each entry needs the case for it if Switchyard joins the CNCF.
+# An entry is either such an exception, or a dual-licensed dependency whose Maven metadata names only a licence that is not allowed.
+# https://github.com/cncf/foundation/blob/main/policies-guidance/allowed-third-party-license-policy.md
+jakarta.annotation:jakarta.annotation-api | EPL-2.0 or GPL-2.0 with Classpath Exception | Jakarta EE API that Quarkus requires; the CNCF approved the Jakarta APIs, used unmodified, for Keycloak (cncf/foundation#817)
+jakarta.el:jakarta.el-api | EPL-2.0 or GPL-2.0 with Classpath Exception | as jakarta.annotation-api
+jakarta.interceptor:jakarta.interceptor-api | EPL-2.0 or GPL-2.0 with Classpath Exception | as jakarta.annotation-api
+jakarta.transaction:jakarta.transaction-api | EPL-2.0 or GPL-2.0 with Classpath Exception | as jakarta.annotation-api
+jakarta.json:jakarta.json-api | EPL-2.0 or GPL-2.0 with Classpath Exception | as jakarta.annotation-api
+org.eclipse.parsson:parsson | EPL-2.0 or GPL-2.0 with Classpath Exception | the implementation of the Jakarta JSON API; parsson is named in the CNCF's approval for Keycloak (cncf/foundation#817)
+org.latencyutils:LatencyUtils | CC0-1.0 declared; dual-licensed with BSD-2-Clause | not an exception to ask for: the project offers its code under CC0 or BSD-2-Clause, as for HdrHistogram, and Keycloak relies on the BSD-2-Clause side (keycloak/keycloak .trivy/cncf-approved-licenses.rego, "Multi licensed - BSD-2-Clause"); Maven declares only CC0, so the check lists it here

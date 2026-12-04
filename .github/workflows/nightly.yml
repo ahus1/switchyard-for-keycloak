@@ -82,6 +82,7 @@ jobs:
           java-version: '21'
           cache: maven
       - run: ./mvnw -B package -DskipTests
+      - run: .github/scripts/check-licenses.sh
       - id: version
         run: |
           zip=$(basename switchyard-dist/target/release/switchyard-*.zip .zip)

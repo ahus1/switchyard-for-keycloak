@@ -100,6 +100,7 @@ jobs:
           highest=$(git tag -l 'v*' | sed 's/^v//' | sort -V | tail -1)
           echo "latest=$([[ "$highest" == "$VERSION" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - run: ./mvnw -B package -DskipTests
+      - run: .github/scripts/check-licenses.sh
       - name: Checksums
         working-directory: switchyard-dist/target/release
         run: for file in *; do sha256sum "$file" > "$file.sha256"; done

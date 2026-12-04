@@ -91,6 +91,9 @@ Out of scope:
   Why: the page is only useful while it is complete, and options change with code that does not touch the docs; a unit test in each module checks the page against the option names the code defines, so the build fails where the option changes (`D-159`).
   Rejected: a script that parses the Java sources, which is fragile.
   Revisit: if the options move to a generated list.
+- **R-CI-20** WHEN the full verify, the release or the nightly workflow builds the artifacts, THE build SHALL fail when a dependency that a JAR bundles has none of its licences on the CNCF's allowlist and no exception with a reason in `.github/license-exceptions.txt`, when an exception no longer matches a bundled dependency, or when the ZIP or a JAR lacks its license or `NOTICE` file.
+  Why: Switchyard may join the CNCF, whose policy allows non-Apache dependencies only under allowlisted licenses or with an exception; a stale exception fails the check so the list stays honest.
+  Rejected: Keycloak's Trivy policy, which is run by hand, not in CI; this check reads the build's SBOMs and needs no second tool.
 
 ### Scheduled runs
 
@@ -200,6 +203,7 @@ The review's decisions behind the goal and the scope, `D-134` to `D-139`, `D-152
 | `R-REL-10` | `workflow_dispatch` of `respin.yml` on the fork |
 | `R-REL-12` … `R-REL-14`, `R-DOC-7` … `R-DOC-12`, `R-DOC-42`, `R-CI-18` | Review |
 | `R-CI-19` | `ReferencePageTest` in both modules, and once with an option removed from the page |
+| `R-CI-20` | `check-licenses.sh` in the full verify; once with an unlisted license and once with a stale exception |
 | `R-SBX-13`, `R-SBX-14` | `SandboxIT` for the progress lines; `dev/sandbox.sh --debug` by hand, with `jdb` attached to each of the three ports |
 
 ## History
