@@ -63,6 +63,7 @@ The decision makers' deck is finished first; the conference talk follows.
 - **R-SLD-10** THE docs job's Markdown lint and link check SHALL cover `docs/slides/` like the other docs, by default, so the slides keep the docs' common format, which also keeps them easy for an AI agent to read and edit; a rule that conflicts with the slides' syntax MAY be relaxed for `docs/slides/` only, with the reason next to the exception (user input).
 - **R-SLD-11** THE distribution and the release SHALL NOT contain the decks, for now: `StageDist.java` excludes `docs/slides/` as it does `docs/logo/` and `docs/development/` (user input).
 - **R-SLD-12** THE PDFs and web pages of the decks SHALL eventually be published on Switchyard's website, once it exists (user input).
+  The web pages are published by `R-WEB-6`, see [Website](website.md); the PDFs are not yet.
 - **R-SLD-13** THE slides SHALL be under CC BY 4.0, which lets others reuse them with credit, while the rest of the repository stays under the Apache License 2.0; the footer of each slide and the README's license section SHALL say so (user input).
 - **R-SLD-14** THE theme SHALL offer the slide types of the Style section as layouts or `sy-` classes, and EACH deck SHALL use emojis only as its audience allows: none for decision makers, and elsewhere as pictograms next to the word they illustrate, never in place of it (user input).
 - **R-SLD-15** THE screenshots of the demo's steps and of the Grafana dashboard, and a recording of the demo, SHALL come from a scripted scenario in the sandbox, which a CI job runs on demand and whose output it keeps as artifacts, so they can be made again when the product, the dashboard or the story changes (user input).
@@ -123,7 +124,7 @@ The decks have no automated test of their content, as the docs have none (`C-15`
 | `R-SLD-9` | The `slides` job: `slidev build` and `slidev export`; the docs job: lychee and `CheckIds.java` |
 | `R-SLD-10` | The docs job's markdownlint and lychee over `docs/slides/` |
 | `R-SLD-11` | `StageDist.java` excludes `docs/slides/`; the Compose job checks the ZIP |
-| `R-SLD-12` | Deferred to [010](../specs/010-public/spec.md) |
+| `R-SLD-12` | The web pages: `R-WEB-6` in [Website](website.md); the PDFs are deferred |
 | `R-SLD-13` | Review: the footer, the README and `docs/slides/LICENSE.md` |
 | `R-SLD-14` | The check for emojis in the decision makers' deck; review, Design perspective, on the slide types rendered in both modes |
 | `R-SLD-15` | The `slides-media` workflow, run on demand: its artifacts hold each demo step and each chosen panel in both modes, and the video |
