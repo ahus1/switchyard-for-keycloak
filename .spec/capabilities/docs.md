@@ -59,6 +59,8 @@ Out of scope:
 ### SECURITY.md
 
 - **R-DOC-34** `SECURITY.md` SHALL say which Switchyard releases get security fixes, at first only the latest release, next to the link that reports a vulnerability privately through GitHub's security advisories, the only channel for reports about Switchyard, and says that a vulnerability in Keycloak itself goes to Keycloak's security policy.
+  The repository's settings SHALL have private vulnerability reporting on, so the link works.
+  Why: GitHub offers it only for public repositories, so it was switched on when the repository went public, on 2026-12-04; until then the link did not work, and `SECURITY.md` named no other channel.
 
 ### Operations guide: concepts and preconditions
 

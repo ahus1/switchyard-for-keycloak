@@ -45,10 +45,6 @@ Out of scope:
 - The dependency review action on pull requests, which fails on a new dependency with a known vulnerability.
 - Dependabot security alerts and security updates for the Maven dependencies, in addition to the action updates that the 007 plan proposes.
 
-### Security reports
-
-- Switch on private vulnerability reporting in the repository's settings as soon as the repository is public, since GitHub offers it only for public repositories; `SECURITY.md` already links to it as the only channel for reports, and the link does not work until then.
-
 ### CI
 
 - GitHub's standard runners cost no minutes for public repositories; while the repository is private, the matrix and the nightly runs count against the account's monthly minutes, and 007 may need to run fewer jobs until then.
