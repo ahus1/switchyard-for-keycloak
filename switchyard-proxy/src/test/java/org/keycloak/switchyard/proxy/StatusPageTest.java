@@ -251,6 +251,16 @@ class StatusPageTest {
     }
 
     @Test
+    void pageHasACachedFavicon() throws Exception {
+        assertTrue(get("/").body().contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">"));
+        var icon = get("/favicon.svg");
+        assertEquals(200, icon.statusCode());
+        assertEquals("image/svg+xml", icon.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("public, max-age=86400, immutable", icon.headers().firstValue("Cache-Control").orElseThrow());
+        assertTrue(icon.body().contains("<svg"));
+    }
+
+    @Test
     void pageGivesAVerdictPerClusterAndOverall() throws Exception {
         assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
         String body = get("/").body();

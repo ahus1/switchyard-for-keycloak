@@ -96,11 +96,12 @@
             <resource>
                 <directory>${project.build.directory}/generated-notice</directory>
             </resource>
-            <!-- the status page's logo, from the one copy in docs/logo -->
+            <!-- the status page's logo and favicon, from the one copy in docs/logo -->
             <resource>
                 <directory>${project.basedir}/../docs/logo</directory>
                 <includes>
                     <include>switchyard.svg</include>
+                    <include>switchyard-favicon.svg</include>
                 </includes>
                 <targetPath>META-INF/switchyard</targetPath>
             </resource>

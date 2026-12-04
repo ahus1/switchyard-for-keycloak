@@ -83,7 +83,9 @@ public class ManagementRoutes {
     private static final String RECEIVE_STARTED = "switchyard.receiveStarted";
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard-for-keycloak";
     private static final String LOGO_PATH = "/switchyard.svg";
-    private static final Buffer LOGO = readLogo();
+    private static final String FAVICON_PATH = "/favicon.svg";
+    private static final Buffer LOGO = readImage("switchyard.svg");
+    private static final Buffer FAVICON = readImage("switchyard-favicon.svg");
 
     @Inject
     BearerAuth auth;
@@ -163,7 +165,8 @@ public class ManagementRoutes {
                 .handler(this::nodeReport);
         router.get("/q/switchyard/status").handler(this::status);
         router.get("/").handler(this::statusPage);
-        router.get(LOGO_PATH).handler(this::logo);
+        router.get(LOGO_PATH).handler(ctx -> image(ctx, LOGO));
+        router.get(FAVICON_PATH).handler(ctx -> image(ctx, FAVICON));
         router.post("/q/switchyard/cutover")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::cutover, false);
@@ -335,7 +338,7 @@ public class ManagementRoutes {
         boolean refreshOff = "off".equals(ctx.request().getParam("refresh"));
         var page = new StringBuilder("""
                 <!DOCTYPE html>
-                <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Switchyard</title>
+                <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>Switchyard</title>
                 """);
         if (!refreshOff) {
             page.append("<meta http-equiv=\"refresh\" content=\"").append(current.mode().draining() ? 2 : 10).append("\">\n");
@@ -494,7 +497,7 @@ public class ManagementRoutes {
     private void minimalPage(RoutingContext ctx) {
         sendPage(ctx, """
                 <!DOCTYPE html>
-                <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Switchyard</title>
+                <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>Switchyard</title>
                 <style>:root{--bg:#fff;--fg:#1f2328;--link:#0969da;--pre:transparent;--ok:#1a7f37;--attention:#9a6700;--problem:#cf222e}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--link:#58a6ff;--pre:#161b22;--ok:#3fb950;--attention:#d29922;--problem:#ff7b72}}html{color-scheme:light dark;background:var(--bg)}body{background:var(--bg);color:var(--fg);font-family:sans-serif;margin:2em}a{color:var(--link)}pre{background:var(--pre)}</style></head>
                 <body>
                 <img src="%s" alt="Switchyard" width="480" height="175">
@@ -614,20 +617,20 @@ public class ManagementRoutes {
         return new Verdict(level, codes, reasons.isEmpty() ? "" : reasons.get(0));
     }
 
-    /** The logo of the status page, cached for a day, so a refresh of the page does not fetch it again (R-STA-5). */
-    private void logo(RoutingContext ctx) {
+    /** The logo and the favicon of the status page, cached for a day, so a refresh of the page does not fetch them again (R-STA-5, R-STA-27). */
+    private static void image(RoutingContext ctx, Buffer image) {
         ctx.response()
                 .putHeader(HttpHeaders.CONTENT_TYPE, "image/svg+xml")
                 .putHeader(HttpHeaders.CACHE_CONTROL, "public, max-age=86400, immutable")
                 .putHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
                 .putHeader("X-Content-Type-Options", "nosniff")
-                .end(LOGO);
+                .end(image);
     }
 
-    private static Buffer readLogo() {
-        try (InputStream in = ManagementRoutes.class.getResourceAsStream("/META-INF/switchyard/switchyard.svg")) {
+    private static Buffer readImage(String name) {
+        try (InputStream in = ManagementRoutes.class.getResourceAsStream("/META-INF/switchyard/" + name)) {
             if (in == null) {
-                throw new IllegalStateException("The status page's logo is missing from the proxy's JAR");
+                throw new IllegalStateException("The status page's image " + name + " is missing from the proxy's JAR");
             }
             return Buffer.buffer(in.readAllBytes());
         } catch (IOException e) {
