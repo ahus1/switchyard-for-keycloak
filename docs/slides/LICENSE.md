@@ -14,3 +14,10 @@ The footer of each slide, "CC BY 4.0", names the license; keep it or an equivale
 
 The logo files in [`docs/logo`](../logo/README.md) that the theme loads are not covered by CC BY 4.0.
 They stay under the terms for the logo in the [README](../../README.md#trademarks).
+
+## Fonts and icons
+
+The built decks embed fonts and icons that CC BY 4.0 does not cover; they keep their own licenses:
+
+- Barlow, Barlow Condensed and JetBrains Mono, from the `@fontsource` packages, under the [SIL Open Font License 1.1](https://openfontlicense.org/); it allows embedding the fonts in documents such as the PDFs and the HTML decks.
+- The Noto emoji pictograms, from `@iconify-json/noto`, under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
