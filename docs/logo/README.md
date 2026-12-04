@@ -11,4 +11,5 @@ The terms of use are in the [README](../../README.md#trademarks).
 | [`switchyard-mark.svg`](switchyard-mark.svg) | The symbol alone, square | Avatars and app icons |
 | [`switchyard-favicon.svg`](switchyard-favicon.svg) | The symbol alone, cropped to its edges | Favicons, where the mark's margin makes it look too small |
 
+The wide files are cropped to the edges of their drawing, so they fill the space you give them; leave your own margin.
 Each file follows the reader's light or dark color scheme.

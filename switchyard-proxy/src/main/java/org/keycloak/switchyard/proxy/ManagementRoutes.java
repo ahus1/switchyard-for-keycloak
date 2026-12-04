@@ -348,7 +348,7 @@ public class ManagementRoutes {
                 <body>
                 """);
         page.append("<a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
-                .append("\" alt=\"Switchyard\" width=\"480\" height=\"175\"></a>\n<h1>Switchyard</h1>\n");
+                .append("\" alt=\"Switchyard\" width=\"480\" height=\"158\"></a>\n<h1>Switchyard</h1>\n");
         page.append("<p>Read at ").append(Instant.now().truncatedTo(ChronoUnit.SECONDS)).append(" - ")
                 .append(refreshOff ? "<a href=\"/\">Turn refresh on</a>" : "<a href=\"/?refresh=off\">Turn refresh off</a>")
                 .append("</p>\n");
@@ -500,7 +500,7 @@ public class ManagementRoutes {
                 <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>Switchyard</title>
                 <style>:root{--bg:#fff;--fg:#1f2328;--link:#0969da;--pre:transparent;--ok:#1a7f37;--attention:#9a6700;--problem:#cf222e}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--link:#58a6ff;--pre:#161b22;--ok:#3fb950;--attention:#d29922;--problem:#ff7b72}}html{color-scheme:light dark;background:var(--bg)}body{background:var(--bg);color:var(--fg);font-family:sans-serif;margin:2em}a{color:var(--link)}pre{background:var(--pre)}</style></head>
                 <body>
-                <img src="%s" alt="Switchyard" width="480" height="175">
+                <img src="%s" alt="Switchyard" width="480" height="158">
                 <h1>Switchyard</h1>
                 <p>The proxy runs.</p>
                 </body></html>
