@@ -52,6 +52,8 @@ Out of scope:
 - **R-WEB-12** THE site SHALL publish `/slides/third-party-notices.txt`, which lists each package that a deck's JavaScript bundle contains with its version, its licence and its licence text, SHALL link it from `/slides/`, and its build SHALL generate it from the bundles, and SHALL NOT publish source maps.
   Why: MIT, ISC and Apache-2.0 require the notice and the licence text to travel with the copies, and the minified bundles strip the notices.
   The check before publishing found 41 packages, all under MIT, ISC or Apache-2.0; `dompurify`, `elkjs`, `khroma` and `zigpty`, whose licences needed a look, are not in the decks' bundles.
+- **R-WEB-13** THE landing page SHALL carry the Open Graph and Twitter card tags with the page's title, its description and its address, [www.switchyard-for-keycloak.org](https://www.switchyard-for-keycloak.org/) (user input), and a 1280 by 640 pixel card image, which the build renders from the wide logo of this repository.
+  Why: social networks need an absolute image URL and do not show an SVG; rendering the card at build time keeps a copy of the logo out of the website's repository (`R-WEB-7`).
 
 ## Open
 
@@ -72,6 +74,7 @@ The site has no automated test, as the docs have none (`C-15`); a review looks a
 | `R-WEB-10` | Following the website's README on a clean checkout |
 | `R-WEB-11` | Review: the footer of the landing page and of `/slides/` |
 | `R-WEB-12` | `npm run build`; `/slides/third-party-notices.txt` lists the packages, and no `.map` file is in `public/` |
+| `R-WEB-13` | `npm run build`: `public/img/social-card.png` is 1280 by 640 pixels; after the first deploy, a link preview shows the card |
 
 ## History
 
