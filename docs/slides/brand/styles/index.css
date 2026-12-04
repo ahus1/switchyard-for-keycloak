@@ -7,6 +7,7 @@
   --sy-slate: #363f4d;
   --sy-green: #07875d;
   --sy-green-accent: #0cb87f;
+  --sy-green-stroke: #07875d;
   --sy-blue: #0f81eb;
   --sy-bg: #ffffff;
   --sy-text: var(--sy-slate);
@@ -28,6 +29,7 @@
 html.dark {
   --sy-bg: #1b2129;
   --sy-text: #d1d9e0;
+  --sy-green-stroke: #0a9a6b;
   --sy-heading: var(--sy-green-accent);
   --sy-link: #4ea3f1;
   --sy-muted: #8f9db0;

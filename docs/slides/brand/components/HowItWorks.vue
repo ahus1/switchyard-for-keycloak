@@ -53,6 +53,6 @@ const seg = (a: string, b: string, fwd: boolean) => fwd ? `M${a} L${b}` : `M${b}
 .sy-hiw .cluster.on > rect:first-child { stroke-width: 6; }
 .sy-hiw .blue > rect:first-child { fill: var(--sy-blue-tint); stroke: var(--sy-blue); }
 .sy-hiw .blue > text.name { fill: var(--sy-link); }
-.sy-hiw .green > rect:first-child { fill: var(--sy-green-tint); stroke: var(--sy-green-accent); }
+.sy-hiw .green > rect:first-child { fill: var(--sy-green-tint); stroke: var(--sy-green-stroke); }
 .sy-hiw .green > text.name { fill: var(--sy-heading); }
 </style>
