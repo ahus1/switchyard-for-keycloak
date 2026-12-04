@@ -26,7 +26,6 @@ Out of scope:
   - Trivy reads both the image's layers and the files, works offline and found nothing in a manual scan of 2026-11-24, so it needs no allowlist; TruffleHog verifies its findings with the providers' services and reported unverified false positives, the JDBC URLs of the docs and the Compose example and the base image's RPM database.
   - Trivy is pinned with its version and checksum in `.github/tools.env` and downloaded as a release binary, as lychee is (`D-187`), and not through `aquasecurity/trivy-action`, since Trivy's actions and one of its releases were compromised in March 2026.
   - Alternative: Gitleaks, a single binary without network access, which needs the image exported to scan it.
-- The README states who maintains Switchyard and how mature it is, so readers don't take it for an official part of Keycloak while it is a separate project (`D-157`).
 - The licences checked for everything that ships or is published: the NOTICE files of the shaded extension JAR and the proxy image, the redistribution terms of the Red Hat Hardened Images base image, and the fonts and icons of the slides.
 
 ### Supply chain

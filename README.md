@@ -50,7 +50,8 @@ The [operations guide](docs/operations.md#download) says how to verify the files
 
 ## Status
 
-Switchyard is under active development, and its first releases go to preview users; see [Download](#download).
+Switchyard is a young project under active development, and its first releases go to preview users; see [Download](#download).
+Expect bugs in early releases: test an upgrade and the rollback thoroughly in a rehearsal before you rely on them in production, and tell us how it went in the [experience reports](https://github.com/ahus1/switchyard-for-keycloak/discussions/new?category=experience-reports).
 It supports upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases; see [Supported Keycloak versions](docs/supported-versions.md).
 
 What is kept in sync between the two clusters:
