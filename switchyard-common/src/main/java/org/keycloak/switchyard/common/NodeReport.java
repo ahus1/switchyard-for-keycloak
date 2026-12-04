@@ -27,6 +27,10 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
         sharedDatabase = sharedDatabase == null ? List.of() : List.copyOf(sharedDatabase);
     }
 
+    public NodeReport withSentAt(long sentAt) {
+        return new NodeReport(cluster, nodeName, captureState, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt);
+    }
+
     /**
      * A cache cluster's view.
      *

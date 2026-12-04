@@ -260,7 +260,9 @@ public final class NodeReporter implements AutoCloseable {
         return new NodeReport.Facts(Switchyard.VERSION, Version.VERSION, keyId, dispatchTimeoutMillis, providers, bypassed);
     }
 
-    private void send(NodeReport report) {
+    private void send(NodeReport built) {
+        // stamped when the request is made, not when the report was built, so a slow build is no clock difference
+        NodeReport report = built.withSentAt(System.currentTimeMillis());
         HttpRequest request = HttpRequest.newBuilder(url)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")
