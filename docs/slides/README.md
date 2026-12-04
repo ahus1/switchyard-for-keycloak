@@ -64,7 +64,7 @@ A new type needs a semantic anchor and joins the theme, the gallery and this lis
 | Wide screenshot | A time series that needs the slide's width | `sy-shot` with `<Screenshot src="screenshots/NAME.webp" alt="…" />` and one line below | Tufte style |
 | Screenshot with notes | A square panel that needs a why | `sy-shot-note` with a `Screenshot` and a `sy-note` | Tufte style |
 | Two screenshots with notes | A before and an after, such as the account console on BLUE and on GREEN | `sy-shot-note` with a `sy-shot-pair` of two `Screenshot`s above each other, and a `sy-note` | Tufte style |
-| Overview | Which cluster is active and which way the changes flow, with a click for the switch | `<HowItWorks />` on the shared slide, with `clicks: 1`; an exception to Mermaid | — |
+| Overview | Which cluster is active and which way the changes flow, with a click for the switch | `<HowItWorks />` in `sy-hiw-cols` with the steps as `sy-hiw-step`s beside it, on the shared slide with `clicks: 1`; an exception to Mermaid | — |
 | Diagram | How the parts connect | Mermaid, with `class blue blue` and `class green green` | — |
 | Cycle of the switch | BLUE to GREEN and back, step by step | `<SwitchCycle />` with `clicks: 4` in the slide's front matter; each click moves one step; an exception to Mermaid | — |
 | Proxy's queue | One batch numbered and delivered in order; the queue spilling to disk | `<ProxyQueue />` and `<ProxySpill />`, the second growing the first; exceptions to Mermaid | — |

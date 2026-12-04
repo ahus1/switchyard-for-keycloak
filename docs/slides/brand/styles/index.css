@@ -79,6 +79,11 @@ html.dark {
 .slidev-layout:has(.mermaid) { display: flex; flex-direction: column; }
 .slidev-layout .mermaid { flex: 1; min-height: 0; position: relative; }
 
+.sy-hiw-cols { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: 1.2rem; align-items: center; }
+.sy-hiw-step { padding: 0.1rem 0 0.1rem 1.2rem; margin-bottom: 1.2rem; border-left: 4px solid var(--sy-link); font-size: 1.1rem; }
+.sy-hiw-step.sy-hiw-green { border-color: var(--sy-green-stroke); }
+.sy-hiw-step h3 { margin: 0 0 0.3rem; font-size: 1.3rem; font-weight: 600; }
+.sy-hiw-step p { margin: 0; }
 .sy-cols { margin-top: -0.4rem; display: grid; grid-template-columns: 1fr 21rem; gap: 3rem; align-items: start; }
 .sy-card { margin-top: 0.85rem; border-left: 1px solid var(--sy-rule); padding: 0 0 0 1.6rem; font-size: 1.7rem; color: var(--sy-muted); }
 .sy-card h3 { font-family: 'Barlow Condensed', sans-serif; font-weight: 500; font-size: 2rem; margin: 0 0 0.5rem; color: var(--sy-muted); }
