@@ -28,7 +28,6 @@ Out of scope:
   - Alternative: Gitleaks, a single binary without network access, which needs the image exported to scan it.
 - The README states who maintains Switchyard and how mature it is, so readers don't take it for an official part of Keycloak while it is a separate project (`D-157`).
 - The licences checked for everything that ships or is published: the NOTICE files of the shaded extension JAR and the proxy image, the redistribution terms of the Red Hat Hardened Images base image, and the fonts and icons of the slides.
-- Contributions made with AI assistants checked against the Linux Foundation's generative AI policy, in case Switchyard moves under the CNCF, and the contributor guide saying how contributors disclose them.
 
 ### Supply chain
 
