@@ -1,0 +1,182 @@
+# 026 Durable replication: technical plan
+
+Status: accepted.
+
+This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
+Decisions continue at `D-301` and go into [decisions.md](../../decisions.md) once accepted.
+
+## Spec changes
+
+Applied to the spec when the plan was accepted.
+
+- `R-SPI-76`: the check also covers the users of the batch's sessions, so a session whose user has a pending entry becomes an entry too, and the relay sends both (`R-SPI-74`); otherwise the target refuses a new user's session that overtakes the user's entry.
+- `R-SPI-72`: on Keycloak 26.7 and later, a batch whose race-guard lock is not taken within the dispatch timeout becomes entries instead of an unguarded send, as the lock is held by a relay or a send of the same entity, which an unguarded send could overtake; a batch whose entities have no stored row is still sent without the lock, as today.
+- `R-SBX-28` (added at the maintainer's request, after the plan was accepted): the sandbox scripts for the route and the outbox calls, and the sandbox guide's walkthrough of them.
+- `R-PRX-110` (clarified after the plan was accepted): only the operator chooses the route; the proxy changes the route the nodes use only for the drain, to `proxy` and back, and never the chosen one.
+- `R-SPI-77`: the relay locks every pending entry of the entity that it can take without waiting, and deletes all of them after one acknowledged send, as the state it read is newer than each of them; the terminal items of these entries go into the same batch.
+
+## Versions
+
+None new.
+The extension still compiles against Keycloak 26.6.4 and uses `OutboxEntryEntity` of `keycloak-model-jpa` from 26.7.0, which is unchanged up to 26.8.2.
+
+## Investigations first
+
+1. **Entity access**: a spike on 26.8.2 with PostgreSQL, `GREEN` in the default test environment, shows that the extension can insert, select with `UPGRADE_SKIPLOCKED`, update and delete rows of `OutboxEntryEntity` through the `EntityManager` of `JpaConnectionProvider`, from the guard's transaction and from a timer task.
+   26.7 needs no run of its own: its table and entity match 26.8.2's, except for a named query that the extension doesn't use.
+2. **Keycloak's drainer** (`A-86`): an IT with the shared signals feature on, so Keycloak's drainer and cleanup run, shows that rows of the extension's kind stay untouched.
+3. **Lock order**: a test with two nodes shows that a relay holding an entry's row and waiting for the entity's lock, and a capture holding the entity's lock and inserting an entry, do not deadlock, as an insert takes no lock on existing rows.
+4. **Session IDs**: the longest session ID of 26.6 to 26.8 fits `OWNER_ID` (64) with its prefix, or the plan hashes it.
+
+## Design
+
+### switchyard-common
+
+- `OutboxEntryView` and `OutboxSummary`: the records of the administrator's list and of the counts in the capture report, with no Keycloak types (`C-1`).
+- `CaptureRecord` gains `route` (`proxy` or `direct`), and the node report gains `route`, `peerReachable`, `peerCheckedAt` and the node's clock.
+
+### switchyard-spi
+
+**The outbox seam.**
+`Outbox` is an interface with `pendingOwners`, `write`, `claim`, `complete`, `retryLater`, `deadLetter`, `summary`, `list`, `requeue`, `remove` and `purge`.
+`JpaOutbox` implements it on `OutboxEntryEntity` with the extension's own JPQL; a stub of the entity in `src/stub/java` lets it compile against 26.6.4 (`D-41`).
+`NoOutbox` is used when the class is missing, found as `RevokedTokens` finds its provider, and logs as today.
+
+**The row.**
+
+| Column | Value |
+|---|---|
+| `ENTRY_KIND` | `switchyard:BLUE` or `switchyard:GREEN` (`R-SPI-86`) |
+| `REALM_ID` | the realm |
+| `OWNER_ID` | `user:<id>`, `session:<id>`, `token:<id>`, `event:<id>` or `single-use:<SHA-256 of the key>` |
+| `CONTAINER_ID` | the user of a session (`R-SPI-74`) |
+| `CORRELATION_ID` | a random UUID, as the unique key spans kind, owner and correlation |
+| `ENTRY_TYPE` | `snapshot` or the item type of a terminal item |
+| `PAYLOAD` | `{}` for a snapshot, as the column is not null and Oracle stores an empty string as null; the sealed item and the header fields of its sealing for a terminal item (`R-SPI-75`) |
+| `METADATA` | the trace context and the reason of the first failure |
+| `STATUS` | `PENDING` or `DEAD_LETTER` |
+| `ATTEMPTS`, `NEXT_ATTEMPT_AT`, `LAST_ERROR`, `CREATED_AT` | as their names say |
+
+**Capture path.**
+`CaptureContext.guardAndSend` asks `Outbox.pendingOwners` for the batch's owners and the users of its sessions, in the guard's transaction after the lock, with one query on `IDX_OUTBOX_OWNER`.
+If one is pending, or the send fails, times out or is rejected, or the lock is not taken in time, `Outbox.write` inserts one row per entity in the same transaction (`R-SPI-72`, `R-SPI-76`).
+A failed send without an answer on the direct route sets `NEXT_ATTEMPT_AT` to the `Apply-By` plus the fence's margin (`R-SPI-90`).
+`Dispatcher` logs the resync body only when the write fails or `NoOutbox` is in use (`R-SPI-84`).
+
+**The outbox relay.**
+`OutboxRelay` runs on every node from a `TimerProvider` task, once a second, while the capture state is `RECORDING` and the destination is ready.
+Each round, in a transaction per entity:
+
+1. claim the oldest due entry with `UPGRADE_SKIPLOCKED`, and the other pending entries of the same owner and, for a session, of its user, without waiting;
+2. take the race guard's lock of the user and the session as `Guard` does, retrying until `outbox-send-timeout`;
+3. read the current state through the providers (`R-SPI-79`), a missing user as a removal and a missing session as a sign-out (`R-SPI-78`, as `Resync` builds them), add the terminal items of the claimed rows, and send the batch, user first;
+4. on `204` or `202`, delete the claimed rows; on `422`, mark them dead letters (`R-SPI-82`); otherwise raise `ATTEMPTS` and set `NEXT_ATTEMPT_AT` by the backoff (`R-SPI-80`).
+
+The destination is the route of the node: the proxy's events endpoint or the other cluster's apply endpoint, with the `Switchyard-Apply-By` of `R-SPI-89`.
+The relay sends nothing while the destination is not ready: the proxy when its last call failed, the other cluster when its capture report does not answer `200`.
+
+**Dead letters.**
+The relay keeps in memory the time from which it found the destination ready; an entry becomes a dead letter when `now - max(CREATED_AT, readySince)` passes `outbox-max-retry-time` (`R-SPI-81`, `D-303`).
+
+**Routes.**
+`CaptureSwitch` stores the route in the capture record, so every node learns it from the record, its notification and its timer, as it learns the capture state (`D-304`).
+`PeerProbe` calls the other cluster's capture report with the shared secret at every refresh of the capture state while it records, and the node report shows the result (`R-SPI-92`).
+`Dispatcher` gains a second target, the other cluster's apply endpoint, chosen by the route (`R-SPI-88`).
+
+**State changes.**
+`CaptureSwitch` calls `Outbox.purge` for the cluster's kind in the transaction that stores `SLEEPING` (`R-SPI-85`), and the factory's `postInit` purges the other cluster's kind (`R-SPI-87`).
+
+**Apply.**
+`ApplyResource` answers a `ModelException` other than `ModelDuplicateException` with `409` and the error `apply_retry` (`R-APL-32`).
+
+**Administrator calls.**
+`OutboxResource` under `/admin/realms/<realm>/switchyard/outbox` requires `auth.users().requireManage()`, as `ResyncResource` does (`R-APL-33`).
+
+**Resync.**
+`ResyncResource.handle` takes `"outbox": true` from the proxy's call and writes entries instead of sending (`R-RSY-11`).
+
+**Capture report and metrics.**
+The capture report adds `outbox`, the counts and the oldest age that the relay reads at most every ten seconds.
+`SwitchyardMetrics` adds `switchyard.outbox.entries` with the tag `status`, `switchyard.outbox.oldest.age`, both with the tag `scope=cluster`, and the counters `switchyard.outbox.written`, `.sent`, `.dead.lettered` and `.removed` (`R-MET-27`).
+The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
+
+**Options** (`R-CFG-17`): `outbox-send-timeout` (`5s`), `outbox-max-retry-time` (`1h`), `direct-apply-window` (`5s`) and `peer-url`, the other cluster's internal URL that the proxy also delivers to, never the proxy's public listener (`C-11`).
+
+### switchyard-proxy
+
+- `Deliverer.expire` and a failed spill write pass the batch's user and session keys to `ParkedKeyResync`, which calls the extension with `"outbox": true` (`R-DLV-20`).
+- `POST /q/switchyard/route` with `{"route":"direct"}` or `{"route":"proxy"}`; the route is kept in the state file next to the mode, and the proxy writes it to both clusters' capture records (`R-PRX-110`); a refusal uses the code `ROUTE_NOT_READY` with the nodes that do not reach the other cluster.
+- `CutoverRun`'s entry step, with the route `direct`, first writes `proxy` to both capture records and waits, within the entry step's bound, for the node reports and the empty outboxes (`R-PRX-111`); the closing step writes the chosen route back (`R-PRX-112`).
+- `CutoverCheck` adds `OUTBOX_NOT_EMPTY`, with the cluster, the counts and the calls of `R-APL-33`, and `ROUTE_NOT_PROXY`.
+- `StatusResponse` adds the route chosen, each node's route and the outbox counts (`R-STA-28`).
+- `Preflight` reports the outbox of each cluster by its Keycloak version, and the largest difference between the clocks of the nodes of both clusters, as each node reports its clock and the proxy corrects for the time the report took (`R-PRE-18`).
+
+## Decisions
+
+- **D-301** The extension writes its own JPQL on Keycloak's `OutboxEntryEntity`, compiled against a stub, and does not use `OutboxStore`.
+  Why: `OutboxStore.enqueuePending` skips a row that exists, its drain claims a batch of rows with no owner lock, and its purges follow the shared signals' rules; the entity keeps the table and its indexes.
+  Alternatives rejected: `OutboxStore`, for the reasons above; a table of the extension's own through `JpaEntityProvider`, which would work on 26.6 too but needs a Liquibase changelog of its own, a table that a clone carries and an operator removes after Switchyard; the spec chose Keycloak's table.
+  Revisit: when Keycloak offers an outbox SPI (`KF-18`), or changes the entity.
+- **D-302** The relay handles one entity per transaction and claims every pending entry of it at once.
+  Why: one transaction holds the guard's lock for one entity only, so a user's request waits at most for one send; the claimed entries collapse into one send.
+  Alternatives rejected: a batch of entities per transaction, which holds several locks during several sends.
+  Revisit: if the entries of an outage drain too slowly.
+- **D-303** The dead-letter time counts from the later of the entry's creation and the time the node last found the destination ready, kept in memory.
+  Why: no write per round, and a node that restarts only counts more leniently.
+  Alternatives rejected: a time stored in the row, which needs a write for each entry whenever the destination goes down.
+  Revisit: if nodes disagree visibly on dead letters.
+- **D-304** The route's name, `proxy` or `direct`, travels in the capture record, which the proxy writes, and every node reads it as it reads the capture state; the URLs stay in the extension's options, the proxy's URL as today and `peer-url`.
+  Why: the record already reaches every node through its notification and its timer, and a clone inherits it as it inherits the capture state.
+  Alternatives rejected: a call from the proxy to every node, as the proxy does not know the nodes' addresses.
+  Revisit: none.
+- **D-305** The node checks the other cluster with its capture report, the same call that tells the proxy that a cluster is ready.
+  Why: it shows both reachability and readiness, with the shared secret that the apply also checks.
+  Alternatives rejected: `/health/ready`, which may be on the management port.
+  Revisit: none.
+
+## Constitution amendments
+
+- **CA-26** `C-3`: the read transaction writes outbox entries when its send fails, when its lock is not taken, or when an entity of its batch has a pending entry, and sends to the destination of the route; `C-5`: the `WARN` line remains for Keycloak 26.6 and for an entry that cannot be written.
+- **CA-27** `C-4`, `C-8`, `C-11` and `C-14`: with the direct route, which the operator chooses, the extension sends to the other cluster's apply endpoint with the shared secret, without a `seqId`, and the race guard, the fence and the outbox keep each entity's order; the proxy stays the only sequencer for the proxy route and the drain, and all other traffic goes through the proxy.
+
+## Requirement → verification mapping
+
+| Requirement | Verified by |
+|---|---|
+| `R-SPI-72`, `R-SPI-76`, `R-SPI-84` | `CaptureContextTest` (entries on failure, timeout, rejection and lock timeout, the check of pending owners including a session's user, a failed write logs); `OutboxIT` step 1 (the proxy paused, a login leaves entries on `GREEN` and only a log on `BLUE`) |
+| `R-SPI-73`, `R-SPI-74`, `R-SPI-77`, `R-SPI-78`, `R-SPI-79` | `OutboxRelayTest` (one send for the entity's entries, user first, a missing entity as a removal or a sign-out, deletes after the acknowledgement only); `OutboxIT` step 2 (the proxy back, the session works on the other cluster) |
+| `R-SPI-75` | `OutboxRelayTest` (a sign-out stored in the row reaches the target after a restart of the node) |
+| `R-SPI-80`, `R-SPI-81`, `R-SPI-82`, `R-SPI-83` | `OutboxTimingTest` (backoff, the time restarts, `422` at once); `OutboxIT` step 3 (a dead letter, a later change still sent) |
+| `R-SPI-85`, `R-SPI-86`, `R-SPI-87` | `OutboxIT` step 4 (`SLEEPING` purges); `CloneIT` (a clone started while recording purges the other kind) |
+| `R-SPI-88` to `R-SPI-92` | `DirectRouteIT` (sessions replicate without the proxy; a delayed apply past `Apply-By` is refused and the entry sent later; no send to the proxy after a failure); `DispatcherTest` (header, target by route) |
+| `R-APL-32` | `ApplyResourceTest` (`409` for a model exception, `422` for a duplicate) |
+| `R-APL-33` | `OutboxResourceTest` (list without payloads, requeue, remove, the role); `OutboxIT` step 3 |
+| `R-RSY-11`, `R-DLV-20` | `DelivererTest` (an expired batch asks for an outbox resync); `ResyncResourceTest` |
+| `R-PRX-109`, `R-PRX-110` | `RouteRoutesTest` (accept, refuse with the nodes, the state file keeps it) |
+| `R-PRX-111`, `R-PRX-112` | `CutoverCheckTest` (`OUTBOX_NOT_EMPTY`, `ROUTE_NOT_PROXY`); `DirectRouteIT` (a drain and a rollback with the direct route) |
+| `R-STA-28`, `R-MET-27`, `R-TRC-9` | `StatusResponseTest`; `SwitchyardMetricsTest`; `OutboxIT` (the span links) |
+| `R-CFG-17`, `R-PRE-18` | `SwitchyardConfigTest` (extension options); `PreflightTest` (version and clock difference) |
+| `A-86` | `OutboxIT` with the shared signals feature on |
+| `R-SBX-28` | `dev/ci.sh lint` (shellcheck); the scripts run against the sandbox once, by hand, as the other scripts were |
+| Upgrade from 26.6 | The default test environment, `BLUE` on 26.6 and `GREEN` on 26.8: `OutboxIT` shows `BLUE` logging and `GREEN` writing entries; `dev/ci.sh upgrade-paths` stays green without a new case |
+
+The ITs run in the default environment with PostgreSQL, `BLUE` on 26.6 and `GREEN` on 26.8, as the other ITs do; a test that needs the proxy unreachable pauses its container, as `CaptureIT` does, and only if a pause can't produce the case, such as a refused connection, uses a Toxiproxy relay, as `startWithRelayToGreen` does (`D-231`); `DirectRouteIT` uses the apply's test hook for a delay, as `GuardIT` does.
+
+## Documents to update
+
+- [Operations guide](../../../docs/operations.md): the outbox, its calls and dead letters, the routes, the handover, the clone step, 26.6 (`R-DOC-60`); [failed dispatches and resync](../../../docs/operations.md#failed-dispatches-and-resync) shrinks.
+- [Architecture guide](../../../docs/architecture.md): the relay, the check of pending owners, the fence of the direct route, the failure table.
+- [Reference](../../../docs/reference.md): the options, the endpoints, `409`, the refusal codes and the metrics.
+- [Threat model](../../../docs/threat-model.md): the calls between the clusters.
+- [Sandbox guide](../../../docs/sandbox.md): `dev/route.sh` and `dev/outbox.sh` in the list of helper scripts, and a walkthrough of a dead letter and of the direct route (`R-SBX-28`).
+- [Known limitations](../../known-limitations.md): the four of the spec, from `L-45`; `L-4`, `L-15` and `L-31` as the spec says.
+- [Keycloak follow-ups](../../keycloak-follow-ups.md): `KF-18`, an outbox SPI.
+- The constitution with `CA-26` and `CA-27`, the release notes, the capability files and the roadmap.
+
+## Risks
+
+- **Internal entity**: Keycloak may change `OutboxEntryEntity` in a minor; the ITs run on every supported minor, and `NoOutbox` takes over if the class is missing.
+- **A query per batch**: the check of pending owners costs one indexed query per batch on 26.7 and later; if it shows in the guard's time, the relay can publish a cluster-wide flag that there are no entries at all.
+- **Databases**: `UPGRADE_SKIPLOCKED` depends on Hibernate's dialect; the ITs run on PostgreSQL only, so MySQL, MariaDB, Oracle and SQL Server rely on the dialects that Keycloak's own drainer uses.
+- **Lock time**: a relay holding a user's lock for up to `5s` turns that user's concurrent changes into entries, by the second spec change, instead of delaying the user's request.
+- **Clock difference**: a direct send whose apply window is shorter than the clock difference plus the apply fails every time and fills the outbox; the preflight check reports it.
