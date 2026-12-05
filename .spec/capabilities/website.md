@@ -35,6 +35,7 @@ Out of scope:
 - **R-WEB-3** THE page SHALL be static HTML, CSS and a little JavaScript, with no framework and no build step of its own, and SHALL load everything from its own host: the fonts, the logos and the scripts are served by the site, so a visit sets no cookie and makes no request to another host.
 - **R-WEB-4** THE page SHALL follow the browser's light or dark setting with the colors and fonts of the decks' theme, and SHALL work from a phone's width up.
 - **R-WEB-5** THE page's animation SHALL explain and SHALL NOT loop in the hero: the hero shows the Y mark and no moving picture (user input), the cards and the timeline appear as the reader scrolls, and the diagram of the clusters changes with the step the reader is at.
+  The heading of the how-it-works section and its diagram stay in view while the reader scrolls through the steps, so the reader sees what the diagram shows.
   The diagram's flow of changes between the clusters keeps moving, and every animation SHALL stop for a reader whose system asks for reduced motion.
   Why: a moving background pulls the eye from the headline; a first version had two diverging moving lanes and read as a mistake.
 - **R-WEB-6** THE site SHALL publish the decks for the pitch, the decision makers and the conference under `/slides/<deck>/`, with a page at `/slides/` that lists them with their length and audience, and SHALL keep each deck's CC BY 4.0 licence (`R-SLD-13`).
@@ -54,6 +55,9 @@ Out of scope:
   The check before publishing found 41 packages, all under MIT, ISC or Apache-2.0; `dompurify`, `elkjs`, `khroma` and `zigpty`, whose licences needed a look, are not in the decks' bundles.
 - **R-WEB-13** THE landing page SHALL carry the Open Graph and Twitter card tags with the page's title, its description and its address, [www.switchyard-for-keycloak.org](https://www.switchyard-for-keycloak.org/) (user input), and a 1280 by 640 pixel card image, which the build renders from the wide logo of this repository.
   Why: social networks need an absolute image URL and do not show an SVG; rendering the card at build time keeps a copy of the logo out of the website's repository (`R-WEB-7`).
+- **R-WEB-14** WHEN a visitor opens a slide's own address, such as `/slides/pitch/3`, THE site SHALL show that slide, and WHEN a visitor opens an address that does not exist, THE site SHALL show a not-found page in the layout of the start page, with a link back to it.
+  Why: Slidev routes each slide as a path of its own, and Netlify reads only the root-level redirects, so the deck's own `_redirects` does not work and a shared link to a slide led to Netlify's 404.
+  The `netlify.toml` rewrites each deck's paths to the deck's `index.html`.
 
 ## Open
 
@@ -75,6 +79,7 @@ The site has no automated test, as the docs have none (`C-15`); a review looks a
 | `R-WEB-11` | Review: the footer of the landing page and of `/slides/` |
 | `R-WEB-12` | `npm run build`; `/slides/third-party-notices.txt` lists the packages, and no `.map` file is in `public/` |
 | `R-WEB-13` | `npm run build`: `public/img/social-card.png` is 1280 by 640 pixels; after the first deploy, a link preview shows the card |
+| `R-WEB-14` | Open `/slides/pitch/3` and a made-up path after a deploy |
 
 ## History
 

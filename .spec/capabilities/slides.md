@@ -93,6 +93,8 @@ Taken from the reference deck, which stays current: plain and typographic rather
   - green `#0cb87f` for accents, with `#07875d` for text on white, as the logo does in its light scheme;
   - blue `#0f81eb`.
   Blue and green also mark the clusters `BLUE` and `GREEN` in every diagram, and nothing else.
+  The outline of the active `GREEN` cluster uses the darker green of the text, so it is no brighter than `BLUE`'s.
+  The overview slide, shared by the decks, shows the diagram with the steps of how Switchyard works beside it, as the website does, and the third step appears with the click.
 - An open-licensed sans-serif font, and an open-licensed monospace font for code, both kept in the repository, so code looks the same on every machine.
 - Contrast of at least 4.5:1 for text (WCAG AA) and text no smaller than about 18 pt on a projector.
 
