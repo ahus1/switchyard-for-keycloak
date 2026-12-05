@@ -1,0 +1,145 @@
+# 026 Durable replication: tasks
+
+Status: accepted.
+
+Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then Part A, the failure outbox, in the extension, the proxy and end to end, then Part B, direct sending, in the same order, and the documents last.
+Part A works and is tested before Part B starts, so Part B builds on a relay that already runs.
+A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes `dev/ci.sh lint docs` and `CheckIds.java` instead.
+The coordinator then ticks the box, updates the handover, and commits with a first line `026 T-n: what now holds`.
+A task stops with a report when the spec, the plan or a verified fact turns out to be wrong.
+The tests use the default environment of verify, `BLUE` on 26.6 and `GREEN` on 26.8: `GREEN` covers the outbox and `BLUE` the log without one, in the same run, and a test that needs the proxy unreachable pauses its container, as `CaptureIT` does, rather than stopping it; only a case that a pause can't produce, such as a refused connection, uses a Toxiproxy relay, as `startWithRelayToGreen` does.
+A change that operators notice adds its line to the release notes of 0.4.0 in the same commit.
+The investigations and the extension's tasks depend on Keycloak's internals and run in the main loop; the proxy's tasks go to Sonnet sub-agents, T-299 and T-300 in parallel, and the coordinator reviews and commits each, with a review by the rubber-duck agent for T-292, T-293 and T-306, whose locking and ordering are the riskiest of the feature.
+
+## Handover
+
+Nothing done yet; next is T-289.
+
+## Phase A: investigations
+
+- [ ] **T-289 The extension reaches Keycloak's outbox table.**
+  A stub of `OutboxEntryEntity` in `switchyard-spi/src/stub/java`, and a spike that inserts, claims with `UPGRADE_SKIPLOCKED`, updates and deletes a row from the guard's transaction and from a timer task, on `GREEN` with PostgreSQL; the longest session ID of 26.6 to 26.8 is measured against `OWNER_ID` (investigations 1 and 4).
+  Done when: the plan's investigation notes give the result per version, and whether session IDs need hashing.
+
+- [ ] **T-290 Keycloak's drainer and the lock order.**
+  An IT with the shared signals feature on shows that Keycloak's drainer and cleanup leave rows of the extension's kind alone (`A-86`); a test with two nodes shows that a relay holding an entry and waiting for the entity's lock, and a capture holding the lock and inserting an entry, do not deadlock (investigations 2 and 3).
+  Done when: the notes give both results; `A-86` says "Verified by" the IT.
+  Prerequisites: T-289.
+
+## Phase B: Part A in the extension
+
+- [ ] **T-291 The outbox seam and its options.**
+  `Outbox`, `JpaOutbox` with the row of the plan, `NoOutbox` chosen by the class's presence, the purges at `SLEEPING` and at start, the kind per cluster, and the options `outbox-send-timeout` and `outbox-max-retry-time` (`R-SPI-84` to `R-SPI-87`, part of `R-CFG-17`, `D-301`).
+  Done when: `JpaOutboxTest` covers each method on an H2 or PostgreSQL database; `OutboxesTest` shows `NoOutbox` chosen when the entity's class is missing; T-301 shows it on `BLUE`.
+  Prerequisites: T-290.
+
+- [ ] **T-292 The capture path writes entries.**
+  `CaptureContext.guardAndSend` checks the pending owners of the batch and of its sessions' users, and writes entries in the guard's transaction on a failed, timed-out or rejected send, on a lock not taken, and on a pending owner; `Dispatcher` logs only when the write fails or `NoOutbox` is used (`R-SPI-72`, `R-SPI-76`, `R-SPI-12` restated).
+  Done when: the plan's `CaptureContextTest` cases pass; a rubber-duck review finds no ordering gap.
+  Prerequisites: T-291.
+
+- [ ] **T-293 The outbox relay.**
+  `OutboxRelay` on a timer: claims one entity's entries without waiting, takes the guard's lock, reads the current state, a missing entity as a removal or a sign-out, adds the terminal items, sends to the proxy, and deletes, retries with backoff or dead-letters; readiness of the proxy; dead-letter time and `422` (`R-SPI-73` to `R-SPI-75`, `R-SPI-77` to `R-SPI-83`, `D-302`, `D-303`).
+  Done when: `OutboxRelayTest` and `OutboxTimingTest` pass; a rubber-duck review finds no ordering gap.
+  Prerequisites: T-292.
+
+- [ ] **T-294 A model exception is retried.**
+  `ApplyResource` answers `409` `apply_retry` for a `ModelException` other than a `ModelDuplicateException` (`R-APL-32`).
+  Done when: `ApplyResourceTest` covers both; the reference lists `409`.
+  Prerequisites: none.
+
+- [ ] **T-295 The administrator's calls.**
+  `OutboxResource` with list, requeue and remove, the role of the resync endpoint, and no call that creates an entry (`R-APL-33`); `dev/outbox.sh` calls them in the sandbox with its admin login, and the sandbox guide lists it (part of `R-SBX-28`).
+  Done when: `OutboxResourceTest` passes; `dev/ci.sh lint` passes, and the script lists, requeues and removes an entry in the sandbox.
+  Prerequisites: T-291.
+
+- [ ] **T-296 A resync into the outbox.**
+  `ResyncResource.handle` takes `"outbox": true` and writes entries on 26.7 and later (`R-RSY-11`).
+  Done when: `ResyncResourceTest` covers both versions' answers.
+  Prerequisites: T-291.
+
+- [ ] **T-297 The outbox in the capture report, the metrics and the traces.**
+  The capture report's `outbox` counts, read at most every ten seconds; the gauges and counters of `R-MET-27`; the relay's span links (`R-TRC-9`).
+  Done when: `SwitchyardMetricsTest` covers the meters; `CaptureSwitchTest` covers the report.
+  Prerequisites: T-293.
+
+## Phase C: Part A in the proxy
+
+- [ ] **T-298 A dropped batch goes to the outbox.**
+  `Deliverer.expire` and a failed spill write pass the batch's user and session keys to `ParkedKeyResync` with `"outbox": true`, and still log the batch (`R-DLV-20`, `R-PRX-109`).
+  Done when: `DelivererTest` covers both causes.
+  Prerequisites: T-296.
+
+- [ ] **T-299 The cutover waits for empty outboxes.**
+  `CutoverCheck` refuses the cutover and the closing step with `OUTBOX_NOT_EMPTY`, naming the cluster, the counts and the calls; `StatusResponse` shows the counts (part of `R-PRX-112` and `R-STA-28`).
+  Done when: `CutoverCheckTest` and `StatusResponseTest` pass; the reference lists the code.
+  Prerequisites: T-297.
+
+- [ ] **T-300 The preflight check reports the outbox.**
+  `Preflight` reports per cluster whether it writes entries or only logs, by its Keycloak version (part of `R-PRE-18`).
+  Done when: `PreflightTest` covers 26.6 and 26.8.
+  Prerequisites: T-297.
+
+## Phase D: Part A end to end
+
+- [ ] **T-301 The outbox end to end.**
+  `OutboxIT`: the proxy paused, a login on `GREEN` leaves entries and one on `BLUE` only a log; the proxy unpaused, the session works on the other cluster; a `422` dead-letters, a later change still goes through, the administrator requeues and removes; `SLEEPING` purges; the span links.
+  `CloneIT` gains a clone taken while recording, which purges the other kind at start.
+  Done when: the ITs pass, and `dev/ci.sh upgrade-paths` stays green.
+  Prerequisites: T-293 to T-300.
+
+## Phase E: Part B in the extension
+
+- [ ] **T-302 The route and the reach of the other cluster.**
+  `CaptureRecord.route`, `CaptureSwitch` applying it, `PeerProbe` on the capture report, the node report's `route`, `peerReachable`, `peerCheckedAt` and clock, and the options `peer-url` and `direct-apply-window` (`R-SPI-92`, the rest of `R-CFG-17`, `D-304`, `D-305`).
+  Done when: `CaptureSwitchTest` and `PeerProbeTest` pass.
+  Prerequisites: T-301.
+
+- [ ] **T-303 Direct sending.**
+  `Dispatcher` sends to the other cluster's apply endpoint on the route `direct`, with `Switchyard-Apply-By`; a failure without an answer sets the next attempt after the `Apply-By` plus the margin; a failure never goes to the proxy; the relay sends to the route's destination, the other cluster ready by its capture report (`R-SPI-88` to `R-SPI-91`).
+  Done when: `DispatcherTest` and the direct cases of `OutboxRelayTest` pass.
+  Prerequisites: T-302.
+
+## Phase F: Part B in the proxy and end to end
+
+- [ ] **T-304 The operator chooses the route.**
+  `POST /q/switchyard/route`, kept in the state file, written to both capture records, refused with `ROUTE_NOT_READY` and the nodes; the status shows the chosen route and each node's (`R-PRX-110`, the rest of `R-STA-28`); `dev/route.sh` chooses it in the sandbox, and the sandbox guide lists it (part of `R-SBX-28`).
+  Done when: `RouteRoutesTest` and `StatusResponseTest` pass; the reference lists the endpoint and the code; `dev/ci.sh lint` passes, and the script chooses both routes in the sandbox.
+  Prerequisites: T-302.
+
+- [ ] **T-305 The clock difference in the preflight check.**
+  `Preflight` reports the largest clock difference between the nodes of both clusters, failing above half the apply window, when the route is `direct` (the rest of `R-PRE-18`).
+  Done when: `PreflightTest` covers it.
+  Prerequisites: T-302.
+
+- [ ] **T-306 The handover in the drain.**
+  `CutoverRun`'s entry step writes `proxy` to both capture records and waits for the node reports and the empty outboxes within its bound, refusing with the nodes and entries it waited for; the closing step writes the chosen route back; `CutoverCheck` adds `ROUTE_NOT_PROXY` (`R-PRX-111`, the rest of `R-PRX-112`).
+  Done when: `CutoverCheckTest` and `CutoverRunTest` pass; a rubber-duck review finds no gap in the hold.
+  Prerequisites: T-304.
+
+- [ ] **T-307 Direct sending end to end.**
+  `DirectRouteIT`: the route chosen, sessions replicate without the proxy; a delayed apply past `Apply-By` is refused and its entry sent later; a drain and a rollback with the direct route.
+  Done when: the IT passes.
+  Prerequisites: T-303 to T-306.
+
+## Phase G: documents and closing
+
+- [ ] **T-308 Constitution, limitations, follow-up and threat model.**
+  `C-3`, `C-4`, `C-5`, `C-8`, `C-11` and `C-14` state `CA-26` and `CA-27`; the spec's limitations get IDs from `L-45`, and `L-4`, `L-15` and `L-31` change as the spec says; `KF-18` asks for an outbox SPI; the threat model covers the calls between the clusters.
+  Done when: `dev/ci.sh lint docs` and `CheckIds.java` pass.
+  Prerequisites: T-307.
+
+- [ ] **T-309 The user docs.**
+  The operations guide, the architecture guide and the reference as `R-DOC-60` and the plan's list say; the sandbox guide's walkthrough of a dead letter before a cutover and of the direct route with its handover, using `dev/outbox.sh` and `dev/route.sh` (the rest of `R-SBX-28`); the release notes of 0.4.0.
+  Done when: `dev/ci.sh lint docs` passes, a review against the personas finds each limitation stated in full, and the walkthrough runs as written in the sandbox.
+  Prerequisites: T-308.
+
+- [ ] **T-310 The maintainer accepts the feature.**
+  The maintainer tries the result, as the audience will see it, and approves it or names what to change; a change becomes a task before this one.
+  Done when: the maintainer has approved the feature.
+  Prerequisites: all tasks before it.
+
+- [ ] **T-311 Fold into the capability files.**
+  The requirements of this spec, as added and restated, move into their capability files; each decision that shaped one requirement, `D-302` and `D-303`, moves into that requirement's **Why** and leaves the decision log; the PRFAQ, the README, the release notes and the threat model are current (see [Keeping the documents current](../../../docs/development/keeping-docs-current.md)); the roadmap's entry moves out of "Not scheduled".
+  Done when: `java .github/scripts/CheckIds.java` passes, every requirement of the spec is in a capability file, and the spec, plan and tasks are `frozen`.
+  Prerequisites: all other tasks.

@@ -35,6 +35,8 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
+- Durable replication: a failed send leaves an outbox entry in the cluster's own database that an outbox relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy; an entry for every change, which closes `L-31`, is a later enhancement ([026](specs/026-durable-replication/spec.md)).
+  A first version may use Keycloak's `OUTBOX_ENTRY` table, which 26.7 added for the Shared Signals Framework, through its internal classes.
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
   Clients are a good first kind: a new application, a changed redirect URI and a rotated client secret are edits that cannot wait for a window, and Keycloak writes a client's secret expiry itself at a login, which the freeze cannot refuse (`L-44`).
