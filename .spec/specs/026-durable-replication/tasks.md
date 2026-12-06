@@ -13,11 +13,12 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-293 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+T-289 to T-294 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
-Next: T-294.
+`ApplyResource` answers `409` `apply_retry` for a model exception other than a duplicate, which the proxy's deliverer already retries, as it retries every status but `204` and `422`.
+Next: T-295.
 
 ## Phase A: investigations
 
@@ -47,7 +48,7 @@ Next: T-294.
   Done when: `OutboxRelayTest` and `OutboxTimingTest` pass; a rubber-duck review finds no ordering gap.
   Prerequisites: T-292.
 
-- [ ] **T-294 A model exception is retried.**
+- [x] **T-294 A model exception is retried.**
   `ApplyResource` answers `409` `apply_retry` for a `ModelException` other than a `ModelDuplicateException` (`R-APL-32`).
   Done when: `ApplyResourceTest` covers both; the reference lists `409`.
   Prerequisites: none.
