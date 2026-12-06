@@ -20,6 +20,8 @@ import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
+import org.keycloak.switchyard.spi.outbox.Outbox;
+import org.keycloak.switchyard.spi.outbox.Outboxes;
 
 /**
  * Sends serialized batches to the proxy and counts failures; one instance per node (R-SPI-10, R-SPI-12).
@@ -32,6 +34,7 @@ public final class Dispatcher {
     private final SwitchyardConfig config;
     private final Guard guard;
     private final CaptureSwitch capture;
+    private final Outbox outbox;
     private final HttpClient http;
     private final ItemCipher cipher;
     private final AtomicLong dispatchFailures = new AtomicLong();
@@ -45,9 +48,14 @@ public final class Dispatcher {
     }
 
     Dispatcher(SwitchyardConfig config, Guard guard) {
+        this(config, guard, Outboxes.of(config.cluster()));
+    }
+
+    public Dispatcher(SwitchyardConfig config, Guard guard, Outbox outbox) {
         this.config = config;
         this.guard = guard;
-        this.capture = new CaptureSwitch(config, Time::currentTimeMillis);
+        this.outbox = outbox;
+        this.capture = new CaptureSwitch(config, Time::currentTimeMillis, outbox);
         this.cipher = new ItemCipher(config.encryptionKey());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(config.dispatchTimeout()).build();
     }
@@ -66,6 +74,11 @@ public final class Dispatcher {
 
     public CaptureSwitch capture() {
         return capture;
+    }
+
+    /** The cluster's outbox, or {@link org.keycloak.switchyard.spi.outbox.NoOutbox} on Keycloak 26.6 (R-SPI-84). */
+    public Outbox outbox() {
+        return outbox;
     }
 
     public SwitchyardMetrics metrics() {

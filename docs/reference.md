@@ -16,6 +16,8 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](operations.md#the-race-guard), and then for the proxy; default `300ms`. |
 | `--spi-events-listener--switchyard--resync-max-entries` | The maximum number of users, sessions, revoked tokens and stored events in one resync request; default `100`. |
 | `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node checks the capture state again, in case it missed a change; default `60s`. |
+| `--spi-events-listener--switchyard--outbox-send-timeout` | On Keycloak 26.7 and later, how long a node may take to send a change from its outbox, including the wait for the lock of the race guard; default `5s`. |
+| `--spi-events-listener--switchyard--outbox-max-retry-time` | On Keycloak 26.7 and later, how long a change in the outbox may keep failing while its destination is ready, before it becomes a dead letter; default `1h`. |
 
 ## Options of the proxy
 

@@ -16,6 +16,7 @@ import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.spi.SwitchyardConfig;
+import org.keycloak.switchyard.spi.outbox.Outbox;
 
 /**
  * The node's capture state, which its cluster shares as a capture record in {@code SERVER_CONFIG} (R-CAP-1 … R-CAP-5, D-74, D-75).
@@ -33,16 +34,18 @@ public final class CaptureSwitch {
     private final ClusterName cluster;
     private final long refreshIntervalMillis;
     private final LongSupplier clock;
+    private final Outbox outbox;
     // null while the node sleeps: the database has no record, or a SLEEPING record of an earlier release (R-CAP-1, R-CAP-4)
     private volatile CaptureRecord record;
     private volatile boolean recording;
     private volatile Runnable onChange = () -> {
     };
 
-    CaptureSwitch(SwitchyardConfig config, LongSupplier clock) {
+    CaptureSwitch(SwitchyardConfig config, LongSupplier clock, Outbox outbox) {
         this.cluster = config.cluster();
         this.refreshIntervalMillis = config.captureRefreshInterval().toMillis();
         this.clock = clock;
+        this.outbox = outbox;
     }
 
     /** Whether the node captures and sends its changes (R-CAP-3). */
@@ -81,9 +84,16 @@ public final class CaptureSwitch {
     /**
      * Stores {@code RECORDING} as the capture record, or removes the record for {@code SLEEPING}, if that changes the database, and after
      * the commit acts on it and notifies the other nodes of the cluster (R-CAP-1); returns the report of the record that the node will act
-     * on.
+     * on. {@code SLEEPING} also deletes the cluster's outbox entries in the same transaction, so a clone made while Switchyard sleeps
+     * carries none (R-SPI-85).
      */
     public CaptureReport store(KeycloakSession session, CaptureState state) {
+        if (state == CaptureState.SLEEPING) {
+            int purged = outbox.purge(session);
+            if (purged > 0) {
+                LOG.infof("Switchyard on %s deleted %d outbox entries, as it sleeps now", cluster, purged);
+            }
+        }
         ServerConfigStorageProvider storage = session.getProvider(ServerConfigStorageProvider.class);
         String raw = storage.find(KEY).orElse(null);
         CaptureRecord stored;

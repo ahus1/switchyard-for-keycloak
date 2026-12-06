@@ -23,11 +23,13 @@ import org.keycloak.switchyard.common.ClusterName;
  * The SPI options {@code --spi-events-listener--switchyard--*} (R-CFG-3).
  */
 public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
-        Duration captureRefreshInterval, SecretKey encryptionKey) {
+        Duration captureRefreshInterval, SecretKey encryptionKey, Duration outboxSendTimeout, Duration outboxMaxRetryTime) {
 
     public static final Duration DEFAULT_DISPATCH_TIMEOUT = Duration.ofMillis(300);
     public static final int DEFAULT_RESYNC_MAX_ENTRIES = 100;
     public static final Duration DEFAULT_CAPTURE_REFRESH_INTERVAL = Duration.ofSeconds(60);
+    public static final Duration DEFAULT_OUTBOX_SEND_TIMEOUT = Duration.ofSeconds(5);
+    public static final Duration DEFAULT_OUTBOX_MAX_RETRY_TIME = Duration.ofHours(1);
     static final String OPTION_PREFIX = "--spi-events-listener--switchyard--";
     /** The shortest shared secret, in UTF-8 bytes (R-CFG-11). */
     static final int MIN_SECRET_BYTES = 32;
@@ -38,8 +40,11 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
     private static final String OPT_DISPATCH_TIMEOUT = "dispatch-timeout";
     private static final String OPT_RESYNC_MAX_ENTRIES = "resync-max-entries";
     private static final String OPT_CAPTURE_REFRESH_INTERVAL = "capture-refresh-interval";
+    private static final String OPT_OUTBOX_SEND_TIMEOUT = "outbox-send-timeout";
+    private static final String OPT_OUTBOX_MAX_RETRY_TIME = "outbox-max-retry-time";
     /** The option names without the prefix, as the reference page lists them. */
-    static final List<String> OPTIONS = List.of(OPT_CLUSTER, OPT_PROXY_URL, OPT_SECRET, OPT_ENCRYPTION_KEY, OPT_DISPATCH_TIMEOUT, OPT_RESYNC_MAX_ENTRIES, OPT_CAPTURE_REFRESH_INTERVAL);
+    static final List<String> OPTIONS = List.of(OPT_CLUSTER, OPT_PROXY_URL, OPT_SECRET, OPT_ENCRYPTION_KEY, OPT_DISPATCH_TIMEOUT, OPT_RESYNC_MAX_ENTRIES, OPT_CAPTURE_REFRESH_INTERVAL,
+            OPT_OUTBOX_SEND_TIMEOUT, OPT_OUTBOX_MAX_RETRY_TIME);
     /** Options that a release removed, with what replaces them (R-CFG-10). */
     static final Map<String, String> REMOVED = Map.of(
             "ingestion-url", "use " + OPTION_PREFIX + OPT_PROXY_URL + " with the base URL of the proxy's management interface, such as https://proxy:9000",
@@ -148,10 +153,14 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
         String timeout = blankToNull(options.apply(OPT_DISPATCH_TIMEOUT));
         String maxEntries = blankToNull(options.apply(OPT_RESYNC_MAX_ENTRIES));
         String refresh = blankToNull(options.apply(OPT_CAPTURE_REFRESH_INTERVAL));
+        String sendTimeout = blankToNull(options.apply(OPT_OUTBOX_SEND_TIMEOUT));
+        String maxRetryTime = blankToNull(options.apply(OPT_OUTBOX_MAX_RETRY_TIME));
         return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), proxy, secret,
                 timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
                 maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive(OPT_RESYNC_MAX_ENTRIES, maxEntries),
-                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive(OPT_CAPTURE_REFRESH_INTERVAL, parseDuration(refresh)), encryptionKey));
+                refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive(OPT_CAPTURE_REFRESH_INTERVAL, parseDuration(refresh)), encryptionKey,
+                sendTimeout == null ? DEFAULT_OUTBOX_SEND_TIMEOUT : positive(OPT_OUTBOX_SEND_TIMEOUT, parseDuration(sendTimeout)),
+                maxRetryTime == null ? DEFAULT_OUTBOX_MAX_RETRY_TIME : positive(OPT_OUTBOX_MAX_RETRY_TIME, parseDuration(maxRetryTime))));
     }
 
     /** The key, or {@code null} after an {@code ERROR} line that names the option and never the value. */
@@ -185,7 +194,7 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
         return value;
     }
 
-    /** Parses {@code 300ms}, {@code 2s} or a plain number of milliseconds. */
+    /** Parses {@code 300ms}, {@code 2s}, {@code 5m}, {@code 1h} or a plain number of milliseconds. */
     static Duration parseDuration(String value) {
         String v = value.trim().toLowerCase(Locale.ROOT);
         if (v.endsWith("ms")) {
@@ -193,6 +202,12 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
         }
         if (v.endsWith("s")) {
             return Duration.ofSeconds(Long.parseLong(v.substring(0, v.length() - 1).trim()));
+        }
+        if (v.endsWith("m")) {
+            return Duration.ofMinutes(Long.parseLong(v.substring(0, v.length() - 1).trim()));
+        }
+        if (v.endsWith("h")) {
+            return Duration.ofHours(Long.parseLong(v.substring(0, v.length() - 1).trim()));
         }
         return Duration.ofMillis(Long.parseLong(v));
     }
@@ -204,7 +219,7 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
     @Override
     public String toString() {
         return "SwitchyardConfig[cluster=" + cluster + ", proxyUrl=" + proxyUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries
-                + ", captureRefreshInterval=" + captureRefreshInterval
+                + ", captureRefreshInterval=" + captureRefreshInterval + ", outboxSendTimeout=" + outboxSendTimeout + ", outboxMaxRetryTime=" + outboxMaxRetryTime
                 + ", keyId=" + (encryptionKey == null ? null : ItemCipher.keyId(encryptionKey)) + "]";
     }
 }

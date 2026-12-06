@@ -13,8 +13,9 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 and T-290 are done: the plan's investigations give the results, and the owner key hashes an ID that doesn't fit 64 characters.
-Next: T-291.
+T-289 to T-291 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, and the outbox seam with its purges and options is in place; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+The two options are in the reference page; their release-notes line comes with T-293, once the relay uses them.
+Next: T-292.
 
 ## Phase A: investigations
 
@@ -29,7 +30,7 @@ Next: T-291.
 
 ## Phase B: Part A in the extension
 
-- [ ] **T-291 The outbox seam and its options.**
+- [x] **T-291 The outbox seam and its options.**
   `Outbox`, `JpaOutbox` with the row of the plan, `NoOutbox` chosen by the class's presence, the purges at `SLEEPING` and at start, the kind per cluster, and the options `outbox-send-timeout` and `outbox-max-retry-time` (`R-SPI-84` to `R-SPI-87`, part of `R-CFG-17`, `D-301`).
   Done when: `JpaOutboxTest` covers each method on an H2 or PostgreSQL database; `OutboxesTest` shows `NoOutbox` chosen when the entity's class is missing; T-301 shows it on `BLUE`.
   Prerequisites: T-290.
