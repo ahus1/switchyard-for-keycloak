@@ -167,7 +167,7 @@ Grouped by capability; the last task folds them into the capability files.
 - **A-84** The proxy and every extension run the same Switchyard version (`C-2`), so a changed status or body needs no handling of mixed versions.
 - **A-85** A first version favours a correct result over speed: a send of an entity that has an entry waits for the relay, and a relay that holds a lock delays the next send.
 - **A-86** Keycloak's own drainer, its retention purges and its cleanup act only on rows of their own `ENTRY_KIND`.
-  Verified by: the source of 26.8 (`OutboxStore.lockDueForDrain`, `promoteStaleQueuedToDeadLetter` and the purges take the kind); the plan adds a test.
+  Verified by: the source of 26.8 (`OutboxStore.lockDueForDrain`, `promoteStaleQueuedToDeadLetter` and the purges take the kind), and a run of 26.8.2 with the shared signals feature on (the plan's investigation 2); `OutboxIT` keeps it tested.
 
 ## Ideas for the plan
 

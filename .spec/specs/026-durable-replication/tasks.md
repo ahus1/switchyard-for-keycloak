@@ -1,6 +1,6 @@
 # 026 Durable replication: tasks
 
-Status: accepted.
+Status: approved.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then Part A, the failure outbox, in the extension, the proxy and end to end, then Part B, direct sending, in the same order, and the documents last.
 Part A works and is tested before Part B starts, so Part B builds on a relay that already runs.
@@ -13,15 +13,16 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-Nothing done yet; next is T-289.
+T-289 and T-290 are done: the plan's investigations give the results, and the owner key hashes an ID that doesn't fit 64 characters.
+Next: T-291.
 
 ## Phase A: investigations
 
-- [ ] **T-289 The extension reaches Keycloak's outbox table.**
+- [x] **T-289 The extension reaches Keycloak's outbox table.**
   A stub of `OutboxEntryEntity` in `switchyard-spi/src/stub/java`, and a spike that inserts, claims with `UPGRADE_SKIPLOCKED`, updates and deletes a row from the guard's transaction and from a timer task, on `GREEN` with PostgreSQL; the longest session ID of 26.6 to 26.8 is measured against `OWNER_ID` (investigations 1 and 4).
   Done when: the plan's investigation notes give the result per version, and whether session IDs need hashing.
 
-- [ ] **T-290 Keycloak's drainer and the lock order.**
+- [x] **T-290 Keycloak's drainer and the lock order.**
   An IT with the shared signals feature on shows that Keycloak's drainer and cleanup leave rows of the extension's kind alone (`A-86`); a test with two nodes shows that a relay holding an entry and waiting for the entity's lock, and a capture holding the lock and inserting an entry, do not deadlock (investigations 2 and 3).
   Done when: the notes give both results; `A-86` says "Verified by" the IT.
   Prerequisites: T-289.
