@@ -22,7 +22,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.models.UserModel;
-import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -54,25 +53,25 @@ class OutboxRelayTest {
         fixture.close();
     }
 
-    // R-STA-28, R-MET-27: the counts reach the capture report at most every ten seconds, also while the node sleeps and sends nothing
+    // R-MET-27: gauges refresh at most every ten seconds, including while the node sleeps
     @Test
-    void countsAreReadAtMostEveryTenSecondsAlsoAsleep() {
+    void countsForMetricsAreReadAtMostEveryTenSecondsAlsoAsleep() {
         fixture.dispatcher.capture().update(null);
         fixture.write(upsert("user-1", "stale"));
-        assertNull(fixture.dispatcher.capture().report().outbox(), "not read yet");
+        assertNull(fixture.dispatcher.capture().report().outbox(), "the local capture report has no cached count");
 
         fixture.relay.round();
         fixture.write(upsert("user-2", "stale"));
         fixture.relay.round();
 
-        assertEquals(new OutboxSummary(1, 0, 1_000_000L), fixture.dispatcher.capture().report().outbox());
         assertEquals(1, fixture.outbox.summaryReads.get());
         assertTrue(fixture.bodies.isEmpty(), "a sleeping node sends nothing");
+        assertNull(fixture.dispatcher.capture().report().outbox(), "the relay does not cache counts in the capture report");
 
         fixture.clock.addAndGet(OutboxRelay.SUMMARY_INTERVAL_MILLIS);
         fixture.relay.round();
-        assertEquals(2, fixture.dispatcher.capture().report().outbox().pending());
         assertEquals(2, fixture.outbox.summaryReads.get());
+        assertNull(fixture.dispatcher.capture().report().outbox());
     }
 
     // R-MET-27: the entries sent and the dead letters count once the relay's transaction commits

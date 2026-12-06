@@ -39,6 +39,7 @@ import org.keycloak.models.ModelDuplicateException;
 import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resource.RealmResourceProvider;
+import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -141,7 +142,7 @@ final class ApplyResource implements RealmResourceProvider {
         if (!authorized("capture", authorization) || dispatcher.isEmpty()) {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
-        return versioned(json(200, dispatcher.get().capture().report()));
+        return captureReport(dispatcher.get().capture().report());
     }
 
     /** The body names the state to store, for example {@code {"state":"RECORDING"}}. */
@@ -162,7 +163,18 @@ final class ApplyResource implements RealmResourceProvider {
         } catch (IOException | RuntimeException e) {
             return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING");
         }
-        return versioned(json(200, dispatcher.get().capture().store(session, state)));
+        return captureReport(dispatcher.get().capture().store(session, state));
+    }
+
+    private Response captureReport(CaptureReport report) {
+        CaptureReport current;
+        try {
+            current = dispatcher.orElseThrow().capture().report(session, report);
+        } catch (RuntimeException e) {
+            LOG.warnf("Cannot read the outbox counts for the capture report: %s", e.toString());
+            return versioned(error(503, "outbox_unavailable", null, "cannot read the current outbox counts"));
+        }
+        return versioned(json(200, current));
     }
 
     @GET

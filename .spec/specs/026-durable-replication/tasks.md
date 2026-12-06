@@ -13,14 +13,14 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-301 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and `OutboxIT` shows `NoOutbox` on a `BLUE` of 26.6.
+T-289 to T-312 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and `OutboxIT` shows `NoOutbox` on a `BLUE` of 26.6.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
 `ApplyResource` answers `409` `apply_retry` for a model exception other than a duplicate, which the proxy's deliverer already retries, as it retries every status but `204` and `422`.
 The administrator's outbox calls answer from a sub-resource of the resync endpoint; `GET` groups the entries into `pending` and `deadLetters` with `truncated`, `requeue` and `DELETE` take repeated `id` parameters or `all=true`, and Keycloak 26.6 answers `409` `no_outbox`; the reference lists them, and `dev/outbox.sh` logs in with `admin-cli` and needs the sandbox's admin URLs, so the Compose example doesn't link it.
 `ResyncRequest` has the flag `outbox`; only the proxy's call honours it, writes a snapshot entry per user and per session form, as a resync sends both, and answers `202` with the outcome `outbox`; on 26.6 the call sends as before.
-The capture report has `outbox`, an `OutboxSummary` that the relay reads every ten seconds, also while the node sleeps, absent on 26.6 and before the first read, and `EMPTY` after the purge at `SLEEPING`; the proxy's tasks read it there.
+The capture report reads `outbox` from the cluster's database on each call, absent on 26.6; the relay still reads the summary every ten seconds, also while the node sleeps, for the gauges of `R-MET-27`.
 The outbox gauges are registered at start and show `0` on 26.6, as `MetricsIT` requires the same metrics on both clusters; the relay's span `switchyard relay` starts a trace of its own and links to up to ten traces of its entries; the operations guide's span table gains it with the docs task.
 `CaptureStateTest`, which tests `CaptureSwitch`, covers the report, as there is no `CaptureSwitchTest`.
 A dropped batch, given up or failed to spill, still logs its resync request, and `ParkedKeyResync` asks the source cluster for outbox entries of its users and sessions, without its tokens and events, from a queue in memory with the parked keys' retry and metric; a restart of the proxy loses that queue, and the log line stays the fallback.
@@ -35,9 +35,9 @@ No `CloneIT` exists, and a clone of `BLUE` on 26.6 has no outbox table, so the I
 Each login leaves two entries of its session, the login's and the token's that waits behind it, so the IT counts entries by entity.
 A pause of the proxy that a node report waits out makes the node's clock look behind until its next report, up to a minute, which refuses a cutover with `CLOCK_DIFFERS`; the IT waits for the clocks to agree before it ends.
 Older ITs assumed a `BLUE` that only logs a batch it can't send, which fails the upgrade paths from 26.7: `GuardIT` finds the guard's outbox line on 26.7 and later and waits for the session on `GREEN`, `ResyncIT`'s test of the logged resync request runs only on 26.6, and `awaitDelivered` also waits for empty outboxes and for the proxy's count of them.
-The proxy learns a cluster's outbox from its capture report, whose counts the relay refreshes every ten seconds, so a cutover right after the outbox empties can still be refused with `OUTBOX_NOT_EMPTY`; T-312 and T-313 fix it.
-The full verify takes 8:18 with `OutboxIT`'s 2:22, above the budget of 7:30.
-Next: T-312, then T-313, which the maintainer added after T-301 for the lagging counts and the clock after a pause; then T-302.
+T-312 makes capture-report counts current; T-313 will have the cutover read a report anew before its check, since the latest proxy poll may still be a second old.
+The full verify after T-312 takes 8:14 with `OutboxIT`'s 2:22, above the budget of 7:30.
+Next: T-313, which the maintainer added after T-301 for a cutover that runs before the proxy's next capture poll and the clock after a pause; then T-302.
 
 ## Phase A: investigations
 
@@ -112,9 +112,9 @@ Next: T-312, then T-313, which the maintainer added after T-301 for the lagging 
   Done when: the ITs pass, and `dev/ci.sh upgrade-paths` stays green.
   Prerequisites: T-293 to T-300.
 
-- [ ] **T-312 The capture report counts the current outbox.**
+- [x] **T-312 The capture report counts the current outbox.**
   `GET .../switchyard/capture` counts the cluster's outbox in the database at each call and answers `503` when the count fails (`R-SPI-93`, `D-306`); `CaptureSwitch` no longer keeps the relay's counts, which the relay still reads every ten seconds for the gauges of `R-MET-27`.
-  Done when: `ApplyResourceTest` covers both.
+  Done when: `ApplyResourceTest` covers fresh counts on each call and a count failure; the endpoint maps that failure to `503`.
   Prerequisites: T-301.
 
 - [ ] **T-313 The cutover counts the outbox at its check, and a clock difference needs two reports.**
