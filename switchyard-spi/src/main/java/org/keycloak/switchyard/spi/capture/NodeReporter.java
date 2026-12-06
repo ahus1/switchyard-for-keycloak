@@ -120,6 +120,7 @@ public final class NodeReporter implements AutoCloseable {
             NodeReport report = KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build);
             if (shouldProbePeer(report.captureState(), report.route(), peerCheckedRoute)) {
                 PeerProbe.Result probe = peerProbe.probe();
+                dispatcher.peerReached(probe.reachable());
                 report = report.withPeerProbe(probe.reachable(), probe.checkedAt());
                 peerCheckedRoute = report.route();
             }

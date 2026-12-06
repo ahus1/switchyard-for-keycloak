@@ -44,6 +44,7 @@ import org.keycloak.models.UserSessionProvider;
 import org.keycloak.storage.DatastoreProvider;
 import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxEntryView;
@@ -70,10 +71,15 @@ final class OutboxRelayFixture implements AutoCloseable {
     final AtomicLong clock = new AtomicLong(1_000_000);
     final AtomicInteger status = new AtomicInteger(202);
     final AtomicLong bodyDelayMillis = new AtomicLong();
+    final AtomicInteger peerStatus = new AtomicInteger(202);
+    final AtomicLong peerBodyDelayMillis = new AtomicLong();
+    final List<String> peerApplyBy = new CopyOnWriteArrayList<>();
     /** Runs when the proxy receives a batch, before it answers. */
     volatile Runnable onRequest = () -> {
     };
     final List<byte[]> bodies = new CopyOnWriteArrayList<>();
+    final List<byte[]> peerBodies = new CopyOnWriteArrayList<>();
+    final List<String> peerPaths = new CopyOnWriteArrayList<>();
     final MemoryOutbox outbox = new MemoryOutbox();
     final AtomicInteger lockFailures = new AtomicInteger();
     final List<List<String>> lockedUsers = new ArrayList<>();
@@ -106,7 +112,9 @@ final class OutboxRelayFixture implements AutoCloseable {
         }
     }).build().get("test");
     HttpServer proxy;
+    HttpServer peer;
     private final int port;
+    private final int peerPort;
     final Dispatcher dispatcher;
     final OutboxRelay relay;
     final RealmModel realm = stub(RealmModel.class, (name, args) -> switch (name) {
@@ -117,26 +125,33 @@ final class OutboxRelayFixture implements AutoCloseable {
     private final KeycloakSession session;
 
     OutboxRelayFixture(Duration sendTimeout, Duration maxRetryTime) throws IOException {
-        proxy = proxy(0);
+        proxy = endpoint(0, false);
         port = proxy.getAddress().getPort();
+        peer = endpoint(0, true);
+        peerPort = peer.getAddress().getPort();
         dispatcher = dispatcher(sendTimeout, maxRetryTime);
         session = session();
         relay = new OutboxRelay(dispatcher, job -> job.accept(session), clock::get);
     }
 
-    private HttpServer proxy(int listen) throws IOException {
+    private HttpServer endpoint(int listen, boolean direct) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", listen), 0);
         server.createContext("/", exchange -> {
-            bodies.add(exchange.getRequestBody().readAllBytes());
-            onRequest.run();
-            long delay = bodyDelayMillis.get();
+            (direct ? peerBodies : bodies).add(exchange.getRequestBody().readAllBytes());
+            if (direct) {
+                peerPaths.add(exchange.getRequestURI().getPath());
+                peerApplyBy.add(String.valueOf(exchange.getRequestHeaders().getFirst("Switchyard-Apply-By")));
+            } else {
+                onRequest.run();
+            }
+            long delay = direct ? peerBodyDelayMillis.get() : bodyDelayMillis.get();
             if (delay == 0) {
-                exchange.sendResponseHeaders(status.get(), -1);
+                exchange.sendResponseHeaders(direct ? peerStatus.get() : status.get(), -1);
                 exchange.close();
                 return;
             }
             // the headers arrive at once, the body only after the delay
-            exchange.sendResponseHeaders(status.get(), 0);
+            exchange.sendResponseHeaders(direct ? peerStatus.get() : status.get(), 0);
             exchange.getResponseBody().flush();
             try {
                 Thread.sleep(delay);
@@ -153,7 +168,7 @@ final class OutboxRelayFixture implements AutoCloseable {
     /** Starts the proxy again on its port after {@code proxy.stop}. */
     void restartProxy() {
         try {
-            proxy = proxy(port);
+            proxy = endpoint(port, false);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -162,9 +177,15 @@ final class OutboxRelayFixture implements AutoCloseable {
     Dispatcher dispatcher(Duration sendTimeout, Duration maxRetryTime) {
         Dispatcher created = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE, URI.create("http://127.0.0.1:" + port),
                 "a-shared-secret-of-at-least-32-bytes", Duration.ofMillis(500), SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, KEY, sendTimeout, maxRetryTime), new LockGuard(), outbox);
+                SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, KEY, sendTimeout, maxRetryTime,
+                URI.create("http://127.0.0.1:" + peerPort), SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW), new LockGuard(), outbox);
         created.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
         return created;
+    }
+
+    void direct(Dispatcher target) {
+        target.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT));
+        target.peerReached(true);
     }
 
     /** Writes the entries of a captured batch of these items, as the capture path does. */
@@ -227,6 +248,7 @@ final class OutboxRelayFixture implements AutoCloseable {
     public void close() {
         relay.close();
         proxy.stop(0);
+        peer.stop(0);
     }
 
     private KeycloakSession session() {

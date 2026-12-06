@@ -39,7 +39,9 @@ T-313 makes the entry check refresh both capture reports through `CaptureMonitor
 The full verify after T-313 passes in 8:24, above the budget of 7:30; `OutboxIT` takes 2:20.
 T-302 adds `proxy` and `direct` to the capture record and node report, the authenticated peer capture-report probe, and the `peer-url` and `direct-apply-window` options; route changes trigger a peer check even while a node sleeps, and recording nodes check again at each report.
 The focused T-302 tests pass, and `./mvnw -B verify` passes in 6:35, with 117 end-to-end tests.
-Next: T-303, direct sending.
+T-303 sends direct batches and resyncs to the peer's apply endpoint with `Switchyard-Apply-By`, never falls back to the proxy, and delays outbox retries without an answer until after the apply fence margin; the relay waits on the route's destination readiness.
+The SPI tests pass, `dev/ci.sh lint` passes, and `./mvnw -B verify` passes in 7:19, with 117 end-to-end tests.
+Next: T-304, the operator chooses the route.
 
 ## Phase A: investigations
 
@@ -131,7 +133,7 @@ Next: T-303, direct sending.
   Done when: `CaptureSwitchTest` and `PeerProbeTest` pass.
   Prerequisites: T-301.
 
-- [ ] **T-303 Direct sending.**
+- [x] **T-303 Direct sending.**
   `Dispatcher` sends to the other cluster's apply endpoint on the route `direct`, with `Switchyard-Apply-By`; a failure without an answer sets the next attempt after the `Apply-By` plus the margin; a failure never goes to the proxy; the relay sends to the route's destination, the other cluster ready by its capture report (`R-SPI-88` to `R-SPI-91`).
   Done when: `DispatcherTest` and the direct cases of `OutboxRelayTest` pass, against a fake endpoint, with each answer on both routes: `204` and `202`, `422`, `409` `apply_retry`, a `5xx`, the fence's refusal past `Apply-By`, an answer held past the dispatch timeout and a refused connection.
   Prerequisites: T-302.

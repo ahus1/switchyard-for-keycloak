@@ -36,6 +36,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.GrantRevoke;
 import org.keycloak.switchyard.common.OutboxSummary;
@@ -54,7 +55,7 @@ import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 import org.keycloak.timer.TimerProvider;
 
 /**
- * Sends the outbox entries of the node's cluster to the proxy once a second while the node records and the proxy answers: one entity
+ * Sends the outbox entries of the node's cluster once a second while the node records and its route's destination answers: one entity
  * at a time, under the race guard's lock, with the state read at the send and the terminal items of the entries (R-SPI-73 … R-SPI-83,
  * D-302, D-303).
  * Every node runs one; the claim skips the entries that another node holds.
@@ -93,9 +94,10 @@ public final class OutboxRelay implements AutoCloseable {
         thread.setDaemon(true);
         return thread;
     });
-    // R-SPI-81, D-303: the time from which the relay found the proxy ready, or -1 while it was not
+    // R-SPI-81, D-303: the time from which the relay found its route's destination ready, or -1 while it was not
     private volatile long readySince = -1;
     private volatile long seenOutages = -1;
+    private volatile CaptureRoute readyRoute;
     private long summaryReadAt = Long.MIN_VALUE;
 
     OutboxRelay(Dispatcher dispatcher, Transactions transactions, LongSupplier clock) {
@@ -134,7 +136,7 @@ public final class OutboxRelay implements AutoCloseable {
         }
     }
 
-    /** Sends the due entries, one entity after the other, until none is due or the proxy stops answering (R-SPI-80). */
+    /** Sends the due entries, one entity after the other, until none is due or the route's destination stops answering (R-SPI-80). */
     void round() {
         if (!dispatcher.outbox().durable()) {
             return;
@@ -171,10 +173,16 @@ public final class OutboxRelay implements AutoCloseable {
         dispatcher.metrics().outboxSummary(read.get());
     }
 
-    // R-SPI-80, R-SPI-81: an outage that another call saw between two checks restarts the time as well
+    // R-SPI-80, R-SPI-81: the selected destination must be reachable; an outage another call saw restarts the time too
     private boolean ready() {
-        long outages = dispatcher.outages();
-        if (!dispatcher.proxyReachable()) {
+        CaptureRoute route = dispatcher.capture().route();
+        if (route != readyRoute) {
+            readyRoute = route;
+            readySince = -1;
+            seenOutages = -1;
+        }
+        long outages = destinationOutages(route);
+        if (!destinationReachable(route)) {
             readySince = -1;
             return false;
         }
@@ -183,6 +191,14 @@ public final class OutboxRelay implements AutoCloseable {
             seenOutages = outages;
         }
         return true;
+    }
+
+    private boolean destinationReachable(CaptureRoute route) {
+        return route == CaptureRoute.DIRECT ? dispatcher.peerReachable() : dispatcher.proxyReachable();
+    }
+
+    private long destinationOutages(CaptureRoute route) {
+        return route == CaptureRoute.DIRECT ? dispatcher.peerOutages() : dispatcher.outages();
     }
 
     /**
@@ -296,7 +312,7 @@ public final class OutboxRelay implements AutoCloseable {
             // R-SPI-77: the locks last no longer than the send timeout, so reading past it leaves the send to a later attempt
             Dispatcher.Relayed relayed = remaining <= 0
                     ? new Dispatcher.Relayed(0, "reading the state took the whole outbox send timeout")
-                    : dispatcher.relay(body, Duration.ofNanos(remaining));
+                    : dispatcher.relay(summary.realm(), body, Duration.ofNanos(remaining));
             if (relayed.acknowledged()) {
                 outbox.complete(session, ids(sent));
                 counts.sent += sent.size();
@@ -318,18 +334,21 @@ public final class OutboxRelay implements AutoCloseable {
         }
     }
 
-    // R-SPI-80, R-SPI-81: without an answer the proxy is not ready, which restarts the time; with one, an entry past the time is a dead letter
+    // R-SPI-80, R-SPI-81: without an answer the destination is not ready; with one, an entry past the time is a dead letter
     private Result retry(KeycloakSession session, List<OutboxEntry> sent, Dispatcher.Relayed relayed, Counts counts) {
         long now = clock.getAsLong();
         int attempts = sent.stream().mapToInt(OutboxEntry::attempts).max().orElse(0);
-        Instant next = Instant.ofEpochMilli(now + backoff(attempts).toMillis());
+        Instant next = relayed.retryAt() == null
+                ? Instant.ofEpochMilli(now + backoff(attempts).toMillis())
+                : relayed.retryAt();
         if (relayed.status() < 0) {
             readySince = -1;
             dispatcher.outbox().retryLater(session, ids(sent), next, relayed.reason());
             return Result.UNREACHABLE;
         }
         long maxRetry = dispatcher.config().outboxMaxRetryTime().toMillis();
-        long outages = dispatcher.outages();
+        CaptureRoute route = dispatcher.capture().route();
+        long outages = destinationOutages(route);
         if (outages != seenOutages) {
             // another call saw an outage during this send
             readySince = now;

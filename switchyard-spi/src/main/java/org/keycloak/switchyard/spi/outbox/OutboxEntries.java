@@ -76,6 +76,14 @@ public final class OutboxEntries {
      */
     public static List<OutboxEntry.New> of(String realmId, SwitchyardBatch batch, List<SwitchyardPayload> items, Metadata metadata,
             Instant nextAttemptAt) {
+        return of(realmId, batch, items, metadata, nextAttemptAt, nextAttemptAt);
+    }
+
+    /**
+     * The entries of a batch, with the original capture time kept separate from the first time the relay may send them.
+     */
+    public static List<OutboxEntry.New> of(String realmId, SwitchyardBatch batch, List<SwitchyardPayload> items, Metadata metadata,
+            Instant capturedAt, Instant nextAttemptAt) {
         if (batch.items().size() != items.size()) {
             throw new IllegalArgumentException("the batch has " + batch.items().size() + " items, not " + items.size());
         }
@@ -98,7 +106,7 @@ public final class OutboxEntries {
                     SwitchyardItem sealed = batch.items().get(i);
                     entries.add(new OutboxEntry.New(realmId, owner.key(), owner.container(), sealed.type(),
                             json(new Sealed(batch.schemaVersion(), batch.realm(), batch.sourceVersion(), batch.keyId(), sealed,
-                                    nextAttemptAt.toEpochMilli(), i)), meta, nextAttemptAt,
+                                    capturedAt.toEpochMilli(), i)), meta, nextAttemptAt,
                             reason));
                 }
             }

@@ -635,7 +635,7 @@ public final class CaptureContext {
             Dispatcher.Sent sent = dispatcher.send(summary, body, durable);
             Tracing.outcome(span, sent.outcome());
             if (durable && sent.failed()) {
-                outbox(guarded, batch, items, summary, sent.reason());
+                outbox(guarded, batch, items, summary, sent.reason(), sent.retryAt());
             }
         } catch (RuntimeException | JsonProcessingException e) {
             Tracing.outcome(Span.current(), "capture_failed");
@@ -659,10 +659,17 @@ public final class CaptureContext {
     // R-SPI-72: in the guard's transaction, which commits the entries before it releases the lock; false when the write failed
     private boolean outbox(KeycloakSession guarded, SwitchyardBatch batch, List<SwitchyardPayload> items, BatchSummary summary,
             String reason) {
+        return outbox(guarded, batch, items, summary, reason, null);
+    }
+
+    private boolean outbox(KeycloakSession guarded, SwitchyardBatch batch, List<SwitchyardPayload> items, BatchSummary summary,
+            String reason, Instant retryAt) {
         Span span = Span.current();
         try {
             OutboxEntries.Metadata metadata = new OutboxEntries.Metadata(Tracing.traceparent(), reason);
-            List<OutboxEntry.New> entries = OutboxEntries.of(realmId, batch, items, metadata, Instant.ofEpochMilli(Time.currentTimeMillis()));
+            Instant capturedAt = Instant.ofEpochMilli(Time.currentTimeMillis());
+            Instant nextAttemptAt = retryAt == null ? capturedAt : retryAt;
+            List<OutboxEntry.New> entries = OutboxEntries.of(realmId, batch, items, metadata, capturedAt, nextAttemptAt);
             dispatcher.outbox().write(guarded, entries);
             dispatcher.metrics().outboxWritten(entries.size());
             outboxed = summary;
