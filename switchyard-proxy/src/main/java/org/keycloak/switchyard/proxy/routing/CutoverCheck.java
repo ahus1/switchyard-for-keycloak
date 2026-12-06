@@ -18,7 +18,7 @@ import org.keycloak.switchyard.proxy.queue.TargetStats;
 
 /**
  * Why a request for a mode is refused now (R-PRX-11, R-PRX-12): the checks of a request that starts a cutover (not the queue toward the target, which the entry step waits for, R-DLV-12), and for a request during the drain
- * only that the cluster it routes to is ready, since the closing step waits for the queue; the cutover endpoint answers with the first refusal,
+ * only that the cluster it routes to is ready, since the closing step waits for the queue and the outboxes (R-PRX-112); the cutover endpoint answers with the first refusal,
  * and the advice of the status names all of them as what blocks a step (R-CAP-18, D-174), so the two never disagree.
  */
 public final class CutoverCheck {
@@ -74,6 +74,13 @@ public final class CutoverCheck {
             for (ClusterName cluster : ClusterName.values()) {
                 if (nodes.apply(cluster).stream().anyMatch(CacheClusterSummary::hasNodesNotRecording)) {
                     refusals.add(new Blocker(StatusCode.NODE_NOT_RECORDING, cluster));
+                }
+            }
+        }
+        if (starts) {
+            for (ClusterName cluster : ClusterName.values()) {
+                if (captures.apply(cluster).outboxNotEmpty()) {
+                    refusals.add(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, cluster));
                 }
             }
         }

@@ -47,6 +47,8 @@ public enum StatusCode {
     BACKLOG_TOO_OLD(Kind.REFUSAL),
     /** A target has spilled batches, parked keys or a resync of them in progress, so a switch would lose or reorder changes. */
     BACKLOG_SPILLED(Kind.REFUSAL),
+    /** The outbox of a cluster has an entry, a dead letter included, which a cutover and the closing step of a drain wait for (R-PRX-112). */
+    OUTBOX_NOT_EMPTY(Kind.REFUSAL),
     /** The entry step of another cutover request is running. */
     ENTRY_STEP_RUNNING(Kind.REFUSAL),
     /** Another request changed the mode first. */

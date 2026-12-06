@@ -42,6 +42,7 @@ import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.proxy.common.BearerAuth;
@@ -786,6 +787,14 @@ public class ManagementRoutes {
                             + " parked keys" + (parkedKeyResync.running(cluster) ? ", and a resync of them is in progress" : ""),
                             "wait until the status shows no spill, no parked keys and no resync running for " + cluster + ", then request again");
                 }
+                case OUTBOX_NOT_EMPTY -> {
+                    OutboxSummary outbox = captures.observed(cluster).outbox();
+                    refusal.conflict(StatusCode.OUTBOX_NOT_EMPTY, "the outbox of cluster " + cluster + " has " + outbox.pending() + " pending "
+                            + (outbox.pending() == 1 ? "entry" : "entries") + " and " + outbox.deadLetters() + " dead " + (outbox.deadLetters() == 1 ? "letter" : "letters"),
+                            "wait until the pending entries are sent; list them with GET /admin/realms/<realm>/switchyard/outbox on cluster " + cluster
+                            + ", and requeue a dead letter with POST /admin/realms/<realm>/switchyard/outbox/requeue?id=<id> or remove it with DELETE /admin/realms/<realm>/switchyard/outbox?id=<id>"
+                            + " (all=true takes all), then request again");
+                }
                 case NODE_NOT_RECORDING -> refusal.conflict(StatusCode.NODE_NOT_RECORDING, "cluster " + cluster
                         + " has nodes that do not record or do not report: "
                         + String.join(", ", nodeReports.summary(cluster).stream().flatMap(s -> s.nodesNotRecording().stream()).sorted().distinct().toList()),
@@ -939,10 +948,12 @@ public class ManagementRoutes {
         ObservedCapture observed = captures.observed(cluster);
         CaptureReport report = observed.report();
         if (report == null || !observed.reachable()) {
-            return new StatusResponse.Capture(false, null, null, null, null);
+            return new StatusResponse.Capture(false, null, null, null, null, null);
         }
+        OutboxSummary outbox = report.outbox();
         return new StatusResponse.Capture(observed.reachable(), report.record().state(), report.stored(), report.ageMillis(),
-                report.refreshIntervalMillis());
+                report.refreshIntervalMillis(), outbox == null ? null : new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(),
+                        outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt())));
     }
 
     private void capture(RoutingContext ctx) {

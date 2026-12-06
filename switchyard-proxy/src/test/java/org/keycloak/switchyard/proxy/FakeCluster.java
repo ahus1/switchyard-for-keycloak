@@ -22,6 +22,8 @@ public final class FakeCluster {
     public volatile CaptureState state;
     volatile boolean stored;
     public volatile boolean acceptsCapture = true;
+    /** The {@code outbox} member of the capture report as JSON, or empty for a cluster without an outbox. */
+    public volatile String outbox = "";
     /** The capture endpoint answers once this completes. */
     public volatile CompletableFuture<Void> hold = CompletableFuture.completedFuture(null);
     public final List<CaptureState> posts = new CopyOnWriteArrayList<>();
@@ -74,7 +76,7 @@ public final class FakeCluster {
                 }
                 String record = stored ? "{\"state\":\"" + state + "\",\"storedAt\":1}" : "{\"state\":\"" + state + "\"}";
                 String answer = "{\"cluster\":\"" + name + "\",\"record\":" + record + ",\"stored\":" + stored
-                        + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000}";
+                        + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000" + outbox + "}";
                 hold.thenRun(() -> request.response().putHeader("Content-Type", "application/json").end(answer));
             });
         }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);

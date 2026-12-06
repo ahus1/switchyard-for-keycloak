@@ -33,6 +33,7 @@ import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
@@ -77,6 +78,9 @@ public class CaptureMonitor {
     OperatorRules operatorRules;
 
     @Inject
+    CutoverRun cutoverRun;
+
+    @Inject
     public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ReadinessMonitor readiness, ObjectMapper mapper,
             ClusterVersions versions) {
         this.vertx = vertx;
@@ -95,6 +99,9 @@ public class CaptureMonitor {
 
     @PostConstruct
     public void start() {
+        if (cutoverRun != null) {
+            cutoverRun.observeCaptures(this::observed);
+        }
         for (ClusterName name : insecureClusters(config)) {
             LOG.warnf(
                     "The URL of cluster %s (switchyard.clusters.%s.url) uses http, so the shared secret crosses the network in clear text; use https outside a test environment",

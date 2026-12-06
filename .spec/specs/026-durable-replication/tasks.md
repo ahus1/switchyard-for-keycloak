@@ -13,7 +13,7 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-298 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+T-289 to T-299 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
@@ -25,7 +25,9 @@ The outbox gauges are registered at start and show `0` on 26.6, as `MetricsIT` r
 `CaptureStateTest`, which tests `CaptureSwitch`, covers the report, as there is no `CaptureSwitchTest`.
 A dropped batch, given up or failed to spill, still logs its resync request, and `ParkedKeyResync` asks the source cluster for outbox entries of its users and sessions, without its tokens and events, from a queue in memory with the parked keys' retry and metric; a restart of the proxy loses that queue, and the log line stays the fallback.
 `DeliveryTest` covers both causes, as there is no `DelivererTest`.
-Next: T-299 and T-300, done in parallel and reviewed.
+`CutoverCheck` refuses a cutover with `OUTBOX_NOT_EMPTY` per cluster whose reachable report counts an entry, a forced one too, and the closing step waits with the same code; an outbox that is not reported, on 26.6, before the first read or of an unreachable cluster, blocks nothing; `CaptureMonitor` hands its reports to `CutoverRun` at start, as routing may not import ingestion; the status shows `targets.<cluster>.capture.outbox`.
+`AdviceTest`, `CutoverTest` and `StatusTest` cover it, as there is no `CutoverCheckTest` or `StatusResponseTest`.
+Next: T-300, done and reviewed.
 
 ## Phase A: investigations
 
@@ -82,7 +84,7 @@ Next: T-299 and T-300, done in parallel and reviewed.
   Done when: `DelivererTest` covers both causes.
   Prerequisites: T-296.
 
-- [ ] **T-299 The cutover waits for empty outboxes.**
+- [x] **T-299 The cutover waits for empty outboxes.**
   `CutoverCheck` refuses the cutover and the closing step with `OUTBOX_NOT_EMPTY`, naming the cluster, the counts and the calls; `StatusResponse` shows the counts (part of `R-PRX-112` and `R-STA-28`).
   Done when: `CutoverCheckTest` and `StatusResponseTest` pass; the reference lists the code.
   Prerequisites: T-297.
