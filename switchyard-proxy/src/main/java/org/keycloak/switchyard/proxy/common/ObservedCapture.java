@@ -13,9 +13,9 @@ public record ObservedCapture(CaptureReport report, boolean reachable, String pr
         return reachable && report != null && report.record() != null && report.record().state() == CaptureState.RECORDING;
     }
 
-    /** The counts of the cluster's outbox, {@code null} while the cluster does not answer, on Keycloak 26.6, which has no outbox, and until the first count (R-PRX-112). */
+    /** The last reported counts of the cluster's outbox, {@code null} on Keycloak 26.6 or until the first count (R-PRX-112). */
     public OutboxSummary outbox() {
-        return reachable && report != null ? report.outbox() : null;
+        return report == null ? null : report.outbox();
     }
 
     /** Whether the cluster answered and its outbox has an entry, a dead letter included; an outbox that is not reported blocks nothing (R-PRX-112). */

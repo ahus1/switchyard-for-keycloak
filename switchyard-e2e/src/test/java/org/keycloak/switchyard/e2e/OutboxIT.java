@@ -12,7 +12,6 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -59,9 +58,6 @@ class OutboxIT {
         }
         awaitCapture("RECORDING");
         awaitDelivered();
-        // a node report that waited out the pause looks as if the node's clock were behind, until the node's next report
-        Await.until(Duration.ofSeconds(90), "the clocks of the nodes agree with the proxy's", () -> environment.proxy().preflight().get("checks")
-                .valueStream().noneMatch(check -> "CLOCK_DIFFERS".equals(check.get("code").asText()) && "ERROR".equals(check.get("status").asText())));
     }
 
     @Test

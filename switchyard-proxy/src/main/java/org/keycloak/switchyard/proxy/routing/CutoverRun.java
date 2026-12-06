@@ -117,6 +117,10 @@ public class CutoverRun {
     private volatile ClusterName entering;
     private volatile Duration entryLimit = ENTRY_LIMIT;
     private volatile Function<ClusterName, ObservedCapture> captures = c -> null;
+    private volatile Runnable refreshCaptures = () -> {
+    };
+    private boolean captureRefreshDone;
+    private long lastCaptureRefreshNanos;
     private ScheduledExecutorService ticker;
 
     void start(@Observes StartupEvent event) {
@@ -275,6 +279,16 @@ public class CutoverRun {
         captures = source;
     }
 
+    /** Tells the closing step how to refresh the capture reports, without depending on the ingestion layer (R-PRX-113). */
+    public void observeCaptureRefresh(Runnable refresh) {
+        refreshCaptures = refresh;
+    }
+
+    /** Refreshes capture reports before the entry-time checks. */
+    public void refreshCaptureReports() {
+        refreshCaptures.run();
+    }
+
     private boolean outboxNotEmpty() {
         return Arrays.stream(ClusterName.values()).map(captures).anyMatch(o -> o != null && o.outboxNotEmpty());
     }
@@ -324,7 +338,14 @@ public class CutoverRun {
     private void tick() {
         try {
             if (!modes.current().closing(clock.instant())) {
+                captureRefreshDone = false;
                 return;
+            }
+            long now = System.nanoTime();
+            if (!captureRefreshDone || now - lastCaptureRefreshNanos >= config.readiness().interval().toNanos()) {
+                captureRefreshDone = true;
+                lastCaptureRefreshNanos = now;
+                refreshCaptures.run();
             }
             synchronized (stateChange) {
                 StateStore.State state = modes.current();

@@ -7,6 +7,9 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -101,6 +104,7 @@ public class CaptureMonitor {
     public void start() {
         if (cutoverRun != null) {
             cutoverRun.observeCaptures(this::observed);
+            cutoverRun.observeCaptureRefresh(this::refreshReportsForCutover);
         }
         for (ClusterName name : insecureClusters(config)) {
             LOG.warnf(
@@ -126,6 +130,20 @@ public class CaptureMonitor {
 
     public ObservedCapture observed(ClusterName cluster) {
         return clusters.get(cluster).observed;
+    }
+
+    /** Reads both capture reports within the readiness timeout, retaining the last observations when a call fails. */
+    public void refreshReportsForCutover() {
+        try {
+            Future.all(Arrays.stream(ClusterName.values()).map(name -> exchange(name, null)).toList())
+                    .toCompletionStage().toCompletableFuture()
+                    .get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warnf("Interrupted while refreshing capture reports for a cutover; using the last observed reports");
+        } catch (ExecutionException | TimeoutException e) {
+            LOG.warnf("Cannot refresh capture reports for a cutover; using the last observed reports: %s", e.toString());
+        }
     }
 
     /**

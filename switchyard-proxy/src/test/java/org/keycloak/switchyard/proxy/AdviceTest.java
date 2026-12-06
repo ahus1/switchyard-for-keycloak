@@ -331,7 +331,7 @@ class AdviceTest {
         assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> withOutbox(OutboxSummary.EMPTY), c -> List.of()));
         assertEquals(List.of(), CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> true, c -> healthy().observed(), c -> List.of()), "no outbox reported blocks nothing");
         var unreachable = new ObservedCapture(dead.report(), false, "down");
-        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN)),
+        assertEquals(List.of(new Blocker(StatusCode.CLUSTER_NOT_READY, ClusterName.GREEN), new Blocker(StatusCode.OUTBOX_NOT_EMPTY, ClusterName.GREEN)),
                 CutoverCheck.refusals(Mode.BLUE, Mode.GREEN, c -> c != ClusterName.GREEN, c -> c == ClusterName.GREEN ? unreachable : healthy().observed(), c -> List.of()).stream()
                         .filter(b -> b.code() != StatusCode.CLUSTER_NOT_RECORDING).toList());
 

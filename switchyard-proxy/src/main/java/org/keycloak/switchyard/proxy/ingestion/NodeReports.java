@@ -34,13 +34,19 @@ public class NodeReports {
      * A stored report, when the proxy received it, how long it took the proxy to receive it and whether the node has stopped reporting.
      * The clock check of the preflight reads the first two (R-PRE-3, D-178).
      */
-    public record Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent) {
+    public record ClockReading(long sentAt, Instant receivedAt, long tookMillis) {
+    }
+
+    public record Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent, ClockReading previousReport) {
+        public Entry(NodeReport report, Instant receivedAt, long tookMillis, boolean silent) {
+            this(report, receivedAt, tookMillis, silent, null);
+        }
     }
 
     private record Key(ClusterName cluster, String nodeName) {
     }
 
-    private record Stored(NodeReport report, Instant receivedAt, long tookMillis) {
+    private record Stored(NodeReport report, Instant receivedAt, long tookMillis, ClockReading previousReport) {
     }
 
     private final Map<Key, Stored> latest = new ConcurrentHashMap<>();
@@ -59,11 +65,14 @@ public class NodeReports {
     /** As {@link #put(NodeReport)}, with how long it took the proxy to receive the report. */
     public void put(NodeReport report, long tookMillis) {
         var key = new Key(report.cluster(), report.nodeName());
-        var stored = new Stored(report, clock.instant(), Math.max(0, tookMillis));
+        Instant receivedAt = clock.instant();
+        long took = Math.max(0, tookMillis);
+        var stored = new Stored(report, receivedAt, took, null);
         if (latest.putIfAbsent(key, stored) == null) {
             LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
         } else {
-            latest.computeIfPresent(key, (k, old) -> report.sentAt() < old.report().sentAt() ? old : stored);
+            latest.computeIfPresent(key, (k, old) -> report.sentAt() < old.report().sentAt() ? old
+                    : new Stored(report, receivedAt, took, new ClockReading(old.report().sentAt(), old.receivedAt(), old.tookMillis())));
             LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
         }
         for (Entry gone : plan(reports(report.cluster())).removed()) {
@@ -81,7 +90,7 @@ public class NodeReports {
                     NodeReport report = e.getValue().report();
                     Instant received = e.getValue().receivedAt();
                     boolean silent = received.plusMillis(2 * report.refreshIntervalMillis()).isBefore(now);
-                    return new Entry(report, received, e.getValue().tookMillis(), silent);
+                    return new Entry(report, received, e.getValue().tookMillis(), silent, e.getValue().previousReport());
                 })
                 .sorted(Comparator.comparing(e -> e.report().nodeName()))
                 .toList();

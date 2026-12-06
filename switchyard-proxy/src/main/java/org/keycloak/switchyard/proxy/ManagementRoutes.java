@@ -764,7 +764,11 @@ public class ManagementRoutes {
             refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + current, "read the status and request again");
             return;
         }
-        Preflight.Result preflightResult = starts && CutoverCheck.ALLOWED.getOrDefault(current, Set.of()).contains(next) ? preflight.run() : null;
+        boolean checksCutover = starts && CutoverCheck.ALLOWED.getOrDefault(current, Set.of()).contains(next);
+        if (checksCutover) {
+            cutoverRun.refreshCaptureReports();
+        }
+        Preflight.Result preflightResult = checksCutover ? preflight.run() : null;
         var refusals = CutoverCheck.refusals(current, next, readiness::isReady, captures::observed, nodeReports::summary,
                 c -> CutoverCheck.backlogSpilled(store.stats(c), parkedKeyResync.running(c)));
         if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {

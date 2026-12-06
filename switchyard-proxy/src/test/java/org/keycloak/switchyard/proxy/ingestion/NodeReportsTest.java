@@ -69,6 +69,8 @@ class NodeReportsTest {
         assertEquals(2, entries.size());
         assertEquals(CaptureState.RECORDING, entries.get(0).report().captureState());
         assertEquals(clock.now, entries.get(0).receivedAt());
+        assertEquals(10, entries.get(0).previousReport().sentAt());
+        assertEquals(clock.now.minusSeconds(1), entries.get(0).previousReport().receivedAt());
         assertEquals(CaptureState.SLEEPING, entries.get(1).report().captureState());
     }
 

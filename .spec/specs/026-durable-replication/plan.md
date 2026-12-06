@@ -115,8 +115,8 @@ The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 - `POST /q/switchyard/route` with `{"route":"direct"}` or `{"route":"proxy"}`; the route is kept in the state file next to the mode, and the proxy writes it to both clusters' capture records (`R-PRX-110`); a refusal uses the code `ROUTE_NOT_READY` with the nodes that do not reach the other cluster.
 - `CutoverRun`'s entry step, with the route `direct`, first writes `proxy` to both capture records and waits, within the entry step's bound, for the node reports and the empty outboxes (`R-PRX-111`); the closing step writes the chosen route back (`R-PRX-112`).
 - `CutoverCheck` adds `OUTBOX_NOT_EMPTY`, with the cluster, the counts and the calls of `R-APL-33`, and `ROUTE_NOT_PROXY`.
-- `CutoverRun` reads both clusters' capture reports anew before `CutoverCheck` and while the closing step waits, within the readiness timeout, as the last poll may be a second old, and uses the observed report when the call fails (`R-PRX-113`).
-- `NodeReports` keeps per node when it received its previous report and whether that was beyond the clock tolerance; `Preflight` gives `CLOCK_DIFFERS` as `ERROR` only when the latest and the previous report both were and arrived at least 5 seconds apart, and as `WARN` otherwise (`R-PRE-17`).
+- `ManagementRoutes` refreshes both clusters' capture reports through `CaptureMonitor` before `Preflight` and `CutoverCheck`; `CutoverRun` refreshes them on its closing-step ticker, within the readiness timeout, as the last poll may be a second old, and uses the last observed report when a call fails (`R-PRX-113`).
+- `NodeReports` keeps each node's previous report and receipt time; `Preflight` gives `CLOCK_DIFFERS` as `ERROR` only when the latest and previous reports both exceed the clock tolerance and arrived at least 5 seconds apart, and as `WARN` otherwise (`R-PRE-17`).
 - `StatusResponse` adds the route chosen, each node's route and the outbox counts (`R-STA-28`).
 - `Preflight` reports the outbox of each cluster by its Keycloak version, and the largest difference between the clocks of the nodes of both clusters, as each node reports its clock and the proxy corrects for the time the report took (`R-PRE-18`).
 
@@ -173,7 +173,7 @@ The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 | `R-PRX-109`, `R-PRX-110` | `RouteRoutesTest` (accept, refuse with the nodes, the state file keeps it) |
 | `R-PRX-111`, `R-PRX-112` | `CutoverCheckTest` (`OUTBOX_NOT_EMPTY`, `ROUTE_NOT_PROXY`); `DirectRouteIT` (a drain and a rollback with the direct route) |
 | `R-SPI-93` | `ApplyResourceTest` (the capture report reads fresh counts on each call and propagates a failed count; the endpoint answers `503`) |
-| `R-PRX-113`, `R-PRE-17` | `CutoverTest` (current counts let a cutover through that the observed ones refuse, the observed counts when the call fails); `PreflightTest` (one report beyond the tolerance warns, two in a row refuse, two received within 5 seconds only warn); `OutboxIT` and `SamlIT` pass without waiting for the proxy's counts or for the clocks to agree |
+| `R-PRX-113`, `R-PRE-17` | `CutoverTest` (a fresh count refuses a cutover that the observed counts allow, the closing step uses observed counts when a fresh report fails); `PreflightTest` (one report beyond the tolerance warns, two in a row refuse, two received within 5 seconds only warn); `OutboxIT` and `SamlIT` pass without waiting for the proxy's counts or for the clocks to agree |
 | `R-STA-28`, `R-MET-27`, `R-TRC-9` | `StatusResponseTest`; `SwitchyardMetricsTest`; `OutboxIT` (the span links) |
 | `R-CFG-17`, `R-PRE-18` | `SwitchyardConfigTest` (extension options); `PreflightTest` (version and clock difference) |
 | `A-86` | `OutboxIT` with the shared signals feature on |
