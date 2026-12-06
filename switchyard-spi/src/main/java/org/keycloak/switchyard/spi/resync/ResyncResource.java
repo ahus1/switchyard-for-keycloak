@@ -63,6 +63,12 @@ public final class ResyncResource {
      * For the proxy, a request over the maximum answers {@code 400} with the code {@code too_many} and the maximum, so it can send smaller ones (D-228).
      */
     public static Response handle(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
+        Resync.Outcome outcome = outcome(session, realm, dispatcher, maxEntries, body, proxy);
+        return Response.status(outcome.status()).type(outcome.contentType()).entity(outcome.body()).build();
+    }
+
+    /** The proxy's flag {@code outbox} writes outbox entries instead, on Keycloak 26.7 and later; on 26.6 the request is sent (R-RSY-11). */
+    static Resync.Outcome outcome(KeycloakSession session, RealmModel realm, Optional<Dispatcher> dispatcher, int maxEntries, byte[] body, boolean proxy) {
         if (dispatcher.isEmpty()) {
             return error(503, "not_configured", "switchyard is not configured on this node");
         }
@@ -83,17 +89,19 @@ public final class ResyncResource {
         if (problem != null) {
             return error(400, "invalid_request", problem);
         }
-        Resync.Outcome outcome = Resync.send(session, realm, dispatcher.get(), request);
-        return Response.status(outcome.status()).type(outcome.contentType()).entity(outcome.body()).build();
+        if (proxy && Boolean.TRUE.equals(request.outbox()) && dispatcher.get().outbox().durable()) {
+            return Resync.outbox(session, realm, dispatcher.get(), request);
+        }
+        return Resync.send(session, realm, dispatcher.get(), request);
     }
 
-    private static Response error(int status, String error, String reason) {
+    private static Resync.Outcome error(int status, String error, String reason) {
         return json(status, Map.of("error", error, "reason", reason));
     }
 
-    private static Response json(int status, Map<String, Object> body) {
+    private static Resync.Outcome json(int status, Map<String, Object> body) {
         try {
-            return Response.status(status).type(MediaType.APPLICATION_JSON).entity(MAPPER.writeValueAsString(body)).build();
+            return new Resync.Outcome(status, MediaType.APPLICATION_JSON, MAPPER.writeValueAsString(body));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
