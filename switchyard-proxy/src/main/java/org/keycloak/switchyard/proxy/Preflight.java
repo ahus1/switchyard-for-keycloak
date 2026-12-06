@@ -68,6 +68,8 @@ public class Preflight {
 
     /** The clock tolerance of R-PRE-17: a node's clock may differ by this much, plus half the time its report took. */
     static final long CLOCK_TOLERANCE_MILLIS = 2_000;
+    /** A second clock reading confirms an offset only when the reports arrived this far apart (D-307). */
+    static final long CLOCK_CONFIRMATION_MILLIS = 5_000;
 
     /** The provider IDs that Keycloak ships for the SPIs the extension wraps, and the extension's own; any other ID is a custom provider. */
     private static final Set<String> KNOWN_PROVIDERS = Set.of("jpa", "infinispan", "remote", "switchyard");
@@ -413,18 +415,38 @@ public class Preflight {
         var problems = new ArrayList<Check>();
         for (ClusterName cluster : clusters()) {
             var off = new ArrayList<String>();
+            var confirmed = new ArrayList<String>();
             for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
-                long skew = entry.receivedAt().toEpochMilli() - entry.report().sentAt();
-                if (Math.abs(skew) > CLOCK_TOLERANCE_MILLIS + entry.tookMillis() / 2) {
-                    off.add(entry.report().nodeName() + " (" + Math.round(skew / 1000.0) + " s)");
+                long skew = clockSkew(entry.report().sentAt(), entry.receivedAt());
+                if (clockOff(skew, entry.tookMillis())) {
+                    String node = entry.report().nodeName() + " (" + Math.round(skew / 1000.0) + " s)";
+                    off.add(node);
+                    NodeReports.ClockReading previous = entry.previousReport();
+                    if (previous != null
+                            && Duration.between(previous.receivedAt(), entry.receivedAt()).toMillis() >= CLOCK_CONFIRMATION_MILLIS
+                            && clockOff(clockSkew(previous.sentAt(), previous.receivedAt()), previous.tookMillis())) {
+                        confirmed.add(node);
+                    }
                 }
             }
             if (!off.isEmpty()) {
-                problems.add(problem(StatusCode.CLOCK_DIFFERS, Status.ERROR, cluster, "the clocks of these nodes differ from the proxy's: " + String.join(", ", off),
-                        "synchronize the clocks of the nodes of " + cluster + " and of the proxy, for example with NTP, then run the preflight check again"));
+                boolean isError = !confirmed.isEmpty();
+                problems.add(problem(StatusCode.CLOCK_DIFFERS, isError ? Status.ERROR : Status.WARN, cluster,
+                        "the clocks of these nodes differ from the proxy's: " + String.join(", ", off)
+                                + (isError ? "" : "; a second report received at least 5 seconds later is needed to confirm the difference"),
+                        isError ? "synchronize the clocks of the nodes of " + cluster + " and of the proxy, for example with NTP, then run the preflight check again"
+                                : "wait at least 5 seconds for another node report, then run the preflight check again"));
             }
         }
         return outcome(StatusCode.CLOCK_DIFFERS, problems);
+    }
+
+    private static long clockSkew(long sentAt, Instant receivedAt) {
+        return receivedAt.toEpochMilli() - sentAt;
+    }
+
+    private static boolean clockOff(long skew, long tookMillis) {
+        return Math.abs(skew) > CLOCK_TOLERANCE_MILLIS + tookMillis / 2;
     }
 
     private static List<Check> testedVersions(Inputs in) {

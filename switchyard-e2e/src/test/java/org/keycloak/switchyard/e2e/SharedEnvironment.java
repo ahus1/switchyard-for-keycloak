@@ -177,8 +177,7 @@ final class SharedEnvironment {
 
     /**
      * Waits until both clusters of an environment are ready, its proxy has no pending or in-flight batches, and no cluster of Keycloak 26.7
-     * or later has a pending outbox entry, in its database or as the proxy last observed it; dead letters wait for an administrator and count
-     * as handled.
+     * or later has a pending outbox entry in its database; dead letters wait for an administrator and count as handled.
      */
     static void awaitDelivered(SwitchyardEnvironment environment) {
         E2eSettings settings = E2eSettings.load();
@@ -187,10 +186,6 @@ final class SharedEnvironment {
             for (String target : new String[] {"BLUE", "GREEN"}) {
                 JsonNode stats = targets.get(target);
                 if (!stats.get("ready").asBoolean() || stats.get("pending").asLong() != 0 || stats.get("inFlight").asLong() != 0) {
-                    return false;
-                }
-                // the proxy refuses a cutover while the outbox it last observed has a pending entry
-                if (stats.path("capture").path("outbox").path("pending").asLong(0) != 0) {
                     return false;
                 }
             }

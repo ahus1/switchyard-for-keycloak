@@ -254,20 +254,36 @@ class PreflightTest {
         assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 1_900, 0))), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
         assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 1_000, 0))), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
         var behind = evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 3_000, 0))), healthy(ClusterName.GREEN, "green-1"));
-        var check = only(behind, StatusCode.CLOCK_DIFFERS, Status.ERROR);
+        var warning = only(behind, StatusCode.CLOCK_DIFFERS, Status.WARN);
+        assertTrue(warning.detail().contains("blue-1") && warning.detail().contains("second report"), warning.detail());
+        var confirmedBehind = evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clockWithPrevious("blue-1", now - 3_000, 0, 5_000))),
+                healthy(ClusterName.GREEN, "green-1"));
+        var check = only(confirmedBehind, StatusCode.CLOCK_DIFFERS, Status.ERROR);
         assertEquals(ClusterName.BLUE, check.cluster());
         assertTrue(check.detail().contains("blue-1"), check.detail());
         assertFalse(check.next().isBlank());
-        var ahead = evaluate(healthy(ClusterName.BLUE, "blue-1"), with(healthy(ClusterName.GREEN, "green-1"), List.of(clock("green-1", now + 3_000, 0))));
+        var ahead = evaluate(healthy(ClusterName.BLUE, "blue-1"), with(healthy(ClusterName.GREEN, "green-1"),
+                List.of(clockWithPrevious("green-1", now + 3_000, 0, 5_000))));
         assertEquals(ClusterName.GREEN, only(ahead, StatusCode.CLOCK_DIFFERS, Status.ERROR).cluster());
+        var tooSoon = evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clockWithPrevious("blue-1", now - 3_000, 0, 4_999))),
+                healthy(ClusterName.GREEN, "green-1"));
+        assertEquals(Status.WARN, only(tooSoon, StatusCode.CLOCK_DIFFERS, Status.WARN).status());
         // a report that took 4 s to arrive raises the tolerance by 2 s, to 4 s
         assertOk(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 3_900, 4_000))), healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS);
-        assertEquals(Status.ERROR, only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 4_100, 4_000))), healthy(ClusterName.GREEN, "green-1")),
-                StatusCode.CLOCK_DIFFERS, Status.ERROR).status());
+        assertEquals(Status.WARN, only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clock("blue-1", now - 4_100, 4_000))),
+                healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS, Status.WARN).status());
+        assertEquals(Status.ERROR, only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clockWithPrevious("blue-1", now - 4_100, 4_000, 5_000))),
+                healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS, Status.ERROR).status());
     }
 
     private static NodeReports.Entry clock(String name, long sentAt, long took) {
         return node(ClusterName.BLUE, name, CaptureState.RECORDING, List.of(name), facts(), sentAt, took);
+    }
+
+    private static NodeReports.Entry clockWithPrevious(String name, long sentAt, long took, long gapMillis) {
+        var current = clock(name, sentAt, took);
+        return new NodeReports.Entry(current.report(), current.receivedAt(), current.tookMillis(), current.silent(),
+                new NodeReports.ClockReading(sentAt - gapMillis, NOW.minusMillis(gapMillis), took));
     }
 
     @Test
@@ -460,7 +476,7 @@ class PreflightTest {
     }
 
     @Test
-    void onlyAVersionMismatchAClockDifferenceAndANodeThatDoesNotRecordAreErrors() {
+    void onlyAVersionMismatchAndANodeThatDoesNotRecordAreErrorsUntilAClockDifferenceIsConfirmed() {
         var old = new NodeReport.Facts("0.9.0", "27.1.0", "other", 100, Map.of("user", List.of("custom")), List.of("user"));
         var sleeping = node(ClusterName.GREEN, "green-1", CaptureState.SLEEPING, List.of("blue-1", "green-1"), old, 1, 0);
         var green = with(new ClusterFacts(false, "gone", "0.9.0", null, List.of(), List.of(), null), List.of(sleeping));
@@ -468,7 +484,8 @@ class PreflightTest {
                 List.of(new DatabaseFacts.Workflow("w", "w", List.of(new DatabaseFacts.Reason(DatabaseFacts.WorkflowReason.SCHEDULED_STEPS, null))))))));
         var checks = evaluate(blue, green);
         var errors = checks.stream().filter(c -> c.status() == Status.ERROR).map(Check::code).collect(Collectors.toSet());
-        assertEquals(Set.of(StatusCode.VERSION_MISMATCH, StatusCode.CLOCK_DIFFERS, StatusCode.NODE_NOT_RECORDING), errors);
+        assertEquals(Set.of(StatusCode.VERSION_MISMATCH, StatusCode.NODE_NOT_RECORDING), errors);
+        assertEquals(Status.WARN, only(checks, StatusCode.CLOCK_DIFFERS, Status.WARN).status());
         assertTrue(checks.stream().filter(c -> c.status() == Status.WARN).count() >= 8, checks.toString());
         assertTrue(checks.stream().filter(c -> c.status() != Status.OK).allMatch(c -> c.next() != null && !c.next().isBlank() && c.detail() != null));
     }
@@ -641,6 +658,13 @@ class PreflightTest {
         awaitReady();
         reset();
         nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-skewed", CaptureState.RECORDING, 3_600_000L, "pf-kc", new NodeReport.View("v1", List.of("pf-skewed")), List.of(),
+                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), System.currentTimeMillis() - 10_000));
+        assertEquals(Status.WARN, only(preflight.run().checks(), StatusCode.CLOCK_DIFFERS, Status.WARN).status());
+        var first = nodeReports.reports(ClusterName.GREEN).stream().filter(entry -> entry.report().nodeName().equals("pf-skewed")).findFirst().orElseThrow();
+        await("the next clock report can confirm the difference").pollInterval(Duration.ofMillis(100))
+                .until(() -> Instant.now().isAfter(first.receivedAt().plusSeconds(5)));
+        nodeReports.put(new NodeReport(ClusterName.GREEN, "pf-skewed", CaptureState.RECORDING, 3_600_000L, "pf-kc",
+                new NodeReport.View("v1", List.of("pf-skewed")), List.of(),
                 new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300, Map.of(), List.of()), System.currentTimeMillis() - 10_000));
         var wake = post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}");
         Refusals.assertRefusal(wake, 409, StatusCode.CLOCK_DIFFERS, "pf-skewed", "synchronize the clocks");

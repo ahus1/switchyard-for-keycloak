@@ -25,7 +25,7 @@ The outbox gauges are registered at start and show `0` on 26.6, as `MetricsIT` r
 `CaptureStateTest`, which tests `CaptureSwitch`, covers the report, as there is no `CaptureSwitchTest`.
 A dropped batch, given up or failed to spill, still logs its resync request, and `ParkedKeyResync` asks the source cluster for outbox entries of its users and sessions, without its tokens and events, from a queue in memory with the parked keys' retry and metric; a restart of the proxy loses that queue, and the log line stays the fallback.
 `DeliveryTest` covers both causes, as there is no `DelivererTest`.
-`CutoverCheck` refuses a cutover with `OUTBOX_NOT_EMPTY` per cluster whose reachable report counts an entry, a forced one too, and the closing step waits with the same code; an outbox that is not reported, on 26.6, before the first read or of an unreachable cluster, blocks nothing; `CaptureMonitor` hands its reports to `CutoverRun` at start, as routing may not import ingestion; the status shows `targets.<cluster>.capture.outbox`.
+`CutoverCheck` refuses a cutover with `OUTBOX_NOT_EMPTY` per cluster whose latest report counts an entry, a forced one too, and the closing step waits with the same code; it keeps using the last reported count if a later read fails, while a cluster with no report yet or on 26.6 has no outbox count; `CaptureMonitor` hands its reports to `CutoverRun` at start, as routing may not import ingestion; the status shows `targets.<cluster>.capture.outbox`.
 `AdviceTest`, `CutoverTest` and `StatusTest` cover it, as there is no `CutoverCheckTest` or `StatusResponseTest`.
 The preflight check's `OUTBOX` is `OK` with a detail per cluster whose Keycloak version is known, 26.7 and later writing entries, so the status page leaves it out.
 `OutboxIT` shows the outbox end to end, with three deviations from T-301's text.
@@ -33,11 +33,11 @@ The proxy never answers `422` on the proxy's route, so the IT dead-letters an en
 No `CloneIT` exists, and a clone of `BLUE` on 26.6 has no outbox table, so the IT writes an entry of `BLUE`'s kind into `GREEN`'s database and restarts `GREEN` on it with `SwitchyardEnvironment.restartGreen()`.
 `A-86` stays verified by T-290's spike by hand, as an image of `GREEN` with the shared signals feature costs the verify too much; the plan's mapping names `OutboxIT` for it.
 Each login leaves two entries of its session, the login's and the token's that waits behind it, so the IT counts entries by entity.
-A pause of the proxy that a node report waits out makes the node's clock look behind until its next report, up to a minute, which refuses a cutover with `CLOCK_DIFFERS`; the IT waits for the clocks to agree before it ends.
-Older ITs assumed a `BLUE` that only logs a batch it can't send, which fails the upgrade paths from 26.7: `GuardIT` finds the guard's outbox line on 26.7 and later and waits for the session on `GREEN`, `ResyncIT`'s test of the logged resync request runs only on 26.6, and `awaitDelivered` also waits for empty outboxes and for the proxy's count of them.
-T-312 makes capture-report counts current; T-313 will have the cutover read a report anew before its check, since the latest proxy poll may still be a second old.
-The full verify after T-312 takes 8:14 with `OutboxIT`'s 2:22, above the budget of 7:30.
-Next: T-313, which the maintainer added after T-301 for a cutover that runs before the proxy's next capture poll and the clock after a pause; then T-302.
+A pause of the proxy that a node report waits out makes the node's clock look behind until its next report, up to a minute; one report now warns, and two reports at least 5 seconds apart confirm the difference, so `OutboxIT` no longer waits for the clocks to agree.
+Older ITs assumed a `BLUE` that only logs a batch it can't send, which fails the upgrade paths from 26.7: `GuardIT` finds the guard's outbox line on 26.7 and later and waits for the session on `GREEN`, `ResyncIT`'s test of the logged resync request runs only on 26.6, and `awaitDelivered` waits for empty database outboxes, not the proxy's last observed count.
+T-313 makes the entry check refresh both capture reports through `CaptureMonitor`, refreshes them on the closing-step ticker through `CutoverRun`, falls back to the last observed counts, and confirms a clock difference only from two reports received at least 5 seconds apart.
+The full verify after T-313 passes in 8:24, above the budget of 7:30; `OutboxIT` takes 2:20.
+Next: T-302, the first task of Part B, direct sending.
 
 ## Phase A: investigations
 
@@ -117,8 +117,8 @@ Next: T-313, which the maintainer added after T-301 for a cutover that runs befo
   Done when: `ApplyResourceTest` covers fresh counts on each call and a count failure; the endpoint maps that failure to `503`.
   Prerequisites: T-301.
 
-- [ ] **T-313 The cutover counts the outbox at its check, and a clock difference needs two reports.**
-  `CutoverRun` reads the capture reports anew before `CutoverCheck` and while the closing step waits, falling back to the observed ones (`R-PRX-113`); `NodeReports` and `Preflight` refuse with `CLOCK_DIFFERS` only for two reports in a row received at least 5 seconds apart, and warn otherwise (`R-PRE-17` restated, `D-307`); `SharedEnvironment.awaitDelivered` no longer waits for the proxy's counts, and `OutboxIT` no longer waits for the clocks to agree.
+- [x] **T-313 The cutover counts the outbox at its check, and a clock difference needs two reports.**
+  `ManagementRoutes` refreshes both reports through `CaptureMonitor` before `Preflight` and `CutoverCheck`; `CutoverRun` refreshes them while the closing step waits, falling back to the last observed reports (`R-PRX-113`); `NodeReports` and `Preflight` refuse with `CLOCK_DIFFERS` only for two reports in a row received at least 5 seconds apart, and warn otherwise (`R-PRE-17` restated, `D-307`); `SharedEnvironment.awaitDelivered` no longer waits for the proxy's counts, and `OutboxIT` no longer waits for the clocks to agree.
   Done when: `CutoverTest` and `PreflightTest` cover it; `OutboxIT` and `SamlIT` pass, the latter on the upgrade pairs from 26.7.5 and 26.8.0.
   Prerequisites: T-312.
 

@@ -811,17 +811,42 @@ class CutoverTest {
         setReady(true, true);
         setMode(Mode.BLUE);
         try {
+            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
+            await(() -> captures.observed(ClusterName.BLUE).outbox() != null && !captures.observed(ClusterName.BLUE).outboxNotEmpty());
             STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":1,\"oldestCreatedAt\":1}";
-            await(() -> captures.observed(ClusterName.BLUE).outboxNotEmpty());
+            assertFalse(captures.observed(ClusterName.BLUE).outboxNotEmpty(), "the observed report is still empty before the cutover request");
             Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.OUTBOX_NOT_EMPTY, "the outbox of cluster BLUE has 0 pending entries and 1 dead letter",
                     "POST /admin/realms/<realm>/switchyard/outbox/requeue");
             assertEquals(Mode.BLUE, modes.current().mode());
 
             STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
-            await(() -> captures.observed(ClusterName.BLUE).outbox() != null && !captures.observed(ClusterName.BLUE).outboxNotEmpty());
             assertEquals(200, cutover(Mode.GREEN).statusCode());
         } finally {
             STUBS.get(ClusterName.BLUE).outbox = "";
+        }
+    }
+
+    @Test
+    void theClosingStepKeepsTheLastOutboxCountsWhenAClusterStopsAnswering() throws Exception {
+        setReady(true, true);
+        setMode(Mode.DRAINING_TO_GREEN);
+        try {
+            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":1,\"deadLetters\":0,\"oldestCreatedAt\":1}";
+            await(() -> captures.observed(ClusterName.BLUE).outboxNotEmpty());
+            STUBS.get(ClusterName.BLUE).ready = false;
+            await(() -> !captures.observed(ClusterName.BLUE).reachable());
+            AtomicInteger refreshes = new AtomicInteger();
+            cutoverRun.observeCaptureRefresh(refreshes::incrementAndGet);
+            assertTrue(modes.moveDrainDeadline(Mode.DRAINING_TO_GREEN, Instant.now().minusSeconds(1), "test", "test"));
+            await(() -> refreshes.get() > 0);
+
+            assertEquals(1, captures.observed(ClusterName.BLUE).outbox().pending());
+            assertTrue(cutoverRun.waitingFor(modes.current()).contains(StatusCode.OUTBOX_NOT_EMPTY));
+        } finally {
+            cutoverRun.observeCaptureRefresh(captures::refreshReportsForCutover);
+            STUBS.get(ClusterName.BLUE).outbox = "";
+            setReady(true, true);
+            setMode(Mode.BLUE);
         }
     }
 
@@ -849,6 +874,9 @@ class CutoverTest {
         setMode(Mode.BLUE);
         report("cutover-a", System.currentTimeMillis());
         report("cutover-b", System.currentTimeMillis());
+        report("cutover-skewed", System.currentTimeMillis() - 10_000);
+        var first = nodeReports.reports(ClusterName.GREEN).stream().filter(entry -> entry.report().nodeName().equals("cutover-skewed")).findFirst().orElseThrow();
+        Awaitility.await().pollInterval(Duration.ofMillis(100)).until(() -> Instant.now().isAfter(first.receivedAt().plusSeconds(5)));
         report("cutover-skewed", System.currentTimeMillis() - 10_000);
         Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.CLOCK_DIFFERS, "cutover-skewed", "synchronize the clocks");
         assertEquals(Mode.BLUE, modes.current().mode());
