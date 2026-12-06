@@ -88,6 +88,7 @@ class CutoverTest {
         volatile boolean ready;
         volatile Promise<Void> gate;
         volatile CaptureState capture = CaptureState.RECORDING;
+        volatile String outbox = "";
         volatile boolean acceptsCapture = true;
         volatile Promise<Void> preflightGate;
         volatile Runnable onPreflight;
@@ -121,7 +122,7 @@ class CutoverTest {
                         }
                         request.response().putHeader("Content-Type", "application/json").end(
                                 "{\"cluster\":\"" + this.name + "\",\"record\":{\"state\":\"" + capture + "\",\"storedAt\":1},"
-                                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000}");
+                                        + "\"stored\":true,\"ageMillis\":5,\"refreshIntervalMillis\":60000" + outbox + "}");
                         return;
                     }
                     Promise<Void> g = gate;
@@ -802,6 +803,26 @@ class CutoverTest {
             setCaptureReports(CaptureState.RECORDING, CaptureState.RECORDING);
         }
         assertEquals(200, cutover(Mode.BLUE).statusCode());
+    }
+
+    // R-PRX-112: the refusal names the cluster, the counts and the calls; a report without an outbox, as on Keycloak 26.6, blocks nothing
+    @Test
+    void rejectsTheStartOfACutoverWhileAnOutboxHasAnEntryAndAcceptsItOnceItIsEmpty() throws Exception {
+        setReady(true, true);
+        setMode(Mode.BLUE);
+        try {
+            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":1,\"oldestCreatedAt\":1}";
+            await(() -> captures.observed(ClusterName.BLUE).outboxNotEmpty());
+            Refusals.assertRefusal(cutover(Mode.GREEN), 409, StatusCode.OUTBOX_NOT_EMPTY, "the outbox of cluster BLUE has 0 pending entries and 1 dead letter",
+                    "POST /admin/realms/<realm>/switchyard/outbox/requeue");
+            assertEquals(Mode.BLUE, modes.current().mode());
+
+            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
+            await(() -> captures.observed(ClusterName.BLUE).outbox() != null && !captures.observed(ClusterName.BLUE).outboxNotEmpty());
+            assertEquals(200, cutover(Mode.GREEN).statusCode());
+        } finally {
+            STUBS.get(ClusterName.BLUE).outbox = "";
+        }
     }
 
     private void report(String node, long sentAt) {

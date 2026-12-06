@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +28,7 @@ import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.common.ObservedCapture;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
@@ -113,6 +116,7 @@ public class CutoverRun {
     private volatile ForcedCutover forcedCutover;
     private volatile ClusterName entering;
     private volatile Duration entryLimit = ENTRY_LIMIT;
+    private volatile Function<ClusterName, ObservedCapture> captures = c -> null;
     private ScheduledExecutorService ticker;
 
     void start(@Observes StartupEvent event) {
@@ -266,6 +270,15 @@ public class CutoverRun {
         return counters;
     }
 
+    /** Tells the closing step where to read the clusters' capture reports, which the capture monitor above this layer provides (R-PRX-112). */
+    public void observeCaptures(Function<ClusterName, ObservedCapture> source) {
+        captures = source;
+    }
+
+    private boolean outboxNotEmpty() {
+        return Arrays.stream(ClusterName.values()).map(captures).anyMatch(o -> o != null && o.outboxNotEmpty());
+    }
+
     /** What the closing step waits for now, empty when it can switch (R-PRX-45). */
     List<StatusCode> waitingFor(StateStore.State state) {
         var waiting = new ArrayList<StatusCode>();
@@ -277,6 +290,9 @@ public class CutoverRun {
         TargetStats stats = store.stats(target);
         if (!state.forced() && stats.pending() + stats.inFlight() > 0) {
             waiting.add(StatusCode.PENDING_BATCHES);
+        }
+        if (outboxNotEmpty()) {
+            waiting.add(StatusCode.OUTBOX_NOT_EMPTY);
         }
         if (!readiness.isReady(target)) {
             waiting.add(StatusCode.NOT_READY);

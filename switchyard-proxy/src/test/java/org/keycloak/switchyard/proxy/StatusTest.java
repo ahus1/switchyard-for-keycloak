@@ -195,6 +195,23 @@ class StatusTest {
         assertTrue(root.get("targets").get("BLUE").has("pending"));
     }
 
+    // R-STA-28
+    @Test
+    void showsTheOutboxCountsAndTheAgeOfTheOldestEntry() {
+        long created = System.currentTimeMillis() - 5_000;
+        blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":1,\"oldestCreatedAt\":" + created + "}";
+        try {
+            JsonNode outbox = await("the outbox counts").pollInterval(Duration.ofMillis(20))
+                    .until(() -> status(), r -> r != null && r.get("targets").get("BLUE").get("capture").has("outbox"))
+                    .get("targets").get("BLUE").get("capture").get("outbox");
+            assertEquals(2, outbox.get("pending").asLong());
+            assertEquals(1, outbox.get("deadLetters").asLong());
+            assertTrue(outbox.get("oldestAgeMillis").asLong() >= 5_000);
+        } finally {
+            blue.outbox = "";
+        }
+    }
+
     @Test
     void showsTheCapturReportsAndTheDesiredState() {
         JsonNode root = await("a capture report").pollInterval(Duration.ofMillis(20))
@@ -205,6 +222,7 @@ class StatusTest {
         assertTrue(capture.get("stored").asBoolean());
         assertEquals(5, capture.get("ageMillis").asLong());
         assertEquals(60000, capture.get("refreshIntervalMillis").asLong());
+        assertFalse(capture.has("outbox"), "a cluster without an outbox reports none");
 
         JsonNode silent = root.get("targets").get("GREEN").get("capture");
         assertFalse(silent.get("reachable").asBoolean());
