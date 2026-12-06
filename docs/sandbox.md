@@ -122,6 +122,8 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
 - `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
 - `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`; purge only as the [operations guide](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) says, for example for a `GREEN` that is down before you type `rebuild-green`.
   The proxy refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
+- `dev/outbox.sh <cluster> list|requeue|remove [id...]` lists, requeues or removes the [outbox entries](reference.md#endpoints-of-the-extension) of `BLUE` or `GREEN` in the sandbox's realm, logging in as the sandbox's administrator; without IDs, `requeue` and `remove` take every dead letter, and `OUTBOX_REALM` names another realm.
+  Keycloak 26.6 has no outbox table, so the calls answer `409` with `no_outbox` there.
 - `dev/reload-rules.sh` reloads the proxy's rules file, `dev/.generated/rules/switchyard-rules.yaml`, after you edit it; the [operations guide](operations.md) describes the rules, which classify writes to the endpoints of your own extensions as open or frozen while Switchyard records.
   The sandbox writes the file from a commented example with no active rules when it is missing, and keeps your edits across restarts.
   When the proxy refuses the file, the script prints the rule and the error and exits with an error, and the rules in use stay.
