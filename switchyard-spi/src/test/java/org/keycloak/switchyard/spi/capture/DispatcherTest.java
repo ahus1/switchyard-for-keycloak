@@ -115,7 +115,8 @@ class DispatcherTest {
     private Dispatcher dispatcher(int port, Duration timeout) {
         Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
                 URI.create("http://127.0.0.1:" + port), SECRET, timeout, SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
-                SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES")));
+                SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
+                SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME));
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
         return dispatcher;
     }

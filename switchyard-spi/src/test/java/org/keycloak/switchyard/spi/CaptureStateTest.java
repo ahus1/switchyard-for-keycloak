@@ -34,6 +34,8 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
+import org.keycloak.switchyard.spi.capture.Guard;
+import org.keycloak.switchyard.spi.outbox.NoOutbox;
 
 /**
  * The capture record's format, the default without a record, the options, and the gate that keeps a sleeping node from capturing
@@ -58,7 +60,7 @@ class CaptureStateTest {
 
     @Test
     void withoutARecordTheNodeUsesItsDefault() {
-        CaptureSwitch capture = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow()).capture();
+        CaptureSwitch capture = dispatcher().capture();
         capture.read(session());
         assertFalse(capture.recording(), "a new installation sleeps until an operator wakes it");
         CaptureReport report = capture.report();
@@ -72,7 +74,7 @@ class CaptureStateTest {
 
     @Test
     void storedRecordIsActedOnAfterTheCommitAndNotifiesTheCluster() throws Exception {
-        CaptureSwitch capture = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow()).capture();
+        CaptureSwitch capture = dispatcher().capture();
         CaptureReport report = capture.store(session(), CaptureState.RECORDING);
         assertTrue(report.stored());
         assertEquals(CaptureState.RECORDING, report.record().state());
@@ -96,7 +98,7 @@ class CaptureStateTest {
 
     @Test
     void rolledBackRecordChangesNothing() {
-        CaptureSwitch capture = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow()).capture();
+        CaptureSwitch capture = dispatcher().capture();
         capture.store(session(), CaptureState.RECORDING);
         afterCompletion.forEach(KeycloakTransaction::rollback);
         assertFalse(capture.recording());
@@ -105,7 +107,7 @@ class CaptureStateTest {
 
     @Test
     void readFollowsTheRecordAndKeepsTheStateIfItCannotBeRead() {
-        CaptureSwitch capture = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow()).capture();
+        CaptureSwitch capture = dispatcher().capture();
         serverConfig.put(CaptureSwitch.KEY, "{\"state\":\"RECORDING\",\"storedAt\":1}");
         capture.read(session());
         assertTrue(capture.recording());
@@ -123,7 +125,7 @@ class CaptureStateTest {
     /** R-CAP-1: sleeping removes the record, also a SLEEPING record of an earlier release, and needs no change without a record. */
     @Test
     void sleepingRemovesTheRecord() {
-        CaptureSwitch capture = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow()).capture();
+        CaptureSwitch capture = dispatcher().capture();
         capture.store(session(), CaptureState.SLEEPING);
         assertTrue(afterCompletion.isEmpty(), "nothing to remove");
 
@@ -148,7 +150,7 @@ class CaptureStateTest {
 
     @Test
     void sleepingNodeReturnsAtOnceFromEveryCaptureEntryPoint() {
-        Dispatcher dispatcher = new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow());
+        Dispatcher dispatcher = dispatcher();
         // any call on the session fails, so the capture must not touch it
         KeycloakSession untouched = stub(KeycloakSession.class, Map.of());
         Event login = new Event();
@@ -210,5 +212,10 @@ class CaptureStateTest {
             Object result = handler.handle(args);
             return method.getReturnType() == void.class ? null : result;
         }));
+    }
+
+    /** Without an outbox: the tests' sessions have no database, and {@code JpaOutboxTest} covers the purge at {@code SLEEPING}. */
+    private static Dispatcher dispatcher() {
+        return new Dispatcher(SwitchyardConfig.read(REQUIRED::get).orElseThrow(), new Guard(), NoOutbox.INSTANCE);
     }
 }

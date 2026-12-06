@@ -82,10 +82,23 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     public void postInit(KeycloakSessionFactory factory) {
         if (dispatcher != null) {
             dispatcher.metrics(SwitchyardMetrics.of(Metrics.globalRegistry));
+            purgeOtherClusters(factory, dispatcher);
             reporter = new NodeReporter(factory, dispatcher);
             startCapture(factory, dispatcher.capture(), reporter);
             // R-SML-3, D-184
             SessionRowListener.register(factory, dispatcher);
+        }
+    }
+
+    // R-SPI-87: a clone made while Switchyard records inherits the source's entries; a failure leaves them, as the relay never sends them
+    private static void purgeOtherClusters(KeycloakSessionFactory factory, Dispatcher dispatcher) {
+        try {
+            int purged = KeycloakModelUtils.runJobInTransactionWithResult(factory, session -> dispatcher.outbox().purgeOtherClusters(session));
+            if (purged > 0) {
+                LOG.infof("Switchyard deleted %d outbox entries of the other cluster, which this database inherited", purged);
+            }
+        } catch (RuntimeException e) {
+            LOG.warnf("Cannot delete the outbox entries of the other cluster: %s", e.toString());
         }
     }
 

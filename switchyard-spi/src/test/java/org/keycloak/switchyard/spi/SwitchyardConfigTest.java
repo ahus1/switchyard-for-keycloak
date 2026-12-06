@@ -129,9 +129,20 @@ class SwitchyardConfigTest {
         assertEquals(ClusterName.GREEN, config.cluster());
         assertEquals(Duration.ofMillis(300), config.dispatchTimeout());
         assertEquals(100, config.resyncMaxEntries());
+        assertEquals(Duration.ofSeconds(5), config.outboxSendTimeout());
+        assertEquals(Duration.ofHours(1), config.outboxMaxRetryTime());
         assertEquals(ItemCipher.keyId(config.encryptionKey()), new ItemCipher(config.encryptionKey()).keyId());
         assertFalse(config.toString().contains(KEY), "the key is not in the configuration's text");
         assertTrue(lines.isEmpty(), "no log line: " + lines);
+    }
+
+    @Test
+    void outboxOptionsTakeMinutesAndHoursAndArePositive() {
+        SwitchyardConfig config = SwitchyardConfig.read(options("outbox-send-timeout", "2s", "outbox-max-retry-time", "90m")::get).orElseThrow();
+        assertEquals(Duration.ofSeconds(2), config.outboxSendTimeout());
+        assertEquals(Duration.ofMinutes(90), config.outboxMaxRetryTime());
+        assertEquals(Duration.ofHours(2), SwitchyardConfig.read(options("outbox-max-retry-time", "2h")::get).orElseThrow().outboxMaxRetryTime());
+        assertThrows(IllegalArgumentException.class, () -> SwitchyardConfig.read(options("outbox-send-timeout", "0s")::get));
     }
 
     @Test
