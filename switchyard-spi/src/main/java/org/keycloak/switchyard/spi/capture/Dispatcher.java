@@ -41,6 +41,7 @@ public final class Dispatcher {
     private final AtomicLong captureFailures = new AtomicLong();
     private final AtomicLong guardTimeouts = new AtomicLong();
     private final AtomicLong withoutRows = new AtomicLong();
+    private final AtomicLong outboxFailures = new AtomicLong();
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
 
     public Dispatcher(SwitchyardConfig config) {
@@ -104,11 +105,27 @@ public final class Dispatcher {
         return capture.recording() || metrics.enabled();
     }
 
+    /** The outcome of a send for the dispatch span, and the reason of a failure. */
+    record Sent(String outcome, String reason) {
+
+        boolean failed() {
+            return !"sent".equals(outcome);
+        }
+    }
+
     /**
      * Sends the batch and waits at most the dispatch timeout; never throws, so the end-user request completes (C-5).
      * Returns the outcome for the dispatch span: {@code sent}, {@code rejected} or {@code failed} (R-TRC-4).
      */
     String send(BatchSummary summary, byte[] body) {
+        return send(summary, body, false).outcome();
+    }
+
+    /**
+     * Sends the batch as {@link #send(BatchSummary, byte[])} does; with {@code outboxed}, a failure is logged without the resync body, as
+     * the caller writes the batch to the outbox (R-SPI-72, R-SPI-84).
+     */
+    Sent send(BatchSummary summary, byte[] body, boolean outboxed) {
         SwitchyardMetrics metrics = this.metrics;
         metrics.batchBytes(body.length);
         long start = System.nanoTime();
@@ -117,23 +134,26 @@ public final class Dispatcher {
             metrics.send(System.nanoTime() - start);
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
-                return "sent";
+                return new Sent("sent", null);
             }
             // R-STA-10: the proxy's refusal names the reason, such as both Switchyard versions
             String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
-            dispatchFailed(summary, "the proxy responded " + response.statusCode() + refusal, SwitchyardMetrics.Failure.REJECTED);
-            return "rejected";
+            String reason = "the proxy responded " + response.statusCode() + refusal;
+            dispatchFailed(summary, reason, SwitchyardMetrics.Failure.REJECTED, outboxed);
+            return new Sent("rejected", reason);
         } catch (IOException e) {
             metrics.send(System.nanoTime() - start);
             // the span keeps "failed" for a timeout (R-TRC-4); the counter tells them apart (R-MET-6)
-            dispatchFailed(summary, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()),
-                    e instanceof HttpTimeoutException ? SwitchyardMetrics.Failure.TIMEOUT : SwitchyardMetrics.Failure.FAILED);
+            String reason = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+            dispatchFailed(summary, reason, e instanceof HttpTimeoutException ? SwitchyardMetrics.Failure.TIMEOUT : SwitchyardMetrics.Failure.FAILED,
+                    outboxed);
+            return new Sent("failed", reason);
         } catch (InterruptedException e) {
             metrics.send(System.nanoTime() - start);
             Thread.currentThread().interrupt();
-            dispatchFailed(summary, "interrupted", SwitchyardMetrics.Failure.FAILED);
+            dispatchFailed(summary, "interrupted", SwitchyardMetrics.Failure.FAILED, outboxed);
+            return new Sent("failed", "interrupted");
         }
-        return "failed";
     }
 
     /**
@@ -161,11 +181,15 @@ public final class Dispatcher {
         return text.length() <= 500 ? text : text.substring(0, 500) + "...";
     }
 
-    // R-SPI-25: the line carries the resync request that heals the batch
-    private void dispatchFailed(BatchSummary summary, String reason, SwitchyardMetrics.Failure failure) {
+    // R-SPI-25: the line carries the resync request that heals the batch, unless the outbox keeps the batch (R-SPI-84)
+    private void dispatchFailed(BatchSummary summary, String reason, SwitchyardMetrics.Failure failure, boolean outboxed) {
         metrics.sendFailed(failure);
         long failures = dispatchFailures.incrementAndGet();
-        LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, json(summary.resync()));
+        if (outboxed) {
+            LOG.debugf("Dispatch failed for %s: %s; writing it to the outbox", summary, reason);
+        } else {
+            LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, json(summary.resync()));
+        }
         LOG.debugf("Dispatch failures: %d", failures);
     }
 
@@ -177,11 +201,26 @@ public final class Dispatcher {
         }
     }
 
-    // R-SPI-31: the line carries the resync request that heals the batch if it overtook an older snapshot (L-18)
-    void guardTimedOut(BatchSummary summary) {
+    // R-SPI-31: the line carries the resync request that heals the batch if it overtook an older snapshot (L-18); R-SPI-72: the outbox keeps it
+    void guardTimedOut(BatchSummary summary, boolean outboxed) {
         long timeouts = guardTimeouts.incrementAndGet();
-        LOG.warnf("Guard timed out for %s, sending it unguarded; to resync, send %s", summary, json(summary.resync()));
+        if (outboxed) {
+            LOG.debugf("Guard timed out for %s, writing it to the outbox", summary);
+        } else {
+            LOG.warnf("Guard timed out for %s, sending it unguarded; to resync, send %s", summary, json(summary.resync()));
+        }
         LOG.debugf("Guard timeouts: %d", timeouts);
+    }
+
+    // R-SPI-76
+    void heldBack(BatchSummary summary, int owners) {
+        LOG.debugf("%d entities of %s have pending outbox entries, writing it to the outbox", owners, summary);
+    }
+
+    // R-SPI-84: an entry that cannot be written or committed leaves the log line of R-SPI-12
+    void outboxFailed(BatchSummary summary, RuntimeException e) {
+        outboxFailures.incrementAndGet();
+        LOG.warnf("Could not write %s to the outbox: %s; to resync, send %s", summary, e.toString(), json(summary.resync()));
     }
 
     // R-SPI-29
@@ -210,5 +249,9 @@ public final class Dispatcher {
 
     public long sentWithoutRows() {
         return withoutRows.get();
+    }
+
+    public long outboxFailures() {
+        return outboxFailures.get();
     }
 }

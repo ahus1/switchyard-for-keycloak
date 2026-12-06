@@ -2,7 +2,9 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.net.http.HttpRequest;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import io.opentelemetry.api.OpenTelemetry;
@@ -92,6 +94,13 @@ public final class Tracing {
 
     public static void outcome(Span span, String outcome) {
         span.setAttribute(OUTCOME, outcome);
+    }
+
+    /** The W3C {@code traceparent} of the current span, or {@code null} when tracing is off (R-TRC-9). */
+    static String traceparent() {
+        Map<String, String> carrier = new HashMap<>();
+        W3CTraceContextPropagator.getInstance().inject(Context.current(), carrier, Map::put);
+        return carrier.get("traceparent");
     }
 
     /** Adds the W3C {@code traceparent} of the current span; the propagator writes nothing for an invalid span context. */
