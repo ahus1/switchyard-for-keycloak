@@ -22,6 +22,7 @@ import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.NodeReporter;
+import org.keycloak.switchyard.spi.capture.OutboxRelay;
 import org.keycloak.switchyard.spi.capture.SessionRowListener;
 import org.keycloak.timer.TimerProvider;
 
@@ -35,6 +36,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     private Optional<SwitchyardConfig> config = Optional.empty();
     private Dispatcher dispatcher;
     private NodeReporter reporter;
+    private OutboxRelay relay;
 
     @Override
     public void init(Config.Scope scope) {
@@ -87,6 +89,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
             startCapture(factory, dispatcher.capture(), reporter);
             // R-SML-3, D-184
             SessionRowListener.register(factory, dispatcher);
+            if (dispatcher.outbox().durable()) {
+                relay = OutboxRelay.start(factory, dispatcher);
+            }
         }
     }
 
@@ -139,6 +144,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     public void close() {
         if (reporter != null) {
             reporter.close();
+        }
+        if (relay != null) {
+            relay.close();
         }
     }
 

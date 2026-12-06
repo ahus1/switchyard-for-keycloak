@@ -13,10 +13,11 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-292 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, and the capture path writes entries; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
-The two options are in the reference page; their release-notes line comes with T-293, once the relay sends the entries that the capture path now writes.
-The rubber-duck review of T-292 found one gap for the maintainer to decide on: a batch whose lock wait timed out writes its entries without the lock, so a later send that takes the lock before that write commits doesn't see them and goes first; a snapshot entry is safe, as the relay reads the state again, but a sealed terminal item then arrives late, which errs on the side of security; T-293's relay reads every claimed user and session again after the terminal items, which narrows it to a late `USER_LOGOUT`, a candidate for a limitation `L-46`.
-Next: T-293.
+T-289 to T-293 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
+A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
+The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
+Next: T-294.
 
 ## Phase A: investigations
 
@@ -41,7 +42,7 @@ Next: T-293.
   Done when: the plan's `CaptureContextTest` cases pass; a rubber-duck review finds no ordering gap.
   Prerequisites: T-291.
 
-- [ ] **T-293 The outbox relay.**
+- [x] **T-293 The outbox relay.**
   `OutboxRelay` on a timer: claims one entity's entries without waiting, takes the guard's lock, reads the current state, a missing entity as a removal or a sign-out, adds the terminal items, sends to the proxy, and deletes, retries with backoff or dead-letters; readiness of the proxy; dead-letter time and `422` (`R-SPI-73` to `R-SPI-75`, `R-SPI-77` to `R-SPI-83`, `D-302`, `D-303`).
   Done when: `OutboxRelayTest` and `OutboxTimingTest` pass; a rubber-duck review finds no ordering gap.
   Prerequisites: T-292.

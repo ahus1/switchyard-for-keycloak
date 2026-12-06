@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.spi.capture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.keycloak.switchyard.spi.capture.OutboxRelayFixture.items;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.keycloak.models.UserModel;
+import org.keycloak.switchyard.common.SessionLogout;
+import org.keycloak.switchyard.common.SessionSync;
+import org.keycloak.switchyard.common.SingleUsePut;
+import org.keycloak.switchyard.common.SingleUseRemove;
+import org.keycloak.switchyard.common.SwitchyardBatch;
+import org.keycloak.switchyard.common.SwitchyardPayload;
+import org.keycloak.switchyard.common.UserDelete;
+import org.keycloak.switchyard.common.UserLogout;
+import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.outbox.OutboxEntry;
+import org.keycloak.switchyard.spi.outbox.OwnerKeys;
+
+/**
+ * The relay sends an entity's entries in one batch under the lock, with the state read at the send, and deletes them only after the
+ * proxy acknowledged it (R-SPI-73 … R-SPI-75, R-SPI-77 … R-SPI-79).
+ */
+class OutboxRelayTest {
+
+    private OutboxRelayFixture fixture;
+
+    @BeforeEach
+    void start() throws IOException {
+        fixture = new OutboxRelayFixture(Duration.ofMillis(400), Duration.ofHours(1));
+    }
+
+    @AfterEach
+    void stop() {
+        fixture.close();
+    }
+
+    // R-SPI-74, R-SPI-77: one send for the session's and its user's entries, user first, the state read now
+    @Test
+    void sessionAndItsUserGoInOneBatchUserFirst() throws IOException {
+        UserModel alice = fixture.user("user-1");
+        fixture.write(upsert("user-1", "stale"),
+                sessionOf("session-1", "user-1"));
+        fixture.session("session-1", alice);
+
+        fixture.relay.round();
+
+        assertEquals(1, fixture.bodies.size());
+        SwitchyardBatch batch = fixture.batches().getFirst();
+        List<SwitchyardPayload> items = items(batch);
+        assertEquals("name-of-user-1", assertInstanceOf(UserUpsert.class, items.get(0)).username(), "read at the send, not the captured state");
+        assertEquals("session-1", assertInstanceOf(SessionSync.class, items.get(1)).sessionId());
+        assertEquals(2, items.size());
+        assertNull(batch.resync());
+        assertNull(batch.unguarded());
+        assertEquals(List.of(List.of("user-1")), fixture.lockedUsers);
+        assertEquals(List.of(List.of("session-1")), fixture.lockedSessions);
+        assertTrue(fixture.outbox.entries.isEmpty(), "deleted after the acknowledgement");
+    }
+
+    // R-SPI-74: a user without an entry of its own is not sent with its session
+    @Test
+    void sessionWithoutAUserEntryIsSentAlone() throws IOException {
+        fixture.session("session-1", fixture.user("user-1"));
+        fixture.write(sessionOf("session-1", "user-1"));
+
+        fixture.relay.round();
+
+        List<SwitchyardPayload> items = items(fixture.batches().getFirst());
+        assertEquals(1, items.size());
+        assertInstanceOf(SessionSync.class, items.getFirst());
+        assertEquals(List.of(List.of("user-1")), fixture.lockedUsers, "the session's user is locked, as the capture's guard does");
+    }
+
+    // R-SPI-78: a missing user is a removal, a missing session a sign-out
+    @Test
+    void missingEntitiesAreARemovalAndASignOut() throws IOException {
+        fixture.write(upsert("user-gone", "gone"),
+                sessionOf("session-gone", "user-gone"));
+
+        fixture.relay.round();
+
+        assertEquals(List.of(new UserDelete("user-gone"), new SessionLogout("session-gone", "user-gone", null)),
+                items(fixture.batches().getFirst()));
+        assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    // R-SPI-77: the entries stay until the proxy acknowledges the send
+    @Test
+    void entriesStayUntilTheProxyAcknowledges() throws IOException {
+        fixture.session("session-1", fixture.user("user-1"));
+        fixture.write(sessionOf("session-1", "user-1"));
+        fixture.status.set(503);
+
+        fixture.relay.round();
+
+        OutboxEntry entry = fixture.outbox.entries.values().iterator().next();
+        assertEquals(1, entry.attempts());
+        assertTrue(entry.lastError().contains("503"), entry.lastError());
+        assertEquals(1, fixture.bodies.size(), "the round does not send the entry again before its next attempt");
+
+        fixture.status.set(204);
+        fixture.clock.addAndGet(100);
+        fixture.relay.round();
+
+        assertEquals(2, fixture.bodies.size());
+        assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    // R-SPI-75: a sign-out kept sealed in its entry reaches the proxy after the node restarted, with the same item key
+    @Test
+    void signOutInTheEntryIsSentAfterARestart() throws IOException {
+        Dispatcher before = fixture.dispatcher(Duration.ofMillis(400), Duration.ofHours(1));
+        fixture.write(before, new SessionLogout("session-1", "user-1", Boolean.TRUE));
+
+        fixture.relay.round();
+
+        SwitchyardBatch batch = fixture.batches().getFirst();
+        assertEquals(List.of(new SessionLogout("session-1", "user-1", Boolean.TRUE)), items(batch));
+        assertEquals(List.of("session-1"), batch.sessionIds());
+        assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    // R-SPI-74: the user's current state goes before a terminal item of the user, which the destination needs the user for
+    @Test
+    void userTerminalItemFollowsTheUsersCurrentState() throws IOException {
+        UserModel alice = fixture.user("user-1");
+        fixture.write(new UserLogout("user-1"));
+        fixture.session("session-new", alice);
+
+        fixture.relay.round();
+
+        List<SwitchyardPayload> items = items(fixture.batches().getFirst());
+        assertInstanceOf(UserUpsert.class, items.get(0));
+        assertEquals(new UserLogout("user-1"), items.get(1));
+        assertEquals(2, items.size(), "the user's sessions are not sent again");
+    }
+
+    // R-SPI-73: the terminal items go in the order of their captures, though a retry made the earlier one due later
+    @Test
+    void terminalItemsKeepTheOrderOfTheirCaptures() throws IOException {
+        fixture.write(new SingleUsePut("code-1", null, Map.of()));
+        String put = fixture.outbox.entries.keySet().iterator().next();
+        fixture.clock.addAndGet(1);
+        fixture.write(new SingleUseRemove("code-1"));
+        fixture.outbox.retryLater(null, List.of(put), Instant.ofEpochMilli(fixture.clock.get() + 50), "failed");
+        fixture.clock.addAndGet(100);
+
+        fixture.relay.round();
+
+        assertEquals(List.of(new SingleUsePut("code-1", null, Map.of()), new SingleUseRemove("code-1")), items(fixture.batches().getFirst()));
+    }
+
+    // R-SPI-78: a user removed since leaves no item that needs the user, which the destination may never have had
+    @Test
+    void removedUserDropsTheItemsThatNeedIt() throws IOException {
+        fixture.write(new UserLogout("user-gone"));
+
+        fixture.relay.round();
+
+        assertEquals(List.of(new UserDelete("user-gone")), items(fixture.batches().getFirst()));
+        assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    // R-SPI-74: a session waits while another node holds its user's entry, so it does not reach the destination before its user
+    @Test
+    void sessionWaitsWhileAnotherNodeSendsItsUser() throws IOException {
+        fixture.session("session-1", fixture.user("user-1"));
+        fixture.write(upsert("user-1", "stale"));
+        fixture.clock.addAndGet(1);
+        fixture.write(sessionOf("session-1", "user-1"));
+        String userEntry = fixture.outbox.entries.values().stream().filter(e -> e.ownerKey().equals(OwnerKeys.user("user-1")))
+                .findFirst().orElseThrow().id();
+        fixture.outbox.heldElsewhere.add(userEntry);
+
+        assertEquals(OutboxRelay.Result.BUSY, fixture.relay.relayOne());
+
+        assertTrue(fixture.bodies.isEmpty());
+        OutboxEntry session = fixture.outbox.entries.values().stream().filter(e -> !e.id().equals(userEntry)).findFirst().orElseThrow();
+        assertTrue(session.lastError().contains("waits"), session.lastError());
+        assertEquals(Instant.ofEpochMilli(fixture.clock.get() + 100), session.nextAttemptAt());
+
+        fixture.outbox.heldElsewhere.clear();
+        fixture.clock.addAndGet(100);
+        fixture.relay.round();
+        List<SwitchyardPayload> items = items(fixture.batches().getFirst());
+        assertInstanceOf(UserUpsert.class, items.get(0));
+        assertInstanceOf(SessionSync.class, items.get(1));
+        assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    // R-SPI-77: the send timeout bounds the whole exchange, so a proxy that holds back its body does not keep the locks
+    @Test
+    void sendTimeoutCoversTheResponseBody() throws IOException {
+        fixture.session("session-1", fixture.user("user-1"));
+        fixture.write(sessionOf("session-1", "user-1"));
+        fixture.bodyDelayMillis.set(2000);
+
+        long start = System.nanoTime();
+        assertEquals(OutboxRelay.Result.UNREACHABLE, fixture.relay.relayOne());
+
+        assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofMillis(1500)) < 0, "ended within the send timeout");
+        assertEquals(1, fixture.outbox.entries.values().iterator().next().attempts());
+    }
+
+    // R-SPI-77: the lock is retried with a new claim; past half of the send timeout the entity waits for a later round
+    @Test
+    void lockHeldPastHalfTheSendTimeoutPostponesTheEntity() throws IOException {
+        fixture.session("session-1", fixture.user("user-1"));
+        fixture.write(sessionOf("session-1", "user-1"));
+        fixture.lockFailures.set(Integer.MAX_VALUE);
+
+        assertEquals(OutboxRelay.Result.BUSY, fixture.relay.relayOne());
+
+        assertTrue(fixture.lockedUsers.size() > 1, "retried");
+        assertTrue(fixture.bodies.isEmpty());
+        OutboxEntry entry = fixture.outbox.entries.values().iterator().next();
+        assertEquals(1, entry.attempts());
+        assertEquals(Instant.ofEpochMilli(fixture.clock.get() + 100), entry.nextAttemptAt());
+
+        fixture.lockFailures.set(0);
+        fixture.relay.round();
+        assertTrue(fixture.bodies.isEmpty(), "not due yet");
+    }
+
+    static UserUpsert upsert(String userId, String username) {
+        return new UserUpsert(userId, username, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null);
+    }
+
+    static SessionSync sessionOf(String sessionId, String userId) {
+        return new SessionSync(sessionId, userId, null, null, null, null, null, null, null, Map.of(), List.of(), null);
+    }
+}

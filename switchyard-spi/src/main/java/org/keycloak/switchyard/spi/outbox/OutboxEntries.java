@@ -37,8 +37,12 @@ public final class OutboxEntries {
     public record Snapshot(String userId, String sessionId, Boolean offline) {
     }
 
-    /** The payload of an entry that holds an item, which the relay sends in a batch with these header fields. */
-    public record Sealed(int schemaVersion, String realm, String sourceVersion, String keyId, SwitchyardItem item) {
+    /**
+     * The payload of an entry that holds an item, which the relay sends in a batch with these header fields; the capture's time and the
+     * item's index in its batch order the items of an entity, whose entries a retry can make due in another order.
+     */
+    public record Sealed(int schemaVersion, String realm, String sourceVersion, String keyId, SwitchyardItem item, Long capturedAt,
+            Integer index) {
     }
 
     /** The trace context and the reason of the first failure. */
@@ -91,7 +95,8 @@ public final class OutboxEntries {
                 default -> {
                     SwitchyardItem sealed = batch.items().get(i);
                     entries.add(new OutboxEntry.New(realmId, owner.key(), owner.container(), sealed.type(),
-                            json(new Sealed(batch.schemaVersion(), batch.realm(), batch.sourceVersion(), batch.keyId(), sealed)), meta, nextAttemptAt,
+                            json(new Sealed(batch.schemaVersion(), batch.realm(), batch.sourceVersion(), batch.keyId(), sealed,
+                                    nextAttemptAt.toEpochMilli(), i)), meta, nextAttemptAt,
                             reason));
                 }
             }
@@ -125,6 +130,36 @@ public final class OutboxEntries {
 
     private static String container(String userId) {
         return userId == null ? null : OwnerKeys.user(userId);
+    }
+
+    /** The payload of a snapshot entry. */
+    public static Snapshot snapshot(String payload) {
+        return read(payload, Snapshot.class);
+    }
+
+    /** The payload of an entry that holds an item. */
+    public static Sealed sealed(String payload) {
+        return read(payload, Sealed.class);
+    }
+
+    /** The metadata of an entry, or none when it is absent or unreadable. */
+    public static Metadata metadata(String metadata) {
+        if (metadata == null || metadata.isBlank()) {
+            return new Metadata(null, null);
+        }
+        try {
+            return MAPPER.readValue(metadata, Metadata.class);
+        } catch (JsonProcessingException e) {
+            return new Metadata(null, null);
+        }
+    }
+
+    private static <T> T read(String payload, Class<T> type) {
+        try {
+            return MAPPER.readValue(payload, type);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("the entry's payload is not a " + type.getSimpleName() + ": " + e.getOriginalMessage(), e);
+        }
     }
 
     private static String json(Object value) {
