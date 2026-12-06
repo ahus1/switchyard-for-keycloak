@@ -491,6 +491,16 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         }
     }
 
+    /** Stops {@code GREEN} and starts it again on its database as it is, without a clone, as a restart of its node does. */
+    public KeycloakNode restartGreen() {
+        if (greenNode == null) {
+            throw new IllegalStateException("GREEN does not run");
+        }
+        stopGreen();
+        greenNode = startKeycloak("GREEN", "GREEN", "kc-green", greenImage, "db-green", false, Map.of());
+        return greenNode;
+    }
+
     /** Stops {@code GREEN}; its database stays until the next clone. */
     public void stopGreen() {
         if (greenNode != null) {

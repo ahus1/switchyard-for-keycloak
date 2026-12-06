@@ -13,7 +13,7 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-300 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+T-289 to T-301 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and `OutboxIT` shows `NoOutbox` on a `BLUE` of 26.6.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
@@ -28,7 +28,16 @@ A dropped batch, given up or failed to spill, still logs its resync request, and
 `CutoverCheck` refuses a cutover with `OUTBOX_NOT_EMPTY` per cluster whose reachable report counts an entry, a forced one too, and the closing step waits with the same code; an outbox that is not reported, on 26.6, before the first read or of an unreachable cluster, blocks nothing; `CaptureMonitor` hands its reports to `CutoverRun` at start, as routing may not import ingestion; the status shows `targets.<cluster>.capture.outbox`.
 `AdviceTest`, `CutoverTest` and `StatusTest` cover it, as there is no `CutoverCheckTest` or `StatusResponseTest`.
 The preflight check's `OUTBOX` is `OK` with a detail per cluster whose Keycloak version is known, 26.7 and later writing entries, so the status page leaves it out.
-Next: T-301.
+`OutboxIT` shows the outbox end to end, with three deviations from T-301's text.
+The proxy never answers `422` on the proxy's route, so the IT dead-letters an entry whose payload it damages in the database, the relay's path for an unreadable entry; the unit tests keep the `422`.
+No `CloneIT` exists, and a clone of `BLUE` on 26.6 has no outbox table, so the IT writes an entry of `BLUE`'s kind into `GREEN`'s database and restarts `GREEN` on it with `SwitchyardEnvironment.restartGreen()`.
+`A-86` stays verified by T-290's spike by hand, as an image of `GREEN` with the shared signals feature costs the verify too much; the plan's mapping names `OutboxIT` for it.
+Each login leaves two entries of its session, the login's and the token's that waits behind it, so the IT counts entries by entity.
+A pause of the proxy that a node report waits out makes the node's clock look behind until its next report, up to a minute, which refuses a cutover with `CLOCK_DIFFERS`; the IT waits for the clocks to agree before it ends.
+Older ITs assumed a `BLUE` that only logs a batch it can't send, which fails the upgrade paths from 26.7: `GuardIT` finds the guard's outbox line on 26.7 and later and waits for the session on `GREEN`, `ResyncIT`'s test of the logged resync request runs only on 26.6, and `awaitDelivered` also waits for empty outboxes and for the proxy's count of them.
+The proxy learns a node's outbox from its reports, which the relay refreshes every ten seconds, so a cutover right after the outbox empties can still be refused with `OUTBOX_NOT_EMPTY`.
+The full verify takes 8:18 with `OutboxIT`'s 2:22, above the budget of 7:30.
+Next: T-302.
 
 ## Phase A: investigations
 
@@ -97,7 +106,7 @@ Next: T-301.
 
 ## Phase D: Part A end to end
 
-- [ ] **T-301 The outbox end to end.**
+- [x] **T-301 The outbox end to end.**
   `OutboxIT`: the proxy paused, a login on `GREEN` leaves entries and one on `BLUE` only a log; the proxy unpaused, the session works on the other cluster; a `422` dead-letters, a later change still goes through, the administrator requeues and removes; `SLEEPING` purges; the span links.
   `CloneIT` gains a clone taken while recording, which purges the other kind at start.
   Done when: the ITs pass, and `dev/ci.sh upgrade-paths` stays green.
@@ -112,7 +121,7 @@ Next: T-301.
 
 - [ ] **T-303 Direct sending.**
   `Dispatcher` sends to the other cluster's apply endpoint on the route `direct`, with `Switchyard-Apply-By`; a failure without an answer sets the next attempt after the `Apply-By` plus the margin; a failure never goes to the proxy; the relay sends to the route's destination, the other cluster ready by its capture report (`R-SPI-88` to `R-SPI-91`).
-  Done when: `DispatcherTest` and the direct cases of `OutboxRelayTest` pass.
+  Done when: `DispatcherTest` and the direct cases of `OutboxRelayTest` pass, against a fake endpoint, with each answer on both routes: `204` and `202`, `422`, `409` `apply_retry`, a `5xx`, the fence's refusal past `Apply-By`, an answer held past the dispatch timeout and a refused connection.
   Prerequisites: T-302.
 
 ## Phase F: Part B in the proxy and end to end
@@ -133,7 +142,7 @@ Next: T-301.
   Prerequisites: T-304.
 
 - [ ] **T-307 Direct sending end to end.**
-  `DirectRouteIT`: the route chosen, sessions replicate without the proxy; a delayed apply past `Apply-By` is refused and its entry sent later; a drain and a rollback with the direct route.
+  `DirectRouteIT`: the route chosen, sessions replicate without the proxy; the other cluster's container paused, a login leaves entries, and once it runs again they are sent and nothing went to the proxy; a drain and a rollback with the direct route.
   Done when: the IT passes.
   Prerequisites: T-303 to T-306.
 

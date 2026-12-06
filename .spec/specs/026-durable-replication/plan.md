@@ -152,9 +152,9 @@ The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 | `R-SPI-72`, `R-SPI-76`, `R-SPI-84` | `CaptureContextTest` (entries on failure, timeout, rejection and lock timeout, the check of pending owners including a session's user, a failed write logs); `OutboxIT` step 1 (the proxy paused, a login leaves entries on `GREEN` and only a log on `BLUE`) |
 | `R-SPI-73`, `R-SPI-74`, `R-SPI-77`, `R-SPI-78`, `R-SPI-79` | `OutboxRelayTest` (one send for the entity's entries, user first, a missing entity as a removal or a sign-out, deletes after the acknowledgement only); `OutboxIT` step 2 (the proxy back, the session works on the other cluster) |
 | `R-SPI-75` | `OutboxRelayTest` (a sign-out stored in the row reaches the target after a restart of the node) |
-| `R-SPI-80`, `R-SPI-81`, `R-SPI-82`, `R-SPI-83` | `OutboxTimingTest` (backoff, the time restarts, `422` at once); `OutboxIT` step 3 (a dead letter, a later change still sent) |
+| `R-SPI-80`, `R-SPI-81`, `R-SPI-82`, `R-SPI-83` | `OutboxTimingTest` (backoff, the time restarts, `422` at once); `OutboxRelayTest` (each answer of a fake destination on both routes: `204` and `202` delete, `422` dead-letters, `409` `apply_retry`, a `5xx`, the fence's refusal and no answer keep the entries for a later attempt); `OutboxIT` step 3 (a dead letter, a later change still sent) |
 | `R-SPI-85`, `R-SPI-86`, `R-SPI-87` | `OutboxIT` step 4 (`SLEEPING` purges); `CloneIT` (a clone started while recording purges the other kind) |
-| `R-SPI-88` to `R-SPI-92` | `DirectRouteIT` (sessions replicate without the proxy; a delayed apply past `Apply-By` is refused and the entry sent later; no send to the proxy after a failure); `DispatcherTest` (header, target by route) |
+| `R-SPI-88` to `R-SPI-92` | `DirectRouteIT` (sessions replicate without the proxy; the other cluster paused, a login leaves entries that are sent once it runs again, and nothing goes to the proxy); `DispatcherTest` against a fake apply endpoint (header, target by route, an answer held past the dispatch timeout sets the next attempt after the `Apply-By` plus the margin, a failure never goes to the proxy) |
 | `R-APL-32` | `ApplyResourceTest` (`409` for a model exception, `422` for a duplicate) |
 | `R-APL-33` | `OutboxResourceTest` (list without payloads, requeue, remove, the role); `OutboxIT` step 3 |
 | `R-RSY-11`, `R-DLV-20` | `DelivererTest` (an expired batch asks for an outbox resync); `ResyncResourceTest` |
@@ -166,7 +166,7 @@ The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 | `R-SBX-28` | `dev/ci.sh lint` (shellcheck); the scripts run against the sandbox once, by hand, as the other scripts were |
 | Upgrade from 26.6 | The default test environment, `BLUE` on 26.6 and `GREEN` on 26.8: `OutboxIT` shows `BLUE` logging and `GREEN` writing entries; `dev/ci.sh upgrade-paths` stays green without a new case |
 
-The ITs run in the default environment with PostgreSQL, `BLUE` on 26.6 and `GREEN` on 26.8, as the other ITs do; a test that needs the proxy unreachable pauses its container, as `CaptureIT` does, and only if a pause can't produce the case, such as a refused connection, uses a Toxiproxy relay, as `startWithRelayToGreen` does (`D-231`); `DirectRouteIT` uses the apply's test hook for a delay, as `GuardIT` does.
+The ITs run in the default environment with PostgreSQL, `BLUE` on 26.6 and `GREEN` on 26.8, as the other ITs do; a test that needs the proxy unreachable pauses its container, as `CaptureIT` does, and only if a pause can't produce the case, such as a refused connection, uses a Toxiproxy relay, as `startWithRelayToGreen` does (`D-231`); `DirectRouteIT` pauses the other cluster's container, as `OutboxIT` pauses the proxy; the answers of the destination, the fence's refusal past `Apply-By` among them, are tested against a fake endpoint in the unit tests, which reach each case faster and surely, so the ITs only show that sending stops and resumes on each route.
 
 ## Documents to update
 
