@@ -22,11 +22,17 @@ The extension still compiles against Keycloak 26.6.4 and uses `OutboxEntryEntity
 
 ## Investigations first
 
-1. **Entity access**: a spike on 26.8.2 with PostgreSQL, `GREEN` in the default test environment, shows that the extension can insert, select with `UPGRADE_SKIPLOCKED`, update and delete rows of `OutboxEntryEntity` through the `EntityManager` of `JpaConnectionProvider`, from the guard's transaction and from a timer task.
+Results of T-289 and T-290, on `GREEN` 26.8.2 and `BLUE` 26.6.4 with PostgreSQL.
+
+1. **Entity access**: on 26.8.2 the extension inserts with `persist`, claims with `PESSIMISTIC_WRITE` and `UPGRADE_SKIPLOCKED`, updates and deletes with JPQL, through the `EntityManager` of `JpaConnectionProvider`, from `runJobInTransaction` and from a `TimerProvider` task.
+   A second claim while another transaction holds the row returns no row, within 3 to 6 ms.
+   On 26.6.4 the entity's class is missing (`ClassNotFoundException`), so the check by the class's presence chooses `NoOutbox`.
    26.7 needs no run of its own: its table and entity match 26.8.2's, except for a named query that the extension doesn't use.
-2. **Keycloak's drainer** (`A-86`): an IT with the shared signals feature on, so Keycloak's drainer and cleanup run, shows that rows of the extension's kind stay untouched.
-3. **Lock order**: a test with two nodes shows that a relay holding an entry's row and waiting for the entity's lock, and a capture holding the entity's lock and inserting an entry, do not deadlock, as an insert takes no lock on existing rows.
-4. **Session IDs**: the longest session ID of 26.6 to 26.8 fits `OWNER_ID` (64) with its prefix, or the plan hashes it.
+2. **Keycloak's drainer** (`A-86`): with the shared signals feature on, one round of its drainer moved a stale pending row of `ssf-push` to dead letter and purged a dead letter of `ssf-push` older than 30 days, and left pending, due and 31-day-old dead-letter rows of `switchyard:GREEN` untouched, also after the next round.
+3. **Lock order**: with two database sessions, a relay holding an entry's row `FOR UPDATE` and a capture taking the user's lock `NOWAIT`, the capture reads the pending entry and inserts a new one in 59 ms without waiting; the other way round, a relay's skip-locked claim followed by the user's lock `NOWAIT` fails at once while the capture holds that lock.
+   Neither side waits on the other, so no deadlock is possible; the relay leaves the entry for its next round.
+4. **IDs**: a session ID is 36 characters on 26.6 to 26.8 and a user's ID 36, so `session:<id>` and `user:<id>` fit `OWNER_ID` (64).
+   The ID of a federated user without import (`f:<provider>:<external ID>`) can be longer, and a hex SHA-256 with the `single-use:` prefix is 75, so neither fits; the row below hashes a key that doesn't fit.
 
 ## Design
 
@@ -48,11 +54,11 @@ The extension still compiles against Keycloak 26.6.4 and uses `OutboxEntryEntity
 |---|---|
 | `ENTRY_KIND` | `switchyard:BLUE` or `switchyard:GREEN` (`R-SPI-86`) |
 | `REALM_ID` | the realm |
-| `OWNER_ID` | `user:<id>`, `session:<id>`, `token:<id>`, `event:<id>` or `single-use:<SHA-256 of the key>` |
-| `CONTAINER_ID` | the user of a session (`R-SPI-74`) |
+| `OWNER_ID` | `user:<id>`, `session:<id>`, `token:<id>` or `event:<id>` when it fits 64 characters, otherwise the prefix, `#` and the base64url SHA-256 of the ID (43 characters); `single-use:<base64url SHA-256 of the key>` always (investigation 4) |
+| `CONTAINER_ID` | the owner key of a session's user, in the form of `OWNER_ID`, so the check of `R-SPI-74` compares the same values |
 | `CORRELATION_ID` | a random UUID, as the unique key spans kind, owner and correlation |
 | `ENTRY_TYPE` | `snapshot` or the item type of a terminal item |
-| `PAYLOAD` | `{}` for a snapshot, as the column is not null and Oracle stores an empty string as null; the sealed item and the header fields of its sealing for a terminal item (`R-SPI-75`) |
+| `PAYLOAD` | for a snapshot, the entity's IDs as JSON (a user's ID; a session's ID, offline flag and user's ID), as the owner key may be a hash and the column is not null; the sealed item and the header fields of its sealing for a terminal item (`R-SPI-75`) |
 | `METADATA` | the trace context and the reason of the first failure |
 | `STATUS` | `PENDING` or `DEAD_LETTER` |
 | `ATTEMPTS`, `NEXT_ATTEMPT_AT`, `LAST_ERROR`, `CREATED_AT` | as their names say |
