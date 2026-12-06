@@ -25,7 +25,10 @@ import java.util.function.LongSupplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
 import org.jboss.logging.Logger;
+import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
@@ -33,7 +36,9 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.GrantRevoke;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.common.SwitchyardItem;
@@ -58,6 +63,8 @@ public final class OutboxRelay implements AutoCloseable {
 
     static final String TASK_KEY = "switchyard-outbox-relay";
     static final long INTERVAL_MILLIS = 1000;
+    /** How often the relay reads the outbox's counts at most, for the capture report and the gauges (R-STA-28, R-MET-27). */
+    static final long SUMMARY_INTERVAL_MILLIS = 10_000;
     static final Duration FIRST_BACKOFF = Duration.ofMillis(100);
     static final Duration MAX_BACKOFF = Duration.ofMinutes(1);
     private static final int MAX_ENTITIES_PER_ROUND = 100;
@@ -89,6 +96,7 @@ public final class OutboxRelay implements AutoCloseable {
     // R-SPI-81, D-303: the time from which the relay found the proxy ready, or -1 while it was not
     private volatile long readySince = -1;
     private volatile long seenOutages = -1;
+    private long summaryReadAt = Long.MIN_VALUE;
 
     OutboxRelay(Dispatcher dispatcher, Transactions transactions, LongSupplier clock) {
         this.dispatcher = dispatcher;
@@ -128,7 +136,11 @@ public final class OutboxRelay implements AutoCloseable {
 
     /** Sends the due entries, one entity after the other, until none is due or the proxy stops answering (R-SPI-80). */
     void round() {
-        if (!dispatcher.outbox().durable() || !dispatcher.recording()) {
+        if (!dispatcher.outbox().durable()) {
+            return;
+        }
+        readSummary();
+        if (!dispatcher.recording()) {
             return;
         }
         for (int i = 0; i < MAX_ENTITIES_PER_ROUND; i++) {
@@ -140,6 +152,24 @@ public final class OutboxRelay implements AutoCloseable {
                 return;
             }
         }
+    }
+
+    /** Reads the outbox's counts if the last read is ten seconds old, also while the node sleeps (R-STA-28, R-MET-27). */
+    void readSummary() {
+        long now = clock.getAsLong();
+        if (summaryReadAt != Long.MIN_VALUE && now - summaryReadAt < SUMMARY_INTERVAL_MILLIS) {
+            return;
+        }
+        summaryReadAt = now;
+        AtomicReference<OutboxSummary> read = new AtomicReference<>();
+        try {
+            transactions.run(session -> read.set(dispatcher.outbox().summary(session)));
+        } catch (RuntimeException e) {
+            LOG.warnf("Cannot read the counts of the outbox, the capture report keeps the previous ones: %s", e.toString());
+            return;
+        }
+        dispatcher.capture().outboxSummary(read.get());
+        dispatcher.metrics().outboxSummary(read.get());
     }
 
     // R-SPI-80, R-SPI-81: an outage that another call saw between two checks restarts the time as well
@@ -168,8 +198,12 @@ public final class OutboxRelay implements AutoCloseable {
         AtomicReference<Result> result = new AtomicReference<>();
         long backoff = FIRST_LOCK_BACKOFF_MILLIS;
         while (true) {
+            Counts counts = new Counts();
             try {
-                transactions.run(session -> result.set(send(session, claimed, start + sendTimeout)));
+                transactions.run(session -> result.set(send(session, claimed, start + sendTimeout, counts)));
+                // R-MET-27: counted once the transaction committed
+                dispatcher.metrics().outboxSent(counts.sent);
+                dispatcher.metrics().outboxDeadLettered(counts.deadLettered);
                 return result.get();
             } catch (Guard.LockFailed e) {
                 // D-38: the failed lock ends the transaction, which releases the claim; investigation 3: neither side waits on the other
@@ -189,7 +223,13 @@ public final class OutboxRelay implements AutoCloseable {
         }
     }
 
-    private Result send(KeycloakSession session, AtomicReference<List<OutboxEntry>> claimedRef, long sendDeadline) {
+    /** The entries that a transaction of the relay sent and made dead letters. */
+    private static final class Counts {
+        int sent;
+        int deadLettered;
+    }
+
+    private Result send(KeycloakSession session, AtomicReference<List<OutboxEntry>> claimedRef, long sendDeadline, Counts counts) {
         Outbox outbox = dispatcher.outbox();
         long now = clock.getAsLong();
         List<OutboxEntry> all = outbox.claim(session, Instant.ofEpochMilli(now));
@@ -202,7 +242,7 @@ public final class OutboxRelay implements AutoCloseable {
         claimedRef.set(claimed);
         Claim claim = Claim.of(claimed);
         if (!claim.unreadable.isEmpty()) {
-            deadLetter(session, new ArrayList<>(claim.unreadable.keySet()), claim.unreadable::get);
+            deadLetter(session, new ArrayList<>(claim.unreadable.keySet()), claim.unreadable::get, counts);
         }
         Guard.Rows rows = dispatcher.guard().lock(session, claim.lockedUsers(), claim.lockedSessions());
         RealmModel realm = session.realms().getRealm(realmId);
@@ -232,7 +272,7 @@ public final class OutboxRelay implements AutoCloseable {
             }
         }
         if (!unopened.isEmpty()) {
-            deadLetter(session, new ArrayList<>(unopened.keySet()), unopened::get);
+            deadLetter(session, new ArrayList<>(unopened.keySet()), unopened::get, counts);
         }
         sent.addAll(claim.snapshots.keySet());
         if (sent.isEmpty()) {
@@ -249,27 +289,38 @@ public final class OutboxRelay implements AutoCloseable {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
-        long remaining = sendDeadline - System.nanoTime();
-        // R-SPI-77: the locks last no longer than the send timeout, so reading past it leaves the send to a later attempt
-        Dispatcher.Relayed relayed = remaining <= 0
-                ? new Dispatcher.Relayed(0, "reading the state took the whole outbox send timeout")
-                : dispatcher.relay(body, Duration.ofNanos(remaining));
-        if (relayed.acknowledged()) {
-            outbox.complete(session, ids(sent));
-            LOG.debugf("Relayed %s for %d outbox entries", summary, sent.size());
-            return Result.SENT;
+        Span span = Tracing.startRelay(session, sent.stream().map(entry -> OutboxEntries.metadata(entry.metadata()).traceparent()).toList());
+        try (Scope ignored = span.makeCurrent()) {
+            ClusterName source = dispatcher.config().cluster();
+            Tracing.describe(span, batchId, realm.getName(), source, source.peer(), Version.VERSION, batch.items(), !rows.isEmpty());
+            long remaining = sendDeadline - System.nanoTime();
+            // R-SPI-77: the locks last no longer than the send timeout, so reading past it leaves the send to a later attempt
+            Dispatcher.Relayed relayed = remaining <= 0
+                    ? new Dispatcher.Relayed(0, "reading the state took the whole outbox send timeout")
+                    : dispatcher.relay(body, Duration.ofNanos(remaining));
+            if (relayed.acknowledged()) {
+                outbox.complete(session, ids(sent));
+                counts.sent += sent.size();
+                Tracing.outcome(span, "sent");
+                LOG.debugf("Relayed %s for %d outbox entries", summary, sent.size());
+                return Result.SENT;
+            }
+            // R-SPI-82: a 422 does not change with a retry
+            if (relayed.status() == 422) {
+                deadLetter(session, sent, entry -> relayed.reason(), counts);
+                Tracing.outcome(span, "rejected");
+                return Result.DEAD_LETTERED;
+            }
+            LOG.debugf("Relaying %s failed: %s", summary, relayed.reason());
+            Tracing.outcome(span, "failed");
+            return retry(session, sent, relayed, counts);
+        } finally {
+            span.end();
         }
-        // R-SPI-82: a 422 does not change with a retry
-        if (relayed.status() == 422) {
-            deadLetter(session, sent, entry -> relayed.reason());
-            return Result.DEAD_LETTERED;
-        }
-        LOG.debugf("Relaying %s failed: %s", summary, relayed.reason());
-        return retry(session, sent, relayed);
     }
 
     // R-SPI-80, R-SPI-81: without an answer the proxy is not ready, which restarts the time; with one, an entry past the time is a dead letter
-    private Result retry(KeycloakSession session, List<OutboxEntry> sent, Dispatcher.Relayed relayed) {
+    private Result retry(KeycloakSession session, List<OutboxEntry> sent, Dispatcher.Relayed relayed, Counts counts) {
         long now = clock.getAsLong();
         int attempts = sent.stream().mapToInt(OutboxEntry::attempts).max().orElse(0);
         Instant next = Instant.ofEpochMilli(now + backoff(attempts).toMillis());
@@ -291,7 +342,7 @@ public final class OutboxRelay implements AutoCloseable {
                 .toList();
         List<OutboxEntry> retried = sent.stream().filter(entry -> !expired.contains(entry)).toList();
         if (!expired.isEmpty()) {
-            deadLetter(session, expired, entry -> "kept failing for " + dispatcher.config().outboxMaxRetryTime() + ": " + relayed.reason());
+            deadLetter(session, expired, entry -> "kept failing for " + dispatcher.config().outboxMaxRetryTime() + ": " + relayed.reason(), counts);
         }
         if (!retried.isEmpty()) {
             dispatcher.outbox().retryLater(session, ids(retried), next, relayed.reason());
@@ -381,7 +432,8 @@ public final class OutboxRelay implements AutoCloseable {
         return item instanceof UserLogout || item instanceof GrantRevoke || item instanceof UserSessions;
     }
 
-    private void deadLetter(KeycloakSession session, List<OutboxEntry> entries, Function<OutboxEntry, String> reason) {
+    private void deadLetter(KeycloakSession session, List<OutboxEntry> entries, Function<OutboxEntry, String> reason, Counts counts) {
+        counts.deadLettered += entries.size();
         for (OutboxEntry entry : entries) {
             String why = reason.apply(entry);
             dispatcher.outbox().deadLetter(session, List.of(entry.id()), why);

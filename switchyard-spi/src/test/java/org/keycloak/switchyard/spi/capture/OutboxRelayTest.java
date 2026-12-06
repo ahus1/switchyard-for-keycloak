@@ -13,10 +13,16 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.sdk.trace.data.LinkData;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.models.UserModel;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -26,6 +32,7 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 
@@ -45,6 +52,67 @@ class OutboxRelayTest {
     @AfterEach
     void stop() {
         fixture.close();
+    }
+
+    // R-STA-28, R-MET-27: the counts reach the capture report at most every ten seconds, also while the node sleeps and sends nothing
+    @Test
+    void countsAreReadAtMostEveryTenSecondsAlsoAsleep() {
+        fixture.dispatcher.capture().update(null);
+        fixture.write(upsert("user-1", "stale"));
+        assertNull(fixture.dispatcher.capture().report().outbox(), "not read yet");
+
+        fixture.relay.round();
+        fixture.write(upsert("user-2", "stale"));
+        fixture.relay.round();
+
+        assertEquals(new OutboxSummary(1, 0, 1_000_000L), fixture.dispatcher.capture().report().outbox());
+        assertEquals(1, fixture.outbox.summaryReads.get());
+        assertTrue(fixture.bodies.isEmpty(), "a sleeping node sends nothing");
+
+        fixture.clock.addAndGet(OutboxRelay.SUMMARY_INTERVAL_MILLIS);
+        fixture.relay.round();
+        assertEquals(2, fixture.dispatcher.capture().report().outbox().pending());
+        assertEquals(2, fixture.outbox.summaryReads.get());
+    }
+
+    // R-MET-27: the entries sent and the dead letters count once the relay's transaction commits
+    @Test
+    void countsSentAndDeadLetteredEntries() {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        fixture.dispatcher.metrics(SwitchyardMetrics.of(registry));
+        fixture.user("user-1");
+        fixture.write(upsert("user-1", "stale"));
+        fixture.write(upsert("user-1", "staler"));
+        fixture.relay.round();
+        fixture.status.set(422);
+        fixture.write(upsert("user-1", "stale"));
+        fixture.relay.round();
+
+        assertEquals(2, registry.get("switchyard.outbox.sent").counter().count());
+        assertEquals(1, registry.get("switchyard.outbox.dead.lettered").counter().count());
+    }
+
+    // R-TRC-9: the relay's span starts a trace and links to the traces of up to ten of its entries
+    @Test
+    void relaySpanLinksToTheTracesOfItsEntries() {
+        fixture.user("user-1");
+        for (int i = 0; i < 12; i++) {
+            fixture.traceparent = "00-0af7651916cd43dd8448eb211c8031%02d-b7ad6b7169203331-01".formatted(i);
+            fixture.write(upsert("user-1", "stale"));
+        }
+        fixture.traceparent = null;
+        fixture.write(upsert("user-1", "stale"));
+
+        fixture.relay.round();
+
+        assertEquals(1, fixture.bodies.size());
+        SpanData span = fixture.spans.stream().filter(s -> s.getName().equals(Tracing.RELAY_SPAN)).findFirst().orElseThrow();
+        assertEquals(SpanContext.getInvalid(), span.getParentSpanContext());
+        List<String> linked = span.getLinks().stream().map(LinkData::getSpanContext).map(SpanContext::getTraceId).toList();
+        assertEquals(Tracing.MAX_LINKS, linked.size());
+        assertTrue(linked.stream().allMatch(id -> id.startsWith("0af7651916cd43dd8448eb211c8031")), linked.toString());
+        assertEquals("sent", span.getAttributes().asMap().entrySet().stream()
+                .filter(e -> e.getKey().getKey().equals("switchyard.outcome")).findFirst().orElseThrow().getValue());
     }
 
     // R-SPI-74, R-SPI-77: one send for the session's and its user's entries, user first, the state read now
