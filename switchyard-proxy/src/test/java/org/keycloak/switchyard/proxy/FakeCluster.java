@@ -27,6 +27,9 @@ public final class FakeCluster {
     /** The capture endpoint answers once this completes. */
     public volatile CompletableFuture<Void> hold = CompletableFuture.completedFuture(null);
     public final List<CaptureState> posts = new CopyOnWriteArrayList<>();
+    /** The route of the record, as the extension keeps it, and the route of each post, empty when the body had none. */
+    public volatile String route = "proxy";
+    public final List<String> routePosts = new CopyOnWriteArrayList<>();
     public final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
     public volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
 
@@ -67,14 +70,17 @@ public final class FakeCluster {
                     return;
                 }
                 if (request.method().name().equals("POST")) {
-                    CaptureState posted = CaptureState.valueOf(body.toJsonObject().getString("state"));
-                    posts.add(posted);
+                    var posted = body.toJsonObject();
+                    CaptureState postedState = CaptureState.valueOf(posted.getString("state"));
+                    posts.add(postedState);
+                    routePosts.add(posted.getString("route", ""));
                     if (acceptsCapture) {
-                        state = posted;
+                        state = postedState;
                         stored = true;
+                        route = posted.getString("route", route);
                     }
                 }
-                String record = stored ? "{\"state\":\"" + state + "\",\"storedAt\":1}" : "{\"state\":\"" + state + "\"}";
+                String record = stored ? "{\"state\":\"" + state + "\",\"storedAt\":1,\"route\":\"" + route + "\"}" : "{\"state\":\"" + state + "\"}";
                 String answer = "{\"cluster\":\"" + name + "\",\"record\":" + record + ",\"stored\":" + stored
                         + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000" + outbox + "}";
                 hold.thenRun(() -> request.response().putHeader("Content-Type", "application/json").end(answer));

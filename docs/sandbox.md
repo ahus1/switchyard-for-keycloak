@@ -120,6 +120,9 @@ Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy'
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
   The proxy refuses with `409` while the mode is draining.
 - `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
+- `dev/route.sh <direct|proxy>` chooses the route of replication through the proxy: `proxy`, the default, or `direct`, where the nodes send to the other cluster without the proxy.
+  The proxy accepts `direct` only while both clusters are ready and every node reaches the other cluster; otherwise it refuses with `409`, `ROUTE_NOT_READY` and the nodes that do not.
+  `dev/status.sh` shows the chosen `route` and the route of each node.
 - `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`; purge only as the [operations guide](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) says, for example for a `GREEN` that is down before you type `rebuild-green`.
   The proxy refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
 - `dev/outbox.sh <cluster> list|requeue|remove [id...]` lists, requeues or removes the [outbox entries](reference.md#endpoints-of-the-extension) of `BLUE` or `GREEN` in the sandbox's realm, logging in as the sandbox's administrator; without IDs, `requeue` and `remove` take every dead letter, and `OUTBOX_REALM` names another realm.

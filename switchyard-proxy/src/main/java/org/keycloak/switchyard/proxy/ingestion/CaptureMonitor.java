@@ -216,7 +216,8 @@ public class CaptureMonitor {
     private boolean due(ClusterName name, CaptureState desired) {
         Cluster cluster = clusters.get(name);
         ObservedCapture observed = cluster.observed;
-        boolean differs = !observed.reachable() || observed.report() == null || observed.report().record().state() != desired;
+        boolean differs = !observed.reachable() || observed.report() == null || observed.report().record().state() != desired
+                || desired == CaptureState.RECORDING && observed.report().record().route() != states.current().route();
         synchronized (cluster) {
             return differs && (!cluster.backingOff || System.nanoTime() - cluster.nextPushAt >= 0);
         }
@@ -229,7 +230,8 @@ public class CaptureMonitor {
         HttpRequest<Buffer> request = push == null ? client.getAbs(url) : client.postAbs(url);
         request.putHeader("Authorization", "Bearer " + config.secret()).timeout(config.readiness().timeout().toMillis());
         Future<io.vertx.ext.web.client.HttpResponse<Buffer>> response = push == null ? request.send()
-                : request.putHeader("Content-Type", "application/json").sendBuffer(Buffer.buffer("{\"state\":\"" + push + "\"}"));
+                : request.putHeader("Content-Type", "application/json")
+                        .sendBuffer(Buffer.buffer("{\"state\":\"" + push + "\",\"route\":\"" + states.current().route().wireValue() + "\"}"));
         return response.transform(result -> {
             CaptureReport report = null;
             String error = null;

@@ -38,6 +38,7 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.LogValues;
@@ -62,6 +63,7 @@ import org.keycloak.switchyard.proxy.freeze.WriteStats;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.Ingestion;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.ingestion.RouteCheck;
 import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
@@ -174,6 +176,9 @@ public class ManagementRoutes {
         router.post("/q/switchyard/capture")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::capture, false);
+        router.post("/q/switchyard/route")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
+                .blockingHandler(this::route, false);
         router.post("/q/switchyard/preflight").blockingHandler(this::runPreflight, false);
         router.post("/q/switchyard/timeline/clear").blockingHandler(this::clearTimeline, false);
         router.post("/q/switchyard/rules/reload").blockingHandler(this::reloadRules, false);
@@ -292,7 +297,8 @@ public class ManagementRoutes {
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, stats.failedOmitted(), captureStatus(cluster),
                     nodeReports.reports(cluster).stream()
-                            .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().cacheCluster(),
+                            .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().route(), e.report().peerReachable(),
+                                    e.report().cacheCluster(),
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
                             .toList(),
                     nodeReports.summary(cluster),
@@ -301,7 +307,7 @@ public class ManagementRoutes {
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.capture(),
+                    .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.route(), state.capture(),
                             state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last(), writes())));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
@@ -1019,6 +1025,74 @@ public class ManagementRoutes {
     }
 
     record CaptureResponse(CaptureState capture, Map<ClusterName, StatusResponse.Capture> targets) {
+    }
+
+    private void route(RoutingContext ctx) {
+        synchronized (cutoverRun.stateChange()) {
+            changeRoute(ctx);
+        }
+    }
+
+    private void changeRoute(RoutingContext ctx) {
+        String caller = caller(ctx);
+        CaptureRoute next;
+        try {
+            JsonNode route = mapper.readTree(ctx.body().buffer().getBytes()).get("route");
+            if (route == null || !route.isTextual()) {
+                throw new IllegalArgumentException("no route");
+            }
+            next = CaptureRoute.fromWireValue(route.asText());
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "missing or unknown route, use proxy or direct");
+            return;
+        }
+        CaptureRoute previous = modes.current().route();
+        if (next == CaptureRoute.DIRECT) {
+            var unmet = RouteCheck.directRefusals(readiness::isReady, nodeReports::reports);
+            if (!unmet.isEmpty()) {
+                LOG.warnf("Route change by %s refused: %s -> %s: %s", caller, previous, next,
+                        unmet.stream().map(RouteCheck.Unmet::describe).collect(Collectors.joining("; ")));
+                var nodes = new JsonArray();
+                unmet.forEach(u -> nodes.add(u.describe()));
+                ctx.response().setStatusCode(409).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                        .end(new JsonObject().put("code", StatusCode.ROUTE_NOT_READY.name())
+                                .put("reason", "the direct route needs both clusters ready and every node reaching the other cluster")
+                                .put("nodes", nodes)
+                                .put("next", "check that the extension's peer-url of each cluster leads to the other cluster, wait for the next node reports, and request again")
+                                .encode());
+                return;
+            }
+        }
+        if (next != previous) {
+            try {
+                modes.setRoute(next);
+            } catch (StateStore.StateWriteException e) {
+                LOG.warnf("Route change by %s refused: %s -> %s: %s; the previous route stays", caller, previous, next, e.getMessage());
+                refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
+                return;
+            }
+            LOG.infof("Route change by %s: %s -> %s", caller, previous, next);
+        }
+        try {
+            captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
+        }
+        var targets = new EnumMap<ClusterName, StatusResponse.Capture>(ClusterName.class);
+        for (ClusterName cluster : ClusterName.values()) {
+            targets.put(cluster, captureStatus(cluster));
+        }
+        try {
+            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new RouteResponse(next, targets)));
+        } catch (JsonProcessingException e) {
+            ctx.fail(e);
+        }
+    }
+
+    record RouteResponse(CaptureRoute route, Map<ClusterName, StatusResponse.Capture> targets) {
     }
 
     private void clearTimeline(RoutingContext ctx) {
