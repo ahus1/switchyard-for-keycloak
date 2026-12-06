@@ -531,6 +531,8 @@ The preflight check reads what both clusters report, and what the extension read
 The proxy runs it before every wake and before every request that starts a switch, and you run it any time with `POST /q/switchyard/preflight` and the shared secret as bearer token.
 The status JSON and the status page show the result of the last run with its time and the next step of each finding; the page never runs a check.
 Three findings refuse the wake or the cutover: a node whose extension comes from another Switchyard release than the proxy, a node whose clock differs from the proxy's by more than 2 seconds, and, for a cutover, a node that does not record.
+On the direct route, preflight also compares the clocks of all live nodes: it refuses when the largest difference exceeds half the smallest reported `direct-apply-window`, or when any live node does not report that window.
+Synchronize the nodes' clocks, update the extension so every node reports its window, or choose the proxy route.
 Every other finding is a warning that blocks nothing; read it, and decide whether it applies to your upgrade.
 The [reference](reference.md#preflight-checks) lists the checks.
 

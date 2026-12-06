@@ -43,7 +43,8 @@ T-303 sends direct batches and resyncs to the peer's apply endpoint with `Switch
 The SPI tests pass, `dev/ci.sh lint` passes, and `./mvnw -B verify` passes in 7:19, with 117 end-to-end tests.
 T-304 persists the operator's `proxy` or `direct` choice, refuses `direct` unless both clusters are ready and every node reports peer reachability, pushes the route with capture updates, and shows the chosen and per-node routes in status.
 The sandbox configures its peer URLs, and `SandboxIT` uses `dev/route.sh` to choose both routes; the focused tests and lint pass, and the full verify passes in 7:27, within the 7:30 budget.
-Next: T-305, the preflight clock difference.
+T-305 reports the estimated difference between clocks in both clusters on the direct route, refuses it above half the smallest reported apply window, and refuses when a live node does not report its window; the focused tests, documentation lint and ID check pass, and the full verify passes in 7:51, 21 seconds over the 7:30 runtime budget.
+Next: T-306, the handover in the drain.
 
 ## Phase A: investigations
 
@@ -147,9 +148,9 @@ Next: T-305, the preflight clock difference.
   Done when: `RouteRoutesTest` and `StatusResponseTest` pass; the reference lists the endpoint and the code; `dev/ci.sh lint` passes, and the script chooses both routes in the sandbox.
   Prerequisites: T-302.
 
-- [ ] **T-305 The clock difference in the preflight check.**
-  `Preflight` reports the largest clock difference between the nodes of both clusters, failing above half the apply window, when the route is `direct` (the rest of `R-PRE-18`).
-  Done when: `PreflightTest` covers it.
+- [x] **T-305 The clock difference in the preflight check.**
+  `Preflight` reports the largest clock difference between the nodes of both clusters, failing above half the smallest reported apply window or when a live node does not report its window, when the route is `direct` (the rest of `R-PRE-18`).
+  Done when: `PreflightTest` covers the route threshold, smallest window and missing window; the focused tests, lint, docs lint and `CheckIds.java` pass, and `./mvnw -B verify` passes.
   Prerequisites: T-302.
 
 - [ ] **T-306 The handover in the drain.**
