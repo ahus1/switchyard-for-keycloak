@@ -55,7 +55,7 @@ import org.keycloak.switchyard.proxy.state.StateStore;
 /**
  * The preflight check (R-PRE-1 … R-PRE-9, D-172, DV-2): what the nodes' reports and the clusters' preflight endpoints say about how the deployment fits Switchyard.
  * Each check has a code, a status and, unless it is {@code OK}, the next step.
- * Only {@link StatusCode#VERSION_MISMATCH}, {@link StatusCode#CLOCK_DIFFERS} and {@link StatusCode#NODE_NOT_RECORDING} are {@code ERROR}; every other check warns and blocks nothing.
+ * Only {@link StatusCode#VERSION_MISMATCH}, {@link StatusCode#CLOCK_DIFFERS} and {@link StatusCode#NODE_NOT_RECORDING} are {@code ERROR}; every other check warns or, like {@link StatusCode#OUTBOX}, only informs, and blocks nothing.
  * The next step names the cluster at most, so the status page can show it; the detail names nodes, realms, workflows and versions, and only the status JSON shows it.
  */
 @ApplicationScoped
@@ -295,6 +295,7 @@ public class Preflight {
         checks.addAll(ssfPollStreams(in));
         checks.addAll(unreadable(in));
         checks.addAll(spillSpace(in));
+        checks.addAll(outbox(in));
         return List.copyOf(checks);
     }
 
@@ -449,6 +450,39 @@ public class Preflight {
             }
         }
         return outcome(StatusCode.UNTESTED_VERSION, problems);
+    }
+
+    /**
+     * R-PRE-18: whether each cluster writes outbox entries (Keycloak 26.7 and later) or only logs a change it cannot send.
+     * Informational: the entry is {@code OK} with a detail and no next step, so the status page leaves it out; a cluster without a known version has none.
+     */
+    private static List<Check> outbox(Inputs in) {
+        var checks = new ArrayList<Check>();
+        for (ClusterName cluster : clusters()) {
+            ClusterFacts facts = in.clusters().get(cluster);
+            String version = facts.keycloakVersion();
+            for (NodeReports.Entry entry : facts.nodes()) {
+                if (version == null && entry.report().facts() != null) {
+                    version = entry.report().facts().keycloakVersion();
+                }
+            }
+            String minor = minorOf(version);
+            if (minor == null) {
+                continue;
+            }
+            String detail = hasOutbox(minor)
+                    ? cluster + " runs Keycloak " + version + ": a change that a node cannot send waits in Keycloak's outbox table"
+                    : cluster + " runs Keycloak " + version + ", which has no outbox table: a change that a node cannot send is only logged with its resync request";
+            checks.add(new Check(StatusCode.OUTBOX, Status.OK, cluster, detail, null));
+        }
+        return checks.isEmpty() ? List.of(new Check(StatusCode.OUTBOX, Status.OK, null, null, null)) : checks;
+    }
+
+    private static boolean hasOutbox(String minor) {
+        String[] parts = minor.split("\\.");
+        int major = Integer.parseInt(parts[0]);
+        int minorNumber = Integer.parseInt(parts[1]);
+        return major > 26 || major == 26 && minorNumber >= 7;
     }
 
     private static List<Check> dispatchTimeouts(Inputs in) {

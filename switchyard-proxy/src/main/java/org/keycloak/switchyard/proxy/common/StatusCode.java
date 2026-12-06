@@ -111,6 +111,8 @@ public enum StatusCode {
     CUSTOM_ENDPOINT(Kind.CHECK),
     /** A realm has an SSF stream that delivers by poll. */
     SSF_POLL_STREAM(Kind.CHECK),
+    /** Whether a cluster writes outbox entries (Keycloak 26.7 and later) or only logs a change it cannot send; informational. */
+    OUTBOX(Kind.CHECK),
     /** The spill directory's free space plus its spill files is below the queue's maximum. */
     SPILL_SPACE_LOW(Kind.CHECK),
     /** A node loads a provider of a wrapped SPI that Keycloak and Switchyard do not ship. */

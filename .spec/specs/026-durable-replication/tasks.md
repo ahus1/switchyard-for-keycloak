@@ -13,7 +13,7 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-299 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+T-289 to T-300 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
@@ -27,7 +27,8 @@ A dropped batch, given up or failed to spill, still logs its resync request, and
 `DeliveryTest` covers both causes, as there is no `DelivererTest`.
 `CutoverCheck` refuses a cutover with `OUTBOX_NOT_EMPTY` per cluster whose reachable report counts an entry, a forced one too, and the closing step waits with the same code; an outbox that is not reported, on 26.6, before the first read or of an unreachable cluster, blocks nothing; `CaptureMonitor` hands its reports to `CutoverRun` at start, as routing may not import ingestion; the status shows `targets.<cluster>.capture.outbox`.
 `AdviceTest`, `CutoverTest` and `StatusTest` cover it, as there is no `CutoverCheckTest` or `StatusResponseTest`.
-Next: T-300, done and reviewed.
+The preflight check's `OUTBOX` is `OK` with a detail per cluster whose Keycloak version is known, 26.7 and later writing entries, so the status page leaves it out.
+Next: T-301.
 
 ## Phase A: investigations
 
@@ -89,7 +90,7 @@ Next: T-300, done and reviewed.
   Done when: `CutoverCheckTest` and `StatusResponseTest` pass; the reference lists the code.
   Prerequisites: T-297.
 
-- [ ] **T-300 The preflight check reports the outbox.**
+- [x] **T-300 The preflight check reports the outbox.**
   `Preflight` reports per cluster whether it writes entries or only logs, by its Keycloak version (part of `R-PRE-18`).
   Done when: `PreflightTest` covers 26.6 and 26.8.
   Prerequisites: T-297.

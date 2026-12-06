@@ -364,7 +364,7 @@ The status JSON lists these codes per cluster in `codes`, except `DRAINING`, `CL
 ### Preflight checks
 
 The [preflight check](operations.md#the-preflight-check) lists one entry per check; a check that finds nothing is one `OK` entry without a cluster, and a check that finds something is one entry per finding with the cluster, a `detail` that names what it found, and the next step.
-Only `VERSION_MISMATCH`, `CLOCK_DIFFERS` and `NODE_NOT_RECORDING` are `ERROR` and refuse a wake or a cutover; every other finding is `WARN` and blocks nothing.
+Only `VERSION_MISMATCH`, `CLOCK_DIFFERS` and `NODE_NOT_RECORDING` are `ERROR` and refuse a wake or a cutover; every other finding is `WARN` and blocks nothing, except `OUTBOX`, which only informs.
 The status page shows the code, the cluster and the next step, not the detail; for `WORKFLOW_ACROSS_SWITCH` it shows per cluster the number of workflows and of realms, and no names.
 
 | Code | Meaning | Level |
@@ -387,6 +387,7 @@ The status page shows the code, the cluster and the next step, not the detail; f
 | `WORKFLOW_ACROSS_SWITCH` | A realm has a workflow with a delayed step, a schedule or scheduled steps, which can run on both clusters or lapse across the switch; the `detail` names the realm, the workflow and why. | `WARN` |
 | `PREFLIGHT_UNREADABLE` | The proxy could not read the preflight facts of a ready cluster, for example because the extension answers with another secret or an older release. | `WARN` |
 | `SPILL_SPACE_LOW` | The free space of the spill directory plus its spill files is below `switchyard.queue.max-size`, or the proxy cannot read it, so a full disk could fail writes of the spill before the queue reaches its limit; the check names no cluster. | `WARN` |
+| `OUTBOX` | Informational, level `OK`: one entry per cluster whose Keycloak version is known, with a `detail` that says whether the cluster writes outbox entries (Keycloak 26.7 and later) or has no outbox table (Keycloak 26.6) and only logs a change that a node cannot send with its resync request; the status page does not show it. | `OK` |
 
 ### Advice
 
