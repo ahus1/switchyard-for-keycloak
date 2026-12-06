@@ -146,6 +146,7 @@ public final class Resync {
                 request.sessions() == null ? List.of() : request.sessions(), new OutboxEntries.Metadata(Tracing.traceparent(), "resync into the outbox"),
                 Instant.ofEpochMilli(Time.currentTimeMillis()));
         dispatcher.outbox().write(session, entries);
+        dispatcher.metrics().outboxWritten(entries.size());
         LOG.infof("Resync in realm %s into the outbox: %d entries", realm.getName(), entries.size());
         try {
             return new Outcome(202, "application/json", MAPPER.writeValueAsString(Map.of("outcome", "outbox", "entries", entries.size())));

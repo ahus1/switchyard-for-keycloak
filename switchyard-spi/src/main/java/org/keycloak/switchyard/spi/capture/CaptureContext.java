@@ -60,6 +60,7 @@ import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
 import org.keycloak.switchyard.spi.outbox.Outbox;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
+import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 import org.keycloak.switchyard.spi.singleuse.ParKeys;
 import org.keycloak.util.TokenUtil;
 import org.keycloak.utils.KeycloakSessionUtil;
@@ -661,7 +662,9 @@ public final class CaptureContext {
         Span span = Span.current();
         try {
             OutboxEntries.Metadata metadata = new OutboxEntries.Metadata(Tracing.traceparent(), reason);
-            dispatcher.outbox().write(guarded, OutboxEntries.of(realmId, batch, items, metadata, Instant.ofEpochMilli(Time.currentTimeMillis())));
+            List<OutboxEntry.New> entries = OutboxEntries.of(realmId, batch, items, metadata, Instant.ofEpochMilli(Time.currentTimeMillis()));
+            dispatcher.outbox().write(guarded, entries);
+            dispatcher.metrics().outboxWritten(entries.size());
             outboxed = summary;
             span.addEvent("switchyard.outbox.written");
             return true;

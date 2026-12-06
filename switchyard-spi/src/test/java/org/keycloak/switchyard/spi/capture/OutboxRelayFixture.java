@@ -25,6 +25,13 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.trace.ReadWriteSpan;
+import io.opentelemetry.sdk.trace.ReadableSpan;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SpanProcessor;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -49,6 +56,7 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
 import org.keycloak.switchyard.spi.outbox.Outbox;
 import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OutboxEntry;
+import org.keycloak.tracing.TracingProvider;
 
 /**
  * A relay with a proxy that the test answers for, an outbox in memory that claims as {@code JpaOutbox} does, a guard whose lock the test
@@ -73,6 +81,30 @@ final class OutboxRelayFixture implements AutoCloseable {
     final Map<String, UserModel> users = new HashMap<>();
     final Map<String, UserSessionModel> sessions = new HashMap<>();
     final Set<String> sessionRows = new HashSet<>();
+    /** The spans the relay ended, recorded by an SDK tracer that Keycloak's tracing provider would give. */
+    final List<SpanData> spans = new CopyOnWriteArrayList<>();
+    /** The trace context that the next written entries record. */
+    volatile String traceparent;
+    private final Tracer tracer = SdkTracerProvider.builder().addSpanProcessor(new SpanProcessor() {
+        @Override
+        public void onStart(Context parentContext, ReadWriteSpan span) {
+        }
+
+        @Override
+        public boolean isStartRequired() {
+            return false;
+        }
+
+        @Override
+        public void onEnd(ReadableSpan span) {
+            spans.add(span.toSpanData());
+        }
+
+        @Override
+        public boolean isEndRequired() {
+            return true;
+        }
+    }).build().get("test");
     HttpServer proxy;
     private final int port;
     final Dispatcher dispatcher;
@@ -139,7 +171,7 @@ final class OutboxRelayFixture implements AutoCloseable {
     void write(Dispatcher writer, SwitchyardPayload... items) {
         List<SwitchyardPayload> list = List.of(items);
         SwitchyardBatch batch = CaptureContext.batch(UUID.randomUUID(), writer, realm, list, null, false);
-        outbox.write(session, OutboxEntries.of(REALM_ID, batch, list, new OutboxEntries.Metadata(null, "test"), Instant.ofEpochMilli(clock.get())));
+        outbox.write(session, OutboxEntries.of(REALM_ID, batch, list, new OutboxEntries.Metadata(traceparent, "test"), Instant.ofEpochMilli(clock.get())));
     }
 
     void write(SwitchyardPayload... items) {
@@ -209,6 +241,7 @@ final class OutboxRelayFixture implements AutoCloseable {
         });
         RealmProvider realms = stub(RealmProvider.class, (name, args) -> name.equals("getRealm") && REALM_ID.equals(args[0]) ? realm : null);
         KeycloakContext context = stub(KeycloakContext.class, (name, args) -> null);
+        TracingProvider tracing = stub(TracingProvider.class, (name, args) -> name.equals("getTracer") ? tracer : null);
         KeycloakSession[] self = new KeycloakSession[1];
         self[0] = stub(KeycloakSession.class, (name, args) -> switch (name) {
             case "realms" -> realms;
@@ -216,7 +249,7 @@ final class OutboxRelayFixture implements AutoCloseable {
             case "sessions" -> userSessions;
             case "users" -> localUsers;
             case "getProvider" -> args[0] == DatastoreProvider.class ? new DefaultDatastoreProvider(null, self[0])
-                    : args[0] == UserProvider.class ? localUsers : null;
+                    : args[0] == UserProvider.class ? localUsers : args[0] == TracingProvider.class ? tracing : null;
             default -> throw new UnsupportedOperationException(name);
         });
         return self[0];
@@ -244,6 +277,7 @@ final class OutboxRelayFixture implements AutoCloseable {
         final Map<String, OutboxEntry> entries = new HashMap<>();
         /** The IDs of the rows that another node holds, which a claim skips. */
         final Set<String> heldElsewhere = new HashSet<>();
+        final AtomicInteger summaryReads = new AtomicInteger();
         private final AtomicLong order = new AtomicLong();
         private final Map<String, Long> created = new HashMap<>();
 
@@ -316,7 +350,11 @@ final class OutboxRelayFixture implements AutoCloseable {
 
         @Override
         public OutboxSummary summary(KeycloakSession session) {
-            throw new UnsupportedOperationException();
+            summaryReads.incrementAndGet();
+            long pending = pending().count();
+            long dead = entries.values().stream().filter(e -> e.status() == OutboxEntryView.Status.DEAD_LETTER).count();
+            Long oldest = entries.values().stream().map(e -> e.createdAt().toEpochMilli()).min(Long::compare).orElse(null);
+            return new OutboxSummary(pending, dead, oldest);
         }
 
         @Override

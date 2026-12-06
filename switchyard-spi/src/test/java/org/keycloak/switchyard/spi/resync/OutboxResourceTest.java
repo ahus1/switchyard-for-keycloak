@@ -23,6 +23,7 @@ import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.services.resources.admin.fgap.UserPermissionEvaluator;
 import org.keycloak.switchyard.common.OutboxEntryView.Status;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.outbox.Outbox;
 import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 
@@ -103,12 +104,12 @@ class OutboxResourceTest {
 
         assertEquals("no_outbox", resource(true).listed(null).body().get("error"));
         assertEquals(409, resource(true).requeued(null, true).status());
-        assertEquals(503, new OutboxResource(null, realm(), auth(true), Optional.empty()).removed(null, true).status());
+        assertEquals(503, new OutboxResource(null, realm(), auth(true), Optional.empty(), SwitchyardMetrics.NONE).removed(null, true).status());
         assertEquals(0, outbox.calls);
     }
 
     private OutboxResource resource(boolean manager) {
-        return new OutboxResource(null, realm(), auth(manager), Optional.of(outbox));
+        return new OutboxResource(null, realm(), auth(manager), Optional.of(outbox), SwitchyardMetrics.NONE);
     }
 
     private static OutboxEntry entry(String id, Status status) {

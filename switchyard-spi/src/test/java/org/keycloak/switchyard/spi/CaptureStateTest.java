@@ -31,6 +31,7 @@ import org.keycloak.storage.configuration.ServerConfigStorageProvider;
 import org.keycloak.switchyard.common.CaptureReport;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.spi.capture.CaptureContext;
 import org.keycloak.switchyard.spi.capture.CaptureSwitch;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
@@ -146,6 +147,25 @@ class CaptureStateTest {
         serverConfig.put(CaptureSwitch.KEY, "{\"state\":\"SLEEPING\",\"storedAt\":2}");
         capture.store(session(), CaptureState.SLEEPING);
         assertFalse(serverConfig.containsKey(CaptureSwitch.KEY), "the record of an earlier release is removed too");
+    }
+
+    /** R-STA-28: the report carries the outbox's counts as the relay read them last, and the purge at SLEEPING empties them. */
+    @Test
+    void reportCarriesTheOutboxCounts() {
+        CaptureSwitch capture = dispatcher().capture();
+        assertNull(capture.report().outbox(), "not read yet, or no outbox");
+
+        OutboxSummary counts = new OutboxSummary(2, 1, 5L);
+        capture.outboxSummary(counts);
+        assertEquals(counts, capture.report().outbox(), "also while asleep");
+        capture.store(session(), CaptureState.RECORDING);
+        afterCompletion.forEach(KeycloakTransaction::commit);
+        afterCompletion.clear();
+        assertEquals(counts, capture.report().outbox());
+
+        assertEquals(counts, capture.store(session(), CaptureState.SLEEPING).outbox(), "not before the commit");
+        afterCompletion.forEach(KeycloakTransaction::commit);
+        assertEquals(OutboxSummary.EMPTY, capture.report().outbox());
     }
 
     @Test

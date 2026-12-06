@@ -24,6 +24,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.switchyard.common.OutboxEntryView;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.outbox.Outbox;
 import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 
@@ -43,12 +44,14 @@ public final class OutboxResource {
     private final RealmModel realm;
     private final AdminPermissionEvaluator auth;
     private final Optional<Outbox> outbox;
+    private final SwitchyardMetrics metrics;
 
-    OutboxResource(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth, Optional<Outbox> outbox) {
+    OutboxResource(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth, Optional<Outbox> outbox, SwitchyardMetrics metrics) {
         this.session = session;
         this.realm = realm;
         this.auth = auth;
         this.outbox = outbox;
+        this.metrics = metrics;
     }
 
     /** An answer before JAX-RS turns it into a response. */
@@ -118,6 +121,7 @@ public final class OutboxResource {
             return refusal;
         }
         int count = outbox.get().remove(session, realm.getId(), all ? null : List.copyOf(ids));
+        metrics.outboxRemoved(count);
         LOG.infof("An administrator removed %d outbox entries of realm %s", count, realm.getName());
         return new Answer(200, Map.of("removed", count));
     }

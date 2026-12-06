@@ -17,6 +17,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.switchyard.common.ResyncRequest;
+import org.keycloak.switchyard.spi.SwitchyardMetrics;
 import org.keycloak.switchyard.spi.capture.Dispatcher;
 import org.keycloak.switchyard.spi.capture.Resync;
 
@@ -55,7 +56,7 @@ public final class ResyncResource {
     /** The administrator's calls on the outbox of the node's cluster (R-APL-33). */
     @Path("outbox")
     public OutboxResource outbox() {
-        return new OutboxResource(session, realm, auth, dispatcher.map(Dispatcher::outbox));
+        return new OutboxResource(session, realm, auth, dispatcher.map(Dispatcher::outbox), dispatcher.map(Dispatcher::metrics).orElse(SwitchyardMetrics.NONE));
     }
 
     /**

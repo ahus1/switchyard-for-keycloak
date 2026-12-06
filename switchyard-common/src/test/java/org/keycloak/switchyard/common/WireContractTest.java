@@ -177,6 +177,9 @@ class WireContractTest {
         String json = mapper.writeValueAsString(unstored);
         assertEquals(unstored, mapper.readValue(json, CaptureReport.class));
         assertEquals("{\"state\":\"SLEEPING\"}", mapper.writeValueAsString(unstored.record()), "no storedAt without a record");
+        assertFalse(json.contains("outbox"), "no outbox without its counts");
+        CaptureReport counted = new CaptureReport(ClusterName.GREEN, report.record(), true, 5L, 60_000, new OutboxSummary(2, 1, 1_700_000_000_000L));
+        assertEquals(counted, mapper.readValue(mapper.writeValueAsString(counted), CaptureReport.class));
     }
 
     @Test
