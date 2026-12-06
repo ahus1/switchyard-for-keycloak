@@ -4,6 +4,7 @@ package org.keycloak.switchyard.spi.capture;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -40,6 +41,8 @@ import org.keycloak.switchyard.common.SwitchyardPayload;
 import org.keycloak.switchyard.common.TokenRevoke;
 import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserSessions;
+import org.keycloak.switchyard.spi.outbox.OutboxEntries;
+import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 import org.keycloak.switchyard.spi.singleuse.RevokedTokens;
 import org.keycloak.switchyard.spi.user.DetachedFederatedUser;
 
@@ -128,6 +131,26 @@ public final class Resync {
             return outcome;
         } finally {
             span.end();
+        }
+    }
+
+    /**
+     * Writes an outbox entry for each user and session that the request names instead of sending them, which the relay sends with their
+     * state then; a validated request that names only users and sessions is expected (R-RSY-11).
+     */
+    public static Outcome outbox(KeycloakSession session, RealmModel realm, Dispatcher dispatcher, ResyncRequest request) {
+        if (!tokens(request).isEmpty() || !events(request).isEmpty() || !adminEvents(request).isEmpty()) {
+            return error(400, "invalid_request", "a resync into the outbox names only users and sessions");
+        }
+        List<OutboxEntry.New> entries = OutboxEntries.snapshots(realm.getId(), request.users() == null ? List.of() : request.users(),
+                request.sessions() == null ? List.of() : request.sessions(), new OutboxEntries.Metadata(Tracing.traceparent(), "resync into the outbox"),
+                Instant.ofEpochMilli(Time.currentTimeMillis()));
+        dispatcher.outbox().write(session, entries);
+        LOG.infof("Resync in realm %s into the outbox: %d entries", realm.getName(), entries.size());
+        try {
+            return new Outcome(202, "application/json", MAPPER.writeValueAsString(Map.of("outcome", "outbox", "entries", entries.size())));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
         }
     }
 

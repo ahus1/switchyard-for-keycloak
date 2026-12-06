@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.outbox;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -13,6 +14,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
+import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -104,6 +106,29 @@ public final class OutboxEntries {
         List<OutboxEntry.New> all = new ArrayList<>(snapshots.values());
         all.addAll(entries);
         return all;
+    }
+
+    /**
+     * A snapshot entry for each user and for each session in both its online and offline form, as a resync sends them, each due at
+     * {@code nextAttemptAt}; the relay reads their state when it sends them (R-RSY-11).
+     */
+    public static List<OutboxEntry.New> snapshots(String realmId, Collection<String> userIds, Collection<ResyncRequest.Session> sessions,
+            Metadata metadata, Instant nextAttemptAt) {
+        String meta = json(metadata);
+        Map<String, OutboxEntry.New> snapshots = new LinkedHashMap<>();
+        for (String userId : userIds) {
+            String key = OwnerKeys.user(userId);
+            snapshots.putIfAbsent(key, new OutboxEntry.New(realmId, key, null, Outbox.SNAPSHOT, json(new Snapshot(userId, null, null)), meta,
+                    nextAttemptAt, metadata.reason()));
+        }
+        for (ResyncRequest.Session session : sessions) {
+            String key = OwnerKeys.session(session.id());
+            for (boolean offline : new boolean[] {false, true}) {
+                snapshots.putIfAbsent(key + (offline ? ":1" : ":0"), new OutboxEntry.New(realmId, key, container(session.userId()), Outbox.SNAPSHOT,
+                        json(new Snapshot(session.userId(), session.id(), offline)), meta, nextAttemptAt, metadata.reason()));
+            }
+        }
+        return List.copyOf(snapshots.values());
     }
 
     private record Owner(String key, String container) {

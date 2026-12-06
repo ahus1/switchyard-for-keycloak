@@ -13,13 +13,14 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-295 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+T-289 to T-296 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
 `ApplyResource` answers `409` `apply_retry` for a model exception other than a duplicate, which the proxy's deliverer already retries, as it retries every status but `204` and `422`.
 The administrator's outbox calls answer from a sub-resource of the resync endpoint; `GET` groups the entries into `pending` and `deadLetters` with `truncated`, `requeue` and `DELETE` take repeated `id` parameters or `all=true`, and Keycloak 26.6 answers `409` `no_outbox`; the reference lists them, and `dev/outbox.sh` logs in with `admin-cli` and needs the sandbox's admin URLs, so the Compose example doesn't link it.
-Next: T-296.
+`ResyncRequest` has the flag `outbox`; only the proxy's call honours it, writes a snapshot entry per user and per session form, as a resync sends both, and answers `202` with the outcome `outbox`; on 26.6 the call sends as before.
+Next: T-297.
 
 ## Phase A: investigations
 
@@ -59,7 +60,7 @@ Next: T-296.
   Done when: `OutboxResourceTest` passes; `dev/ci.sh lint` passes, and the script lists, requeues and removes an entry in the sandbox.
   Prerequisites: T-291.
 
-- [ ] **T-296 A resync into the outbox.**
+- [x] **T-296 A resync into the outbox.**
   `ResyncResource.handle` takes `"outbox": true` and writes entries on 26.7 and later (`R-RSY-11`).
   Done when: `ResyncResourceTest` covers both versions' answers.
   Prerequisites: T-291.
