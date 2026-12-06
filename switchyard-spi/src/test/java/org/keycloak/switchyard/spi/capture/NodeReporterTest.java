@@ -43,10 +43,11 @@ class NodeReporterTest {
     // R-STA-9, R-STA-10: the proxy refuses a node of another release by this version
     @Test
     void theFactsCarryTheVersionOfTheExtensionsBuild() {
-        NodeReport.Facts facts = NodeReporter.facts("key", 300, Map.of(), List.of());
+        NodeReport.Facts facts = NodeReporter.facts("key", 300, Map.of(), List.of(), 5_000);
 
         assertEquals(System.getProperty("switchyard.build-version"), facts.switchyardVersion());
         assertEquals(Version.VERSION, facts.keycloakVersion());
+        assertEquals(5_000, facts.directApplyWindowMillis());
     }
 
     @Test

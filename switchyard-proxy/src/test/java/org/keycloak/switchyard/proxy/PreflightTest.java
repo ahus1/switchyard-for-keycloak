@@ -36,6 +36,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DatabaseFacts;
@@ -274,6 +275,83 @@ class PreflightTest {
                 healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS, Status.WARN).status());
         assertEquals(Status.ERROR, only(evaluate(with(healthy(ClusterName.BLUE, "blue-1"), List.of(clockWithPrevious("blue-1", now - 4_100, 4_000, 5_000))),
                 healthy(ClusterName.GREEN, "green-1")), StatusCode.CLOCK_DIFFERS, Status.ERROR).status());
+    }
+
+    private static List<Check> clocksOnRoute(CaptureRoute route, ClusterFacts blue, ClusterFacts green) {
+        var in = inputs(CaptureState.RECORDING, blue, green);
+        return Preflight.evaluate(new Inputs(in.proxyVersion(), in.desired(), in.forwardTimeout(), in.testedMinors(), in.now(), in.clusters(), Map.of(), List.of(), null, route));
+    }
+
+    private static ClusterFacts windowed(ClusterName cluster, String name, long offsetMillis, long windowMillis) {
+        return windowed(cluster, name, offsetMillis, windowMillis, 0);
+    }
+
+    private static ClusterFacts windowed(ClusterName cluster, String name, long offsetMillis, long windowMillis, long tookMillis) {
+        var reported = new NodeReport.Facts(PROXY, "26.6.4", "key", 300, Map.of("user", List.of("jpa", "switchyard"), "singleUseObject", List.of("infinispan", "switchyard")),
+                List.of(), windowMillis);
+        return with(healthy(cluster, name),
+                List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), reported, NOW.toEpochMilli() - offsetMillis, tookMillis)));
+    }
+
+    private static ClusterFacts withoutWindow(ClusterName cluster, String name, long offsetMillis) {
+        return with(healthy(cluster, name),
+                List.of(node(cluster, name, CaptureState.RECORDING, List.of(name), facts(), NOW.toEpochMilli() - offsetMillis, 0)));
+    }
+
+    @Test
+    void theProxyRouteIgnoresTheDifferenceBetweenTheNodesOfBothClusters() {
+        var checks = clocksOnRoute(CaptureRoute.PROXY, windowed(ClusterName.BLUE, "blue-1", 2_000, 5_000), windowed(ClusterName.GREEN, "green-1", -2_000, 5_000));
+        assertOk(checks, StatusCode.CLOCK_DIFFERS);
+        assertNull(of(checks, StatusCode.CLOCK_DIFFERS).get(0).detail());
+        // the proxy route keeps warning about a node that differs from the proxy
+        only(clocksOnRoute(CaptureRoute.PROXY, windowed(ClusterName.BLUE, "blue-1", 3_000, 5_000), windowed(ClusterName.GREEN, "green-1", 0, 5_000)),
+                StatusCode.CLOCK_DIFFERS, Status.WARN);
+    }
+
+    @Test
+    void theDirectRouteFailsOnlyAboveHalfTheApplyWindow() {
+        var below = clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, 5_000), windowed(ClusterName.GREEN, "green-1", -1_000, 5_000));
+        assertTrue(only(below, StatusCode.CLOCK_DIFFERS, Status.OK).detail().contains("2000 ms"));
+        // exactly half of the window is allowed
+        assertEquals(Status.OK, only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_250, 5_000),
+                windowed(ClusterName.GREEN, "green-1", -1_250, 5_000)), StatusCode.CLOCK_DIFFERS, Status.OK).status());
+        var above = only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 2_000, 5_000), windowed(ClusterName.GREEN, "green-1", -2_000, 5_000)),
+                StatusCode.CLOCK_DIFFERS, Status.ERROR);
+        assertTrue(above.detail().contains("4000 ms") && above.detail().contains("5000 ms"), above.detail());
+        assertFalse(above.next().isBlank());
+    }
+
+    @Test
+    void theDirectRouteEstimatesNodeClocksAtTheMiddleOfEachReport() {
+        var check = only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, 5_000, 1_000),
+                windowed(ClusterName.GREEN, "green-1", -1_000, 5_000)), StatusCode.CLOCK_DIFFERS, Status.OK);
+        assertTrue(check.detail().contains("1500 ms"), check.detail());
+    }
+
+    @Test
+    void theDirectRouteUsesHalfTheSmallestReportedWindow() {
+        // a difference of 2 s passes for a 5 s window but not for a 3 s one
+        assertEquals(Status.OK, only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, 5_000),
+                windowed(ClusterName.GREEN, "green-1", -1_000, 5_000)), StatusCode.CLOCK_DIFFERS, Status.OK).status());
+        only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, 5_000), windowed(ClusterName.GREEN, "green-1", -1_000, 3_000)),
+                StatusCode.CLOCK_DIFFERS, Status.ERROR);
+    }
+
+    @Test
+    void theDirectRouteRequiresEveryLiveNodeToReportItsApplyWindow() {
+        var check = only(clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 1_000, 5_000),
+                withoutWindow(ClusterName.GREEN, "green-1", -1_000)), StatusCode.CLOCK_DIFFERS, Status.ERROR);
+        assertTrue(check.detail().contains("2000 ms") && check.detail().contains("green-1") && check.detail().contains("direct apply window"), check.detail());
+        assertTrue(check.next().contains("choose the proxy route"), check.next());
+    }
+
+    @Test
+    void theDirectRouteReportsItsClockDifferenceAlongsideProxyClockWarnings() {
+        var checks = clocksOnRoute(CaptureRoute.DIRECT, windowed(ClusterName.BLUE, "blue-1", 3_000, 5_000),
+                windowed(ClusterName.GREEN, "green-1", 1_000, 5_000));
+        assertTrue(of(checks, StatusCode.CLOCK_DIFFERS).stream().anyMatch(check -> check.status() == Status.WARN));
+        var summary = of(checks, StatusCode.CLOCK_DIFFERS).stream().filter(check -> check.status() == Status.OK).findFirst().orElseThrow();
+        assertTrue(summary.detail().contains("2000 ms"));
     }
 
     private static NodeReports.Entry clock(String name, long sentAt, long took) {

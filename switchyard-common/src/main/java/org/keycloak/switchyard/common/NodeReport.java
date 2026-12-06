@@ -83,14 +83,21 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
      * @param dispatchTimeoutMillis the dispatch timeout
      * @param providers             the loaded provider IDs of each SPI the extension wraps and of the realm and admin realm resource SPIs, by SPI ID
      * @param bypassedWrappers      the wrappers that an option bypasses (R-PRE-6)
+     * @param directApplyWindowMillis the window within which a peer must apply a change on the direct route; 0 when the node does not report it (R-PRE-18)
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Facts(String switchyardVersion, String keycloakVersion, String keyId, long dispatchTimeoutMillis,
-            Map<String, List<String>> providers, List<String> bypassedWrappers) {
+            Map<String, List<String>> providers, List<String> bypassedWrappers, long directApplyWindowMillis) {
 
         public Facts {
             providers = providers == null ? Map.of() : Map.copyOf(providers);
             bypassedWrappers = bypassedWrappers == null ? List.of() : List.copyOf(bypassedWrappers);
+        }
+
+        /** Facts from a node that does not report its direct apply window. */
+        public Facts(String switchyardVersion, String keycloakVersion, String keyId, long dispatchTimeoutMillis,
+                Map<String, List<String>> providers, List<String> bypassedWrappers) {
+            this(switchyardVersion, keycloakVersion, keyId, dispatchTimeoutMillis, providers, bypassedWrappers, 0);
         }
     }
 }

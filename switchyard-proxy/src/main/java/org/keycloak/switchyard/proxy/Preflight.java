@@ -35,6 +35,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DatabaseFacts;
@@ -87,7 +88,8 @@ public class Preflight {
     public enum Status { OK, WARN, ERROR }
 
     /**
-     * One check: {@code cluster} is null when it concerns both or none, {@code detail} and {@code next} are null for an {@code OK} check.
+     * One check: {@code cluster} is null when it concerns both or none, {@code detail} and {@code next} are null for an {@code OK} check except that
+     * the direct-route clock summary includes its measured difference in {@code detail}.
      * {@code realm} is the realm of a {@code WORKFLOW_ACROSS_SWITCH} check and absent otherwise; the status page counts realms with it and never shows it (R-STA-20).
      */
     @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -113,7 +115,12 @@ public class Preflight {
 
     /** {@code unknownWrites} are the keys of the writes that no rule matched, with their counts, and {@code operatorRules} the operator's rules (R-PRE-12, R-PRE-13). */
     record Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
-            Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules, SpillDirectory.Space spill) {
+            Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules, SpillDirectory.Space spill, CaptureRoute route) {
+
+        Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
+                Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules, SpillDirectory.Space spill) {
+            this(proxyVersion, desired, forwardTimeout, testedMinors, now, clusters, unknownWrites, operatorRules, spill, CaptureRoute.PROXY);
+        }
 
         Inputs(String proxyVersion, CaptureState desired, Duration forwardTimeout, Collection<String> testedMinors, Instant now,
                 Map<ClusterName, ClusterFacts> clusters, Map<String, Long> unknownWrites, List<WriteRules.Rule> operatorRules) {
@@ -208,9 +215,11 @@ public class Preflight {
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, clusterFacts(cluster, facts.get(cluster)));
         }
+        var current = states.current();
         Instant now = Instant.now();
-        var result = new Result(now, evaluate(new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, now, clusters,
-                writeStats.unknown(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()), spillDirectory.space())));
+        var result = new Result(now, evaluate(new Inputs(proxyVersion, current.capture(), config.forwardTimeout(), testedMinors, now, clusters,
+                writeStats.unknown(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()), spillDirectory.space(),
+                current.route())));
         remember(result);
         LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
         return result;
@@ -222,7 +231,8 @@ public class Preflight {
         for (ClusterName cluster : ClusterName.values()) {
             clusters.put(cluster, clusterFacts(cluster, null));
         }
-        var in = new Inputs(proxyVersion, states.current().capture(), config.forwardTimeout(), testedMinors, Instant.now(), clusters);
+        var current = states.current();
+        var in = new Inputs(proxyVersion, current.capture(), config.forwardTimeout(), testedMinors, Instant.now(), clusters, Map.of(), List.of(), null, current.route());
         return Stream.concat(versionChecks(in).stream(), clocks(in).stream()).filter(c -> c.status() == Status.ERROR).toList();
     }
 
@@ -438,7 +448,51 @@ public class Preflight {
                                 : "wait at least 5 seconds for another node report, then run the preflight check again"));
             }
         }
+        if (in.route() == CaptureRoute.DIRECT) {
+            return directClockDifference(in, problems);
+        }
         return outcome(StatusCode.CLOCK_DIFFERS, problems);
+    }
+
+    /** R-PRE-18: on the direct route, the largest difference between the clocks of the nodes of both clusters must stay within half of the smallest apply window reported. */
+    private static List<Check> directClockDifference(Inputs in, List<Check> problems) {
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        long window = Long.MAX_VALUE;
+        int nodes = 0;
+        var missingWindows = new ArrayList<String>();
+        for (ClusterName cluster : clusters()) {
+            for (NodeReports.Entry entry : in.clusters().get(cluster).nodes()) {
+                long offset = clockSkew(entry.report().sentAt(), entry.receivedAt()) - entry.tookMillis() / 2;
+                min = Math.min(min, offset);
+                max = Math.max(max, offset);
+                nodes++;
+                var facts = entry.report().facts();
+                if (facts != null && facts.directApplyWindowMillis() > 0) {
+                    window = Math.min(window, facts.directApplyWindowMillis());
+                } else {
+                    missingWindows.add(entry.report().nodeName());
+                }
+            }
+        }
+        if (nodes < 2) {
+            return outcome(StatusCode.CLOCK_DIFFERS, problems);
+        }
+        long difference = max - min;
+        var result = new ArrayList<>(problems);
+        if (!missingWindows.isEmpty()) {
+            result.add(problem(StatusCode.CLOCK_DIFFERS, Status.ERROR, null,
+                    "the clocks of the nodes of BLUE and GREEN differ by up to " + difference + " ms; these nodes do not report a positive direct apply window: "
+                            + String.join(", ", missingWindows),
+                    "update the Switchyard extension so every live node reports its direct apply window, or choose the proxy route, then run the preflight check again"));
+        } else if (difference > window / 2) {
+            result.add(problem(StatusCode.CLOCK_DIFFERS, Status.ERROR, null,
+                    "the clocks of the nodes of BLUE and GREEN differ by up to " + difference + " ms, more than half of the direct apply window of " + window + " ms",
+                    "synchronize the clocks of the nodes of both clusters, for example with NTP, or choose the proxy route, then run the preflight check again"));
+        } else {
+            result.add(new Check(StatusCode.CLOCK_DIFFERS, Status.OK, null, "the clocks of the nodes of BLUE and GREEN differ by up to " + difference + " ms", null));
+        }
+        return result;
     }
 
     private static long clockSkew(long sentAt, Instant receivedAt) {
