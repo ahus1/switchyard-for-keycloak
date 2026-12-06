@@ -13,9 +13,10 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-291 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, and the outbox seam with its purges and options is in place; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
-The two options are in the reference page; their release-notes line comes with T-293, once the relay uses them.
-Next: T-292.
+T-289 to T-292 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, and the capture path writes entries; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and T-301 still has to show `NoOutbox` on `BLUE`.
+The two options are in the reference page; their release-notes line comes with T-293, once the relay sends the entries that the capture path now writes.
+The rubber-duck review of T-292 found one gap for the maintainer to decide on: a batch whose lock wait timed out writes its entries without the lock, so a later send that takes the lock before that write commits doesn't see them and goes first; a snapshot entry is safe, as the relay reads the state again, but a sealed terminal item then arrives late, which errs on the side of security; T-293's relay reads every claimed user and session again after the terminal items, which narrows it to a late `USER_LOGOUT`, a candidate for a limitation `L-46`.
+Next: T-293.
 
 ## Phase A: investigations
 
@@ -35,7 +36,7 @@ Next: T-292.
   Done when: `JpaOutboxTest` covers each method on an H2 or PostgreSQL database; `OutboxesTest` shows `NoOutbox` chosen when the entity's class is missing; T-301 shows it on `BLUE`.
   Prerequisites: T-290.
 
-- [ ] **T-292 The capture path writes entries.**
+- [x] **T-292 The capture path writes entries.**
   `CaptureContext.guardAndSend` checks the pending owners of the batch and of its sessions' users, and writes entries in the guard's transaction on a failed, timed-out or rejected send, on a lock not taken, and on a pending owner; `Dispatcher` logs only when the write fails or `NoOutbox` is used (`R-SPI-72`, `R-SPI-76`, `R-SPI-12` restated).
   Done when: the plan's `CaptureContextTest` cases pass; a rubber-duck review finds no ordering gap.
   Prerequisites: T-291.
