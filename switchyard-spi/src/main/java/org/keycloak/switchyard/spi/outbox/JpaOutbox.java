@@ -113,10 +113,11 @@ final class JpaOutbox implements Outbox {
         List<OutboxEntry> claimed = new ArrayList<>();
         claimed.add(entry(first));
         skipLocked(em.createQuery("SELECT e FROM OutboxEntryEntity e"
-                        + " WHERE e.entryKind = :kind AND e.ownerId IN :owners AND e.status = :status AND e.id <> :first"
+                        + " WHERE e.entryKind = :kind AND (e.ownerId IN :owners OR e.containerId = :owner) AND e.status = :status AND e.id <> :first"
                         + " ORDER BY e.createdAt", OutboxEntryEntity.class)
                 .setParameter("kind", kind)
                 .setParameter("owners", owners)
+                .setParameter("owner", first.getOwnerId())
                 .setParameter("status", OutboxEntryStatus.PENDING)
                 .setParameter("first", first.getId()))
                 .getResultList()

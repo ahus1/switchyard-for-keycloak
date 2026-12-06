@@ -114,6 +114,11 @@ Operators plan around a constraint or do extra work.
 - **L-43** A batch whose only key is a single-use key, such as a used action token or authorization code, that times out during its apply can still commit after the proxy gave up and delivered a later batch of the same key, because the apply checks its deadline once before the work and locks only the rows of users and sessions (`R-DLV-18`, `D-265`).
   The batches of that key can then apply out of `seqId` order.
   - Source: [023 spec](specs/023-review-findings/spec.md); status: accepted, as the window is the time between the check and the commit of a batch that already ran past its timeout; revisit if single-use records need a row lock of their own.
+- **L-46** A sign-out of all of a user's sessions that waits in the outbox reaches the other cluster after newer state, and then also ends the sessions the user started since (`R-SPI-72`, `R-SPI-73`).
+  It happens on the other cluster when a capture whose lock wait timed out writes its entries without the lock, so a later send that takes the lock first goes before them, and on the source cluster while the proxy drains, as the proxy sends the sign-out back to its source without the session snapshots that follow it in the batch.
+  Users notice it: they are signed out of sessions they still use and have to sign in again.
+  It doesn't weaken security, as it ends more sessions than it should, never fewer: the outbox keeps the sign-out until it is sent, so no session outlives it.
+  - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as it is rare and fails to the safe side; revisit with a `USER_LOGOUT` that names the sessions it ends, a change to the wire format.
 
 ## Removed
 

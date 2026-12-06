@@ -266,12 +266,12 @@ public final class Resync {
                 offline.stream().map(UserSessionModel::getId).toList()));
     }
 
-    private static String key(String sessionId, boolean offline) {
+    static String key(String sessionId, boolean offline) {
         return (offline ? "offline:" : "online:") + sessionId;
     }
 
     // Adds the user's item once; returns the model whose sessions follow it, or null if the item is a USER_DELETE or was added before
-    private static UserModel addUser(KeycloakSession session, RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
+    static UserModel addUser(KeycloakSession session, RealmModel realm, String userId, Set<String> emittedUsers, List<SwitchyardPayload> items) {
         if (!emittedUsers.add(userId)) {
             return null;
         }

@@ -28,8 +28,9 @@ public interface Outbox {
     void write(KeycloakSession session, List<OutboxEntry.New> entries);
 
     /**
-     * Locks the pending entry that is due first, and every other pending entry of its owner and, for a session, of its user, skipping rows
-     * that another transaction holds; returns them with the due one first, or none (R-SPI-74, R-SPI-77, R-SPI-80, D-302).
+     * Locks the pending entry that is due first, and every other pending entry of its owner, for a session of its user, and for a user of
+     * its sessions, skipping rows that another transaction holds; returns them with the due one first, or none (R-SPI-74, R-SPI-77, R-SPI-80,
+     * D-302).
      */
     List<OutboxEntry> claim(KeycloakSession session, Instant now);
 

@@ -273,11 +273,14 @@ public final class NodeReporter implements AutoCloseable {
                 .build();
         try {
             HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
+            // R-SPI-80: any answer shows the proxy reachable for the outbox relay
+            dispatcher.reached(true);
             if (response.statusCode() / 100 != 2) {
                 failed("the proxy responded " + response.statusCode());
                 return;
             }
         } catch (IOException e) {
+            dispatcher.reached(false);
             failed(e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
             return;
         } catch (InterruptedException e) {

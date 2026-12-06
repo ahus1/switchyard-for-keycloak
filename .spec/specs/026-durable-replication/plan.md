@@ -73,7 +73,7 @@ A failed send without an answer on the direct route sets `NEXT_ATTEMPT_AT` to th
 `OutboxRelay` runs on every node from a `TimerProvider` task, once a second, while the capture state is `RECORDING` and the destination is ready.
 Each round, in a transaction per entity:
 
-1. claim the oldest due entry with `UPGRADE_SKIPLOCKED`, and the other pending entries of the same owner and, for a session, of its user, without waiting;
+1. claim the oldest due entry with `UPGRADE_SKIPLOCKED`, and the other pending entries of the same owner, for a session of its user, and for a user of its sessions, without waiting (`R-SPI-74`);
 2. take the race guard's lock of the user and the session as `Guard` does, retrying until `outbox-send-timeout`;
 3. read the current state through the providers (`R-SPI-79`), a missing user as a removal and a missing session as a sign-out (`R-SPI-78`, as `Resync` builds them), add the terminal items of the claimed rows, and send the batch, user first;
 4. on `204` or `202`, delete the claimed rows; on `422`, mark them dead letters (`R-SPI-82`); otherwise raise `ATTEMPTS` and set `NEXT_ATTEMPT_AT` by the backoff (`R-SPI-80`).

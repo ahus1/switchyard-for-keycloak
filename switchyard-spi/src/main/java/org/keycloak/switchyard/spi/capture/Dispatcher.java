@@ -7,6 +7,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -43,6 +47,8 @@ public final class Dispatcher {
     private final AtomicLong withoutRows = new AtomicLong();
     private final AtomicLong outboxFailures = new AtomicLong();
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
+    private volatile boolean proxyReachable = true;
+    private final AtomicLong outages = new AtomicLong();
 
     public Dispatcher(SwitchyardConfig config) {
         this(config, new Guard());
@@ -132,6 +138,7 @@ public final class Dispatcher {
         try {
             HttpResponse<String> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.ofString());
             metrics.send(System.nanoTime() - start);
+            reached(true);
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
                 return new Sent("sent", null);
@@ -143,6 +150,7 @@ public final class Dispatcher {
             return new Sent("rejected", reason);
         } catch (IOException e) {
             metrics.send(System.nanoTime() - start);
+            reached(false);
             // the span keeps "failed" for a timeout (R-TRC-4); the counter tells them apart (R-MET-6)
             String reason = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
             dispatchFailed(summary, reason, e instanceof HttpTimeoutException ? SwitchyardMetrics.Failure.TIMEOUT : SwitchyardMetrics.Failure.FAILED,
@@ -154,6 +162,58 @@ public final class Dispatcher {
             dispatchFailed(summary, "interrupted", SwitchyardMetrics.Failure.FAILED, outboxed);
             return new Sent("failed", "interrupted");
         }
+    }
+
+    /** The proxy's answer to a relayed batch: its status, or {@code -1} without an answer, and the reason of a failure. */
+    record Relayed(int status, String reason) {
+
+        boolean acknowledged() {
+            return status / 100 == 2;
+        }
+    }
+
+    /**
+     * Sends a batch of the outbox relay and waits at most {@code timeout} for the whole exchange, body included, as the relay holds its locks
+     * meanwhile; never throws (R-SPI-77, R-SPI-80).
+     */
+    Relayed relay(byte[] body, Duration timeout) {
+        metrics.batchBytes(body.length);
+        CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(request(body, timeout), HttpResponse.BodyHandlers.ofString());
+        try {
+            HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            reached(true);
+            String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
+            return new Relayed(response.statusCode(), "the proxy responded " + response.statusCode() + refusal);
+        } catch (TimeoutException e) {
+            exchange.cancel(true);
+            reached(false);
+            return new Relayed(-1, "no answer within " + timeout);
+        } catch (ExecutionException e) {
+            reached(false);
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            return new Relayed(-1, cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()));
+        } catch (InterruptedException e) {
+            exchange.cancel(true);
+            Thread.currentThread().interrupt();
+            return new Relayed(-1, "interrupted");
+        }
+    }
+
+    /** Whether the proxy answered the last call of this node, a send, a relayed batch or a node report (R-SPI-80). */
+    boolean proxyReachable() {
+        return proxyReachable;
+    }
+
+    /** How often a call of this node found the proxy unreachable, so a later answer does not hide an outage (R-SPI-81). */
+    long outages() {
+        return outages.get();
+    }
+
+    void reached(boolean reachable) {
+        if (!reachable) {
+            outages.incrementAndGet();
+        }
+        proxyReachable = reachable;
     }
 
     /**

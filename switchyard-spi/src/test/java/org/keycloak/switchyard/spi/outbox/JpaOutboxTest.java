@@ -96,6 +96,17 @@ class JpaOutboxTest {
         assertEquals(List.of(), inSession(s -> outbox.claim(s, T0.minusSeconds(1))), "nothing due yet");
     }
 
+    // R-SPI-74: a user's entry due first takes its sessions' entries along, so both go in one batch
+    @Test
+    void claimOfAUsersEntryTakesTheEntriesOfItsSessions() {
+        String user = OwnerKeys.user("u");
+        String userEntry = row("switchyard:GREEN", user, OutboxEntryStatus.PENDING, T0);
+        String sessionEntry = row("switchyard:GREEN", OwnerKeys.session("s"), OutboxEntryStatus.PENDING, T0.plusSeconds(60), user);
+        row("switchyard:GREEN", OwnerKeys.session("t"), OutboxEntryStatus.PENDING, T0.plusSeconds(30), OwnerKeys.user("other"));
+        List<OutboxEntry> claimed = inSession(s -> outbox.claim(s, T0.plusSeconds(1)));
+        assertEquals(List.of(userEntry, sessionEntry), claimed.stream().map(OutboxEntry::id).toList());
+    }
+
     @Test
     void claimSkipsEntriesThatAnotherTransactionHolds() {
         String held = row("switchyard:GREEN", OwnerKeys.user("a"), OutboxEntryStatus.PENDING, T0);
