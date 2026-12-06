@@ -35,9 +35,9 @@ No `CloneIT` exists, and a clone of `BLUE` on 26.6 has no outbox table, so the I
 Each login leaves two entries of its session, the login's and the token's that waits behind it, so the IT counts entries by entity.
 A pause of the proxy that a node report waits out makes the node's clock look behind until its next report, up to a minute, which refuses a cutover with `CLOCK_DIFFERS`; the IT waits for the clocks to agree before it ends.
 Older ITs assumed a `BLUE` that only logs a batch it can't send, which fails the upgrade paths from 26.7: `GuardIT` finds the guard's outbox line on 26.7 and later and waits for the session on `GREEN`, `ResyncIT`'s test of the logged resync request runs only on 26.6, and `awaitDelivered` also waits for empty outboxes and for the proxy's count of them.
-The proxy learns a node's outbox from its reports, which the relay refreshes every ten seconds, so a cutover right after the outbox empties can still be refused with `OUTBOX_NOT_EMPTY`.
+The proxy learns a cluster's outbox from its capture report, whose counts the relay refreshes every ten seconds, so a cutover right after the outbox empties can still be refused with `OUTBOX_NOT_EMPTY`; T-312 and T-313 fix it.
 The full verify takes 8:18 with `OutboxIT`'s 2:22, above the budget of 7:30.
-Next: T-302.
+Next: T-312, then T-313, which the maintainer added after T-301 for the lagging counts and the clock after a pause; then T-302.
 
 ## Phase A: investigations
 
@@ -111,6 +111,16 @@ Next: T-302.
   `CloneIT` gains a clone taken while recording, which purges the other kind at start.
   Done when: the ITs pass, and `dev/ci.sh upgrade-paths` stays green.
   Prerequisites: T-293 to T-300.
+
+- [ ] **T-312 The capture report counts the current outbox.**
+  `GET .../switchyard/capture` counts the cluster's outbox in the database at each call and answers `503` when the count fails (`R-SPI-93`, `D-306`); `CaptureSwitch` no longer keeps the relay's counts, which the relay still reads every ten seconds for the gauges of `R-MET-27`.
+  Done when: `ApplyResourceTest` covers both.
+  Prerequisites: T-301.
+
+- [ ] **T-313 The cutover counts the outbox at its check, and a clock difference needs two reports.**
+  `CutoverRun` reads the capture reports anew before `CutoverCheck` and while the closing step waits, falling back to the observed ones (`R-PRX-113`); `NodeReports` and `Preflight` refuse with `CLOCK_DIFFERS` only for two reports in a row received at least 5 seconds apart, and warn otherwise (`R-PRE-17` restated, `D-307`); `SharedEnvironment.awaitDelivered` no longer waits for the proxy's counts, and `OutboxIT` no longer waits for the clocks to agree.
+  Done when: `CutoverTest` and `PreflightTest` cover it; `OutboxIT` and `SamlIT` pass, the latter on the upgrade pairs from 26.7.5 and 26.8.0.
+  Prerequisites: T-312.
 
 ## Phase E: Part B in the extension
 
