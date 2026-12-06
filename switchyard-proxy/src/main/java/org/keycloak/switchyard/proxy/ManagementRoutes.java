@@ -64,6 +64,7 @@ import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.Ingestion;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.ingestion.RouteCheck;
+import org.keycloak.switchyard.proxy.ingestion.RouteHandover;
 import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
@@ -780,7 +781,10 @@ public class ManagementRoutes {
         if (preflightResult != null && refuseBlockingChecks(refusal, preflightResult)) {
             return;
         }
-        if (!refusals.isEmpty()) {
+        // a drain from the direct route first hands the nodes over to the proxy, which the entry step waits for (R-PRX-111)
+        boolean handover = checksCutover && entered == null && modes.current().route() == CaptureRoute.DIRECT
+                && refusals.stream().allMatch(b -> b.code() == StatusCode.ROUTE_NOT_PROXY || b.code() == StatusCode.OUTBOX_NOT_EMPTY);
+        if (!handover && !refusals.isEmpty()) {
             var first = refusals.get(0);
             ClusterName cluster = first.cluster();
             switch (first.code()) {
@@ -805,6 +809,9 @@ public class ManagementRoutes {
                             + ", and requeue a dead letter with POST /admin/realms/<realm>/switchyard/outbox/requeue?id=<id> or remove it with DELETE /admin/realms/<realm>/switchyard/outbox?id=<id>"
                             + " (all=true takes all), then request again");
                 }
+                case ROUTE_NOT_PROXY -> refusal.conflict(StatusCode.ROUTE_NOT_PROXY, "the capture record of cluster " + cluster + " names the route "
+                        + captures.observed(cluster).report().record().route().wireValue() + ", not proxy",
+                        "wait one capture refresh interval, or choose the route proxy with POST /q/switchyard/route, then request again");
                 case NODE_NOT_RECORDING -> refusal.conflict(StatusCode.NODE_NOT_RECORDING, "cluster " + cluster
                         + " has nodes that do not record or do not report: "
                         + String.join(", ", nodeReports.summary(cluster).stream().flatMap(s -> s.nodesNotRecording().stream()).sorted().distinct().toList()),
@@ -813,7 +820,7 @@ public class ManagementRoutes {
             }
             return;
         }
-        if (starts && !force && entered == null && enterEntryStep(ctx, refusal, caller, current, next, requestedAt)) {
+        if (starts && entered == null && (handover || !force) && enterEntryStep(ctx, refusal, caller, current, next, requestedAt, handover, !force)) {
             return;
         }
         Mode result;
@@ -874,24 +881,38 @@ public class ManagementRoutes {
      * and otherwise waits without blocking until the batches queued now are applied or failed, then applies the request again.
      * Returns whether the request is answered or waits; call it under {@link CutoverRun#stateChange()}.
      */
-    private boolean enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode current, Mode next, Instant requestedAt) {
+    private boolean enterEntryStep(RoutingContext ctx, Refusal refusal, String caller, Mode current, Mode next, Instant requestedAt,
+            boolean handover, boolean waitForQueue) {
         ClusterName target = Routing.defaultCluster(next);
-        Set<Long> queued = cutoverRun.pendingBatches(target).stream().map(QueuedBatch::seqId).collect(Collectors.toSet());
-        if (queued.isEmpty()) {
+        var wait = new EntryWait(waitForQueue ? queuedToward(target) : Set.of(), handover);
+        if (!handover && wait.queued.isEmpty()) {
             return false;
         }
-        if (cutoverRun.hasTooOldBatch(target, requestedAt)) {
-            refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, queued.size(), "a batch queued for " + target
-                    + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + queued.size() + " batches are pending",
+        if (!wait.queued.isEmpty() && cutoverRun.hasTooOldBatch(target, requestedAt)) {
+            refuseEntry(refusal, caller, next, StatusCode.BACKLOG_TOO_OLD, wait.queued.size(), "a batch queued for " + target
+                    + " was accepted more than " + CutoverRun.ENTRY_LIMIT.toSeconds() + " seconds ago, " + wait.queued.size() + " batches are pending",
                     "read the status for the failed batches and the health of " + target + ", wait until its queue shrinks, then request again, or force the cutover with \"force\": true");
             return true;
         }
         cutoverRun.beginEntry(target);
+        if (handover) {
+            captures.pushAll();
+        }
         long deadline = System.nanoTime() + cutoverRun.entryLimit().toNanos();
         vertx.setPeriodic(ENTRY_POLL_MILLIS, timer -> {
             boolean gone = ctx.response().closed();
-            long remaining = gone ? 0 : cutoverRun.stillOpen(target, queued);
-            if (remaining > 0 && System.nanoTime() < deadline) {
+            if (!gone && wait.handover) {
+                wait.unmet = RouteHandover.unmet(captures::observed, nodeReports::reports);
+                if (wait.unmet.isEmpty()) {
+                    wait.handover = false;
+                    wait.queued = waitForQueue ? queuedToward(target) : Set.of();
+                }
+            }
+            boolean handingOver = !gone && wait.handover;
+            RouteHandover.Unmet unmet = wait.unmet;
+            Set<Long> queued = wait.queued;
+            long remaining = gone || handingOver ? 0 : cutoverRun.stillOpen(target, queued);
+            if ((remaining > 0 || handingOver) && System.nanoTime() < deadline) {
                 return;
             }
             vertx.cancelTimer(timer);
@@ -900,6 +921,14 @@ public class ManagementRoutes {
                     if (gone) {
                         cutoverRun.endEntry();
                         LOG.warnf("Cutover by %s to %s abandoned: the caller closed the connection during the entry step", caller, next);
+                    } else if (handingOver) {
+                        cutoverRun.endEntry();
+                        boolean nodes = !unmet.routes().isEmpty();
+                        refuseEntry(refusal, caller, next, nodes ? StatusCode.ROUTE_NOT_PROXY : StatusCode.OUTBOX_NOT_EMPTY, queuedToward(target).size(),
+                                "the route was not confirmed on every capture record and live node, or the outboxes did not empty within "
+                                        + cutoverRun.entryLimit().toSeconds() + " seconds: " + unmet.describe(),
+                                nodes ? "check that both capture endpoints and their nodes are reachable, wait until each live node reports the route proxy, then request again"
+                                        : "wait until the pending entries are sent, requeue or remove the dead letters of the outbox, then request again");
                     } else if (remaining > 0) {
                         cutoverRun.endEntry();
                         refuseEntry(refusal, caller, next, StatusCode.BACKLOG, remaining, remaining + " of the " + queued.size()
@@ -922,6 +951,22 @@ public class ManagementRoutes {
             });
         });
         return true;
+    }
+
+    private Set<Long> queuedToward(ClusterName target) {
+        return cutoverRun.pendingBatches(target).stream().map(QueuedBatch::seqId).collect(Collectors.toSet());
+    }
+
+    /** What the polling of an entry step waits for: the handover to the proxy route first, then the batches queued when it ended. */
+    private static final class EntryWait {
+        volatile Set<Long> queued;
+        volatile boolean handover;
+        volatile RouteHandover.Unmet unmet = new RouteHandover.Unmet(List.of(), List.of());
+
+        EntryWait(Set<Long> queued, boolean handover) {
+            this.queued = queued;
+            this.handover = handover;
+        }
     }
 
     private void refuseEntry(Refusal refusal, String caller, Mode next, StatusCode code, long pending, String reason,

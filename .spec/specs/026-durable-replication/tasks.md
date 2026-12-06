@@ -44,7 +44,8 @@ The SPI tests pass, `dev/ci.sh lint` passes, and `./mvnw -B verify` passes in 7:
 T-304 persists the operator's `proxy` or `direct` choice, refuses `direct` unless both clusters are ready and every node reports peer reachability, pushes the route with capture updates, and shows the chosen and per-node routes in status.
 The sandbox configures its peer URLs, and `SandboxIT` uses `dev/route.sh` to choose both routes; the focused tests and lint pass, and the full verify passes in 7:27, within the 7:30 budget.
 T-305 reports the estimated difference between clocks in both clusters on the direct route, refuses it above half the smallest reported apply window, and refuses when a live node does not report its window; the focused tests, documentation lint and ID check pass, and the full verify passes in 7:51, 21 seconds over the 7:30 runtime budget.
-Next: T-306, the handover in the drain.
+T-306 hands a direct-route drain over to `proxy`, waits for reachable capture records, every node report and empty outboxes, serializes capture exchanges so an older write cannot undo the handover, and restores the chosen route when the drain ends; the focused tests and lint pass, and the full verify passes with 619 proxy tests and 117 end-to-end tests in 7:49, 19 seconds over the 7:30 runtime budget.
+Next: T-307, direct sending end to end.
 
 ## Phase A: investigations
 
@@ -153,7 +154,7 @@ Next: T-306, the handover in the drain.
   Done when: `PreflightTest` covers the route threshold, smallest window and missing window; the focused tests, lint, docs lint and `CheckIds.java` pass, and `./mvnw -B verify` passes.
   Prerequisites: T-302.
 
-- [ ] **T-306 The handover in the drain.**
+- [x] **T-306 The handover in the drain.**
   `CutoverRun`'s entry step writes `proxy` to both capture records and waits for the node reports and the empty outboxes within its bound, refusing with the nodes and entries it waited for; the closing step writes the chosen route back; `CutoverCheck` adds `ROUTE_NOT_PROXY` (`R-PRX-111`, the rest of `R-PRX-112`).
   Done when: `CutoverCheckTest` and `CutoverRunTest` pass; a rubber-duck review finds no gap in the hold.
   Prerequisites: T-304.

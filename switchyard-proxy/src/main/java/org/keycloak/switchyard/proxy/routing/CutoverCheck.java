@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.Blocker;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
@@ -48,6 +49,11 @@ public final class CutoverCheck {
         return stats.spilledBatches() > 0 || stats.parkedKeys() > 0 || resyncRunning;
     }
 
+    /** Whether the cluster's capture record names the proxy route; a cluster that does not report one is refused as not ready or not recording (R-PRX-111). */
+    public static boolean usesProxyRoute(ObservedCapture observed) {
+        return observed.report() == null || observed.report().record() == null || observed.report().record().route() == CaptureRoute.PROXY;
+    }
+
     /** The refusals in the order the endpoint checks them, each once; empty when the request would succeed. */
     public static List<Blocker> refusals(Mode current, Mode requested, Predicate<ClusterName> ready,
             Function<ClusterName, ObservedCapture> captures,
@@ -78,6 +84,11 @@ public final class CutoverCheck {
             }
         }
         if (starts) {
+            for (ClusterName cluster : ClusterName.values()) {
+                if (!usesProxyRoute(captures.apply(cluster))) {
+                    refusals.add(new Blocker(StatusCode.ROUTE_NOT_PROXY, cluster));
+                }
+            }
             for (ClusterName cluster : ClusterName.values()) {
                 if (captures.apply(cluster).outboxNotEmpty()) {
                     refusals.add(new Blocker(StatusCode.OUTBOX_NOT_EMPTY, cluster));

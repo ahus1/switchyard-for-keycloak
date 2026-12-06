@@ -49,6 +49,8 @@ public enum StatusCode {
     BACKLOG_SPILLED(Kind.REFUSAL),
     /** The outbox of a cluster has an entry, a dead letter included, which a cutover and the closing step of a drain wait for (R-PRX-112). */
     OUTBOX_NOT_EMPTY(Kind.REFUSAL),
+    /** A cluster's capture record or one of its nodes does not use the proxy route, which a cutover needs (R-PRX-111). */
+    ROUTE_NOT_PROXY(Kind.REFUSAL),
     /** The entry step of another cutover request is running. */
     ENTRY_STEP_RUNNING(Kind.REFUSAL),
     /** Another request changed the mode first. */

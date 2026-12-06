@@ -25,6 +25,7 @@ import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.proxy.common.Mode;
@@ -226,6 +227,14 @@ public class CutoverRun {
      */
     public ClusterName entering() {
         return entering;
+    }
+
+    /**
+     * The route the nodes use now: the one the operator chose, except that the entry step and the drain, the closing step included, use {@code proxy},
+     * so the chosen route returns when the mode becomes stable again (R-PRX-111, R-PRX-112).
+     */
+    public CaptureRoute routeInUse(StateStore.State state) {
+        return entering != null || state.mode().draining() ? CaptureRoute.PROXY : state.route();
     }
 
     /** Starts the entry step toward {@code target}; call it under {@link #stateChange()}. Returns false when another one runs. */
