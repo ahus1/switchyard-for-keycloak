@@ -27,6 +27,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
@@ -63,6 +64,8 @@ public class CaptureMonitor {
         boolean pushed;
         // whether the first read has answered or failed and the adoption it led to has run
         volatile boolean firstReportDone;
+        // the last queued exchange, so a write never overlaps an older one and the newest write is the one that stays
+        Future<Void> tail = Future.succeededFuture();
     }
 
     private final Vertx vertx;
@@ -213,25 +216,43 @@ public class CaptureMonitor {
         }
     }
 
+    private CaptureRoute routeInUse() {
+        StateStore.State state = states.current();
+        return cutoverRun == null ? state.route() : cutoverRun.routeInUse(state);
+    }
+
     private boolean due(ClusterName name, CaptureState desired) {
         Cluster cluster = clusters.get(name);
         ObservedCapture observed = cluster.observed;
         boolean differs = !observed.reachable() || observed.report() == null || observed.report().record().state() != desired
-                || desired == CaptureState.RECORDING && observed.report().record().route() != states.current().route();
+                || desired == CaptureState.RECORDING && observed.report().record().route() != routeInUse();
         synchronized (cluster) {
             return differs && (!cluster.backingOff || System.nanoTime() - cluster.nextPushAt >= 0);
         }
     }
 
-    /** Reads the report, or posts {@code push} and reads the report from the answer; completes without failing. */
+    /**
+     * Reads the report, or posts {@code push} and reads the report from the answer; completes without failing.
+     * The exchanges with one cluster run one after the other, and each takes the route in use when it starts, so an older write that
+     * is on its way cannot apply the chosen route after the handover wrote {@code proxy} (R-PRX-111).
+     */
     private Future<Void> exchange(ClusterName name, CaptureState push) {
+        Cluster cluster = clusters.get(name);
+        synchronized (cluster) {
+            Future<Void> queued = cluster.tail.transform(previous -> send(name, push));
+            cluster.tail = queued;
+            return queued;
+        }
+    }
+
+    private Future<Void> send(ClusterName name, CaptureState push) {
         Cluster cluster = clusters.get(name);
         String url = config.clusters().of(name).url().toString().replaceAll("/+$", "") + PATH;
         HttpRequest<Buffer> request = push == null ? client.getAbs(url) : client.postAbs(url);
         request.putHeader("Authorization", "Bearer " + config.secret()).timeout(config.readiness().timeout().toMillis());
         Future<io.vertx.ext.web.client.HttpResponse<Buffer>> response = push == null ? request.send()
                 : request.putHeader("Content-Type", "application/json")
-                        .sendBuffer(Buffer.buffer("{\"state\":\"" + push + "\",\"route\":\"" + states.current().route().wireValue() + "\"}"));
+                        .sendBuffer(Buffer.buffer("{\"state\":\"" + push + "\",\"route\":\"" + routeInUse().wireValue() + "\"}"));
         return response.transform(result -> {
             CaptureReport report = null;
             String error = null;

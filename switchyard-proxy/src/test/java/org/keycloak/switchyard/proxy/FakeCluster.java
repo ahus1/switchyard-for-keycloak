@@ -26,6 +26,9 @@ public final class FakeCluster {
     public volatile String outbox = "";
     /** The capture endpoint answers once this completes. */
     public volatile CompletableFuture<Void> hold = CompletableFuture.completedFuture(null);
+    /** A capture write is stored and answered once this completes, so a test can apply an older write late. */
+    public volatile CompletableFuture<Void> postHold = CompletableFuture.completedFuture(null);
+    public final java.util.concurrent.atomic.AtomicInteger postsArrived = new java.util.concurrent.atomic.AtomicInteger();
     public final List<CaptureState> posts = new CopyOnWriteArrayList<>();
     /** The route of the record, as the extension keeps it, and the route of each post, empty when the body had none. */
     public volatile String route = "proxy";
@@ -69,21 +72,29 @@ public final class FakeCluster {
                     request.response().setStatusCode(404).end();
                     return;
                 }
-                if (request.method().name().equals("POST")) {
-                    var posted = body.toJsonObject();
-                    CaptureState postedState = CaptureState.valueOf(posted.getString("state"));
-                    posts.add(postedState);
-                    routePosts.add(posted.getString("route", ""));
-                    if (acceptsCapture) {
-                        state = postedState;
-                        stored = true;
-                        route = posted.getString("route", route);
+                Runnable answerRequest = () -> {
+                    if (request.method().name().equals("POST")) {
+                        var posted = body.toJsonObject();
+                        CaptureState postedState = CaptureState.valueOf(posted.getString("state"));
+                        posts.add(postedState);
+                        routePosts.add(posted.getString("route", ""));
+                        if (acceptsCapture) {
+                            state = postedState;
+                            stored = true;
+                            route = posted.getString("route", route);
+                        }
                     }
+                    String record = stored ? "{\"state\":\"" + state + "\",\"storedAt\":1,\"route\":\"" + route + "\"}" : "{\"state\":\"" + state + "\"}";
+                    String answer = "{\"cluster\":\"" + name + "\",\"record\":" + record + ",\"stored\":" + stored
+                            + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000" + outbox + "}";
+                    hold.thenRun(() -> request.response().putHeader("Content-Type", "application/json").end(answer));
+                };
+                if (request.method().name().equals("POST")) {
+                    postsArrived.incrementAndGet();
+                    postHold.thenRun(answerRequest);
+                } else {
+                    answerRequest.run();
                 }
-                String record = stored ? "{\"state\":\"" + state + "\",\"storedAt\":1,\"route\":\"" + route + "\"}" : "{\"state\":\"" + state + "\"}";
-                String answer = "{\"cluster\":\"" + name + "\",\"record\":" + record + ",\"stored\":" + stored
-                        + (stored ? ",\"ageMillis\":5" : "") + ",\"refreshIntervalMillis\":60000" + outbox + "}";
-                hold.thenRun(() -> request.response().putHeader("Content-Type", "application/json").end(answer));
             });
         }).listen(port).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
