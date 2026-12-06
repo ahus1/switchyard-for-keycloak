@@ -461,7 +461,7 @@ The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is
 | `switchyard_spill_lost_batches_total` | counter | batches | `target` | Batches lost to a spill that could not be read. |
 | `switchyard_parked_keys` | gauge | keys | `source` | The keys of snapshots that the cluster wrote while it was behind its spill and that its resync has not yet answered. |
 | `switchyard_parked_keys_lost_total` | counter | keys | `source` | Keys that the proxy could not park, such as when the disk was full; their snapshots stay stale on the other cluster. |
-| `switchyard_parked_resync_total` | counter | requests | `source`, `outcome` | Resync requests for parked keys that the proxy sent to the cluster: `accepted`, `retried` or `failed`. |
+| `switchyard_parked_resync_total` | counter | requests | `source`, `outcome` | Resync requests that the proxy sent to the cluster, for parked keys and, with the outbox flag, for the users and sessions of a batch it dropped: `accepted`, `retried` or `failed`. |
 | `switchyard_behind_spill_items_total` | counter | items | `source`, `type`, `action` | Items that the cluster wrote while it was behind its spill, by item type and `action`: `parked`, `dropped`, `forwarded` or `echoed`; a type of a newer extension appears with its first item. |
 | `switchyard_queue_dropped_items_total` | counter | items | `target` | Items dropped because a logout overtook them. |
 | `switchyard_delivery_attempts_total` | counter | attempts | `target`, `outcome` | Delivery attempts: `delivered`, `retried` or `failed`; a batch given up counts as `failed`. |
