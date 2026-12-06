@@ -39,8 +39,6 @@ public final class CaptureSwitch {
     // null while the node sleeps: the database has no record, or a SLEEPING record of an earlier release (R-CAP-1, R-CAP-4)
     private volatile CaptureRecord record;
     private volatile boolean recording;
-    // R-STA-28: null until the relay read the counts first, and on Keycloak 26.6
-    private volatile OutboxSummary outboxSummary;
     private volatile Runnable onChange = () -> {
     };
 
@@ -66,29 +64,24 @@ public final class CaptureSwitch {
     }
 
     /**
-     * The record this node acts on, with its age by the node's clock, or SLEEPING without a record or an age (R-CAP-5), and the counts of
-     * the cluster's outbox as the relay read them last (R-STA-28).
+     * The record this node acts on, with its age by the node's clock, or SLEEPING without a record or an age (R-CAP-5).
      */
     public CaptureReport report() {
         CaptureRecord current = record;
         if (current == null) {
             return sleeping();
         }
-        return new CaptureReport(cluster, current, true, Math.max(0, clock.getAsLong() - current.storedAt()), refreshIntervalMillis, outboxSummary);
+        return new CaptureReport(cluster, current, true, Math.max(0, clock.getAsLong() - current.storedAt()), refreshIntervalMillis);
     }
 
     private CaptureReport sleeping() {
-        return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null), false, null, refreshIntervalMillis, outboxSummary);
+        return new CaptureReport(cluster, new CaptureRecord(CaptureState.SLEEPING, null), false, null, refreshIntervalMillis);
     }
 
-    /** The counts of the cluster's outbox, which the relay reads at most every ten seconds (R-STA-28, R-MET-27). */
-    public void outboxSummary(OutboxSummary summary) {
-        this.outboxSummary = summary;
-    }
-
-    /** The counts as the relay read them last, {@code null} before. */
-    public OutboxSummary outboxSummary() {
-        return outboxSummary;
+    /** Adds the outbox counts read in the current request's transaction (R-SPI-93). */
+    public CaptureReport report(KeycloakSession session, CaptureReport report) {
+        OutboxSummary summary = outbox.durable() ? outbox.summary(session) : null;
+        return new CaptureReport(report.cluster(), report.record(), report.stored(), report.ageMillis(), report.refreshIntervalMillis(), summary);
     }
 
     /** Reads the record in the session's transaction; a failed read logs a {@code WARN} and keeps the previous state (R-CAP-2). */
@@ -136,10 +129,6 @@ public final class CaptureSwitch {
         session.getTransactionManager().enlistAfterCompletion(new AbstractKeycloakTransaction() {
             @Override
             protected void commitImpl() {
-                if (next == null && outboxSummary != null) {
-                    // R-SPI-85: the purge emptied the outbox, which the next read confirms
-                    outboxSummary = OutboxSummary.EMPTY;
-                }
                 update(next);
                 session.getProvider(ClusterProvider.class).notify(TASK_KEY, ClearCacheEvent.getInstance(), true);
             }
@@ -148,7 +137,7 @@ public final class CaptureSwitch {
             protected void rollbackImpl() {
             }
         });
-        return next == null ? sleeping() : new CaptureReport(cluster, next, true, 0L, refreshIntervalMillis, outboxSummary);
+        return next == null ? sleeping() : new CaptureReport(cluster, next, true, 0L, refreshIntervalMillis);
     }
 
     void update(CaptureRecord next) {

@@ -154,7 +154,7 @@ public final class OutboxRelay implements AutoCloseable {
         }
     }
 
-    /** Reads the outbox's counts if the last read is ten seconds old, also while the node sleeps (R-STA-28, R-MET-27). */
+    /** Reads the outbox's counts for the gauges at most every ten seconds, also while the node sleeps (R-MET-27). */
     void readSummary() {
         long now = clock.getAsLong();
         if (summaryReadAt != Long.MIN_VALUE && now - summaryReadAt < SUMMARY_INTERVAL_MILLIS) {
@@ -165,10 +165,9 @@ public final class OutboxRelay implements AutoCloseable {
         try {
             transactions.run(session -> read.set(dispatcher.outbox().summary(session)));
         } catch (RuntimeException e) {
-            LOG.warnf("Cannot read the counts of the outbox, the capture report keeps the previous ones: %s", e.toString());
+            LOG.warnf("Cannot read the counts of the outbox for its metrics: %s", e.toString());
             return;
         }
-        dispatcher.capture().outboxSummary(read.get());
         dispatcher.metrics().outboxSummary(read.get());
     }
 

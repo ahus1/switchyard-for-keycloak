@@ -103,7 +103,7 @@ The relay keeps in memory the time from which it found the destination ready; an
 `ResyncResource.handle` takes `"outbox": true` from the proxy's call and writes entries instead of sending (`R-RSY-11`).
 
 **Capture report and metrics.**
-The capture report adds `outbox`, the counts and the oldest age that the relay reads at most every ten seconds.
+The capture report reads `outbox`, the counts and the oldest age, from the database on each call; the relay still reads it every ten seconds for the gauges.
 `SwitchyardMetrics` adds `switchyard.outbox.entries` with the tag `status`, `switchyard.outbox.oldest.age`, both with the tag `scope=cluster`, and the counters `switchyard.outbox.written`, `.sent`, `.dead.lettered` and `.removed` (`R-MET-27`).
 The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 
@@ -145,7 +145,7 @@ The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 
 - **D-306** The capture report counts the outbox in the database at every call, and answers `503` when the count fails.
   Why: the counts are then current for the status and for the cutover, without a parameter; the maintainer accepted a query per poll, every second by default, and that a slow database makes the cluster look not ready.
-  Alternatives rejected: counting only when the cutover asks with a parameter, which keeps the capture report free of the database but leaves the status ten seconds behind; a shorter interval of the relay's read, which narrows the gap but keeps it.
+  Alternatives rejected: counting only when the cutover asks, which leaves the status ten seconds behind and requires two report paths; a shorter interval of the relay's read, which narrows the gap but keeps it.
   Revisit: if the count loads the database during a long outage, or a slow database stops delivery too often.
 - **D-307** A clock difference counts only when two reports in a row of a node, received at least 5 seconds apart, show it.
   Why: a report that waited for a stalled proxy is read late with no sign of its wait, and the next report is on time; the reports that queued up during a stall longer than a report interval are read together, within less than the node's report timeout; the node and the wire format stay as they are.
@@ -172,7 +172,7 @@ The relay's span links to the trace contexts of its rows, up to ten (`R-TRC-9`).
 | `R-RSY-11`, `R-DLV-20` | `DelivererTest` (an expired batch asks for an outbox resync); `ResyncResourceTest` |
 | `R-PRX-109`, `R-PRX-110` | `RouteRoutesTest` (accept, refuse with the nodes, the state file keeps it) |
 | `R-PRX-111`, `R-PRX-112` | `CutoverCheckTest` (`OUTBOX_NOT_EMPTY`, `ROUTE_NOT_PROXY`); `DirectRouteIT` (a drain and a rollback with the direct route) |
-| `R-SPI-93` | `ApplyResourceTest` (the capture report counts in the database, and answers `503` when the count fails) |
+| `R-SPI-93` | `ApplyResourceTest` (the capture report reads fresh counts on each call and propagates a failed count; the endpoint answers `503`) |
 | `R-PRX-113`, `R-PRE-17` | `CutoverTest` (current counts let a cutover through that the observed ones refuse, the observed counts when the call fails); `PreflightTest` (one report beyond the tolerance warns, two in a row refuse, two received within 5 seconds only warn); `OutboxIT` and `SamlIT` pass without waiting for the proxy's counts or for the clocks to agree |
 | `R-STA-28`, `R-MET-27`, `R-TRC-9` | `StatusResponseTest`; `SwitchyardMetricsTest`; `OutboxIT` (the span links) |
 | `R-CFG-17`, `R-PRE-18` | `SwitchyardConfigTest` (extension options); `PreflightTest` (version and clock difference) |
