@@ -69,6 +69,7 @@ import org.keycloak.storage.DatastoreProvider;
 import org.keycloak.storage.datastore.DefaultDatastoreProvider;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.FederatedUserUpsert;
@@ -107,6 +108,8 @@ class CaptureContextTest {
 
     private final AtomicInteger received = new AtomicInteger();
     private final AtomicReference<byte[]> lastBody = new AtomicReference<>();
+    private final AtomicReference<String> applyBy = new AtomicReference<>();
+    private final AtomicReference<String> requestPath = new AtomicReference<>();
     private final AtomicInteger lockFailures = new AtomicInteger();
     private final AtomicInteger lockedRows = new AtomicInteger(1);
     private final AtomicInteger attempts = new AtomicInteger();
@@ -236,6 +239,8 @@ class CaptureContextTest {
         ingestion.createContext("/", exchange -> {
             lastBody.set(exchange.getRequestBody().readAllBytes());
             received.incrementAndGet();
+            applyBy.set(exchange.getRequestHeaders().getFirst("Switchyard-Apply-By"));
+            requestPath.set(exchange.getRequestURI().getPath());
             try {
                 Thread.sleep(delayMillis.get());
             } catch (InterruptedException e) {
@@ -249,7 +254,9 @@ class CaptureContextTest {
                 URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), "a-shared-secret-of-at-least-32-bytes", Duration.ofMillis(500),
                 SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
-                SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME), new FakeGuard(), outbox);
+                SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
+                URI.create("http://127.0.0.1:" + ingestion.getAddress().getPort()), SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW),
+                new FakeGuard(), outbox);
         dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
         dispatcher.metrics(SwitchyardMetrics.of(registry));
     }
@@ -354,6 +361,21 @@ class CaptureContextTest {
         assertEquals(1, dispatcher.dispatchFailures());
         assertEquals(0, dispatcher.outboxFailures());
         assertFalse(rollbackOnly.get());
+    }
+
+    @Test
+    void directTimeoutWritesTheEntryAfterApplyByAndItsFenceMargin() {
+        outbox.durable = true;
+        delayMillis.set(700);
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, CaptureRoute.DIRECT));
+
+        logout().afterCompletion.forEach(KeycloakTransaction::commit);
+
+        OutboxEntry.New entry = outbox.written.getFirst();
+        assertTrue(received.get() > 0);
+        assertEquals("/realms/test/switchyard/apply", requestPath.get());
+        assertEquals(Instant.ofEpochMilli(Long.parseLong(applyBy.get())).plus(Dispatcher.DIRECT_APPLY_FENCE_MARGIN), entry.nextAttemptAt());
+        assertTrue(entry.nextAttemptAt().isAfter(Instant.ofEpochMilli(System.currentTimeMillis())));
     }
 
     @Test

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.models.UserModel;
+import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
 import org.keycloak.switchyard.common.SingleUsePut;
@@ -32,12 +33,13 @@ import org.keycloak.switchyard.common.UserDelete;
 import org.keycloak.switchyard.common.UserLogout;
 import org.keycloak.switchyard.common.UserUpsert;
 import org.keycloak.switchyard.spi.SwitchyardMetrics;
+import org.keycloak.switchyard.spi.outbox.OutboxEntries;
 import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 import org.keycloak.switchyard.spi.outbox.OwnerKeys;
 
 /**
  * The relay sends an entity's entries in one batch under the lock, with the state read at the send, and deletes them only after the
- * proxy acknowledged it (R-SPI-73 … R-SPI-75, R-SPI-77 … R-SPI-79).
+ * destination acknowledged it (R-SPI-73 … R-SPI-75, R-SPI-77 … R-SPI-79).
  */
 class OutboxRelayTest {
 
@@ -184,6 +186,81 @@ class OutboxRelayTest {
 
         assertEquals(2, fixture.bodies.size());
         assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    @Test
+    void directRouteWaitsForThePeerCaptureReportAndSendsOnlyToThePeer() throws IOException {
+        fixture.direct(fixture.dispatcher);
+        fixture.dispatcher.peerReached(false);
+        fixture.write(upsert("user-1", "stale"));
+
+        fixture.relay.round();
+
+        assertTrue(fixture.peerBodies.isEmpty());
+        assertTrue(fixture.bodies.isEmpty());
+        assertEquals(1, fixture.outbox.entries.size());
+
+        fixture.dispatcher.peerReached(true);
+        fixture.relay.round();
+
+        assertEquals(1, fixture.peerBodies.size());
+        assertTrue(fixture.bodies.isEmpty());
+        assertEquals(List.of("/realms/test/switchyard/apply"), fixture.peerPaths);
+        assertTrue(Long.parseLong(fixture.peerApplyBy.getFirst()) > System.currentTimeMillis());
+        assertTrue(fixture.outbox.entries.isEmpty());
+    }
+
+    @Test
+    void directRouteHandlesEachApplyAnswerAndDoesNotUseTheProxy() {
+        fixture.direct(fixture.dispatcher);
+        for (int status : List.of(204, 202, 422, 409, 503)) {
+            fixture.outbox.entries.clear();
+            fixture.peerBodies.clear();
+            fixture.peerStatus.set(status);
+            fixture.write(upsert("user-1", "stale"));
+
+            fixture.relay.round();
+
+            assertEquals(1, fixture.peerBodies.size(), "status " + status + ", peer paths " + fixture.peerPaths + ", proxy bodies "
+                    + fixture.bodies.size());
+            assertTrue(fixture.bodies.isEmpty(), "status " + status + ", peer paths " + fixture.peerPaths);
+            if (status == 204 || status == 202) {
+                assertTrue(fixture.outbox.entries.isEmpty(), "status " + status);
+            } else {
+                OutboxEntry entry = fixture.outbox.entries.values().iterator().next();
+                assertEquals(status == 422 ? 0 : 1, entry.attempts(), "status " + status);
+                assertEquals(status == 422 ? OutboxEntryView.Status.DEAD_LETTER : OutboxEntryView.Status.PENDING, entry.status());
+            }
+        }
+    }
+
+    @Test
+    void directNoAnswerWaitsUntilApplyByAndItsFenceMargin() {
+        fixture.direct(fixture.dispatcher);
+        fixture.peerBodyDelayMillis.set(1_500);
+        fixture.write(upsert("user-1", "stale"));
+
+        assertEquals(OutboxRelay.Result.UNREACHABLE, fixture.relay.relayOne());
+
+        OutboxEntry entry = fixture.outbox.entries.values().iterator().next();
+        long applyBy = Long.parseLong(fixture.peerApplyBy.getFirst());
+        assertEquals(Instant.ofEpochMilli(applyBy).plus(Dispatcher.DIRECT_APPLY_FENCE_MARGIN), entry.nextAttemptAt());
+        assertEquals(1, entry.attempts());
+        assertTrue(fixture.bodies.isEmpty(), "a direct failure never falls back to the proxy");
+    }
+
+    @Test
+    void delayedFirstAttemptKeepsTheOriginalCaptureTime() {
+        Instant capturedAt = Instant.ofEpochMilli(1_000);
+        Instant retryAt = Instant.ofEpochMilli(11_000);
+        List<SwitchyardPayload> items = List.of(new SessionLogout("session-1", "user-1", false));
+        SwitchyardBatch batch = CaptureContext.batch(java.util.UUID.randomUUID(), fixture.dispatcher, fixture.realm, items, null, false);
+
+        OutboxEntry.New entry = OutboxEntries.of(OutboxRelayFixture.REALM_ID, batch, items,
+                new OutboxEntries.Metadata(null, "timeout"), capturedAt, retryAt).getFirst();
+
+        assertEquals(capturedAt.toEpochMilli(), OutboxEntries.sealed(entry.payload()).capturedAt());
+        assertEquals(retryAt, entry.nextAttemptAt());
     }
 
     // R-SPI-75: a sign-out kept sealed in its entry reaches the proxy after the node restarted, with the same item key

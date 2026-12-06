@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -11,12 +12,15 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -37,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -81,31 +86,62 @@ class DispatcherTest {
         }
     };
     private final List<String> traceparents = new CopyOnWriteArrayList<>();
+    private final List<Seen> proxyRequests = new CopyOnWriteArrayList<>();
+    private final List<Seen> peerRequests = new CopyOnWriteArrayList<>();
+    private final AtomicInteger proxyStatus = new AtomicInteger(503);
+    private final AtomicInteger peerStatus = new AtomicInteger(503);
+    private final AtomicBoolean waitPastApplyBy = new AtomicBoolean();
     private HttpServer ingestion;
-    private volatile long delayMillis;
+    private HttpServer peer;
+    private volatile long proxyDelayMillis;
+    private volatile long peerDelayMillis;
+    private volatile String peerResponseBody = "";
+
+    private record Seen(String path, String applyBy, String authorization) {
+    }
 
     @BeforeEach
     void start() throws IOException {
-        ingestion = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        ingestion.createContext("/", exchange -> {
+        ingestion = endpoint(proxyRequests, proxyStatus, false);
+        peer = endpoint(peerRequests, peerStatus, true);
+        logger.addHandler(handler);
+    }
+
+    private HttpServer endpoint(List<Seen> requests, AtomicInteger status, boolean direct) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
             exchange.getRequestBody().readAllBytes();
+            String applyBy = exchange.getRequestHeaders().getFirst("Switchyard-Apply-By");
+            requests.add(new Seen(exchange.getRequestURI().getPath(), applyBy, exchange.getRequestHeaders().getFirst("Authorization")));
+            traceparents.add(String.valueOf(exchange.getRequestHeaders().getFirst("traceparent")));
             try {
-                Thread.sleep(delayMillis);
+                if (direct && waitPastApplyBy.get()) {
+                    long deadline = Long.parseLong(applyBy);
+                    while (System.currentTimeMillis() <= deadline) {
+                        Thread.sleep(5);
+                    }
+                } else {
+                    Thread.sleep(direct ? peerDelayMillis : proxyDelayMillis);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            traceparents.add(String.valueOf(exchange.getRequestHeaders().getFirst("traceparent")));
-            exchange.sendResponseHeaders(503, -1);
+            byte[] response = direct ? peerResponseBody.getBytes(StandardCharsets.UTF_8) : new byte[0];
+            exchange.sendResponseHeaders(status.get(), response.length == 0 ? -1 : response.length);
+            if (response.length > 0) {
+                exchange.getResponseBody().write(response);
+            }
             exchange.close();
         });
-        ingestion.start();
-        logger.addHandler(handler);
+        server.start();
+        return server;
     }
 
     @AfterEach
     void stop() {
         logger.removeHandler(handler);
         ingestion.stop(0);
+        peer.stop(0);
     }
 
     private Dispatcher dispatcher() {
@@ -113,11 +149,21 @@ class DispatcherTest {
     }
 
     private Dispatcher dispatcher(int port, Duration timeout) {
+        return dispatcher(port, peer.getAddress().getPort(), timeout, CaptureRoute.PROXY, SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW);
+    }
+
+    private Dispatcher dispatcher(CaptureRoute route, Duration timeout) {
+        return dispatcher(ingestion.getAddress().getPort(), peer.getAddress().getPort(), timeout, route,
+                SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW);
+    }
+
+    private Dispatcher dispatcher(int proxyPort, int peerPort, Duration timeout, CaptureRoute route, Duration applyWindow) {
         Dispatcher dispatcher = new Dispatcher(new SwitchyardConfig(ClusterName.BLUE,
-                URI.create("http://127.0.0.1:" + port), SECRET, timeout, SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
+                URI.create("http://127.0.0.1:" + proxyPort), SECRET, timeout, SwitchyardConfig.DEFAULT_RESYNC_MAX_ENTRIES,
                 SwitchyardConfig.DEFAULT_CAPTURE_REFRESH_INTERVAL, new SecretKeySpec(new byte[32], "AES"),
-                SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME));
-        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L));
+                SwitchyardConfig.DEFAULT_OUTBOX_SEND_TIMEOUT, SwitchyardConfig.DEFAULT_OUTBOX_MAX_RETRY_TIME,
+                URI.create("http://127.0.0.1:" + peerPort), applyWindow));
+        dispatcher.capture().update(new CaptureRecord(CaptureState.RECORDING, 0L, route));
         return dispatcher;
     }
 
@@ -140,6 +186,99 @@ class DispatcherTest {
         assertFalse(logged.stream().anyMatch(m -> m.contains(SECRET) || m.contains("the-password-hash")), logged.toString());
     }
 
+    @Test
+    void bothRoutesHandleAcknowledgementsAndRefusalsWithoutCrossingDestinations() {
+        for (CaptureRoute route : CaptureRoute.values()) {
+            for (int status : List.of(204, 202, 422, 409, 503)) {
+                proxyRequests.clear();
+                peerRequests.clear();
+                proxyStatus.set(status);
+                peerStatus.set(status);
+                peerResponseBody = status == 409 ? "{\"code\":\"apply_retry\"}" : "";
+
+                String outcome = dispatcher(route, Duration.ofSeconds(2))
+                        .send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8));
+
+                assertEquals(status / 100 == 2 ? "sent" : "rejected", outcome, route + " status " + status);
+                List<Seen> selected = route == CaptureRoute.DIRECT ? peerRequests : proxyRequests;
+                List<Seen> unused = route == CaptureRoute.DIRECT ? proxyRequests : peerRequests;
+                assertEquals(1, selected.size(), route + " status " + status);
+                assertTrue(unused.isEmpty(), route + " status " + status + " did not fall back");
+                assertEquals("Bearer " + SECRET, selected.getFirst().authorization());
+                if (route == CaptureRoute.DIRECT) {
+                    assertEquals("/realms/realm/switchyard/apply", selected.getFirst().path());
+                    assertTrue(Long.parseLong(selected.getFirst().applyBy()) > System.currentTimeMillis());
+                } else {
+                    assertEquals("/q/switchyard/events", selected.getFirst().path());
+                    assertNull(selected.getFirst().applyBy());
+                }
+            }
+        }
+    }
+
+    @Test
+    void directApplyCanReturnItsFenceRefusalAfterApplyBy() {
+        peerStatus.set(503);
+        peerResponseBody = "{\"code\":\"apply_too_late\"}";
+        waitPastApplyBy.set(true);
+        Dispatcher dispatcher = dispatcher(ingestion.getAddress().getPort(), peer.getAddress().getPort(), Duration.ofSeconds(2),
+                CaptureRoute.DIRECT, Duration.ofMillis(50));
+
+        assertEquals("rejected", dispatcher.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(1, peerRequests.size());
+        assertTrue(System.currentTimeMillis() > Long.parseLong(peerRequests.getFirst().applyBy()));
+        assertTrue(proxyRequests.isEmpty());
+    }
+
+    @Test
+    void directResyncUsesTheApplyEndpointAndDoesNotFallBack() throws IOException, InterruptedException {
+        Dispatcher dispatcher = dispatcher(CaptureRoute.DIRECT, Duration.ofSeconds(2));
+
+        dispatcher.resync("realm", BODY.getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(1, peerRequests.size());
+        assertEquals("/realms/realm/switchyard/apply", peerRequests.getFirst().path());
+        assertTrue(Long.parseLong(peerRequests.getFirst().applyBy()) > System.currentTimeMillis());
+        assertTrue(proxyRequests.isEmpty());
+    }
+
+    @Test
+    void timeoutsAndRefusedConnectionsNeverUseTheOtherRoute() throws IOException {
+        proxyDelayMillis = 500;
+        peerDelayMillis = 500;
+        assertEquals("failed", dispatcher(CaptureRoute.PROXY, Duration.ofMillis(100))
+                .send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1, proxyRequests.size());
+        assertTrue(peerRequests.isEmpty());
+
+        proxyRequests.clear();
+        peerRequests.clear();
+        Dispatcher direct = dispatcher(CaptureRoute.DIRECT, Duration.ofMillis(100));
+        Dispatcher.Sent timedOut = direct.send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8), true);
+        assertEquals("failed", timedOut.outcome());
+        assertEquals(1, peerRequests.size());
+        assertEquals(Instant.ofEpochMilli(Long.parseLong(peerRequests.getFirst().applyBy()))
+                .plus(Dispatcher.DIRECT_APPLY_FENCE_MARGIN), timedOut.retryAt());
+        assertTrue(proxyRequests.isEmpty());
+
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        proxyRequests.clear();
+        peerRequests.clear();
+        assertEquals("failed", dispatcher(closedPort, peer.getAddress().getPort(), Duration.ofSeconds(1), CaptureRoute.PROXY,
+                SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW)
+                .send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(peerRequests.isEmpty());
+
+        assertEquals("failed", dispatcher(ingestion.getAddress().getPort(), closedPort, Duration.ofSeconds(1), CaptureRoute.DIRECT,
+                SwitchyardConfig.DEFAULT_DIRECT_APPLY_WINDOW)
+                .send(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), BODY.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(proxyRequests.isEmpty());
+    }
+
     // R-MET-4 … R-MET-6
     @Test
     void sendIsMeasuredAndARejectionCounted() {
@@ -159,7 +298,7 @@ class DispatcherTest {
     // R-MET-6, R-TRC-4: the span keeps "failed" for a timeout, the counter tells it apart
     @Test
     void timeoutIsCountedApartFromAFailure() throws IOException {
-        delayMillis = 1_000;
+        proxyDelayMillis = 1_000;
         Dispatcher slow = dispatcher(ingestion.getAddress().getPort(), Duration.ofMillis(100));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         slow.metrics(SwitchyardMetrics.of(registry));

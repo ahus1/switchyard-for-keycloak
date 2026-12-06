@@ -2,11 +2,15 @@
 package org.keycloak.switchyard.spi.capture;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +23,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.BatchSummary;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
@@ -28,12 +33,14 @@ import org.keycloak.switchyard.spi.outbox.Outbox;
 import org.keycloak.switchyard.spi.outbox.Outboxes;
 
 /**
- * Sends serialized batches to the proxy and counts failures; one instance per node (R-SPI-10, R-SPI-12).
+ * Sends serialized batches to the route's destination and counts failures; one instance per node (R-SPI-10, R-SPI-12).
  */
 public final class Dispatcher {
 
     private static final Logger LOG = Logger.getLogger(Dispatcher.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    static final Duration DIRECT_APPLY_FENCE_MARGIN = Duration.ofSeconds(5);
+    private static final String APPLY_PATH = "/switchyard/apply";
 
     private final SwitchyardConfig config;
     private final Guard guard;
@@ -49,6 +56,8 @@ public final class Dispatcher {
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
     private volatile boolean proxyReachable = true;
     private final AtomicLong outages = new AtomicLong();
+    private volatile boolean peerReachable;
+    private final AtomicLong peerOutages = new AtomicLong();
 
     public Dispatcher(SwitchyardConfig config) {
         this(config, new Guard());
@@ -112,7 +121,11 @@ public final class Dispatcher {
     }
 
     /** The outcome of a send for the dispatch span, and the reason of a failure. */
-    record Sent(String outcome, String reason) {
+    record Sent(String outcome, String reason, Instant retryAt) {
+
+        Sent(String outcome, String reason) {
+            this(outcome, reason, null);
+        }
 
         boolean failed() {
             return !"sent".equals(outcome);
@@ -135,37 +148,54 @@ public final class Dispatcher {
         SwitchyardMetrics metrics = this.metrics;
         metrics.batchBytes(body.length);
         long start = System.nanoTime();
-        try {
-            HttpResponse<String> response = http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.ofString());
+        boolean direct = capture.route() == CaptureRoute.DIRECT;
+        long applyBy = direct ? Time.currentTimeMillis() + config.directApplyWindow().toMillis() : 0;
+        URI destination = destination(summary.realm(), direct);
+        Instant retryAt = direct ? Instant.ofEpochMilli(applyBy).plus(DIRECT_APPLY_FENCE_MARGIN) : null;
+        if (destination == null) {
+            String reason = "the other cluster's peer-url is not configured";
             metrics.send(System.nanoTime() - start);
-            reached(true);
+            reached(true, false);
+            dispatchFailed(summary, reason, SwitchyardMetrics.Failure.FAILED, outboxed);
+            return new Sent("failed", reason, retryAt);
+        }
+        try {
+            HttpResponse<String> response = http.send(request(destination, body, config.dispatchTimeout(), direct ? applyBy : null),
+                    HttpResponse.BodyHandlers.ofString());
+            metrics.send(System.nanoTime() - start);
+            reached(direct, true);
             if (response.statusCode() / 100 == 2) {
                 LOG.debugf("Dispatched %s", summary);
                 return new Sent("sent", null);
             }
-            // R-STA-10: the proxy's refusal names the reason, such as both Switchyard versions
+            // R-STA-10: the destination's refusal names the reason, such as both Switchyard versions
             String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
-            String reason = "the proxy responded " + response.statusCode() + refusal;
+            String reason = destinationName(direct) + " responded " + response.statusCode() + refusal;
             dispatchFailed(summary, reason, SwitchyardMetrics.Failure.REJECTED, outboxed);
             return new Sent("rejected", reason);
         } catch (IOException e) {
             metrics.send(System.nanoTime() - start);
-            reached(false);
+            reached(direct, false);
             // the span keeps "failed" for a timeout (R-TRC-4); the counter tells them apart (R-MET-6)
             String reason = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
             dispatchFailed(summary, reason, e instanceof HttpTimeoutException ? SwitchyardMetrics.Failure.TIMEOUT : SwitchyardMetrics.Failure.FAILED,
                     outboxed);
-            return new Sent("failed", reason);
+            return new Sent("failed", reason, retryAt);
         } catch (InterruptedException e) {
             metrics.send(System.nanoTime() - start);
             Thread.currentThread().interrupt();
             dispatchFailed(summary, "interrupted", SwitchyardMetrics.Failure.FAILED, outboxed);
-            return new Sent("failed", "interrupted");
+            reached(direct, false);
+            return new Sent("failed", "interrupted", retryAt);
         }
     }
 
-    /** The proxy's answer to a relayed batch: its status, or {@code -1} without an answer, and the reason of a failure. */
-    record Relayed(int status, String reason) {
+    /** The destination's answer to a relayed batch: its status, or {@code -1} without an answer, and the reason of a failure. */
+    record Relayed(int status, String reason, Instant retryAt) {
+
+        Relayed(int status, String reason) {
+            this(status, reason, null);
+        }
 
         boolean acknowledged() {
             return status / 100 == 2;
@@ -176,26 +206,37 @@ public final class Dispatcher {
      * Sends a batch of the outbox relay and waits at most {@code timeout} for the whole exchange, body included, as the relay holds its locks
      * meanwhile; never throws (R-SPI-77, R-SPI-80).
      */
-    Relayed relay(byte[] body, Duration timeout) {
+    Relayed relay(String realm, byte[] body, Duration timeout) {
         metrics.batchBytes(body.length);
-        CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(request(body, timeout), HttpResponse.BodyHandlers.ofString());
+        boolean direct = capture.route() == CaptureRoute.DIRECT;
+        long applyBy = direct ? Time.currentTimeMillis() + config.directApplyWindow().toMillis() : 0;
+        Instant retryAt = direct ? Instant.ofEpochMilli(applyBy).plus(DIRECT_APPLY_FENCE_MARGIN) : null;
+        URI destination = destination(realm, direct);
+        if (destination == null) {
+            String reason = "the other cluster's peer-url is not configured";
+            reached(direct, false);
+            return new Relayed(-1, reason, retryAt);
+        }
+        CompletableFuture<HttpResponse<String>> exchange = http.sendAsync(
+                request(destination, body, timeout, direct ? applyBy : null), HttpResponse.BodyHandlers.ofString());
         try {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
-            reached(true);
+            reached(direct, true);
             String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
-            return new Relayed(response.statusCode(), "the proxy responded " + response.statusCode() + refusal);
+            return new Relayed(response.statusCode(), destinationName(direct) + " responded " + response.statusCode() + refusal);
         } catch (TimeoutException e) {
             exchange.cancel(true);
-            reached(false);
-            return new Relayed(-1, "no answer within " + timeout);
+            reached(direct, false);
+            return new Relayed(-1, "no answer within " + timeout, retryAt);
         } catch (ExecutionException e) {
-            reached(false);
+            reached(direct, false);
             Throwable cause = e.getCause() == null ? e : e.getCause();
-            return new Relayed(-1, cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()));
+            return new Relayed(-1, cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()), retryAt);
         } catch (InterruptedException e) {
             exchange.cancel(true);
             Thread.currentThread().interrupt();
-            return new Relayed(-1, "interrupted");
+            reached(direct, false);
+            return new Relayed(-1, "interrupted", retryAt);
         }
     }
 
@@ -216,25 +257,89 @@ public final class Dispatcher {
         proxyReachable = reachable;
     }
 
+    /** Whether the other cluster's capture report answered the last probe (R-SPI-90, R-SPI-92). */
+    boolean peerReachable() {
+        return peerReachable;
+    }
+
+    /** How often the other cluster's capture report did not answer. */
+    long peerOutages() {
+        return peerOutages.get();
+    }
+
+    void peerReached(boolean reachable) {
+        if (!reachable) {
+            peerOutages.incrementAndGet();
+        }
+        peerReachable = reachable;
+    }
+
+    private void reached(boolean direct, boolean reachable) {
+        if (direct) {
+            if (!reachable) {
+                peerReached(false);
+            }
+        } else {
+            reached(reachable);
+        }
+    }
+
     /**
-     * Sends a resync batch and returns the proxy's response; unlike {@link #send}, a failure reaches the caller (R-RSY-2).
+     * Sends a resync batch to the route's destination and returns its response; unlike {@link #send}, a failure reaches the caller (R-RSY-2).
      * It waits the dispatch timeout, as a live dispatch does, so the guard's locks last no longer (R-RSY-10, D-269).
      */
-    HttpResponse<String> resync(byte[] body) throws IOException, InterruptedException {
-        return http.send(request(body, config.dispatchTimeout()), HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> resync(String realm, byte[] body) throws IOException, InterruptedException {
+        boolean direct = capture.route() == CaptureRoute.DIRECT;
+        long applyBy = direct ? Time.currentTimeMillis() + config.directApplyWindow().toMillis() : 0;
+        URI destination = destination(realm, direct);
+        if (destination == null) {
+            peerReached(false);
+            throw new IOException("the other cluster's peer-url is not configured");
+        }
+        try {
+            return http.send(request(destination, body, config.dispatchTimeout(), direct ? applyBy : null), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            if (direct) {
+                peerReached(false);
+            }
+            throw e;
+        } catch (InterruptedException e) {
+            if (direct) {
+                peerReached(false);
+            }
+            throw e;
+        }
     }
 
     // R-TRC-1: the context of the current span, which is the dispatch span
-    private HttpRequest request(byte[] body, Duration timeout) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(config.eventsUrl())
+    private HttpRequest request(URI destination, byte[] body, Duration timeout, Long applyBy) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(destination)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + config.secret())
                 .header(WireHeaders.KEYCLOAK_VERSION, Version.VERSION)
                 .header(WireHeaders.SWITCHYARD_VERSION, Switchyard.VERSION)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if (applyBy != null) {
+            request.header(WireHeaders.APPLY_BY, applyBy.toString());
+        }
         Tracing.inject(request);
         return request.build();
+    }
+
+    private URI destination(String realm, boolean direct) {
+        if (!direct) {
+            return config.eventsUrl();
+        }
+        if (config.peerUrl() == null) {
+            return null;
+        }
+        String encodedRealm = URLEncoder.encode(realm, StandardCharsets.UTF_8).replace("+", "%20");
+        return URI.create(config.peerUrl().toString().replaceAll("/+$", "") + "/realms/" + encodedRealm + APPLY_PATH);
+    }
+
+    private static String destinationName(boolean direct) {
+        return direct ? "the other cluster" : "the proxy";
     }
 
     private static String abbreviate(String text) {

@@ -197,18 +197,18 @@ public final class Resync {
             if (withoutRows) {
                 dispatcher.sentWithoutRows(summary);
             }
-            HttpResponse<String> response = dispatcher.resync(body);
-            LOG.infof("Resync of %s: the proxy responded %d", summary, response.statusCode());
+            HttpResponse<String> response = dispatcher.resync(realm.getName(), body);
+            LOG.infof("Resync of %s: the destination responded %d", summary, response.statusCode());
             return new Outcome(response.statusCode(), response.headers().firstValue("Content-Type").orElse("text/plain"), response.body());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         } catch (HttpTimeoutException e) {
-            return error(502, "dispatch_failed", "the proxy did not answer within the dispatch timeout; request the resync again");
+            return error(502, "dispatch_failed", "the destination did not answer within the dispatch timeout; request the resync again");
         } catch (IOException e) {
-            return error(502, "dispatch_failed", "the proxy could not be reached: " + e.getClass().getSimpleName());
+            return error(502, "dispatch_failed", "the destination could not be reached: " + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return error(502, "dispatch_failed", "interrupted while waiting for the proxy");
+            return error(502, "dispatch_failed", "interrupted while waiting for the destination");
         }
     }
 
