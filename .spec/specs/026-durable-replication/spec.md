@@ -76,6 +76,8 @@ Grouped by capability; the last task folds them into the capability files.
 - **R-SPI-86** THE outbox entry's kind SHALL name the cluster that wrote it, and THE outbox relay SHALL send only entries of its own cluster's kind.
 - **R-SPI-87** WHEN a node starts, THE node SHALL delete the outbox entries whose kind is another cluster's and log their number at `INFO` when it is above zero; a node that receives `RECORDING` SHALL NOT delete entries.
   Why: a clone made while Switchyard records inherits the source's entries, and the entries of a cluster's own kind are pending work.
+- **R-SPI-93** THE capture report SHALL count the cluster's pending entries and dead letters in the database at each call, instead of giving the counts that the relay read last; IF the count fails, THEN THE capture report SHALL answer `503`, so that the proxy takes the cluster as not ready.
+  Why: the relay reads its counts every ten seconds, and the outbox is the cluster's, so any node can count it; an outbox the proxy does not see would let a cutover through.
 
 ### [Capture](../../capabilities/capture.md): direct sending (Part B)
 
@@ -109,6 +111,8 @@ Grouped by capability; the last task folds them into the capability files.
   Why: the hold then knows each change in flight from the queue alone, without a list of keys.
 - **R-PRX-112** THE proxy SHALL refuse the cutover and the drain's closing step while the outbox of either cluster has an entry, a dead letter included, and the refusal SHALL name the cluster, the number of entries and the calls of `R-APL-33`; WHEN the closing step ends, THE proxy SHALL restore the route the operator chose.
   Why: an entry sent after the switch would send a snapshot of the old source over newer changes of the new one (`R-RSY-3`, `L-6`).
+- **R-PRX-113** WHEN the proxy checks the outboxes for a cutover or for the drain's closing step, THE proxy SHALL read each cluster's capture report at that time (`R-SPI-93`), and SHALL fall back to the report it last observed when that call fails.
+  Why: with the counts of the relay's last read, a cutover right after an outbox empties was refused with `OUTBOX_NOT_EMPTY`.
 
 ### [State and status](../../capabilities/state-and-status.md)
 
@@ -138,6 +142,8 @@ Grouped by capability; the last task folds them into the capability files.
 
 ## Restated and withdrawn from earlier specs
 
+- **R-PRE-17** ([preflight and hardening](../../capabilities/preflight-and-hardening.md), restated) WHEN two reports in a row of a node, received at least 5 seconds apart, show that its clock differs from the proxy's by more than 2 seconds, plus half the time the proxy took to receive each, THE proxy SHALL refuse to wake capture and to start a cutover with `409` and the code `CLOCK_DIFFERS`, naming the nodes and their offsets, and the status and its advice SHALL show the nodes; a single such report SHALL only warn; the preflight check SHALL use the same rule (`R-PRE-3`).
+  Why: a report that waited for a stalled proxy, which the proxy reads only once it runs again, looks like a clock difference until the node's next report, up to a minute; the next report tells a delay from a clock that differs; reports that queued up during a longer stall arrive together, within less than the node's report timeout of 5 seconds, and count as one.
 - **R-SPI-12** ([observability](../../capabilities/observability.md), restated) logs the resync body only on Keycloak 26.6 or when the outbox entry cannot be written (`R-SPI-84`).
 
 ## Constitution and limitations that this changes
