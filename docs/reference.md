@@ -115,6 +115,9 @@ The extension adds these endpoints to each cluster; reach them on the internal n
 | Endpoint | Purpose | Answers |
 |---|---|---|
 | `POST /admin/realms/<realm>/switchyard/resync` | An administrator resends users, sessions, revoked tokens and stored events, see [Failed dispatches and resync](operations.md#failed-dispatches-and-resync). | See the next table. |
+| `GET /admin/realms/<realm>/switchyard/outbox` | On Keycloak 26.7 and later, an administrator with `manage-users` in the realm lists the cluster's outbox entries of the realm, the changes that wait to be sent and the dead letters, oldest first, with the entity, the type, the attempts, the last error and the times, never the data; `max`, at most 1000, sets how many, 100 by default. | `200` with `pending`, `deadLetters` and `truncated`, which is `true` when there may be more; `401` and `403` as for the resync; `409` with the error `no_outbox` on Keycloak 26.6, which has no outbox table; `503` when the extension is not configured. |
+| `POST /admin/realms/<realm>/switchyard/outbox/requeue` | Makes the entries that `id` names, repeated for more than one, or with `all=true` every dead letter of the realm, wait to be sent again, with their retry time restarted. | `200` with `requeued`, the number of entries; `400` unless the request names entries or `all=true`, not both; the other answers as for the list. |
+| `DELETE /admin/realms/<realm>/switchyard/outbox` | Removes the entries that `id` names, or with `all=true` every dead letter of the realm, which the other cluster then never receives. | `200` with `removed`, the number of entries; the other answers as for the requeue. |
 
 The resync endpoint answers:
 

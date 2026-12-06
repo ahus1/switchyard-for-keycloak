@@ -22,7 +22,8 @@ import org.keycloak.switchyard.spi.capture.Resync;
 
 /**
  * {@code POST /admin/realms/{realm}/switchyard/resync}: sends the current state of the named users and sessions (R-RSY-1 … R-RSY-4);
- * the proxy's resync of parked keys shares its handling through {@link #handle} (R-RSY-8).
+ * the proxy's resync of parked keys shares its handling through {@link #handle} (R-RSY-8); {@code outbox} holds the administrator's calls on
+ * the outbox (R-APL-33).
  */
 public final class ResyncResource {
 
@@ -49,6 +50,12 @@ public final class ResyncResource {
     public Response resync(byte[] body) {
         auth.users().requireManage();
         return handle(session, realm, dispatcher, maxEntries, body, false);
+    }
+
+    /** The administrator's calls on the outbox of the node's cluster (R-APL-33). */
+    @Path("outbox")
+    public OutboxResource outbox() {
+        return new OutboxResource(session, realm, auth, dispatcher.map(Dispatcher::outbox));
     }
 
     /**
