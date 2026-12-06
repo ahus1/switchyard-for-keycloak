@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.NodeReport;
@@ -21,6 +22,7 @@ import org.keycloak.switchyard.proxy.state.Timeline;
 
 /**
  * Body of {@code GET /q/switchyard/status} (R-STA-1); it never carries item contents.
+ * {@code route} is the route of replication that the operator chose, {@code proxy} or {@code direct} (R-PRX-110, R-STA-28).
  * {@code capture} is the desired capture state, absent while it is unknown (R-PRX-29); {@code proxyVersion} is the proxy's release (R-STA-7).
  * {@code captureSince} is when the capture state last changed, absent while it is unknown (R-CAP-18), and {@code timeline} the latest changes (R-STA-16).
  * {@code cutover} describes the drain or the closing step in progress and is absent otherwise (R-PRX-42, R-PRX-45).
@@ -30,7 +32,7 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * {@code writes} counts the writes that the proxy refused or did not know, and shows the operator's rules (R-STA-18).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
-public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
+public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, CaptureRoute route, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
         @JsonInclude(JsonInclude.Include.NON_NULL) ForcedCutover forcedCutover, Timeline timeline, Map<ClusterName, Target> targets,
         List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes) {
@@ -118,10 +120,11 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     }
 
     /**
-     * The latest report of one node of the cluster (R-CAP-12, R-CAP-15): its name, capture state, cache cluster and view, the cache
-     * clusters that share its database, when the proxy received the report, and whether the node has stopped reporting since.
+     * The latest report of one node of the cluster (R-CAP-12, R-CAP-15): its name, capture state, the route it uses and whether it reaches the other cluster ({@code peerReachable}, absent until it checked),
+     * its cache cluster and view, the cache clusters that share its database, when the proxy received the report, and whether the node has stopped reporting since (R-STA-28).
      */
-    public record Node(String name, CaptureState captureState, @JsonInclude(JsonInclude.Include.ALWAYS) String cacheCluster,
+    public record Node(String name, CaptureState captureState, CaptureRoute route, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean peerReachable,
+            @JsonInclude(JsonInclude.Include.ALWAYS) String cacheCluster,
             NodeReport.View view, List<NodeReport.CacheCluster> sharedDatabase, Instant receivedAt, boolean silent) {
     }
 

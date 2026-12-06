@@ -55,6 +55,8 @@ public enum StatusCode {
     MODE_CHANGED_CONCURRENTLY(Kind.REFUSAL),
     /** The capture state cannot change while draining. */
     CAPTURE_CHANGE_WHILE_DRAINING(Kind.REFUSAL),
+    /** The direct route needs both clusters ready and every node reaching the other cluster (R-PRX-110). */
+    ROUTE_NOT_READY(Kind.REFUSAL),
     /** A queue cannot be purged while draining. */
     PURGE_WHILE_DRAINING(Kind.REFUSAL),
     /** The queue of the cluster that the mode routes to cannot be purged. */

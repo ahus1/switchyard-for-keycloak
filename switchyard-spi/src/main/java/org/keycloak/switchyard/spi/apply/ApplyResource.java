@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import io.opentelemetry.api.trace.Span;
@@ -40,6 +41,7 @@ import org.keycloak.models.ModelException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.common.SessionLogout;
@@ -158,12 +160,17 @@ final class ApplyResource implements RealmResourceProvider {
             return Response.status(Response.Status.UNAUTHORIZED).build();
         }
         CaptureState state;
+        CaptureRoute route = null;
         try {
-            state = CaptureState.valueOf(MAPPER.readTree(body).path("state").asText());
+            JsonNode tree = MAPPER.readTree(body);
+            state = CaptureState.valueOf(tree.path("state").asText());
+            if (tree.hasNonNull("route")) {
+                route = CaptureRoute.fromWireValue(tree.get("route").asText());
+            }
         } catch (IOException | RuntimeException e) {
-            return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING");
+            return error(400, "invalid_request", null, "the body must name the state, SLEEPING or RECORDING, and optionally the route, proxy or direct");
         }
-        return captureReport(dispatcher.get().capture().store(session, state));
+        return captureReport(dispatcher.get().capture().store(session, state, route));
     }
 
     private Response captureReport(CaptureReport report) {

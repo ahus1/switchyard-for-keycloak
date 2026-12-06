@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy.routing;
+
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
+import io.vertx.core.Vertx;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReport;
+import org.keycloak.switchyard.proxy.FakeCluster;
+import org.keycloak.switchyard.proxy.Refusals;
+import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.state.StateStore;
+
+/** The operator's choice of the route against two recording stub clusters (R-PRX-110, R-STA-28). */
+@QuarkusTest
+@TestProfile(RouteRoutesTest.Profile.class)
+class RouteRoutesTest {
+
+    private static final int BLUE_PORT = 19111;
+    private static final int GREEN_PORT = 19112;
+    private static final AtomicLong SENT_AT = new AtomicLong(System.currentTimeMillis());
+
+    public static class Profile implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of("switchyard.initial-mode", "BLUE",
+                    "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
+                    "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
+                    "switchyard.readiness.interval", "20ms");
+        }
+    }
+
+    private static Vertx vertx;
+    private static FakeCluster blue;
+    private static FakeCluster green;
+
+    @BeforeAll
+    static void startClusters() throws Exception {
+        vertx = Vertx.vertx();
+        blue = new FakeCluster(vertx, ClusterName.BLUE, BLUE_PORT, CaptureState.RECORDING, true);
+        green = new FakeCluster(vertx, ClusterName.GREEN, GREEN_PORT, CaptureState.RECORDING, true);
+        blue.start();
+        green.start();
+    }
+
+    @AfterAll
+    static void stopClusters() throws Exception {
+        vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        ReadinessMonitor readiness = io.quarkus.arc.Arc.container().instance(ReadinessMonitor.class).get();
+        await("the clusters no longer ready").atMost(Duration.ofSeconds(10))
+                .until(() -> !readiness.isReady(ClusterName.BLUE) && !readiness.isReady(ClusterName.GREEN));
+    }
+
+    @ConfigProperty(name = "quarkus.management.port")
+    int managementPort;
+
+    @ConfigProperty(name = "quarkus.application.version")
+    String proxyVersion;
+
+    @Inject
+    StateStore modes;
+
+    @Inject
+    ReadinessMonitor readiness;
+
+    @Inject
+    NodeReports nodeReports;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @AfterEach
+    void backToProxy() throws Exception {
+        modes.setRoute(CaptureRoute.PROXY);
+        blue.route = "proxy";
+        green.route = "proxy";
+        blue.routePosts.clear();
+        green.routePosts.clear();
+    }
+
+    private HttpResponse<String> choose(String body, String authorization) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/route"))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> choose(String route) throws Exception {
+        return choose("{\"route\":\"" + route + "\"}", "Bearer test-secret-at-least-32-bytes-long");
+    }
+
+    private JsonNode status() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").GET().build();
+        return mapper.readTree(http.send(request, HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    private void report(ClusterName cluster, String node, Boolean peerReachable) {
+        nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, CaptureRoute.PROXY, peerReachable, peerReachable == null ? null : 1L, 3_600_000L,
+                "route-kc-" + cluster, new NodeReport.View("v1", List.of(node)), List.of(),
+                new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), SENT_AT.incrementAndGet()));
+    }
+
+    private void bothClustersReadyAndReaching() {
+        report(ClusterName.BLUE, "route-blue-1", true);
+        report(ClusterName.BLUE, "route-blue-2", true);
+        report(ClusterName.GREEN, "route-green-1", true);
+        report(ClusterName.GREEN, "route-green-2", true);
+        await("both clusters ready").until(() -> readiness.isReady(ClusterName.BLUE) && readiness.isReady(ClusterName.GREEN));
+    }
+
+    @Test
+    void theRouteIsProxyUntilTheOperatorChoosesAnother() throws Exception {
+        assertEquals("proxy", status().path("route").asText());
+        assertEquals(CaptureRoute.PROXY, modes.current().route());
+    }
+
+    @Test
+    void refusesDirectWithTheNodesThatDoNotReachTheOtherCluster() throws Exception {
+        bothClustersReadyAndReaching();
+        report(ClusterName.GREEN, "route-green-2", false);
+        report(ClusterName.BLUE, "route-blue-2", null);
+
+        var response = choose("direct");
+        Refusals.assertRefusal(response, 409, StatusCode.ROUTE_NOT_READY, "every node reaching the other cluster", "peer-url");
+        var nodes = mapper.readTree(response.body()).path("nodes");
+        assertEquals(List.of("BLUE/route-blue-2: the node has not checked the other cluster yet", "GREEN/route-green-2: the node does not reach the other cluster"),
+                List.of(nodes.get(0).asText(), nodes.get(1).asText()));
+        assertEquals(2, nodes.size());
+        assertEquals(CaptureRoute.PROXY, modes.current().route());
+        assertFalse(blue.routePosts.contains("direct") || green.routePosts.contains("direct"));
+    }
+
+    @Test
+    void refusesDirectWhileAClusterIsNotReady() throws Exception {
+        bothClustersReadyAndReaching();
+        blue.stop();
+        try {
+            await("BLUE not ready").until(() -> !readiness.isReady(ClusterName.BLUE));
+            var response = choose("direct");
+            assertEquals(409, response.statusCode(), response.body());
+            assertTrue(mapper.readTree(response.body()).path("nodes").toString().contains("BLUE: the cluster is not ready"), response.body());
+            assertEquals(CaptureRoute.PROXY, modes.current().route());
+        } finally {
+            blue.start();
+            await("BLUE ready").until(() -> readiness.isReady(ClusterName.BLUE));
+        }
+    }
+
+    @Test
+    void acceptsDirectWhenEveryNodeReachesTheOtherClusterAndWritesItToBothClusters() throws Exception {
+        bothClustersReadyAndReaching();
+
+        var response = choose("direct");
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals("direct", mapper.readTree(response.body()).path("route").asText());
+        assertEquals(CaptureRoute.DIRECT, modes.current().route());
+        assertEquals("direct", blue.route);
+        assertEquals("direct", green.route);
+
+        var status = status();
+        assertEquals("direct", status.path("route").asText());
+        var node = status.path("targets").path("BLUE").path("nodes").get(0);
+        assertEquals("proxy", node.path("route").asText());
+        assertTrue(node.path("peerReachable").asBoolean());
+    }
+
+    @Test
+    void choosesProxyBackEvenWhileANodeDoesNotReachTheOtherCluster() throws Exception {
+        bothClustersReadyAndReaching();
+        assertEquals(200, choose("direct").statusCode());
+        report(ClusterName.GREEN, "route-green-2", false);
+
+        var response = choose("proxy");
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals(CaptureRoute.PROXY, modes.current().route());
+        await("both clusters back on the proxy route").until(() -> blue.route.equals("proxy") && green.route.equals("proxy"));
+    }
+
+    @Test
+    void sendsTheChosenRouteWithEachCapturePush() throws Exception {
+        bothClustersReadyAndReaching();
+        assertEquals(200, choose("direct").statusCode());
+        blue.routePosts.clear();
+        blue.route = "proxy";
+        // a cluster that reports another route than the chosen one gets it again from the monitor
+        await("the route written again").until(() -> blue.route.equals("direct"));
+        assertTrue(blue.routePosts.contains("direct"));
+    }
+
+    @Test
+    void rejectsAMissingOrUnknownRouteAndAnUnauthenticatedCall() throws Exception {
+        assertEquals(400, choose("{}", "Bearer test-secret-at-least-32-bytes-long").statusCode());
+        assertEquals(400, choose("sideways").statusCode());
+        assertEquals(401, choose("{\"route\":\"direct\"}", null).statusCode());
+        assertEquals(CaptureRoute.PROXY, modes.current().route());
+    }
+}

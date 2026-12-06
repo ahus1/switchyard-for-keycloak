@@ -41,7 +41,9 @@ T-302 adds `proxy` and `direct` to the capture record and node report, the authe
 The focused T-302 tests pass, and `./mvnw -B verify` passes in 6:35, with 117 end-to-end tests.
 T-303 sends direct batches and resyncs to the peer's apply endpoint with `Switchyard-Apply-By`, never falls back to the proxy, and delays outbox retries without an answer until after the apply fence margin; the relay waits on the route's destination readiness.
 The SPI tests pass, `dev/ci.sh lint` passes, and `./mvnw -B verify` passes in 7:19, with 117 end-to-end tests.
-Next: T-304, the operator chooses the route.
+T-304 persists the operator's `proxy` or `direct` choice, refuses `direct` unless both clusters are ready and every node reports peer reachability, pushes the route with capture updates, and shows the chosen and per-node routes in status.
+The sandbox configures its peer URLs, and `SandboxIT` uses `dev/route.sh` to choose both routes; the focused tests and lint pass, and the full verify passes in 7:27, within the 7:30 budget.
+Next: T-305, the preflight clock difference.
 
 ## Phase A: investigations
 
@@ -140,7 +142,7 @@ Next: T-304, the operator chooses the route.
 
 ## Phase F: Part B in the proxy and end to end
 
-- [ ] **T-304 The operator chooses the route.**
+- [x] **T-304 The operator chooses the route.**
   `POST /q/switchyard/route`, kept in the state file, written to both capture records, refused with `ROUTE_NOT_READY` and the nodes; the status shows the chosen route and each node's (`R-PRX-110`, the rest of `R-STA-28`); `dev/route.sh` chooses it in the sandbox, and the sandbox guide lists it (part of `R-SBX-28`).
   Done when: `RouteRoutesTest` and `StatusResponseTest` pass; the reference lists the endpoint and the code; `dev/ci.sh lint` passes, and the script chooses both routes in the sandbox.
   Prerequisites: T-302.
