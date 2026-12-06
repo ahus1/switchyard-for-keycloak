@@ -155,9 +155,40 @@ class PreflightTest {
                 StatusCode.CLUSTERS_SHARE_MEMBER, StatusCode.CLOCK_DIFFERS, StatusCode.UNTESTED_VERSION, StatusCode.DISPATCH_TIMEOUT_TOO_SHORT,
                 StatusCode.CUSTOM_PROVIDER, StatusCode.WRAPPER_BYPASSED, StatusCode.DATABASE_NOT_TESTED, StatusCode.USER_MANAGED_ACCESS,
                 StatusCode.WORKFLOW_ACROSS_SWITCH, StatusCode.PREFLIGHT_UNREADABLE, StatusCode.UNKNOWN_WRITES, StatusCode.CUSTOM_ENDPOINT,
-                StatusCode.SSF_POLL_STREAM), checks.stream().map(Check::code).collect(Collectors.toSet()));
+                StatusCode.SSF_POLL_STREAM, StatusCode.OUTBOX), checks.stream().map(Check::code).collect(Collectors.toSet()));
         assertTrue(checks.stream().allMatch(c -> c.status() == Status.OK), checks.toString());
-        assertEquals(18, checks.size());
+        assertEquals(20, checks.size());
+    }
+
+    @Test
+    void theOutboxIsReportedPerClusterByItsKeycloakVersion() {
+        // R-PRE-18
+        var old = new ClusterFacts(true, null, PROXY, "26.6.4", healthy(ClusterName.BLUE, "blue-1").nodes(), List.of(), null);
+        var current = new ClusterFacts(true, null, PROXY, "26.8.2", healthy(ClusterName.GREEN, "green-1").nodes(), List.of(), null);
+        var found = of(evaluate(old, current), StatusCode.OUTBOX);
+        assertEquals(2, found.size(), found.toString());
+        assertEquals(ClusterName.BLUE, found.get(0).cluster());
+        assertEquals(Status.OK, found.get(0).status());
+        assertTrue(found.get(0).detail().contains("26.6.4") && found.get(0).detail().contains("no outbox table") && found.get(0).detail().contains("only logged"), found.get(0).detail());
+        assertEquals(ClusterName.GREEN, found.get(1).cluster());
+        assertEquals(Status.OK, found.get(1).status());
+        assertTrue(found.get(1).detail().contains("26.8.2") && found.get(1).detail().contains("waits in Keycloak's outbox table"), found.get(1).detail());
+        assertEquals(null, found.get(1).next());
+    }
+
+    @Test
+    void theOutboxStartsWithKeycloak26_7AndSaysNothingWithoutAVersion() {
+        // R-PRE-18
+        for (var entry : Map.of("26.7.0", true, "26.10.1", true, "27.0.0", true, "26.6.9", false).entrySet()) {
+            var cluster = new ClusterFacts(true, null, PROXY, entry.getKey(), List.of(), List.of(), null);
+            var detail = of(evaluate(cluster, cluster), StatusCode.OUTBOX).get(0).detail();
+            assertEquals(entry.getValue(), detail.contains("waits in Keycloak's outbox table"), entry.getKey() + ": " + detail);
+        }
+        var unknown = new ClusterFacts(false, "it does not answer", null, null, List.of(), List.of(), null);
+        var found = of(evaluate(unknown, unknown), StatusCode.OUTBOX);
+        assertEquals(1, found.size(), found.toString());
+        assertEquals(null, found.get(0).cluster());
+        assertEquals(null, found.get(0).detail());
     }
 
     @Test
