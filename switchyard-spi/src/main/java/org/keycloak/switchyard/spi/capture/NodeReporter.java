@@ -51,6 +51,9 @@ import org.keycloak.provider.Provider;
 import org.keycloak.provider.ProviderFactory;
 import org.keycloak.provider.Spi;
 import org.keycloak.storage.federated.UserFederatedStorageProvider;
+import org.keycloak.switchyard.common.CaptureRecord;
+import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.RateLimit;
@@ -80,6 +83,7 @@ public final class NodeReporter implements AutoCloseable {
     private final Dispatcher dispatcher;
     private final URI url;
     private final HttpClient http;
+    private final PeerProbe peerProbe;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "switchyard-node-report");
         thread.setDaemon(true);
@@ -88,12 +92,14 @@ public final class NodeReporter implements AutoCloseable {
     private final AtomicBoolean queued = new AtomicBoolean();
     private final AtomicBoolean listening = new AtomicBoolean();
     private final RateLimit warnings = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
+    private volatile CaptureRoute peerCheckedRoute;
     private volatile boolean failing;
 
     public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
         this.factory = factory;
         this.dispatcher = dispatcher;
         this.url = URI.create(dispatcher.config().proxyUrl().toString().replaceAll("/+$", "") + NODES_PATH);
+        this.peerProbe = new PeerProbe(dispatcher.config());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build();
     }
 
@@ -111,17 +117,28 @@ public final class NodeReporter implements AutoCloseable {
     private void run() {
         queued.set(false);
         try {
-            send(KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build));
+            NodeReport report = KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build);
+            if (shouldProbePeer(report.captureState(), report.route(), peerCheckedRoute)) {
+                PeerProbe.Result probe = peerProbe.probe();
+                report = report.withPeerProbe(probe.reachable(), probe.checkedAt());
+                peerCheckedRoute = report.route();
+            }
+            send(report);
         } catch (RuntimeException e) {
             failed(e.toString());
         }
+    }
+
+    static boolean shouldProbePeer(CaptureState state, CaptureRoute route, CaptureRoute lastCheckedRoute) {
+        return state == CaptureState.RECORDING || route != lastCheckedRoute;
     }
 
     private NodeReport build(KeycloakSession session) {
         SwitchyardConfig config = dispatcher.config();
         Membership membership = membership(session, this);
         List<NodeReport.CacheCluster> shared = sharedDatabase(membership);
-        return new NodeReport(config.cluster(), membership.nodeName(), dispatcher.capture().report().record().state(),
+        CaptureRecord record = dispatcher.capture().report().record();
+        return new NodeReport(config.cluster(), membership.nodeName(), record.state(), record.route(), null, null,
                 dispatcher.capture().refreshIntervalMillis(), membership.cacheCluster(), membership.view(), shared,
                 facts(session.getKeycloakSessionFactory(), config), Time.currentTimeMillis());
     }

@@ -2,12 +2,16 @@
 package org.keycloak.switchyard.spi.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.keycloak.common.Version;
+import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.NodeReport.CacheCluster;
 import org.keycloak.switchyard.common.NodeReport.View;
@@ -43,5 +47,12 @@ class NodeReporterTest {
 
         assertEquals(System.getProperty("switchyard.build-version"), facts.switchyardVersion());
         assertEquals(Version.VERSION, facts.keycloakVersion());
+    }
+
+    @Test
+    void probesThePeerWhenTheRouteChangesAndWhileRecording() {
+        assertTrue(NodeReporter.shouldProbePeer(CaptureState.SLEEPING, CaptureRoute.DIRECT, CaptureRoute.PROXY));
+        assertTrue(NodeReporter.shouldProbePeer(CaptureState.RECORDING, CaptureRoute.DIRECT, CaptureRoute.DIRECT));
+        assertFalse(NodeReporter.shouldProbePeer(CaptureState.SLEEPING, CaptureRoute.DIRECT, CaptureRoute.DIRECT));
     }
 }

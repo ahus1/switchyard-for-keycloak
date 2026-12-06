@@ -18,6 +18,8 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 | `--spi-events-listener--switchyard--capture-refresh-interval` | How often each node checks the capture state again, in case it missed a change; default `60s`. |
 | `--spi-events-listener--switchyard--outbox-send-timeout` | On Keycloak 26.7 and later, how long a node may take to send a change from its outbox, including the wait for the lock of the race guard; default `5s`. |
 | `--spi-events-listener--switchyard--outbox-max-retry-time` | On Keycloak 26.7 and later, how long a change in the outbox may keep failing while its destination is ready, before it becomes a dead letter; default `1h`. |
+| `--spi-events-listener--switchyard--peer-url` | The other cluster's internal base URL, not the proxy listener; set it to enable direct routing and peer checks. |
+| `--spi-events-listener--switchyard--direct-apply-window` | The time added to the send time for `Switchyard-Apply-By` on direct sends; default `5s`. |
 
 ## Options of the proxy
 

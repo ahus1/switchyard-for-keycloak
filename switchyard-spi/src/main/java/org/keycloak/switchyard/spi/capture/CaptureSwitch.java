@@ -13,6 +13,7 @@ import org.keycloak.models.cache.infinispan.ClearCacheEvent;
 import org.keycloak.storage.configuration.ServerConfigStorageProvider;
 import org.keycloak.switchyard.common.CaptureRecord;
 import org.keycloak.switchyard.common.CaptureReport;
+import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.OutboxSummary;
@@ -63,6 +64,11 @@ public final class CaptureSwitch {
         return refreshIntervalMillis;
     }
 
+    public CaptureRoute route() {
+        CaptureRecord current = record;
+        return current == null ? CaptureRoute.PROXY : current.route();
+    }
+
     /**
      * The record this node acts on, with its age by the node's clock, or SLEEPING without a record or an age (R-CAP-5).
      */
@@ -101,6 +107,11 @@ public final class CaptureSwitch {
      * carries none (R-SPI-85).
      */
     public CaptureReport store(KeycloakSession session, CaptureState state) {
+        return store(session, state, null);
+    }
+
+    /** Stores the route with the capture state, or keeps the stored route when {@code route} is {@code null}. */
+    public CaptureReport store(KeycloakSession session, CaptureState state, CaptureRoute route) {
         if (state == CaptureState.SLEEPING) {
             int purged = outbox.purge(session);
             if (purged > 0) {
@@ -116,11 +127,15 @@ public final class CaptureSwitch {
             LOG.warnf("Replacing the capture record %s that cannot be read: %s", KEY, e.toString());
             stored = null;
         }
-        if (state == CaptureState.RECORDING && stored != null && stored.state() == CaptureState.RECORDING || state == CaptureState.SLEEPING && raw == null) {
+        CaptureRoute nextRoute = route == null ? stored == null ? CaptureRoute.PROXY : stored.route() : route;
+        boolean unchanged = state == CaptureState.RECORDING
+                ? stored != null && stored.state() == CaptureState.RECORDING && stored.route() == nextRoute
+                : raw == null;
+        if (unchanged) {
             update(stored);
             return report();
         }
-        CaptureRecord next = state == CaptureState.RECORDING ? new CaptureRecord(state, clock.getAsLong()) : null;
+        CaptureRecord next = state == CaptureState.RECORDING ? new CaptureRecord(state, clock.getAsLong(), nextRoute) : null;
         if (next == null) {
             storage.remove(KEY);
         } else {
@@ -142,10 +157,16 @@ public final class CaptureSwitch {
 
     void update(CaptureRecord next) {
         boolean nowRecording = next != null && next.state() == CaptureState.RECORDING;
+        CaptureRoute previousRoute = route();
+        CaptureRoute nextRoute = next == null ? CaptureRoute.PROXY : next.route();
+        boolean routeChanged = previousRoute != nextRoute;
+        boolean stateChanged = recording != nowRecording;
         record = nowRecording ? next : null;
-        if (recording != nowRecording) {
+        if (stateChanged) {
             recording = nowRecording;
             LOG.infof("Switchyard on this node of %s is now %s", cluster, nowRecording ? CaptureState.RECORDING : CaptureState.SLEEPING);
+        }
+        if (stateChanged || routeChanged) {
             onChange.run();
         }
     }
