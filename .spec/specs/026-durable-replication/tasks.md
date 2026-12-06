@@ -13,7 +13,7 @@ The investigations and the extension's tasks depend on Keycloak's internals and 
 
 ## Handover
 
-T-289 to T-312 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and `OutboxIT` shows `NoOutbox` on a `BLUE` of 26.6.
+T-289 to T-301, T-312 and T-313 are done: the plan's investigations give the results, the owner key hashes an ID that doesn't fit 64 characters, the outbox seam with its purges and options is in place, the capture path writes entries, and the relay sends them; `JpaOutboxTest` runs on H2, whose `SKIP LOCKED` behaves as PostgreSQL's for the claim, and `OutboxIT` shows `NoOutbox` on a `BLUE` of 26.6.
 The relay sends a batch as the user's current state, then the terminal items in the order of their captures, then the sessions' current state; it leaves out a terminal item that needs a user removed since, lets a session wait while another node holds its user's entry, and bounds the whole exchange, body included, by the send timeout.
 A user's entry that is due first takes its sessions' entries along, so plan step 1 of the relay now says so, as `R-SPI-74` requires.
 The rubber-duck reviews of T-292 and T-293 left one gap, which the maintainer accepted as `L-46`: a `USER_LOGOUT` that the outbox delays also ends the sessions the user started since; the operations guide states it with the docs task.
@@ -22,7 +22,7 @@ The administrator's outbox calls answer from a sub-resource of the resync endpoi
 `ResyncRequest` has the flag `outbox`; only the proxy's call honours it, writes a snapshot entry per user and per session form, as a resync sends both, and answers `202` with the outcome `outbox`; on 26.6 the call sends as before.
 The capture report reads `outbox` from the cluster's database on each call, absent on 26.6; the relay still reads the summary every ten seconds, also while the node sleeps, for the gauges of `R-MET-27`.
 The outbox gauges are registered at start and show `0` on 26.6, as `MetricsIT` requires the same metrics on both clusters; the relay's span `switchyard relay` starts a trace of its own and links to up to ten traces of its entries; the operations guide's span table gains it with the docs task.
-`CaptureStateTest`, which tests `CaptureSwitch`, covers the report, as there is no `CaptureSwitchTest`.
+`CaptureSwitchTest` covers the capture record, route default, capture report and post-commit route changes.
 A dropped batch, given up or failed to spill, still logs its resync request, and `ParkedKeyResync` asks the source cluster for outbox entries of its users and sessions, without its tokens and events, from a queue in memory with the parked keys' retry and metric; a restart of the proxy loses that queue, and the log line stays the fallback.
 `DeliveryTest` covers both causes, as there is no `DelivererTest`.
 `CutoverCheck` refuses a cutover with `OUTBOX_NOT_EMPTY` per cluster whose latest report counts an entry, a forced one too, and the closing step waits with the same code; it keeps using the last reported count if a later read fails, while a cluster with no report yet or on 26.6 has no outbox count; `CaptureMonitor` hands its reports to `CutoverRun` at start, as routing may not import ingestion; the status shows `targets.<cluster>.capture.outbox`.
@@ -37,7 +37,9 @@ A pause of the proxy that a node report waits out makes the node's clock look be
 Older ITs assumed a `BLUE` that only logs a batch it can't send, which fails the upgrade paths from 26.7: `GuardIT` finds the guard's outbox line on 26.7 and later and waits for the session on `GREEN`, `ResyncIT`'s test of the logged resync request runs only on 26.6, and `awaitDelivered` waits for empty database outboxes, not the proxy's last observed count.
 T-313 makes the entry check refresh both capture reports through `CaptureMonitor`, refreshes them on the closing-step ticker through `CutoverRun`, falls back to the last observed counts, and confirms a clock difference only from two reports received at least 5 seconds apart.
 The full verify after T-313 passes in 8:24, above the budget of 7:30; `OutboxIT` takes 2:20.
-Next: T-302, the first task of Part B, direct sending.
+T-302 adds `proxy` and `direct` to the capture record and node report, the authenticated peer capture-report probe, and the `peer-url` and `direct-apply-window` options; route changes trigger a peer check even while a node sleeps, and recording nodes check again at each report.
+The focused T-302 tests pass, and `./mvnw -B verify` passes in 6:35, with 117 end-to-end tests.
+Next: T-303, direct sending.
 
 ## Phase A: investigations
 
@@ -124,7 +126,7 @@ Next: T-302, the first task of Part B, direct sending.
 
 ## Phase E: Part B in the extension
 
-- [ ] **T-302 The route and the reach of the other cluster.**
+- [x] **T-302 The route and the reach of the other cluster.**
   `CaptureRecord.route`, `CaptureSwitch` applying it, `PeerProbe` on the capture report, the node report's `route`, `peerReachable`, `peerCheckedAt` and clock, and the options `peer-url` and `direct-apply-window` (`R-SPI-92`, the rest of `R-CFG-17`, `D-304`, `D-305`).
   Done when: `CaptureSwitchTest` and `PeerProbeTest` pass.
   Prerequisites: T-301.

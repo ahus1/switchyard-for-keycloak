@@ -176,10 +176,19 @@ class WireContractTest {
         CaptureReport unstored = new CaptureReport(ClusterName.BLUE, new CaptureRecord(CaptureState.SLEEPING, null), false, null, 60_000);
         String json = mapper.writeValueAsString(unstored);
         assertEquals(unstored, mapper.readValue(json, CaptureReport.class));
-        assertEquals("{\"state\":\"SLEEPING\"}", mapper.writeValueAsString(unstored.record()), "no storedAt without a record");
+        assertEquals("{\"state\":\"SLEEPING\",\"route\":\"proxy\"}", mapper.writeValueAsString(unstored.record()), "no storedAt without a record");
         assertFalse(json.contains("outbox"), "no outbox without its counts");
         CaptureReport counted = new CaptureReport(ClusterName.GREEN, report.record(), true, 5L, 60_000, new OutboxSummary(2, 1, 1_700_000_000_000L));
         assertEquals(counted, mapper.readValue(mapper.writeValueAsString(counted), CaptureReport.class));
+    }
+
+    @Test
+    void captureRecordWithoutARouteDefaultsToTheProxy() throws Exception {
+        CaptureRecord record = mapper.readValue("{\"state\":\"RECORDING\",\"storedAt\":7}", CaptureRecord.class);
+
+        assertEquals(CaptureRoute.PROXY, record.route());
+        assertEquals("{\"state\":\"RECORDING\",\"storedAt\":7,\"route\":\"proxy\"}", mapper.writeValueAsString(record));
+        assertEquals(CaptureRoute.DIRECT, mapper.readValue("{\"state\":\"RECORDING\",\"storedAt\":7,\"route\":\"direct\"}", CaptureRecord.class).route());
     }
 
     @Test
@@ -347,7 +356,7 @@ class WireContractTest {
     }
 
     private static NodeReport fullNodeReport() {
-        return new NodeReport(ClusterName.BLUE, "node-1", CaptureState.RECORDING, 60_000L, "kc-blue",
+        return new NodeReport(ClusterName.BLUE, "node-1", CaptureState.RECORDING, CaptureRoute.DIRECT, true, 1_700_000_000_000L, 60_000L, "kc-blue",
                 new NodeReport.View("v7", List.of("node-1", "node-2")),
                 List.of(new NodeReport.CacheCluster("kc-blue", List.of("node-1", "node-2")), new NodeReport.CacheCluster("kc-green", List.of("node-3"))),
                 new NodeReport.Facts("1.0.0", "26.6.4", "0123456789abcdef", 300L,
@@ -371,6 +380,21 @@ class WireContractTest {
         assertEquals(report, read);
         assertNull(read.cacheCluster());
         assertNull(read.view().id());
+        assertEquals(CaptureRoute.PROXY, read.route());
+        assertNull(read.peerReachable());
+        assertNull(read.peerCheckedAt());
+    }
+
+    @Test
+    void oldNodeReportDefaultsToProxyWithNoPeerCheck() throws Exception {
+        com.fasterxml.jackson.databind.node.ObjectNode old = mapper.valueToTree(fullNodeReport());
+        old.remove(List.of("route", "peerReachable", "peerCheckedAt"));
+
+        NodeReport report = mapper.treeToValue(old, NodeReport.class);
+
+        assertEquals(CaptureRoute.PROXY, report.route());
+        assertNull(report.peerReachable());
+        assertNull(report.peerCheckedAt());
     }
 
     @Test

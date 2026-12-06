@@ -12,6 +12,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param cluster                the cluster the node belongs to
  * @param nodeName               the node's name, unique in its cluster
  * @param captureState           the node's capture state (R-CAP-12)
+ * @param route                  the route this node uses for captured changes (R-SPI-92)
+ * @param peerReachable          whether this node reaches the other cluster's capture endpoint, or {@code null} until checked
+ * @param peerCheckedAt          when this node last checked the other cluster, by its own clock
  * @param refreshIntervalMillis  how often the node sends its report and reads the capture record again; the proxy counts the node as not reporting after two of them (R-CAP-15)
  * @param cacheCluster           the name of the node's cache cluster; {@code null} without a transport
  * @param view                   the node's view of its cache cluster
@@ -20,15 +23,27 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param sentAt                 the node's clock at sending, in epoch milliseconds
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, long refreshIntervalMillis, String cacheCluster,
-        View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
+public record NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, Boolean peerReachable, Long peerCheckedAt,
+        long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
 
     public NodeReport {
+        route = route == null ? CaptureRoute.PROXY : route;
         sharedDatabase = sharedDatabase == null ? List.of() : List.copyOf(sharedDatabase);
     }
 
+    /** A report from before direct routing uses the proxy route and has no peer check yet. */
+    public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, long refreshIntervalMillis, String cacheCluster,
+            View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
+        this(cluster, nodeName, captureState, CaptureRoute.PROXY, null, null, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt);
+    }
+
     public NodeReport withSentAt(long sentAt) {
-        return new NodeReport(cluster, nodeName, captureState, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt);
+        return new NodeReport(cluster, nodeName, captureState, route, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts,
+                sentAt);
+    }
+
+    public NodeReport withPeerProbe(boolean reachable, long checkedAt) {
+        return new NodeReport(cluster, nodeName, captureState, route, reachable, checkedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt);
     }
 
     /**
