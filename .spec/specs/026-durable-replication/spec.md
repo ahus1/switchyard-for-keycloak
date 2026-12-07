@@ -118,11 +118,52 @@ Grouped by capability; the last task folds them into the capability files.
 
 - **R-STA-28** THE proxy's status SHALL show for each cluster the number of pending entries and dead letters and the age of the oldest, as the capture report gives them, the route the operator chose, and the route each node uses.
 
+#### Status-page revision
+
+- **R-SPI-94** THE node report SHALL distinguish a configured peer URL from an absent one, independently of whether a peer check has run or succeeded.
+- **R-SPI-95** THE extension SHALL count direct batch send attempts on each node by origin, live capture, outbox relay or resync, and by outcome, acknowledged, rejected, timeout or other failure, and SHALL include the counts in its node reports even when Keycloak metrics are off.
+  Each count SHALL start at zero when the node starts and SHALL count attempts, not distinct batches or entries.
+  A timeout SHALL NOT claim that the peer did or did not apply the batch.
+- **R-STA-29** THE authenticated status JSON SHALL show for each node whether its peer URL is configured, alongside its peer reachability and route.
+  It SHALL distinguish an absent configuration from a configured but unreachable peer and from a node that has not yet checked its peer.
+- **R-STA-30** THE status page SHALL show the operator's chosen replication route and, for each cluster, the route its nodes use and whether they reach the other Keycloak cluster: yes, no, not configured or unknown.
+  IF nodes of a cluster differ, THEN THE page SHALL show the differing states instead of presenting one as true of every node.
+  IF a node is silent or expected nodes have not reported, THEN THE page SHALL indicate that the cluster's state is incomplete.
+  THE page SHALL NOT show node IDs or the peer URL (`R-STA-3`), and SHALL preserve the restricted view of `R-STA-12`.
+- **R-STA-31** THE status page SHALL show each cluster's pending outbox entries and dead letters separately from the proxy's pending batches.
+  IF the counts are unavailable, THEN THE page SHALL say so instead of showing zero; IF the cluster is known not to support an outbox, THEN THE page SHALL say so.
+- **R-STA-32** WHEN the status page is accessed without authentication and `switchyard.status.require-secret` is off, THE page SHALL show the route, peer reachability and outbox summaries of `R-STA-30` and `R-STA-31`, without node IDs, peer URLs, secrets or entry details.
+  WHEN that option is on, THE page without the secret SHALL continue to show only the minimal view of `R-STA-12`, without those summaries.
+- **R-STA-33** THE status page SHALL show the age of each cluster's oldest outbox entry, pending or dead letter, when the capture report supplies it, and SHALL distinguish an empty outbox from unavailable information.
+  The unauthenticated page SHALL show this age under the same conditions as the outbox counts of `R-STA-32`.
+- **R-STA-34** THE proxy SHALL accumulate the direct send counts reported by the nodes of each source cluster, by origin and outcome, without decreasing a total when a node stops reporting, leaves or restarts.
+  Repeated or reordered reports SHALL NOT count the same reported attempts twice.
+  THE first report the proxy observes from a node SHALL establish its baseline rather than adding attempts from before that report; the totals SHALL reset when the proxy restarts, not when Switchyard sleeps.
+  THE status JSON and the status page SHALL show these observed totals per cluster and SHALL indicate when node reports are incomplete; the unauthenticated page SHALL follow `R-STA-32`.
+  THE page SHALL explain that the totals are based on node reports, may miss attempts before a first report or after a last report, and reset when the proxy restarts.
+
 ### [Observability](../../capabilities/observability.md)
 
 - **R-MET-27** THE extension SHALL publish the number of pending entries and dead letters of its cluster and the age of the oldest, read from the database and labelled as cluster-wide so that the nodes' values are not summed, and counters of entries written, sent, dead-lettered and removed by an administrator.
 - **R-TRC-9** WHEN the extension writes an outbox entry, THE entry SHALL record the trace context of the request, and THE outbox relay's send span SHALL link to the traces of the entries it sends, up to a cap.
   Why: a change that reaches the other cluster late stays connected to the request that caused it.
+
+#### Dashboard revision
+
+- **R-MET-28** THE Grafana dashboard SHALL show the pending outbox entries and dead letters for each cluster, separately, using the maximum of the cluster-wide gauges reported by its nodes, not their sum.
+  IF no gauge is available for a cluster, THEN THE dashboard SHALL show no data rather than zero.
+  THE dashboard SHALL explain that the maximum can lag changes and that a zero also appears before a node's first count and on Keycloak 26.6, which has no outbox.
+  Why: nodes count the same outbox at different times, and a maximum does not hide a reported dead letter in a fractional average (user input).
+- **R-MET-29** THE extension SHALL report the age of the oldest pending outbox entry of its cluster as a cluster-wide gauge, separately from the age of the oldest entry of either status (`R-MET-27`).
+  THE gauge SHALL be zero when there is no pending entry, before the first count and on Keycloak 26.6.
+- **R-MET-30** THE Grafana dashboard SHALL show for each cluster the age of its oldest outbox entry, pending or dead letter, and the rates of entries written, sent, dead-lettered and removed, summing the per-node counter rates for each cluster.
+  THE dashboard SHALL use the maximum of the cluster-wide age gauges across nodes and SHALL show no data, not zero, when a gauge or counter is unavailable.
+  THE dashboard SHALL identify its proxy queue and proxy replication-lag panels as measurements of replication through the proxy, not of the direct route.
+- **R-MET-31** THE example alert rules SHALL warn when a cluster's oldest pending outbox entry is older than 60 seconds for 5 minutes, and SHALL alert when a cluster has a dead letter.
+  THE rules SHALL use the maximum of each cluster-wide gauge across its nodes, and SHALL NOT turn a missing gauge into zero.
+  The thresholds are starting points for the operator to tune, as for the other example alerts (`R-MET-22`).
+- **R-MET-32** THE extension SHALL expose the direct batch send attempts of `R-SPI-95` as per-node counters with origin and outcome tags.
+  THE Grafana dashboard SHALL show their rates per source cluster, summing the rates across nodes, and SHALL distinguish acknowledgements, refusals, timeouts and other failures.
 
 ### [Configuration](../../capabilities/configuration.md)
 
@@ -136,12 +177,20 @@ Grouped by capability; the last task folds them into the capability files.
 
 - **R-SBX-28** THE SYSTEM SHALL provide `dev/route.sh <direct|proxy>`, which chooses the route through the proxy (`R-PRX-110`), and `dev/outbox.sh <cluster> list|requeue|remove [id]`, which calls the administrator's calls of `R-APL-33` on `BLUE` or `GREEN` with the sandbox's admin login, both printing their requests as `R-SBX-19` says; THE sandbox guide SHALL name both scripts and walk through when to use them: a dead letter that the administrator requeues or removes before a cutover that `OUTBOX_NOT_EMPTY` refuses, and a choice of the direct route and its handover in a drain (user input).
 
+#### Example peer configuration revision
+
+- **R-SBX-29** THE Compose and Kubernetes examples SHALL configure each cluster's peer URL to reach the other cluster over TLS, while keeping the proxy route as the default until the operator chooses direct routing.
+  THE examples' smoke tests SHALL wait for both clusters to report successful peer checks, then choose the direct route and return to the proxy route, verifying that both clusters report each chosen route.
+  THE examples' guides SHALL explain the peer URLs and how to choose the direct route, including that the peer is unreachable until the other cluster starts.
+
 ### [User docs](../../capabilities/docs.md)
 
 - **R-DOC-60** THE operations guide SHALL describe the outbox, its calls and its dead letters, the routes and their choice, the handover in the drain, the clone step, the dependency on Keycloak's table, and that on Keycloak 26.6 a failed direct send is only logged where the proxy's queue would have kept it; THE architecture guide SHALL describe the outbox relay, the gate of `R-SPI-76` and the fence of the direct route; THE threat model SHALL cover the calls between the clusters.
 
 ## Restated and withdrawn from earlier specs
 
+- **R-STA-8** ([state and status](../../capabilities/state-and-status.md), restated) THE proxy's status page SHALL show a verdict for each cluster and the worst of them for the whole page: `Problem` when a cluster is not ready while the desired capture state is `RECORDING`, the mode drains or routes to it, when it has batches it could not apply, when its extension's Switchyard version differs from the proxy's, or when its capture report shows dead letters; `Attention` when its reported capture state differs from the desired one, when a node does not report the desired capture state, when a cache cluster's view is split, or when batches or outbox entries are pending; `OK` otherwise, with a reason for the first condition but no cause, ID or version; THE status JSON SHALL show the same verdict per cluster, as `OK`, `ATTENTION` or `PROBLEM`, with the state code of each condition behind it.
+  THE page SHALL NOT disclose outbox entry details.
 - **R-PRE-17** ([preflight and hardening](../../capabilities/preflight-and-hardening.md), restated) WHEN two reports in a row of a node, received at least 5 seconds apart, show that its clock differs from the proxy's by more than 2 seconds, plus half the time the proxy took to receive each, THE proxy SHALL refuse to wake capture and to start a cutover with `409` and the code `CLOCK_DIFFERS`, naming the nodes and their offsets, and the status and its advice SHALL show the nodes; a single such report SHALL only warn; the preflight check SHALL use the same rule (`R-PRE-3`).
   Why: a report that waited for a stalled proxy, which the proxy reads only once it runs again, looks like a clock difference until the node's next report, up to a minute; the next report tells a delay from a clock that differs; reports that queued up during a longer stall arrive together, within less than the node's report timeout of 5 seconds, and count as one.
 - **R-SPI-12** ([observability](../../capabilities/observability.md), restated) logs the resync body only on Keycloak 26.6 or when the outbox entry cannot be written (`R-SPI-84`).
