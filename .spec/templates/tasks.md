@@ -3,7 +3,9 @@
 Status: draft; not reviewed.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
-A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes `dev/ci.sh lint docs` instead.
+A task is done when its "Done when" items hold and the checks appropriate to its complexity pass: focused, isolated tests may suffice, while a more complex task may need a full verify.
+A task that changes only Markdown passes `dev/ci.sh lint docs`.
+At the end of each phase, `./mvnw -B verify` must pass from the repository root, with its runtime reported, before the phase's last task is marked done.
 The coordinator then ticks the box, updates the handover, and commits with a first line `NNN T-n: what now holds`.
 A task stops with a report when the spec, the plan or a verified fact turns out to be wrong.
 A task that depends on Keycloak's internals runs in the main loop; a well-specified task with fast tests may go to a Sonnet sub-agent, which prepares the change and reports.
@@ -12,7 +14,7 @@ A task that depends on Keycloak's internals runs in the main loop; a well-specif
 
 Nothing done yet; next is T-n.
 
-## Tasks
+## Phase 1: …
 
 - [ ] **T-n Title.**
   What changes, with the requirements it covers (`R-AREA-n`).
