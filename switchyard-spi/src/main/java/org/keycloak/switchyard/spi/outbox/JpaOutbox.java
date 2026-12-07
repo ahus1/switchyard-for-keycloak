@@ -169,6 +169,7 @@ final class JpaOutbox implements Outbox {
         long pending = 0;
         long deadLetters = 0;
         Instant oldest = null;
+        Instant oldestPending = null;
         for (Object[] row : em(session).createQuery("SELECT e.status, COUNT(e), MIN(e.createdAt) FROM OutboxEntryEntity e"
                         + " WHERE e.entryKind = :kind GROUP BY e.status", Object[].class)
                 .setParameter("kind", kind)
@@ -176,6 +177,7 @@ final class JpaOutbox implements Outbox {
             long count = ((Number) row[1]).longValue();
             if (row[0] == OutboxEntryStatus.PENDING) {
                 pending = count;
+                oldestPending = (Instant) row[2];
             } else if (row[0] == OutboxEntryStatus.DEAD_LETTER) {
                 deadLetters = count;
             } else {
@@ -186,7 +188,8 @@ final class JpaOutbox implements Outbox {
                 oldest = created;
             }
         }
-        return new OutboxSummary(pending, deadLetters, oldest == null ? null : oldest.toEpochMilli());
+        return new OutboxSummary(pending, deadLetters, oldest == null ? null : oldest.toEpochMilli(),
+                oldestPending == null ? null : oldestPending.toEpochMilli());
     }
 
     @Override

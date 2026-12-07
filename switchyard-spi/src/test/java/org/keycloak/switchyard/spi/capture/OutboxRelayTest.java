@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -58,11 +59,14 @@ class OutboxRelayTest {
     // R-MET-27: gauges refresh at most every ten seconds, including while the node sleeps
     @Test
     void countsForMetricsAreReadAtMostEveryTenSecondsAlsoAsleep() {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        fixture.dispatcher.metrics(SwitchyardMetrics.of(registry));
         fixture.dispatcher.capture().update(null);
         fixture.write(upsert("user-1", "stale"));
         assertNull(fixture.dispatcher.capture().report().outbox(), "the local capture report has no cached count");
 
         fixture.relay.round();
+        assertTrue(registry.get("switchyard.outbox.oldest.pending.age").tag("scope", "cluster").timeGauge().value(TimeUnit.SECONDS) > 0);
         fixture.write(upsert("user-2", "stale"));
         fixture.relay.round();
 

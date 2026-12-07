@@ -376,7 +376,8 @@ final class OutboxRelayFixture implements AutoCloseable {
             long pending = pending().count();
             long dead = entries.values().stream().filter(e -> e.status() == OutboxEntryView.Status.DEAD_LETTER).count();
             Long oldest = entries.values().stream().map(e -> e.createdAt().toEpochMilli()).min(Long::compare).orElse(null);
-            return new OutboxSummary(pending, dead, oldest);
+            Long oldestPending = pending().map(e -> e.createdAt().toEpochMilli()).min(Long::compare).orElse(null);
+            return new OutboxSummary(pending, dead, oldest, oldestPending);
         }
 
         @Override

@@ -17,6 +17,7 @@ import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.DirectSendCounts.Origin;
 import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.OutboxSummary;
+import org.keycloak.switchyard.spi.outbox.NoOutbox;
 
 class SwitchyardMetricsTest {
 
@@ -92,12 +93,19 @@ class SwitchyardMetricsTest {
         }
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_ENTRIES).tag("status", "pending").tag("scope", "cluster").gauge().value());
         assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).tag("scope", "cluster").timeGauge().value(TimeUnit.SECONDS));
+        assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).tag("scope", "cluster").timeGauge().value(TimeUnit.SECONDS));
 
-        metrics.outboxSummary(new OutboxSummary(3, 1, Time.currentTimeMillis() - 60_000));
+        metrics.outboxSummary(new OutboxSummary(3, 1, Time.currentTimeMillis() - 60_000, Time.currentTimeMillis() - 30_000));
         assertEquals(3, registry.get(SwitchyardMetrics.OUTBOX_ENTRIES).tag("status", "pending").tag("scope", "cluster").gauge().value());
         assertEquals(1, registry.get(SwitchyardMetrics.OUTBOX_ENTRIES).tag("status", "dead_letter").tag("scope", "cluster").gauge().value());
         double age = registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS);
         assertEquals(60, age, 5);
+        assertEquals(30, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS), 5);
+        metrics.outboxSummary(new OutboxSummary(0, 1, Time.currentTimeMillis() - 60_000, null));
+        assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS));
+        metrics.outboxSummary(NoOutbox.INSTANCE.summary(null));
+        assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS));
+        assertEquals(0, registry.get(SwitchyardMetrics.OUTBOX_OLDEST_PENDING_AGE).timeGauge().value(TimeUnit.SECONDS));
 
         metrics.outboxWritten(4);
         metrics.outboxSent(3);

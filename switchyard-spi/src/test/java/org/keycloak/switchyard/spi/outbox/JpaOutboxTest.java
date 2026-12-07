@@ -154,7 +154,15 @@ class JpaOutboxTest {
         row("switchyard:GREEN", OwnerKeys.user("c"), OutboxEntryStatus.DEAD_LETTER, T0, null, "r", T0);
         row("switchyard:BLUE", OwnerKeys.user("d"), OutboxEntryStatus.PENDING, T0, null, "r", T0.minusSeconds(60));
         row("ssf-push", "client", OutboxEntryStatus.PENDING, T0, null, "r", T0.minusSeconds(60));
-        assertEquals(new OutboxSummary(2, 1, T0.toEpochMilli()), inSession(outbox::summary));
+        assertEquals(new OutboxSummary(2, 1, T0.toEpochMilli(), T0.plusSeconds(10).toEpochMilli()), inSession(outbox::summary));
+    }
+
+    @Test
+    void summaryFindsPendingMinimumIndependentlyOfDeadLetters() {
+        row("switchyard:GREEN", OwnerKeys.user("dead"), OutboxEntryStatus.DEAD_LETTER, T0);
+        assertEquals(new OutboxSummary(0, 1, T0.toEpochMilli(), null), inSession(outbox::summary));
+        row("switchyard:GREEN", OwnerKeys.user("pending"), OutboxEntryStatus.PENDING, T0.minusSeconds(10));
+        assertEquals(new OutboxSummary(1, 1, T0.minusSeconds(10).toEpochMilli(), T0.minusSeconds(10).toEpochMilli()), inSession(outbox::summary));
     }
 
     @Test
