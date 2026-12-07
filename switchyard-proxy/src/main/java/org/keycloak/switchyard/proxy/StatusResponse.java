@@ -120,10 +120,11 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     }
 
     /**
-     * The latest report of one node of the cluster (R-CAP-12, R-CAP-15): its name, capture state, the route it uses and whether it reaches the other cluster ({@code peerReachable}, absent until it checked),
+     * The latest report of one node of the cluster (R-CAP-12, R-CAP-15): its name, capture state, the route it uses, whether its peer URL is configured
+     * and whether it reaches the other cluster ({@code peerReachable}, absent until it checked),
      * its cache cluster and view, the cache clusters that share its database, when the proxy received the report, and whether the node has stopped reporting since (R-STA-28).
      */
-    public record Node(String name, CaptureState captureState, CaptureRoute route, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean peerReachable,
+    public record Node(String name, CaptureState captureState, CaptureRoute route, boolean peerConfigured, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean peerReachable,
             @JsonInclude(JsonInclude.Include.ALWAYS) String cacheCluster,
             NodeReport.View view, List<NodeReport.CacheCluster> sharedDatabase, Instant receivedAt, boolean silent) {
     }

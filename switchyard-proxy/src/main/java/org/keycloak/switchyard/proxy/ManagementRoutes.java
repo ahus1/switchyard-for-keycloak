@@ -298,7 +298,8 @@ public class ManagementRoutes {
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, stats.failedOmitted(), captureStatus(cluster),
                     nodeReports.reports(cluster).stream()
-                            .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().route(), e.report().peerReachable(),
+                            .map(e -> new StatusResponse.Node(e.report().nodeName(), e.report().captureState(), e.report().route(), e.report().peerConfigured(),
+                                    e.report().peerReachable(),
                                     e.report().cacheCluster(),
                                     e.report().view(), e.report().sharedDatabase(), e.receivedAt(), e.silent()))
                             .toList(),

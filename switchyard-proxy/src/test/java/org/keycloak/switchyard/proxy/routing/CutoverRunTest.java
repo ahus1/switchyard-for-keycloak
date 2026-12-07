@@ -130,7 +130,7 @@ class CutoverRunTest {
     private void nodes(CaptureRoute route) {
         for (ClusterName cluster : ClusterName.values()) {
             String node = cluster.name().toLowerCase(java.util.Locale.ROOT) + "-1";
-            nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, route, true, 1L, 3_600_000L, "run-kc-" + cluster,
+            nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, route, true, true, 1L, 3_600_000L, "run-kc-" + cluster,
                     new NodeReport.View("v1", List.of(node)), List.of(),
                     new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of(), 5_000L), SENT_AT.incrementAndGet()));
         }

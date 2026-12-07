@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -356,7 +357,7 @@ class WireContractTest {
     }
 
     private static NodeReport fullNodeReport() {
-        return new NodeReport(ClusterName.BLUE, "node-1", CaptureState.RECORDING, CaptureRoute.DIRECT, true, 1_700_000_000_000L, 60_000L, "kc-blue",
+        return new NodeReport(ClusterName.BLUE, "node-1", CaptureState.RECORDING, CaptureRoute.DIRECT, true, true, 1_700_000_000_000L, 60_000L, "kc-blue",
                 new NodeReport.View("v7", List.of("node-1", "node-2")),
                 List.of(new NodeReport.CacheCluster("kc-blue", List.of("node-1", "node-2")), new NodeReport.CacheCluster("kc-green", List.of("node-3"))),
                 new NodeReport.Facts("1.0.0", "26.6.4", "0123456789abcdef", 300L,
@@ -368,6 +369,8 @@ class WireContractTest {
     void nodeReportRoundTrips() throws Exception {
         NodeReport report = fullNodeReport();
         assertEquals(report, mapper.readValue(mapper.writeValueAsString(report), NodeReport.class));
+        assertTrue(report.withSentAt(2L).peerConfigured());
+        assertTrue(report.withPeerProbe(false, 3L).peerConfigured());
     }
 
     @Test

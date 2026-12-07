@@ -46,8 +46,8 @@ class DirectRouteIT {
         awaitDelivered();
         Await.until(TIMEOUT, "every node reaching the other cluster", () -> {
             JsonNode targets = environment.proxy().status().path("targets");
-            return nodes(targets, "BLUE").allMatch(node -> node.path("peerReachable").asBoolean())
-                    && nodes(targets, "GREEN").allMatch(node -> node.path("peerReachable").asBoolean());
+            return nodes(targets, "BLUE").allMatch(node -> node.path("peerConfigured").asBoolean() && node.path("peerReachable").asBoolean())
+                    && nodes(targets, "GREEN").allMatch(node -> node.path("peerConfigured").asBoolean() && node.path("peerReachable").asBoolean());
         });
         environment.proxy().route("direct");
         awaitNodeRoute("direct");

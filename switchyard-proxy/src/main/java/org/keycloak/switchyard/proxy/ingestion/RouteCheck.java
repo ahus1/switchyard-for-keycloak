@@ -40,6 +40,8 @@ public final class RouteCheck {
                 String name = entry.report().nodeName();
                 if (entry.silent()) {
                     unmet.add(new Unmet(cluster, name, "the node does not report"));
+                } else if (!entry.report().peerConfigured()) {
+                    unmet.add(new Unmet(cluster, name, "the node has no peer-url configured"));
                 } else if (entry.report().peerReachable() == null) {
                     unmet.add(new Unmet(cluster, name, "the node has not checked the other cluster yet"));
                 } else if (!entry.report().peerReachable()) {

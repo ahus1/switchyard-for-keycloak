@@ -32,7 +32,7 @@ class RouteHandoverTest {
     }
 
     private static NodeReports.Entry node(ClusterName cluster, String name, boolean silent) {
-        var report = new NodeReport(cluster, name, CaptureState.RECORDING, CaptureRoute.PROXY, true, 1L, 1_000L, "kc", null, List.of(), null, 1L);
+        var report = new NodeReport(cluster, name, CaptureState.RECORDING, CaptureRoute.PROXY, true, true, 1L, 1_000L, "kc", null, List.of(), null, 1L);
         return new NodeReports.Entry(report, Instant.EPOCH, 0, silent);
     }
 
