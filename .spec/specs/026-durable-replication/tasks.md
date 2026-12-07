@@ -55,7 +55,8 @@ T-316 accumulates the observed direct attempts per source cluster in the proxy a
 T-317 shows the chosen route, each cluster's node routes and peer states, outbox counts and oldest age and the observed direct totals with their caveats on the status page, and adds `OUTBOX_PENDING` (`ATTENTION`) and `OUTBOX_DEAD_LETTERS` (`PROBLEM`) to the verdict, evaluated before the readiness returns from the last counts a cluster reported.
 The status JSON's `capture.outboxState` tells `REPORTED`, `STALE`, `UNAVAILABLE` and `UNSUPPORTED`, and keeps the last counts while a cluster does not answer; `StatusOutboxStaleTest` runs in an application of its own because the proxy keeps a stopped cluster's last report.
 The focused proxy tests, `spotless`, lint and docs checks and the ID check pass.
-Next: T-318, then T-319, T-320 and T-308 and the closing tasks.
+T-318 adds the oldest pending timestamp to the existing grouped outbox summary and exposes its age as a separate cluster-scoped gauge; the focused tests, including `MetricsIT` on both clusters, and lint and docs checks pass.
+Next: T-319, then T-320 and T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -202,7 +203,7 @@ Next: T-318, then T-319, T-320 and T-308 and the closing tasks.
   Done when: `StatusTest`, `StatusPageTest` and `StatusPageSecretTest` cover the plan's verdict, privacy, escaping and incomplete-data cases, including no outbox condition lost to an early readiness return.
   Prerequisites: T-314, T-316.
 
-- [ ] **T-318 The oldest pending entry has its own gauge.**
+- [x] **T-318 The oldest pending entry has its own gauge.**
   Extend the existing outbox summary query and relay refresh with the oldest pending timestamp and the cluster-scoped pending-age gauge, preserving the existing oldest-of-either-status meaning (`R-MET-29`).
   Update the reference and release notes for the gauge.
   Done when: `JpaOutboxTest` and `SwitchyardMetricsTest` cover pending and dead-letter minima, empty, before the first read and 26.6; `MetricsIT` finds the gauge on both supported test clusters.

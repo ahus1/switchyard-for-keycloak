@@ -47,6 +47,7 @@ public class SwitchyardMetrics {
     static final String LOCK_WAIT = "switchyard.guard.lock.wait";
     static final String OUTBOX_ENTRIES = "switchyard.outbox.entries";
     static final String OUTBOX_OLDEST_AGE = "switchyard.outbox.oldest.age";
+    static final String OUTBOX_OLDEST_PENDING_AGE = "switchyard.outbox.oldest.pending.age";
     static final String OUTBOX_WRITTEN = "switchyard.outbox.written";
     static final String OUTBOX_SENT = "switchyard.outbox.sent";
     static final String OUTBOX_DEAD_LETTERED = "switchyard.outbox.dead.lettered";
@@ -203,6 +204,10 @@ public class SwitchyardMetrics {
                 Long oldest = current.get().oldestCreatedAt();
                 return oldest == null ? 0 : Math.max(0, Time.currentTimeMillis() - oldest);
             }).tag("scope", "cluster").description("The age of the oldest entry of the cluster's outbox, 0 without one").register(registry);
+            TimeGauge.builder(OUTBOX_OLDEST_PENDING_AGE, outbox, TimeUnit.MILLISECONDS, current -> {
+                Long oldest = current.get().oldestPendingCreatedAt();
+                return oldest == null ? 0 : Math.max(0, Time.currentTimeMillis() - oldest);
+            }).tag("scope", "cluster").description("The age of the oldest pending entry of the cluster's outbox, 0 without one").register(registry);
         }
 
         private static Counter outboxCounter(MeterRegistry registry, String name, String description) {
