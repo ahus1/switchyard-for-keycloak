@@ -2,6 +2,7 @@
 
 This guide is for contributors who change Switchyard, and for anyone who wants to try or show it from a checkout: one command starts Switchyard with two Keycloak clusters on your machine, so you can log in with a browser, switch modes, watch the queue and roll back.
 Unlike production, where Switchyard starts asleep, the sandbox starts recording, so every change reaches `GREEN` from the start.
+Its nodes report every 10 seconds so the status page updates quickly, and a node that stops reporting becomes silent after about 20 seconds.
 It uses the same container environment as the end-to-end tests (`SwitchyardEnvironment` in `switchyard-e2e`).
 
 ## Prerequisites
