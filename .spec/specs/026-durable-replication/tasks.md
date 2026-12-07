@@ -58,7 +58,9 @@ The focused proxy tests, `spotless`, lint and docs checks and the ID check pass.
 T-318 adds the oldest pending timestamp to the existing grouped outbox summary and exposes its age as a separate cluster-scoped gauge; the focused tests, including `MetricsIT` on both clusters, and lint and docs checks pass.
 T-319 adds a dashboard row and two example alerts for both clusters' outboxes and direct sends, takes the maximum of the cluster-wide counts and ages and the sum of the rates, and keeps absent series absent; `dev/promtool.sh` runs the `promtool` fixtures, `MetricsIT` checks the queries against real scrapes, and the dashboard was inspected in Grafana with both clusters and with one cluster's scrape missing.
 The `promtool` and `MetricsIT` runs and the lint and docs checks pass.
-Next: T-320, then T-308 and the closing tasks.
+T-320 configures trusted peer URLs in both examples, and their shared smoke test checks each cluster's live peer and route reports before restoring the proxy route; the focused fixtures, lint, docs, Compose and Kubernetes checks pass.
+The Phase G full verify passes in 7:57, 27 seconds over the 7:30 runtime budget.
+Next: T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -217,7 +219,7 @@ Next: T-320, then T-308 and the closing tasks.
   Done when: `MetricsIT` checks real scraped names, `promtool` fixtures check aggregation, absent data and alert timing, and Grafana is inspected with both clusters and a missing scrape.
   Prerequisites: T-315, T-318.
 
-- [ ] **T-320 Both examples configure the peer.**
+- [x] **T-320 Both examples configure the peer.**
   Configure each Compose and Kubernetes cluster with the other cluster's TLS URL, retain the proxy route by default, extend their shared smoke test and update both guides (`R-SBX-29`).
   Keep the smoke test's minimal tool dependencies, check each cluster's own live report, bound the waits and restore the proxy route on failure after a direct request may have been accepted.
   Update the release notes.
