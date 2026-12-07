@@ -45,7 +45,8 @@ T-304 persists the operator's `proxy` or `direct` choice, refuses `direct` unles
 The sandbox configures its peer URLs, and `SandboxIT` uses `dev/route.sh` to choose both routes; the focused tests and lint pass, and the full verify passes in 7:27, within the 7:30 budget.
 T-305 reports the estimated difference between clocks in both clusters on the direct route, refuses it above half the smallest reported apply window, and refuses when a live node does not report its window; the focused tests, documentation lint and ID check pass, and the full verify passes in 7:51, 21 seconds over the 7:30 runtime budget.
 T-306 hands a direct-route drain over to `proxy`, waits for reachable capture records, every node report and empty outboxes, serializes capture exchanges so an older write cannot undo the handover, and restores the chosen route when the drain ends; the focused tests and lint pass, and the full verify passes with 619 proxy tests and 117 end-to-end tests in 7:49, 19 seconds over the 7:30 runtime budget.
-Next: T-307, direct sending end to end.
+T-307 proves direct sending end to end: sessions replicate while the proxy route is bypassed, a paused peer receives queued entries when it resumes, and drain plus rollback restore direct routing; its focused rerun passes, and full verify passes with 619 proxy tests and 119 end-to-end tests in 8:12, 42 seconds over the 7:30 runtime budget.
+Next: T-308, documents and closing.
 
 ## Phase A: investigations
 
@@ -159,7 +160,7 @@ Next: T-307, direct sending end to end.
   Done when: `CutoverCheckTest` and `CutoverRunTest` pass; a rubber-duck review finds no gap in the hold.
   Prerequisites: T-304.
 
-- [ ] **T-307 Direct sending end to end.**
+- [x] **T-307 Direct sending end to end.**
   `DirectRouteIT`: the route chosen, sessions replicate without the proxy; the other cluster's container paused, a login leaves entries, and once it runs again they are sent and nothing went to the proxy; a drain and a rollback with the direct route.
   Done when: the IT passes.
   Prerequisites: T-303 to T-306.
