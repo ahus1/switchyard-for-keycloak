@@ -554,7 +554,7 @@ public class Preflight {
         return checks.isEmpty() ? List.of(new Check(StatusCode.OUTBOX, Status.OK, null, null, null)) : checks;
     }
 
-    private static boolean hasOutbox(String minor) {
+    static boolean hasOutbox(String minor) {
         String[] parts = minor.split("\\.");
         int major = Integer.parseInt(parts[0]);
         int minorNumber = Integer.parseInt(parts[1]);

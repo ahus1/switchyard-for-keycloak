@@ -387,6 +387,7 @@ public class ManagementRoutes {
         var counters = new StringBuilder();
         var spillRows = new StringBuilder();
         var spillNotes = new StringBuilder();
+        var replication = new EnumMap<ClusterName, ReplicationSection.Cluster>(ClusterName.class);
         Verdict overall = new Verdict(Level.OK);
         for (ClusterName cluster : ClusterName.values()) {
             ObservedCapture observed = captures.observed(cluster);
@@ -395,6 +396,8 @@ public class ManagementRoutes {
             TargetStats stats = store.stats(cluster);
             long pending = stats.pending();
             Verdict verdict = verdict(cluster);
+            replication.put(cluster, new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
+                    OutboxStatus.of(observed, versions.keycloak(cluster)), nodeReports.directTotals(cluster)));
             counters.append("<tr><td>").append(escape(cluster.name()))
                     .append("</td><td>").append(stats.delivered())
                     .append("</td><td>").append(stats.inFlight())
@@ -447,6 +450,7 @@ public class ManagementRoutes {
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Verdict</th></tr>\n");
         page.append(rows);
         page.append("</table>\n");
+        page.append(ReplicationSection.html(current.route(), replication, System.currentTimeMillis()));
         page.append("<table><tr><th>Cluster</th><th>Delivered</th><th>In flight</th><th>Failed</th><th>Rejected</th><th>Dropped items</th>"
                 + "<th>Held requests</th><th>Hold timeouts</th><th>Oldest pending batch, accepted</th></tr>\n");
         page.append(counters);
@@ -585,8 +589,11 @@ public class ManagementRoutes {
             level = Level.Problem;
         }
         boolean needed = current.capture() == CaptureState.RECORDING || current.mode().draining() || current.mode().name().equals(cluster.name());
+        // evaluated before any readiness return, so a dead letter or an entry never disappears behind another condition
+        OutboxStatus outbox = OutboxStatus.of(observed, versions.keycloak(cluster));
         if (!readiness.isReady(cluster)) {
             if (!needed) {
+                level = outboxConditions(outbox, codes, reasons, level);
                 return codes.isEmpty() ? new Verdict(Level.OK, List.of(), "not ready, not needed while Switchyard sleeps")
                         : new Verdict(level, codes, reasons.get(0));
             }
@@ -594,6 +601,7 @@ public class ManagementRoutes {
                 reasons.add("not ready; the status JSON and the proxy's log name the cause");
             }
             codes.add(StatusCode.NOT_READY);
+            outboxConditions(outbox, codes, reasons, Level.Problem);
             return new Verdict(Level.Problem, codes, reasons.get(0));
         }
         long failed = store.stats(cluster).failedOpen();
@@ -629,7 +637,25 @@ public class ManagementRoutes {
             reasons.add(pending + (pending == 1 ? " batch" : " batches") + " pending");
             level = level == Level.OK ? Level.Attention : level;
         }
+        level = outboxConditions(outbox, codes, reasons, level);
         return new Verdict(level, codes, reasons.isEmpty() ? "" : reasons.get(0));
+    }
+
+    /** Adds the dead letters, a problem, and the pending entries, a reason for attention, of the last counts that the cluster reported (R-STA-8); it returns the worse level. */
+    private static Level outboxConditions(OutboxStatus outbox, List<StatusCode> codes, List<String> reasons, Level level) {
+        if (outbox.deadLetters()) {
+            long count = outbox.counts().deadLetters();
+            codes.add(StatusCode.OUTBOX_DEAD_LETTERS);
+            reasons.add(count + (count == 1 ? " dead letter" : " dead letters") + " in the outbox");
+            level = Level.Problem;
+        }
+        if (outbox.pending()) {
+            long count = outbox.counts().pending();
+            codes.add(StatusCode.OUTBOX_PENDING);
+            reasons.add(count + (count == 1 ? " entry" : " entries") + " pending in the outbox");
+            level = level == Level.OK ? Level.Attention : level;
+        }
+        return level;
     }
 
     /** The logo and the favicon of the status page, cached for a day, so a refresh of the page does not fetch them again (R-STA-5, R-STA-27). */
@@ -1009,13 +1035,15 @@ public class ManagementRoutes {
     private StatusResponse.Capture captureStatus(ClusterName cluster) {
         ObservedCapture observed = captures.observed(cluster);
         CaptureReport report = observed.report();
+        OutboxStatus status = OutboxStatus.of(observed, versions.keycloak(cluster));
+        OutboxSummary outbox = status.counts();
+        var counts = outbox == null ? null : new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(),
+                outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt()));
         if (report == null || !observed.reachable()) {
-            return new StatusResponse.Capture(false, null, null, null, null, null);
+            return new StatusResponse.Capture(false, null, null, null, null, counts, status.state());
         }
-        OutboxSummary outbox = report.outbox();
         return new StatusResponse.Capture(observed.reachable(), report.record().state(), report.stored(), report.ageMillis(),
-                report.refreshIntervalMillis(), outbox == null ? null : new StatusResponse.Outbox(outbox.pending(), outbox.deadLetters(),
-                        outbox.oldestCreatedAt() == null ? null : Math.max(0, System.currentTimeMillis() - outbox.oldestCreatedAt())));
+                report.refreshIntervalMillis(), counts, status.state());
     }
 
     private void capture(RoutingContext ctx) {
