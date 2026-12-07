@@ -56,7 +56,9 @@ T-317 shows the chosen route, each cluster's node routes and peer states, outbox
 The status JSON's `capture.outboxState` tells `REPORTED`, `STALE`, `UNAVAILABLE` and `UNSUPPORTED`, and keeps the last counts while a cluster does not answer; `StatusOutboxStaleTest` runs in an application of its own because the proxy keeps a stopped cluster's last report.
 The focused proxy tests, `spotless`, lint and docs checks and the ID check pass.
 T-318 adds the oldest pending timestamp to the existing grouped outbox summary and exposes its age as a separate cluster-scoped gauge; the focused tests, including `MetricsIT` on both clusters, and lint and docs checks pass.
-Next: T-319, then T-320 and T-308 and the closing tasks.
+T-319 adds a dashboard row and two example alerts for both clusters' outboxes and direct sends, takes the maximum of the cluster-wide counts and ages and the sum of the rates, and keeps absent series absent; `dev/promtool.sh` runs the `promtool` fixtures, `MetricsIT` checks the queries against real scrapes, and the dashboard was inspected in Grafana with both clusters and with one cluster's scrape missing.
+The `promtool` and `MetricsIT` runs and the lint and docs checks pass.
+Next: T-320, then T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -209,7 +211,7 @@ Next: T-319, then T-320 and T-308 and the closing tasks.
   Done when: `JpaOutboxTest` and `SwitchyardMetricsTest` cover pending and dead-letter minima, empty, before the first read and 26.6; `MetricsIT` finds the gauge on both supported test clusters.
   Prerequisites: T-297.
 
-- [ ] **T-319 The dashboard and alerts show direct replication and outboxes.**
+- [x] **T-319 The dashboard and alerts show direct replication and outboxes.**
   Add the per-cluster maximum outbox counts and ages, summed node activity and direct-send rates, the pending-age and dead-letter alerts, and the proxy-route labels and no-data explanations (`R-MET-28`, `R-MET-30` to `R-MET-32`).
   Update the operations guide and release notes for the dashboard and alerts.
   Done when: `MetricsIT` checks real scraped names, `promtool` fixtures check aggregation, absent data and alert timing, and Grafana is inspected with both clusters and a missing scrape.

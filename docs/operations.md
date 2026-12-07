@@ -1563,6 +1563,21 @@ The estimate divides the unread bytes by the rate at which they fell over the la
 The row shows the lost batches, the parked keys, the resyncs of the parked keys by outcome and the items that the target cluster wrote while it was behind its spill, by type and action.
 The cluster behind its spill is the one whose queue spills, so these panels show the target cluster's own writes.
 
+The row **Outboxes and direct replication** shows both clusters side by side, whatever the target variable says.
+It has the pending entries and the dead letters of each cluster's outbox, the age of the oldest pending entry and of the oldest entry of either status, the rates at which entries are written, sent, dead-lettered and removed, and the rates of direct sends by origin and outcome.
+The panels of the queue, the delivery and the replication lag, and the oldest queued batch, name the proxy route in their titles: they measure replication through the proxy, not the direct route.
+
+Read the row with these three caveats:
+
+- **Maximum, not sum**: every node of a cluster reads the same outbox, so the counts and ages show the highest value that a cluster's nodes report, and summing them would count each entry once per node.
+  Each node counts at its own pace, so a value can lag a change by a node's refresh.
+  The rates of entries and of direct sends are per node, so they show the sum of the nodes' rates.
+- **Zero is not always zero**: a node reports `0` before its first count, and on Keycloak 26.6, which has no outbox, so a zero is a real count only on a cluster whose nodes have counted.
+- **No data is not zero**: a cluster with no scraped node, or a metric that no node reports, shows no data in the panels; the pending entries and the dead letters have a panel for each cluster, so each cluster's missing data shows by itself, as a gray No data tile; green means a count of zero, and a gray tile never means healthy.
+  Check the scrape targets of that cluster before you read it as an empty outbox.
+  The alerts below never turn missing data into zero: a cluster without a value raises no alert, and an alert that was firing resolves once its series disappears, which does not mean that the outbox is empty or healthy.
+  A node that stops reporting keeps its last value until its series goes stale, which can delay the end of an alert.
+
 ### The alerts
 
 [`examples/metrics/prometheus/switchyard-rules.yaml`](../examples/metrics/prometheus/switchyard-rules.yaml) holds example alerts in three groups by their label `severity`; the file states each expression and threshold, which are starting points to tune.
@@ -1576,6 +1591,8 @@ The cluster behind its spill is the one whose queue spills, so these panels show
 | `SwitchyardSpillBatchLost` | `page` | The proxy could not read a record of a spill, so it lost batches and the cluster needs a new clone. | Read the proxy's log for the record, check the disk of the spill directory, then clone the cluster again. |
 | `SwitchyardParkedResyncFailed` | `page` | A resync of the parked keys of a cluster failed, so snapshots that it wrote may be stale on the other cluster. | Check the proxy's log and the cluster's readiness, then resync the users and sessions by hand. |
 | `SwitchyardParkedKeyLost` | `page` | The proxy could not keep the key of a snapshot that a cluster wrote while it was behind its spill. | Check the disk of the spill directory and the proxy's log, then resync the users and sessions it names. |
+| `SwitchyardOutboxDeadLetter` | `page` | A cluster's outbox holds a dead letter, a change that it gave up sending, so the clusters differ and a cutover is refused. The alert uses the maximum of the cluster's nodes and has no delay. | List the entries with the [outbox calls](reference.md#for-operators-1), find the reason in the Keycloak log, then requeue or remove them. |
+| `SwitchyardOutboxPendingTooOld` | `warning` | The oldest pending entry in a cluster's outbox has waited more than a minute for 5 minutes, so its destination does not accept changes. | Check that the proxy, or the other cluster on the direct route, is ready, and the nodes' log for failed sends. |
 | `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends to the proxy time out, and those changes wait for a resync. | Check the proxy's load and the network; the extension's `dispatch-timeout` sets the limit. |
 | `SwitchyardAppliesRejected` | `warning` | A cluster's nodes refuse batches from the proxy. | Read the reason in the Keycloak log, such as a wrong secret, key or version. |
 | `SwitchyardDrainingTooLong` | `warning` | The proxy has drained for 15 minutes. | Check the status for the pending and in-flight batches and the target's readiness, or [finish the switch](#while-draining). |
