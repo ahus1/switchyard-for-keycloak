@@ -2,9 +2,10 @@
 
 Status: approved.
 
-Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then Part A, the failure outbox, in the extension, the proxy and end to end, then Part B, direct sending, in the same order, and the documents last.
+Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then Part A, the failure outbox, in the extension, the proxy and end to end, then Part B, direct sending, in the same order, the status, dashboard and example revision, and the documents last.
 Part A works and is tested before Part B starts, so Part B builds on a relay that already runs.
 A task is done when its "Done when" items hold and `./mvnw -B verify` is green from the repository root, with the runtime reported; a task that changes only Markdown passes `dev/ci.sh lint docs` and `CheckIds.java` instead.
+For Phase G, the maintainer accepts focused tests for each task and one full verify at the end of the phase, with its runtime reported.
 The coordinator then ticks the box, updates the handover, and commits with a first line `026 T-n: what now holds`.
 A task stops with a report when the spec, the plan or a verified fact turns out to be wrong.
 The tests use the default environment of verify, `BLUE` on 26.6 and `GREEN` on 26.8: `GREEN` covers the outbox and `BLUE` the log without one, in the same run, and a test that needs the proxy unreachable pauses its container, as `CaptureIT` does, rather than stopping it; only a case that a pause can't produce, such as a refused connection, uses a Toxiproxy relay, as `startWithRelayToGreen` does.
@@ -46,7 +47,8 @@ The sandbox configures its peer URLs, and `SandboxIT` uses `dev/route.sh` to cho
 T-305 reports the estimated difference between clocks in both clusters on the direct route, refuses it above half the smallest reported apply window, and refuses when a live node does not report its window; the focused tests, documentation lint and ID check pass, and the full verify passes in 7:51, 21 seconds over the 7:30 runtime budget.
 T-306 hands a direct-route drain over to `proxy`, waits for reachable capture records, every node report and empty outboxes, serializes capture exchanges so an older write cannot undo the handover, and restores the chosen route when the drain ends; the focused tests and lint pass, and the full verify passes with 619 proxy tests and 117 end-to-end tests in 7:49, 19 seconds over the 7:30 runtime budget.
 T-307 proves direct sending end to end: sessions replicate while the proxy route is bypassed, a paused peer receives queued entries when it resumes, and drain plus rollback restore direct routing; its focused rerun passes, and full verify passes with 619 proxy tests and 119 end-to-end tests in 8:12, 42 seconds over the 7:30 runtime budget.
-Next: T-308, documents and closing.
+The status, dashboard and example peer configuration plan and tasks are approved.
+Next: T-314, before T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -165,7 +167,54 @@ Next: T-308, documents and closing.
   Done when: the IT passes.
   Prerequisites: T-303 to T-306.
 
-## Phase G: documents and closing
+## Phase G: status, dashboard and example peer configuration
+
+- [ ] **T-314 The node reports peer configuration.**
+  Add `peerConfigured` to the node report and authenticated status JSON, independently of its reachability and check time; do not send the URL or weaken the direct-route readiness check (`R-SPI-94`, `R-STA-29`).
+  Update the reference and release notes for the new field.
+  Done when: `PeerProbeTest`, `NodeReporterTest`, `StatusResponseTest` and `RouteRoutesTest` cover configured, unconfigured, unchecked and unreachable peers, and a missing URL still refuses direct routing.
+  Prerequisites: T-304.
+
+- [ ] **T-315 The extension counts direct attempts.**
+  Add process-lifetime counters, an incarnation ID and sequenced snapshots to the node reports, independent of metrics; instrument live, outbox relay and resync direct attempts once by outcome, and expose the fixed counter tags when metrics are enabled (`R-SPI-95`, part of `R-MET-32`).
+  Preserve the selected route for each attempt, existing failure behavior and the distinction between timeouts and other failures.
+  Update the reference and release notes for the metric.
+  Done when: `DispatcherTest`, `OutboxRelayTest`, `NodeReporterTest` and `SwitchyardMetricsTest` cover all origins and outcomes, retries, the proxy route, no send, concurrency and metrics disabled; `MetricsIT` finds the counter on both supported test clusters.
+  Prerequisites: T-303, T-314.
+
+- [ ] **T-316 The proxy accumulates observed direct attempts.**
+  Reconcile reports by incarnation and sequence, keeping a first-report baseline, atomic delta updates, per-cluster totals and bounded checkpoints including departed nodes; preserve totals across sleep and reset on proxy restart (`R-STA-34`, `D-308`).
+  Expose the totals and completeness in authenticated status JSON, and update the reference and release notes.
+  Done when: `NodeReportsTest` covers increments, duplicate, reordered and concurrent reports, restart with the same name, removal and late return, the checkpoint limit, sleep and proxy restart; `StatusTest` covers per-source totals and incomplete reports.
+  Prerequisites: T-315.
+
+- [ ] **T-317 The status page shows routes, peers and outboxes.**
+  Show the chosen and per-cluster effective routes, peer states, outbox counts and oldest age, and observed direct attempts, including mixed, silent, missing, unavailable and unsupported states.
+  Add the pending and dead-letter verdict conditions and distinct status codes; keep JSON and page verdicts consistent and the unauthenticated and restricted views within their privacy rules (`R-STA-8`, `R-STA-30` to `R-STA-34`).
+  Update the reference, release notes and threat model for the changed status and public view.
+  Done when: `StatusTest`, `StatusPageTest` and `StatusPageSecretTest` cover the plan's verdict, privacy, escaping and incomplete-data cases, including no outbox condition lost to an early readiness return.
+  Prerequisites: T-314, T-316.
+
+- [ ] **T-318 The oldest pending entry has its own gauge.**
+  Extend the existing outbox summary query and relay refresh with the oldest pending timestamp and the cluster-scoped pending-age gauge, preserving the existing oldest-of-either-status meaning (`R-MET-29`).
+  Update the reference and release notes for the gauge.
+  Done when: `JpaOutboxTest` and `SwitchyardMetricsTest` cover pending and dead-letter minima, empty, before the first read and 26.6; `MetricsIT` finds the gauge on both supported test clusters.
+  Prerequisites: T-297.
+
+- [ ] **T-319 The dashboard and alerts show direct replication and outboxes.**
+  Add the per-cluster maximum outbox counts and ages, summed node activity and direct-send rates, the pending-age and dead-letter alerts, and the proxy-route labels and no-data explanations (`R-MET-28`, `R-MET-30` to `R-MET-32`).
+  Update the operations guide and release notes for the dashboard and alerts.
+  Done when: `MetricsIT` checks real scraped names, `promtool` fixtures check aggregation, absent data and alert timing, and Grafana is inspected with both clusters and a missing scrape.
+  Prerequisites: T-315, T-318.
+
+- [ ] **T-320 Both examples configure the peer.**
+  Configure each Compose and Kubernetes cluster with the other cluster's TLS URL, retain the proxy route by default, extend their shared smoke test and update both guides (`R-SBX-29`).
+  Keep the smoke test's minimal tool dependencies, check each cluster's own live report, bound the waits and restore the proxy route on failure after a direct request may have been accepted.
+  Update the release notes.
+  Done when: focused script fixtures reject absent, silent and wrong-cluster reports and a failed route change; `dev/ci.sh lint docs` and `dev/ci.sh compose kubernetes` pass, including the TLS peer checks and both route changes.
+  Prerequisites: T-307.
+
+## Phase H: documents and closing
 
 - [ ] **T-308 Constitution, limitations, follow-up and threat model.**
   `C-3`, `C-4`, `C-5`, `C-8`, `C-11` and `C-14` state `CA-26` and `CA-27`; the spec's limitations get IDs from `L-45`, and `L-4`, `L-15` and `L-31` change as the spec says; `KF-18` asks for an outbox SPI; the threat model covers the calls between the clusters.
@@ -183,6 +232,6 @@ Next: T-308, documents and closing.
   Prerequisites: all tasks before it.
 
 - [ ] **T-311 Fold into the capability files.**
-  The requirements of this spec, as added and restated, move into their capability files; each decision that shaped one requirement, `D-302` and `D-303`, moves into that requirement's **Why** and leaves the decision log; the PRFAQ, the README, the release notes and the threat model are current (see [Keeping the documents current](../../../docs/development/keeping-docs-current.md)); the roadmap's entry moves out of "Not scheduled".
+  The requirements of this spec, as added and restated, move into their capability files; each decision that shaped one requirement, `D-302`, `D-303` and `D-308`, moves into that requirement's **Why** and leaves the decision log; the PRFAQ, the README, the release notes and the threat model are current (see [Keeping the documents current](../../../docs/development/keeping-docs-current.md)); the roadmap's entry moves out of "Not scheduled".
   Done when: `java .github/scripts/CheckIds.java` passes, every requirement of the spec is in a capability file, and the spec, plan and tasks are `frozen`.
   Prerequisites: all other tasks.

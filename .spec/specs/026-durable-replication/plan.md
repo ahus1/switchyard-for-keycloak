@@ -200,3 +200,118 @@ The ITs run in the default environment with PostgreSQL, `BLUE` on 26.6 and `GREE
 - **Databases**: `UPGRADE_SKIPLOCKED` depends on Hibernate's dialect; the ITs run on PostgreSQL only, so MySQL, MariaDB, Oracle and SQL Server rely on the dialects that Keycloak's own drainer uses.
 - **Lock time**: a relay holding a user's lock for up to `5s` turns that user's concurrent changes into entries, by the second spec change, instead of delaying the user's request.
 - **Clock difference**: a direct send whose apply window is shorter than the clock difference plus the apply fails every time and fills the outbox; the preflight check reports it.
+
+## Status, dashboard and example peer configuration revision
+
+This revision plans the accepted status, dashboard and example peer configuration requirements without changing route selection, delivery or cutover checks.
+The earlier plan remains accepted.
+
+### Node report and direct sends
+
+`NodeReport` adds a `peerConfigured` boolean, set from the node's `peer-url` independently of the probe result, without sending the URL.
+`peerReachable` and `peerCheckedAt` remain absent until a check; an absent URL is shown as not configured rather than as an unreachable network.
+The direct-route readiness check still requires a successful probe, including refusing an unconfigured peer (`R-SPI-94`, `R-STA-29`).
+The page calls a report without a current check unknown, not unreachable.
+
+`Dispatcher`, which has one instance per node, keeps thread-safe, process-lifetime direct-send counters independent of Micrometer.
+Each has fixed dimensions: origin `live`, `outbox_relay` or `resync`, and outcome `acknowledged`, `rejected`, `timeout` or `failure`.
+Each actual attempt on the direct route counts once, including a retry as another attempt and a missing URL as a local failure; a relay whose deadline expires before it calls the dispatcher counts no attempt.
+An HTTP 2xx is acknowledged, a non-2xx is rejected, a timeout is timeout, and another I/O error or interruption is failure.
+Inspect the cause of an asynchronous relay failure so an HTTP timeout is not misclassified.
+A timeout does not say whether the peer applied the batch.
+The dispatcher samples the route once for the destination and the count; sends through the proxy do not increment the direct counters.
+The existing capture-send metrics and failure handling stay as they are.
+
+The node reporter includes a random process-incarnation identifier, a strictly increasing report sequence and a snapshot of the fixed counters in every report, even when Keycloak metrics are disabled.
+The incarnation and counters share the dispatcher's lifetime, not a session or reporter run.
+Increments and snapshots are thread-safe and each counter in successive snapshots is nondecreasing; a sequence identifies the snapshot before the request is sent.
+When metrics are enabled, `SwitchyardMetrics` also exposes the attempts as the per-node counter `switchyard.direct.send.attempts`, with `origin` and `outcome` tags; the incarnation is not a metric label (`R-SPI-95`, `R-MET-32`).
+Initialize the fixed tag combinations so a zero rate is distinguishable from an absent scrape.
+
+### Proxy aggregation and status
+
+`NodeReports` accumulates observed direct attempts per source cluster, origin and outcome.
+For each incarnation, its first report establishes a baseline without adding its counts.
+A later sequence adds the difference from the last accepted snapshot; a duplicate or older sequence adds nothing.
+A restarted node has a new incarnation and starts a new baseline, even if it reuses its name.
+Update the checkpoint and totals atomically under concurrency, without using wall-clock time to order counts.
+Keep checkpoints after the ordinary live status reports are removed under `R-STA-26`, so a late report cannot count an already observed increment twice.
+The totals and checkpoints survive sleep and reset only with the proxy process.
+
+**D-308** Keep at most 10,000 incarnation checkpoints per source cluster per proxy lifetime, including removed nodes, and never evict and readmit a checkpoint.
+Once full, continue tracking known incarnations, do not add counts from new ones, and mark the affected cluster's totals incomplete until the proxy restarts.
+Why: retaining every checkpoint forever is unbounded, but evicting one and later accepting a delayed report can double-count it; the bound leaves ample room for ordinary node churn.
+Alternatives rejected: unbounded retention; eviction with readmission; persistent checkpoints, which would change the proxy-lifetime reset.
+Revisit if deployments approach the bound or proxy high availability changes ownership of the totals.
+
+The authenticated status JSON exposes peer configuration alongside each node's route and reachability, and the observed direct totals and their completeness per source cluster.
+The status page shows the chosen route and the distinct effective routes and peer states of the reporting nodes in each cluster: yes, no, not configured or unknown.
+It indicates mixed states, silent nodes and expected nodes that have not reported, including when there are no reports.
+The direct totals are grouped by source cluster, origin and outcome, marked incomplete for missing or silent reports or the checkpoint limit, and explained as observations that may miss attempts before the first or after the last report and reset on proxy restart (`R-STA-30`, `R-STA-34`).
+
+Show each cluster's pending entries, dead letters and oldest entry age separately from the proxy's pending batches.
+Use the capture report's overall oldest timestamp for the age; an empty outbox is distinct from an unavailable report, and a known 26.6 cluster is shown as unsupported rather than as zero.
+Do not present a stale last-observed report as a current zero; retain the existing fallback for cutover checks (`R-STA-31`, `R-STA-33`).
+When `switchyard.status.require-secret` is off, the unauthenticated page includes these summaries and the observed totals; when on, it keeps the minimal view.
+Neither page exposes node IDs, peer URLs, secrets or entry details, and all rendered values remain escaped (`R-STA-32`, `R-STA-3`, `R-STA-12`).
+
+Add distinct stable status codes for pending outbox entries and dead letters, separate from the cutover refusal `OUTBOX_NOT_EMPTY`.
+The former contributes `Attention` and the latter `Problem`; include the conditions in the JSON verdict and apply the existing worst-level rule to the page and each cluster.
+The verdict evaluates outbox conditions even when another readiness condition applies (`R-STA-8`).
+
+### Outbox age, dashboard and alerts
+
+`JpaOutbox.summary` already reads the count and minimum creation time per status in one grouped query.
+Retain the existing overall oldest timestamp and also return the oldest pending timestamp in `OutboxSummary`, without a second query or changing the meaning of the capture report's overall age.
+The relay's existing summary refresh feeds `switchyard.outbox.oldest.pending.age`, a cluster-wide time gauge tagged `scope=cluster`.
+It reads zero when there is no pending entry, before the first successful read and on 26.6, where `NoOutbox` returns no entries (`R-MET-29`).
+
+The example scrape configuration supplies the `cluster` label.
+Show both clusters independently of the dashboard's target selector: use `max by (cluster, status)` over the cluster-scoped pending and dead-letter gauges and `max by (cluster)` over the cluster-scoped overall oldest-age gauge.
+Use `sum by (cluster)` of the per-node rates for each outbox activity counter and `sum by (cluster, origin, outcome)` of rates for direct attempts.
+Do not fill absent series with zero.
+Explain that the maximum can lag a change and that zero also occurs before a first count and on 26.6.
+Label the existing proxy queue and replication-lag panels as measurements of replication through the proxy, not the direct route (`R-MET-28`, `R-MET-30`, `R-MET-32`).
+
+The example warning evaluates `max by (cluster) (switchyard_outbox_oldest_pending_age_seconds{scope="cluster"}) > 60` for `5m`.
+The example dead-letter alert evaluates `max by (cluster) (switchyard_outbox_entries{scope="cluster",status="dead_letter"}) > 0`.
+Neither expression supplies a zero for missing series; a stale node's value can delay recovery until it refreshes or its series goes stale.
+Describe the thresholds as starting points to tune (`R-MET-31`).
+
+### Compose and Kubernetes examples
+
+Set `peer-url` to `https://kc-green:8443` on Blue and `https://kc-blue:8443` on Green in the Compose services and the corresponding Keycloak custom resources.
+Both examples already give those names to the clusters' certificates and trust their common authority.
+The Kubernetes Services select the ready nodes; the names are in the examples' shared namespace, not a prescription for deployments with separate namespaces.
+Do not add a startup dependency on the peer: Blue starts before Green and its peer probe fails until Green is ready.
+The setting makes direct routing available but does not choose it; a fresh proxy starts with the proxy route and retains a later operator choice in its state file (`R-SBX-29`).
+
+Extend the shared `examples/smoke-test.sh` after its existing proxy-route upgrade and rollback.
+With a bounded wait, read the authenticated status until each cluster has a non-silent node that reports its peer reachable, then post `{"route":"direct"}` to `/q/switchyard/route` and wait for each cluster's node to report `direct`.
+Post `{"route":"proxy"}` and wait for both nodes to report `proxy`, leaving the mode Blue and the route proxy.
+Require the initial route to be proxy rather than silently replacing an operator's direct choice, and attempt to restore proxy on failure once the direct request may have been accepted, even if its answer was lost.
+Keep the script usable in the minimal Kubernetes Job with Bash, `curl` and `sed`, and parse the node fields within the correct cluster rather than accepting a match from the other cluster or the top-level chosen route.
+An empty or silent node list, an absent check and a timeout fail rather than passing vacuously.
+The existing Compose and Kubernetes CI jobs run the shared test; check their deadlines against the bounded waits (`R-SBX-29`, `R-CMP-4`, `R-K8S-2`).
+
+Update the Compose guide's options, URLs and smoke-test explanation and the Kubernetes guide's trust and Service descriptions and route example.
+Explain that the example's shared CA lets each cluster trust the other's certificate, that direct routing is opt-in and that a production peer URL needs a reachable, trusted, ready-node endpoint for the other cluster.
+The walkthrough keeps the proxy-route upgrade and rollback.
+
+### Revision requirement → verification mapping
+
+| Requirement | Verified by |
+|---|---|
+| `R-SPI-94`, `R-STA-29`, `R-STA-30` | `PeerProbeTest`, `NodeReporterTest`, `StatusResponseTest`, `StatusPageTest` and `RouteRoutesTest`: configured, unconfigured, unchecked, unreachable, mixed and silent nodes, missing members and the direct-route refusal |
+| `R-SPI-95`, `R-STA-34`, `R-MET-32` | `DispatcherTest` and `OutboxRelayTest`: both routes, all three origins and outcomes, retries, no send and metrics disabled; `NodeReportsTest`: baseline, increments, simultaneous, reordered and duplicate reports, restart with the same name, removal and late return, the limit, sleep and proxy restart; status tests: per-source totals, incomplete reports and their explanation |
+| `R-STA-31`, `R-STA-32`, `R-STA-33`, `R-STA-8` | `StatusTest`, `StatusPageTest` and `StatusPageSecretTest`: empty, pending, dead-letter, both, unavailable and unsupported outboxes, oldest age, verdict and codes, full unauthenticated and restricted pages, escaping and no sensitive details |
+| `R-MET-29` | `JpaOutboxTest` and `SwitchyardMetricsTest`: pending and dead-letter minima independently, zero before a read, empty and 26.6; `MetricsIT`: metric families on both Keycloak versions |
+| `R-MET-28`, `R-MET-30`, `R-MET-31`, `R-MET-32` | `MetricsIT` checks metric names in queries, rules and reference against real scrapes; Prometheus rule and query fixtures exercise two nodes with differing values, counter rates, missing series, pending versus dead-letter age and alert timing; inspect both clusters and a missing scrape in Grafana |
+| `R-SBX-29` | `dev/ci.sh compose kubernetes`: each example starts with the proxy route, reports both peers reachable over TLS, selects direct and observes it on both nodes, then selects and observes proxy; focused script fixtures reject absent, silent and wrong-cluster reports and a failed route change |
+
+Use focused module tests and the existing shared PostgreSQL end-to-end environment with Blue 26.6 and Green 26.8, without enabling a feature globally that changes the baseline.
+Run the relevant Prometheus fixtures with `promtool` from the existing example Prometheus image, so they check expression semantics and alert timing rather than only metric names.
+The implementation verifies the affected tests, lint and docs, then the full verify and reports its runtime.
+
+Update the reference for the fields, status codes and metrics, the operations guide for the page, dashboard and alerts, and the release notes in each user-visible change.
+Review the threat model for the expanded unauthenticated view and the other living documents and capability files at the feature's final task.
