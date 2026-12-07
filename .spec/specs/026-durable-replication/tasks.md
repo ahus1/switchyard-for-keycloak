@@ -50,7 +50,8 @@ T-307 proves direct sending end to end: sessions replicate while the proxy route
 The status, dashboard and example peer configuration plan and tasks are approved.
 T-314 adds each node's peer configuration to its report and authenticated status, independently of reachability; the direct route refuses an unconfigured peer.
 The focused tests and lint and docs checks pass.
-Next: T-315, before T-308 and the closing tasks.
+T-315 counts direct attempts independently of metrics and sends sequenced process snapshots in node reports; the focused tests, including `MetricsIT` on both clusters, and lint and docs checks pass.
+Next: T-316, before T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -177,7 +178,7 @@ Next: T-315, before T-308 and the closing tasks.
   Done when: `PeerProbeTest`, `NodeReporterTest`, `StatusResponseTest` and `RouteRoutesTest` cover configured, unconfigured, unchecked and unreachable peers, and a missing URL still refuses direct routing.
   Prerequisites: T-304.
 
-- [ ] **T-315 The extension counts direct attempts.**
+- [x] **T-315 The extension counts direct attempts.**
   Add process-lifetime counters, an incarnation ID and sequenced snapshots to the node reports, independent of metrics; instrument live, outbox relay and resync direct attempts once by outcome, and expose the fixed counter tags when metrics are enabled (`R-SPI-95`, part of `R-MET-32`).
   Preserve the selected route for each attempt, existing failure behavior and the distinction between timeouts and other failures.
   Update the reference and release notes for the metric.

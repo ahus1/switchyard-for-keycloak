@@ -76,6 +76,21 @@ class OutboxRelayTest {
         assertNull(fixture.dispatcher.capture().report().outbox());
     }
 
+    @Test
+    void expiredSendDeadlineDoesNotCountAsADirectAttempt() throws IOException {
+        try (OutboxRelayFixture shortDeadline = new OutboxRelayFixture(Duration.ofNanos(1), Duration.ofHours(1))) {
+            shortDeadline.direct(shortDeadline.dispatcher);
+            shortDeadline.user("user-1");
+            shortDeadline.write(upsert("user-1", "stale"));
+
+            shortDeadline.relay.relayOne();
+
+            assertTrue(shortDeadline.peerBodies.isEmpty());
+            assertTrue(shortDeadline.dispatcher.directSends().counts().stream().allMatch(count -> count.attempts() == 0));
+            assertEquals(1, shortDeadline.outbox.entries.values().iterator().next().attempts());
+        }
+    }
+
     // R-MET-27: the entries sent and the dead letters count once the relay's transaction commits
     @Test
     void countsSentAndDeadLetteredEntries() {
@@ -199,6 +214,7 @@ class OutboxRelayTest {
         assertTrue(fixture.peerBodies.isEmpty());
         assertTrue(fixture.bodies.isEmpty());
         assertEquals(1, fixture.outbox.entries.size());
+        assertTrue(fixture.dispatcher.directSends().counts().stream().allMatch(count -> count.attempts() == 0));
 
         fixture.dispatcher.peerReached(true);
         fixture.relay.round();
