@@ -52,7 +52,10 @@ T-314 adds each node's peer configuration to its report and authenticated status
 The focused tests and lint and docs checks pass.
 T-315 counts direct attempts independently of metrics and sends sequenced process snapshots in node reports; the focused tests, including `MetricsIT` on both clusters, and lint and docs checks pass.
 T-316 accumulates the observed direct attempts per source cluster in the proxy and shows the totals and their completeness in the authenticated status JSON; the focused tests and lint and docs checks pass.
-Next: T-317, before T-308 and the closing tasks.
+T-317 shows the chosen route, each cluster's node routes and peer states, outbox counts and oldest age and the observed direct totals with their caveats on the status page, and adds `OUTBOX_PENDING` (`ATTENTION`) and `OUTBOX_DEAD_LETTERS` (`PROBLEM`) to the verdict, evaluated before the readiness returns from the last counts a cluster reported.
+The status JSON's `capture.outboxState` tells `REPORTED`, `STALE`, `UNAVAILABLE` and `UNSUPPORTED`, and keeps the last counts while a cluster does not answer; `StatusOutboxStaleTest` runs in an application of its own because the proxy keeps a stopped cluster's last report.
+The focused proxy tests, `spotless`, lint and docs checks and the ID check pass.
+Next: T-318, then T-319, T-320 and T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -192,7 +195,7 @@ Next: T-317, before T-308 and the closing tasks.
   Done when: `NodeReportsTest` covers increments, duplicate, reordered and concurrent reports, restart with the same name, removal and late return, the checkpoint limit, sleep and proxy restart; `StatusTest` covers per-source totals and incomplete reports.
   Prerequisites: T-315.
 
-- [ ] **T-317 The status page shows routes, peers and outboxes.**
+- [x] **T-317 The status page shows routes, peers and outboxes.**
   Show the chosen and per-cluster effective routes, peer states, outbox counts and oldest age, and observed direct attempts, including mixed, silent, missing, unavailable and unsupported states.
   Add the pending and dead-letter verdict conditions and distinct status codes; keep JSON and page verdicts consistent and the unauthenticated and restricted views within their privacy rules (`R-STA-8`, `R-STA-30` to `R-STA-34`).
   Update the reference, release notes and threat model for the changed status and public view.

@@ -215,8 +215,70 @@ class StatusTest {
             assertEquals(1, outbox.get("deadLetters").asLong());
             assertTrue(outbox.get("oldestAgeMillis").asLong() >= 5_000);
         } finally {
-            blue.outbox = "";
+            resetBlueOutbox();
         }
+    }
+
+    private JsonNode awaitOutbox(ClusterName cluster, String state) {
+        return await("outbox state " + state).pollInterval(Duration.ofMillis(20))
+                .until(() -> status().get("targets").get(cluster.name()), t -> state.equals(t.get("capture").get("outboxState").asText()));
+    }
+
+    /** The proxy keeps the last report, so a later test must not find the counts of this one. */
+    private void resetBlueOutbox() {
+        blue.outbox = "";
+        awaitOutbox(ClusterName.BLUE, "UNAVAILABLE");
+    }
+
+    private String page() throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
+    }
+
+    private static String pageRow(String body, String cluster) {
+        int from = body.indexOf("<th>Pending outbox entries</th>");
+        int start = body.indexOf("<tr><td>" + cluster + "</td>", from);
+        return body.substring(start, body.indexOf("</tr>", start));
+    }
+
+    // R-STA-8, R-STA-31, R-STA-33
+    @Test
+    void anOutboxWithEntriesOrDeadLettersGivesItsOwnCodesAndTheSameVerdictOnThePage() throws Exception {
+        try {
+            blue.outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":0}";
+            JsonNode empty = awaitOutbox(ClusterName.BLUE, "REPORTED");
+            assertEquals(0, empty.get("capture").get("outbox").get("pending").asLong());
+            assertFalse(strings(empty.get("codes")).contains("OUTBOX_PENDING") || strings(empty.get("codes")).contains("OUTBOX_DEAD_LETTERS"));
+            assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>0</td><td>0</td><td>none</td>.*"), pageRow(page(), "BLUE"));
+
+            long created = System.currentTimeMillis() - 5_000;
+            blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":0,\"oldestCreatedAt\":" + created + "}";
+            JsonNode pending = await("pending entries").pollInterval(Duration.ofMillis(20))
+                    .until(() -> status().get("targets").get("BLUE"), t -> strings(t.get("codes")).contains("OUTBOX_PENDING"));
+            assertFalse(strings(pending.get("codes")).contains("OUTBOX_DEAD_LETTERS"));
+            assertEquals("ATTENTION", pending.get("verdict").asText());
+            assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>2</td><td>0</td><td>[5-9] s</td>.*"), pageRow(page(), "BLUE"));
+            assertTrue(page().contains("<strong class=\"Attention\">Attention</strong>: 2 entries pending in the outbox"), page());
+
+            blue.outbox = ",\"outbox\":{\"pending\":2,\"deadLetters\":1,\"oldestCreatedAt\":" + created + "}";
+            JsonNode dead = await("dead letters").pollInterval(Duration.ofMillis(20))
+                    .until(() -> status().get("targets").get("BLUE"), t -> strings(t.get("codes")).contains("OUTBOX_DEAD_LETTERS"));
+            assertTrue(strings(dead.get("codes")).contains("OUTBOX_PENDING"), "both conditions stay in the JSON");
+            assertEquals("PROBLEM", dead.get("verdict").asText());
+            assertTrue(page().contains("<strong class=\"Problem\">Problem</strong>: 1 dead letter in the outbox"), page());
+            assertFalse(page().contains("secret"), "the page shows counts only");
+        } finally {
+            resetBlueOutbox();
+        }
+    }
+
+    // R-STA-31
+    @Test
+    void aClusterWithoutCountsIsUnavailableNotEmptyAndRaisesNoOutboxCode() throws Exception {
+        blue.outbox = "";
+        JsonNode unavailable = awaitOutbox(ClusterName.BLUE, "UNAVAILABLE");
+        assertFalse(unavailable.get("capture").has("outbox"));
+        assertFalse(strings(unavailable.get("codes")).contains("OUTBOX_PENDING"));
+        assertTrue(pageRow(page(), "BLUE").matches("(?s).*<td>unavailable</td><td>unavailable</td><td>unavailable</td>.*"), pageRow(page(), "BLUE"));
     }
 
     // R-STA-34
@@ -272,7 +334,8 @@ class StatusTest {
 
         JsonNode silent = root.get("targets").get("GREEN").get("capture");
         assertFalse(silent.get("reachable").asBoolean());
-        assertEquals(1, silent.size());
+        assertEquals("UNAVAILABLE", silent.get("outboxState").asText());
+        assertEquals(2, silent.size());
         assertTrue(root.path("capture").isMissingNode(), "the desired state is unknown while a cluster is silent and none records");
     }
 

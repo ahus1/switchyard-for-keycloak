@@ -20,6 +20,10 @@ public enum StatusCode {
     CAPTURE_DIFFERS(Kind.STATE),
     /** Batches are queued for the cluster. */
     PENDING_BATCHES(Kind.STATE),
+    /** The cluster's outbox has entries that wait to be sent (R-STA-8). */
+    OUTBOX_PENDING(Kind.STATE),
+    /** The cluster's outbox has dead letters, entries that failed for good (R-STA-8). */
+    OUTBOX_DEAD_LETTERS(Kind.STATE),
     /** A node of the cluster does not report the desired capture state, or has not reported. */
     NODES_DIFFER(Kind.STATE),
     /** The nodes of a cache cluster of the cluster report different views. */

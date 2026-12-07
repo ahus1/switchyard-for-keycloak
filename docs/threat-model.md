@@ -211,10 +211,10 @@ Someone with write access to the proxy's state directory, or a volume left from 
 
 ### TM-17 The status page and the metrics without credentials
 
-By default the status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness, pending batches and counters, and the internal URLs of both clusters, including that an upgrade is underway.
+By default the status page on the management port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness, pending batches and counters, the chosen replication route, the route and peer reachability of each cluster's nodes, each cluster's outbox counts and oldest entry age, the observed direct send totals, and the internal URLs of both clusters, including that an upgrade is underway.
 The metrics at `/q/metrics` on the same port need no secret either; they tell the mode, the capture state, each cluster's readiness, the queues, the delivery and the lag, the versions, and the names of the rules that refused writes and the keys of unknown writes, which name the paths of extensions.
 
-- Mitigation: the page shows no secret, Keycloak or Switchyard version, error message, batch, user or node ID, realm or control, only counts, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo; <!-- R-STA-3, R-STA-5 --> it is read-only, and the endpoints that change anything still need the secret. <!-- R-STA-2 -->
+- Mitigation: the page shows no secret, Keycloak or Switchyard version, error message, batch, user or node ID, node name, peer URL, outbox entry, realm or control, only counts and states, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo; <!-- R-STA-3, R-STA-5, R-STA-32 --> it is read-only, and the endpoints that change anything still need the secret. <!-- R-STA-2 -->
   The health endpoints need no secret either; they tell only whether the proxy is up and ready, and name no cluster, URL or state. <!-- R-PRX-49 -->
   The metrics hold no secret, no ID and no URL of a cluster, and a key of an unknown write replaces the realm's name and ends at the segment of the provider; at most 1,000 keys are counted. <!-- R-MET-20 -->
 - Mitigation: the option `switchyard.status.require-secret` shows a request without the secret only the name, the logo and that the proxy runs. <!-- R-STA-12 -->

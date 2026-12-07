@@ -66,10 +66,12 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
     /**
      * What a cluster reports on its capture endpoint (R-STA-1); {@code reachable} tells whether the last attempt succeeded,
      * and the report fields are present only while it does.
-     * {@code outbox} is absent while the cluster reports none: on Keycloak 26.6, which has no outbox, and until a node has counted (R-STA-28).
+     * {@code outbox} is absent while the cluster reports none: on Keycloak 26.6, which has no outbox, and until a node has counted (R-STA-28);
+     * while the cluster does not answer, it holds the counts it reported last, and {@code outboxState} says so (R-STA-31, R-STA-33).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Capture(boolean reachable, CaptureState state, Boolean stored, Long ageMillis, Long refreshIntervalMillis, Outbox outbox) {
+    public record Capture(boolean reachable, CaptureState state, Boolean stored, Long ageMillis, Long refreshIntervalMillis, Outbox outbox,
+            @JsonInclude(JsonInclude.Include.ALWAYS) OutboxStatus.State outboxState) {
     }
 
     /**
