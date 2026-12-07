@@ -111,6 +111,11 @@ class SandboxIT {
                 return nodesReachPeer(status.path("targets").path("BLUE").path("nodes"))
                         && nodesReachPeer(status.path("targets").path("GREEN").path("nodes"));
             });
+            Await.until(STARTUP, "both clusters to report the sandbox refresh interval", () -> {
+                JsonNode targets = environment.get().proxy().status().path("targets");
+                return targets.path("BLUE").path("capture").path("refreshIntervalMillis").asLong() == 10_000
+                        && targets.path("GREEN").path("capture").path("refreshIntervalMillis").asLong() == 10_000;
+            });
             String directRouteOutput = runScript("route.sh", envFile, "direct");
             assertTrue(directRouteOutput.contains("\"route\":\"direct\""), directRouteOutput);
             assertEquals("direct", environment.get().proxy().status().path("route").asText());

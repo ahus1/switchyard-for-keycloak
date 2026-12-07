@@ -1025,9 +1025,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_SPI_SCHEDULED__INTERVAL", "15")
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(5)));
-        if (sandbox == null) {
-            container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_REFRESH_INTERVAL", "5s");
-        }
+        container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CAPTURE_REFRESH_INTERVAL", sandbox == null ? "5s" : "10s");
         String peerAlias = "BLUE".equals(cluster) ? "kc-green" : "kc-blue";
         container.withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PEER_URL", "http://" + peerAlias + ":8080");
         container.withEnv(env);
