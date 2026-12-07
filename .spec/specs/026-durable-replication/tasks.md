@@ -60,7 +60,8 @@ T-319 adds a dashboard row and two example alerts for both clusters' outboxes an
 The `promtool` and `MetricsIT` runs and the lint and docs checks pass.
 T-320 configures trusted peer URLs in both examples, and their shared smoke test checks each cluster's live peer and route reports before restoring the proxy route; the focused fixtures, lint, docs, Compose and Kubernetes checks pass.
 The Phase G full verify passes in 7:57, 27 seconds over the 7:30 runtime budget.
-Next: T-308 and the closing tasks.
+T-308 states `CA-26` and `CA-27` in the constitution, adds `L-45`, `L-47`, `L-48` and `L-49`, since `L-46` was taken, narrows `L-4` to the drain and the proxy route, adds the calls between the clusters to `L-15` and the outbox to `L-31`, adds `KF-18` and the threat model's `TM-25`; lint, docs and the ID check pass.
+Next: T-309, the user docs.
 
 ## Phase A: investigations
 
@@ -228,7 +229,7 @@ Next: T-308 and the closing tasks.
 
 ## Phase H: documents and closing
 
-- [ ] **T-308 Constitution, limitations, follow-up and threat model.**
+- [x] **T-308 Constitution, limitations, follow-up and threat model.**
   `C-3`, `C-4`, `C-5`, `C-8`, `C-11` and `C-14` state `CA-26` and `CA-27`; the spec's limitations get IDs from `L-45`, and `L-4`, `L-15` and `L-31` change as the spec says; `KF-18` asks for an outbox SPI; the threat model covers the calls between the clusters.
   Done when: `dev/ci.sh lint docs` and `CheckIds.java` pass.
   Prerequisites: T-307.
