@@ -48,7 +48,9 @@ T-305 reports the estimated difference between clocks in both clusters on the di
 T-306 hands a direct-route drain over to `proxy`, waits for reachable capture records, every node report and empty outboxes, serializes capture exchanges so an older write cannot undo the handover, and restores the chosen route when the drain ends; the focused tests and lint pass, and the full verify passes with 619 proxy tests and 117 end-to-end tests in 7:49, 19 seconds over the 7:30 runtime budget.
 T-307 proves direct sending end to end: sessions replicate while the proxy route is bypassed, a paused peer receives queued entries when it resumes, and drain plus rollback restore direct routing; its focused rerun passes, and full verify passes with 619 proxy tests and 119 end-to-end tests in 8:12, 42 seconds over the 7:30 runtime budget.
 The status, dashboard and example peer configuration plan and tasks are approved.
-Next: T-314, before T-308 and the closing tasks.
+T-314 adds each node's peer configuration to its report and authenticated status, independently of reachability; the direct route refuses an unconfigured peer.
+The focused tests and lint and docs checks pass.
+Next: T-315, before T-308 and the closing tasks.
 
 ## Phase A: investigations
 
@@ -169,7 +171,7 @@ Next: T-314, before T-308 and the closing tasks.
 
 ## Phase G: status, dashboard and example peer configuration
 
-- [ ] **T-314 The node reports peer configuration.**
+- [x] **T-314 The node reports peer configuration.**
   Add `peerConfigured` to the node report and authenticated status JSON, independently of its reachability and check time; do not send the URL or weaken the direct-route readiness check (`R-SPI-94`, `R-STA-29`).
   Update the reference and release notes for the new field.
   Done when: `PeerProbeTest`, `NodeReporterTest`, `StatusResponseTest` and `RouteRoutesTest` cover configured, unconfigured, unchecked and unreachable peers, and a missing URL still refuses direct routing.

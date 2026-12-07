@@ -126,7 +126,11 @@ class RouteRoutesTest {
     }
 
     private void report(ClusterName cluster, String node, Boolean peerReachable) {
-        nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, CaptureRoute.PROXY, peerReachable, peerReachable == null ? null : 1L, 3_600_000L,
+        report(cluster, node, true, peerReachable);
+    }
+
+    private void report(ClusterName cluster, String node, boolean peerConfigured, Boolean peerReachable) {
+        nodeReports.put(new NodeReport(cluster, node, CaptureState.RECORDING, CaptureRoute.PROXY, peerConfigured, peerReachable, peerReachable == null ? null : 1L, 3_600_000L,
                 "route-kc-" + cluster, new NodeReport.View("v1", List.of(node)), List.of(),
                 new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), SENT_AT.incrementAndGet()));
     }
@@ -178,6 +182,20 @@ class RouteRoutesTest {
     }
 
     @Test
+    void refusesDirectWhenAPeerIsNotConfigured() throws Exception {
+        bothClustersReadyAndReaching();
+        report(ClusterName.BLUE, "route-blue-2", false, false);
+
+        var response = choose("direct");
+        Refusals.assertRefusal(response, 409, StatusCode.ROUTE_NOT_READY, "every node reaching the other cluster", "peer-url");
+        assertTrue(mapper.readTree(response.body()).path("nodes").toString().contains("BLUE/route-blue-2: the node has no peer-url configured"));
+        assertEquals(CaptureRoute.PROXY, modes.current().route());
+
+        report(ClusterName.BLUE, "route-blue-2", false, true);
+        assertEquals(409, choose("direct").statusCode());
+    }
+
+    @Test
     void acceptsDirectWhenEveryNodeReachesTheOtherClusterAndWritesItToBothClusters() throws Exception {
         bothClustersReadyAndReaching();
 
@@ -192,6 +210,7 @@ class RouteRoutesTest {
         assertEquals("direct", status.path("route").asText());
         var node = status.path("targets").path("BLUE").path("nodes").get(0);
         assertEquals("proxy", node.path("route").asText());
+        assertTrue(node.path("peerConfigured").asBoolean());
         assertTrue(node.path("peerReachable").asBoolean());
     }
 

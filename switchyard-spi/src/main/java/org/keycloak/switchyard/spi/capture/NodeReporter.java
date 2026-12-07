@@ -139,7 +139,7 @@ public final class NodeReporter implements AutoCloseable {
         Membership membership = membership(session, this);
         List<NodeReport.CacheCluster> shared = sharedDatabase(membership);
         CaptureRecord record = dispatcher.capture().report().record();
-        return new NodeReport(config.cluster(), membership.nodeName(), record.state(), record.route(), null, null,
+        return new NodeReport(config.cluster(), membership.nodeName(), record.state(), record.route(), config.peerUrl() != null, null, null,
                 dispatcher.capture().refreshIntervalMillis(), membership.cacheCluster(), membership.view(), shared,
                 facts(session.getKeycloakSessionFactory(), config), Time.currentTimeMillis());
     }
