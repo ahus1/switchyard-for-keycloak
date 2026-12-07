@@ -282,7 +282,7 @@ public final class NodeReporter implements AutoCloseable {
 
     private void send(NodeReport built) {
         // stamped when the request is made, not when the report was built, so a slow build is no clock difference
-        NodeReport report = built.withSentAt(Time.currentTimeMillis());
+        NodeReport report = built.withSentAt(Time.currentTimeMillis()).withDirectSends(dispatcher.directSends());
         HttpRequest request = HttpRequest.newBuilder(url)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")

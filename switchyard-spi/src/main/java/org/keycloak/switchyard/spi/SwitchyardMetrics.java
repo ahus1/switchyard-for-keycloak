@@ -22,6 +22,8 @@ import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.DirectSendCounts.Origin;
+import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.OutboxSummary;
 import org.keycloak.switchyard.common.SwitchyardPayload;
 
@@ -41,6 +43,7 @@ public class SwitchyardMetrics {
     static final String BATCH_BYTES = "switchyard.capture.batch.bytes";
     static final String SEND = "switchyard.capture.send";
     static final String SEND_FAILURES = "switchyard.capture.send.failures";
+    static final String DIRECT_SEND_ATTEMPTS = "switchyard.direct.send.attempts";
     static final String LOCK_WAIT = "switchyard.guard.lock.wait";
     static final String OUTBOX_ENTRIES = "switchyard.outbox.entries";
     static final String OUTBOX_OLDEST_AGE = "switchyard.outbox.oldest.age";
@@ -101,12 +104,16 @@ public class SwitchyardMetrics {
     public void batchBytes(int bytes) {
     }
 
-    /** The duration of a send to the proxy, whatever its outcome (R-MET-5). */
+    /** The duration of a captured batch's send, whatever its route or outcome (R-MET-5). */
     public void send(long nanos) {
     }
 
     /** A send that did not succeed (R-MET-6). */
     public void sendFailed(Failure failure) {
+    }
+
+    /** A direct-send attempt by its origin and outcome (R-MET-32). */
+    public void directSend(Origin origin, Outcome outcome) {
     }
 
     /** The wait for the race guard's lock, until taken or given up (R-MET-7). */
@@ -142,6 +149,7 @@ public class SwitchyardMetrics {
         private final DistributionSummary batchBytes;
         private final Timer send;
         private final Map<Failure, Counter> failures = new EnumMap<>(Failure.class);
+        private final Map<Origin, Map<Outcome, Counter>> directSends = new EnumMap<>(Origin.class);
         private final Timer lockWait;
         private final AtomicReference<OutboxSummary> outbox = new AtomicReference<>(OutboxSummary.EMPTY);
         private final Counter outboxWritten;
@@ -168,10 +176,18 @@ public class SwitchyardMetrics {
             send = Timer.builder(SEND)
                     .serviceLevelObjectives(Duration.ofMillis(25), Duration.ofMillis(50), Duration.ofMillis(100), Duration.ofMillis(200),
                             Duration.ofMillis(300), Duration.ofSeconds(1))
-                    .description("The time of a send to the proxy").register(registry);
+                    .description("The time of a captured batch's send on either route").register(registry);
             for (Failure failure : Failure.values()) {
                 failures.put(failure, Counter.builder(SEND_FAILURES).tag("outcome", failure.tag())
-                        .description("Sends to the proxy that did not succeed").register(registry));
+                        .description("Sends of captured batches on either route that did not succeed").register(registry));
+            }
+            for (Origin origin : Origin.values()) {
+                Map<Outcome, Counter> outcomes = new EnumMap<>(Outcome.class);
+                for (Outcome outcome : Outcome.values()) {
+                    outcomes.put(outcome, Counter.builder(DIRECT_SEND_ATTEMPTS).tag("origin", origin.tag()).tag("outcome", outcome.tag())
+                            .description("Direct batch send attempts by this node").register(registry));
+                }
+                directSends.put(origin, outcomes);
             }
             lockWait = Timer.builder(LOCK_WAIT).description("The wait for the race guard's lock").register(registry);
             outboxWritten = outboxCounter(registry, OUTBOX_WRITTEN, "Entries this node wrote to its cluster's outbox");
@@ -242,6 +258,11 @@ public class SwitchyardMetrics {
         @Override
         public void sendFailed(Failure failure) {
             failures.get(failure).increment();
+        }
+
+        @Override
+        public void directSend(Origin origin, Outcome outcome) {
+            directSends.get(origin).get(outcome).increment();
         }
 
         @Override

@@ -434,8 +434,9 @@ Each node counts for itself, so sum over the nodes of a cluster, except the gaug
 | `switchyard_build_info` | gauge | | `version` | Always `1`; `version` is the version of the extension. |
 | `switchyard_capture_items_total` | counter | items | `type`, `state` | Items this node sends while `state` is `RECORDING`, or would send while it is `SLEEPING`, by the wire type of the item, such as `USER_UPSERT` or `SESSION_SYNC`. The count while asleep sizes the queue before Switchyard records. |
 | `switchyard_capture_batch_bytes` | summary | bytes | | The JSON size of each batch this node sends to the proxy, which is what the proxy counts against its queue limit. |
-| `switchyard_capture_send_seconds` | histogram | seconds | | The time of each send to the proxy, whatever its outcome; the buckets are 25, 50, 100, 200, 300 and 1000 ms. |
-| `switchyard_capture_send_failures_total` | counter | sends | `outcome` | Sends that did not succeed: `timeout`, `failed` (another error) or `rejected` (the proxy refused the batch). |
+| `switchyard_capture_send_seconds` | histogram | seconds | | The time of each captured batch's send on either route, whatever its outcome; the buckets are 25, 50, 100, 200, 300 and 1000 ms. |
+| `switchyard_capture_send_failures_total` | counter | sends | `outcome` | Captured batches whose send on either route did not succeed: `timeout`, `failed` (another error) or `rejected` (the destination refused the batch). |
+| `switchyard_direct_send_attempts_total` | counter | attempts | `origin`, `outcome` | Direct batch send attempts by this node, with `origin` `live`, `outbox_relay` or `resync`, and `outcome` `acknowledged`, `rejected`, `timeout` or `failure`. Retries count again; a timeout does not say whether the peer applied the batch. |
 | `switchyard_guard_lock_wait_seconds` | summary | seconds | | The wait for the race guard's lock, until taken or given up. |
 | `switchyard_apply_batches_total` | counter | batches | `outcome` | Batches the proxy delivered to this node: `applied` or `rejected`. |
 | `switchyard_apply_skipped_events_total` | counter | events | `kind` | Stored events of a type this Keycloak does not know, which the apply skipped, by `kind` `user` or `admin`. |

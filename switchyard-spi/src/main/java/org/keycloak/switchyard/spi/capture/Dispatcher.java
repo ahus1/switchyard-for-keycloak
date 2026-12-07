@@ -11,11 +11,15 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +28,10 @@ import org.keycloak.common.Version;
 import org.keycloak.common.util.Time;
 import org.keycloak.switchyard.common.BatchSummary;
 import org.keycloak.switchyard.common.CaptureRoute;
+import org.keycloak.switchyard.common.DirectSendCounts;
+import org.keycloak.switchyard.common.DirectSendCounts.Count;
+import org.keycloak.switchyard.common.DirectSendCounts.Origin;
+import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.WireHeaders;
 import org.keycloak.switchyard.spi.ItemCipher;
 import org.keycloak.switchyard.spi.Switchyard;
@@ -53,6 +61,9 @@ public final class Dispatcher {
     private final AtomicLong guardTimeouts = new AtomicLong();
     private final AtomicLong withoutRows = new AtomicLong();
     private final AtomicLong outboxFailures = new AtomicLong();
+    private final UUID incarnation = UUID.randomUUID();
+    private final AtomicLongArray directAttempts = new AtomicLongArray(Origin.values().length * Outcome.values().length);
+    private long reportSequence;
     private volatile SwitchyardMetrics metrics = SwitchyardMetrics.NONE;
     private volatile boolean proxyReachable = true;
     private final AtomicLong outages = new AtomicLong();
@@ -99,6 +110,27 @@ public final class Dispatcher {
 
     public SwitchyardMetrics metrics() {
         return metrics;
+    }
+
+    synchronized DirectSendCounts directSends() {
+        var counts = new ArrayList<Count>();
+        for (Origin origin : Origin.values()) {
+            for (Outcome outcome : Outcome.values()) {
+                counts.add(new Count(origin, outcome, directAttempts.get(index(origin, outcome))));
+            }
+        }
+        return new DirectSendCounts(incarnation, ++reportSequence, counts);
+    }
+
+    private static int index(Origin origin, Outcome outcome) {
+        return origin.ordinal() * Outcome.values().length + outcome.ordinal();
+    }
+
+    private void directAttempt(boolean direct, Origin origin, Outcome outcome) {
+        if (direct) {
+            directAttempts.incrementAndGet(index(origin, outcome));
+            metrics.directSend(origin, outcome);
+        }
     }
 
     /** Set once in the listener factory's {@code postInit}, when Keycloak's registry is in place (D-215). */
@@ -154,6 +186,7 @@ public final class Dispatcher {
         Instant retryAt = direct ? Instant.ofEpochMilli(applyBy).plus(DIRECT_APPLY_FENCE_MARGIN) : null;
         if (destination == null) {
             String reason = "the other cluster's peer-url is not configured";
+            directAttempt(direct, Origin.LIVE, Outcome.FAILURE);
             metrics.send(System.nanoTime() - start);
             reached(true, false);
             dispatchFailed(summary, reason, SwitchyardMetrics.Failure.FAILED, outboxed);
@@ -165,15 +198,18 @@ public final class Dispatcher {
             metrics.send(System.nanoTime() - start);
             reached(direct, true);
             if (response.statusCode() / 100 == 2) {
+                directAttempt(direct, Origin.LIVE, Outcome.ACKNOWLEDGED);
                 LOG.debugf("Dispatched %s", summary);
                 return new Sent("sent", null);
             }
             // R-STA-10: the destination's refusal names the reason, such as both Switchyard versions
             String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
             String reason = destinationName(direct) + " responded " + response.statusCode() + refusal;
+            directAttempt(direct, Origin.LIVE, Outcome.REJECTED);
             dispatchFailed(summary, reason, SwitchyardMetrics.Failure.REJECTED, outboxed);
             return new Sent("rejected", reason);
         } catch (IOException e) {
+            directAttempt(direct, Origin.LIVE, e instanceof HttpTimeoutException ? Outcome.TIMEOUT : Outcome.FAILURE);
             metrics.send(System.nanoTime() - start);
             reached(direct, false);
             // the span keeps "failed" for a timeout (R-TRC-4); the counter tells them apart (R-MET-6)
@@ -182,6 +218,7 @@ public final class Dispatcher {
                     outboxed);
             return new Sent("failed", reason, retryAt);
         } catch (InterruptedException e) {
+            directAttempt(direct, Origin.LIVE, Outcome.FAILURE);
             metrics.send(System.nanoTime() - start);
             Thread.currentThread().interrupt();
             dispatchFailed(summary, "interrupted", SwitchyardMetrics.Failure.FAILED, outboxed);
@@ -214,6 +251,7 @@ public final class Dispatcher {
         URI destination = destination(realm, direct);
         if (destination == null) {
             String reason = "the other cluster's peer-url is not configured";
+            directAttempt(direct, Origin.OUTBOX_RELAY, Outcome.FAILURE);
             reached(direct, false);
             return new Relayed(-1, reason, retryAt);
         }
@@ -221,18 +259,26 @@ public final class Dispatcher {
                 request(destination, body, timeout, direct ? applyBy : null), HttpResponse.BodyHandlers.ofString());
         try {
             HttpResponse<String> response = exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            directAttempt(direct, Origin.OUTBOX_RELAY, response.statusCode() / 100 == 2 ? Outcome.ACKNOWLEDGED : Outcome.REJECTED);
             reached(direct, true);
             String refusal = response.body() == null || response.body().isBlank() ? "" : ": " + abbreviate(response.body());
             return new Relayed(response.statusCode(), destinationName(direct) + " responded " + response.statusCode() + refusal);
         } catch (TimeoutException e) {
+            directAttempt(direct, Origin.OUTBOX_RELAY, Outcome.TIMEOUT);
             exchange.cancel(true);
             reached(direct, false);
             return new Relayed(-1, "no answer within " + timeout, retryAt);
         } catch (ExecutionException e) {
             reached(direct, false);
             Throwable cause = e.getCause() == null ? e : e.getCause();
+            Throwable classification = cause;
+            while (classification instanceof CompletionException && classification.getCause() != null) {
+                classification = classification.getCause();
+            }
+            directAttempt(direct, Origin.OUTBOX_RELAY, classification instanceof HttpTimeoutException ? Outcome.TIMEOUT : Outcome.FAILURE);
             return new Relayed(-1, cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()), retryAt);
         } catch (InterruptedException e) {
+            directAttempt(direct, Origin.OUTBOX_RELAY, Outcome.FAILURE);
             exchange.cancel(true);
             Thread.currentThread().interrupt();
             reached(direct, false);
@@ -293,17 +339,22 @@ public final class Dispatcher {
         long applyBy = direct ? Time.currentTimeMillis() + config.directApplyWindow().toMillis() : 0;
         URI destination = destination(realm, direct);
         if (destination == null) {
+            directAttempt(direct, Origin.RESYNC, Outcome.FAILURE);
             peerReached(false);
             throw new IOException("the other cluster's peer-url is not configured");
         }
         try {
-            return http.send(request(destination, body, config.dispatchTimeout(), direct ? applyBy : null), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(request(destination, body, config.dispatchTimeout(), direct ? applyBy : null), HttpResponse.BodyHandlers.ofString());
+            directAttempt(direct, Origin.RESYNC, response.statusCode() / 100 == 2 ? Outcome.ACKNOWLEDGED : Outcome.REJECTED);
+            return response;
         } catch (IOException e) {
+            directAttempt(direct, Origin.RESYNC, e instanceof HttpTimeoutException ? Outcome.TIMEOUT : Outcome.FAILURE);
             if (direct) {
                 peerReached(false);
             }
             throw e;
         } catch (InterruptedException e) {
+            directAttempt(direct, Origin.RESYNC, Outcome.FAILURE);
             if (direct) {
                 peerReached(false);
             }

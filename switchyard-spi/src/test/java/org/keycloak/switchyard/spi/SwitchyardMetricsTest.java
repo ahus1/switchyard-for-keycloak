@@ -14,6 +14,8 @@ import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.keycloak.common.util.Time;
+import org.keycloak.switchyard.common.DirectSendCounts.Origin;
+import org.keycloak.switchyard.common.DirectSendCounts.Outcome;
 import org.keycloak.switchyard.common.OutboxSummary;
 
 class SwitchyardMetricsTest {
@@ -49,6 +51,11 @@ class SwitchyardMetricsTest {
         assertEquals(0, registry.get(SwitchyardMetrics.CAPTURE_ITEMS).tag("type", "USER_SESSIONS").tag("state", "SLEEPING").counter().count());
         for (SwitchyardMetrics.Failure failure : SwitchyardMetrics.Failure.values()) {
             assertEquals(0, registry.get(SwitchyardMetrics.SEND_FAILURES).tag("outcome", failure.tag()).counter().count());
+        }
+        for (Origin origin : Origin.values()) {
+            for (Outcome outcome : Outcome.values()) {
+                assertEquals(0, registry.get(SwitchyardMetrics.DIRECT_SEND_ATTEMPTS).tag("origin", origin.tag()).tag("outcome", outcome.tag()).counter().count());
+            }
         }
         assertEquals(0, registry.get(SwitchyardMetrics.BATCH_BYTES).summary().count());
         assertEquals(0, registry.get(SwitchyardMetrics.SEND).timer().count());

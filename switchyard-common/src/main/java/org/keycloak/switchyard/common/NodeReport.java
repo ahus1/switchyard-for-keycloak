@@ -22,10 +22,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param sharedDatabase         the cache clusters that share the node's database, with their members
  * @param facts                  the facts the preflight compares (R-PRE-7)
  * @param sentAt                 the node's clock at sending, in epoch milliseconds
+ * @param directSends            the node process's direct-send counts and report sequence (R-SPI-95)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured, Boolean peerReachable, Long peerCheckedAt,
-        long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
+        long refreshIntervalMillis, String cacheCluster, View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt, DirectSendCounts directSends) {
 
     public NodeReport {
         route = route == null ? CaptureRoute.PROXY : route;
@@ -35,17 +36,29 @@ public record NodeReport(ClusterName cluster, String nodeName, CaptureState capt
     /** A report from before direct routing uses the proxy route and has no peer check yet. */
     public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, long refreshIntervalMillis, String cacheCluster,
             View view, List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
-        this(cluster, nodeName, captureState, CaptureRoute.PROXY, false, null, null, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt);
+        this(cluster, nodeName, captureState, CaptureRoute.PROXY, false, null, null, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts, sentAt, null);
+    }
+
+    public NodeReport(ClusterName cluster, String nodeName, CaptureState captureState, CaptureRoute route, boolean peerConfigured,
+            Boolean peerReachable, Long peerCheckedAt, long refreshIntervalMillis, String cacheCluster, View view,
+            List<CacheCluster> sharedDatabase, Facts facts, long sentAt) {
+        this(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view, sharedDatabase, facts,
+                sentAt, null);
     }
 
     public NodeReport withSentAt(long sentAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt);
+                sharedDatabase, facts, sentAt, directSends);
     }
 
     public NodeReport withPeerProbe(boolean reachable, long checkedAt) {
         return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, reachable, checkedAt, refreshIntervalMillis, cacheCluster, view,
-                sharedDatabase, facts, sentAt);
+                sharedDatabase, facts, sentAt, directSends);
+    }
+
+    public NodeReport withDirectSends(DirectSendCounts directSends) {
+        return new NodeReport(cluster, nodeName, captureState, route, peerConfigured, peerReachable, peerCheckedAt, refreshIntervalMillis, cacheCluster, view,
+                sharedDatabase, facts, sentAt, directSends);
     }
 
     /**
