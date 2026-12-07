@@ -305,7 +305,8 @@ public class ManagementRoutes {
                             .toList(),
                     nodeReports.summary(cluster),
                     new StatusResponse.Spill(stats.spilling(), stats.spilledBatches(), stats.spilledBytes(), stats.diskBytes(), stats.memoryBytes(), stats.behindSpill(),
-                            stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.lostBatches(), stats.spillLost())));
+                            stats.parkedKeys(), parkedKeyResync.running(cluster), stats.lostKeys(), stats.lostBatches(), stats.spillLost()),
+                    directSends(cluster)));
         }
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -314,6 +315,11 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private StatusResponse.DirectSends directSends(ClusterName cluster) {
+        var totals = nodeReports.directTotals(cluster);
+        return new StatusResponse.DirectSends(totals.complete(), totals.incomplete(), totals.counts());
     }
 
     private StatusResponse.Writes writes() {

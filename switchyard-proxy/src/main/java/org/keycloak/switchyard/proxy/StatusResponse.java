@@ -10,12 +10,14 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.DirectSendCounts;
 import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.proxy.common.CacheClusterSummary;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.freeze.WriteRules;
+import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.routing.Cutover;
 import org.keycloak.switchyard.proxy.routing.ForcedCutover;
 import org.keycloak.switchyard.proxy.state.Timeline;
@@ -83,6 +85,7 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
      * of the cluster's extension (R-STA-9).
      * {@code cacheClusters} tells per cache cluster how many nodes record and names those that do not (R-CAP-16, R-CAP-17).
      * {@code verdict} is OK, ATTENTION or PROBLEM, and {@code codes} the state codes behind it, empty when it is OK (R-STA-15).
+     * {@code directSends} is what the nodes of this cluster sent directly to the other one (R-STA-34).
      */
     public record Target(
             @JsonInclude(JsonInclude.Include.ALWAYS) String keycloakVersion,
@@ -108,7 +111,15 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
             Capture capture,
             List<Node> nodes,
             List<CacheClusterSummary> cacheClusters,
-            Spill spill) {
+            Spill spill,
+            DirectSends directSends) {
+    }
+
+    /**
+     * The direct send attempts that the nodes of the source cluster reported since the proxy started (R-STA-34): {@code counts} has one entry for each origin and outcome,
+     * and {@code incomplete} names why the counts may miss attempts, empty when the reports are complete.
+     */
+    public record DirectSends(boolean complete, List<NodeReports.Incomplete> incomplete, List<DirectSendCounts.Count> counts) {
     }
 
     /**
