@@ -26,9 +26,19 @@ Examine the dependencies of Switchyard's factories and Keycloak's request shutdo
 Verify `A-87` with real Keycloak on both versions, for a serving node and an import process.
 Keep the last node identity and report in the reporter, so departure does not need to start a Keycloak transaction while its factories close.
 
+T-322 checked `ProviderFactory.dependsOn`, `DefaultKeycloakSessionFactory.close`, `KeycloakApplication.shutdown`, `QuarkusKeycloakApplication` and `KeycloakMain` in both versions.
+The factory contract and implementation both put a dependent factory's close before its dependencies' closes; the application closes the session factory from the Quarkus shutdown event, and non-server commands request Quarkus shutdown after running.
+Neither establishes when the last HTTP request or the extension's own threads finish.
+The existing listener factory depends on the server configuration, cluster and JPA providers, not the timer.
+In both versions the standard `BasicTimerProviderFactory` declares no dependencies, so adding `TimerProvider` to the listener's dependencies introduces no cycle with that factory; it keeps the timer available while the listener closes, not the reverse.
+The timer exposes `cancelTask`; on 26.6 it runs in import mode, whereas on 26.8 the standard timer is absent in non-server mode and scheduling is ignored.
+Cancelling a timer prevents future ticks but does not itself wait for a running reporter or relay.
+`A-87` remains open until the real-process test.
+
 ### Common contract
 
-Add a boolean departure marker to `NodeReport` in `switchyard-common`, absent or false for an ordinary report.
+Add a boolean departure marker to `NodeReport` in `switchyard-common`, false for an ordinary report and true for a departure.
+No compatibility with an older Switchyard component is needed: all components run the same version during a migration window (`C-2`, user input).
 Use the process UUID already in `DirectSendCounts.incarnation`; a departure without it is invalid.
 The existing node-report endpoint, shared secret, size limit and version handling stay in use.
 The marker is internal to the extension and proxy; no Keycloak or Quarkus dependency enters `switchyard-common` (`C-1`).
