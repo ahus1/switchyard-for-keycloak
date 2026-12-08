@@ -19,7 +19,8 @@ T-324 removes matching departures while retaining final counts, and refuses a di
 T-325 stops the reporter and relay with one shared grace period, then attempts a departure from the cached report.
 T-326 verifies serving and import process departures on both supported versions and the Kubernetes smoke test.
 The full verify passed in 9m02s, above the 7m30s budget.
-Next: T-327, maintainer acceptance.
+T-327 records the maintainer's acceptance.
+Next: T-328, fold the requirements into the capability files and freeze the feature.
 The Kubernetes PR run exposed an import process's stale node report.
 The maintainer accepted a bounded best-effort shutdown and the possibility that a report arrives after departure.
 
@@ -54,7 +55,7 @@ The maintainer accepted a bounded best-effort shutdown and the possibility that 
   Done when: the real-process tests and `dev/ci.sh kubernetes` pass, `A-87` records the evidence, `./mvnw -B verify` passes with its runtime reported, and a runtime over the testing budget is raised with the maintainer.
   Prerequisites: T-325.
 
-- [ ] **T-327 The maintainer accepts the feature.**
+- [x] **T-327 The maintainer accepts the feature.**
   The maintainer tries the result and approves it or names what to change; a change becomes a task before this one.
   Done when: the maintainer has approved the feature.
   Prerequisites: all tasks before it.
