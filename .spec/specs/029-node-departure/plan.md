@@ -33,7 +33,8 @@ The existing listener factory depends on the server configuration, cluster and J
 In both versions the standard `BasicTimerProviderFactory` declares no dependencies, so adding `TimerProvider` to the listener's dependencies introduces no cycle with that factory; it keeps the timer available while the listener closes, not the reverse.
 The timer exposes `cancelTask`; on 26.6 it runs in import mode, whereas on 26.8 the standard timer is absent in non-server mode and scheduling is ignored.
 Cancelling a timer prevents future ticks but does not itself wait for a running reporter or relay.
-`A-87` remains open until the real-process test.
+`NodeDepartureIT` confirms `A-87` on both versions: it stops and restarts each serving node, and runs an independent import JVM alongside each serving node while Switchyard sleeps.
+The imports report without a cache cluster, depart before exit and send no batches; the serving nodes remain, and the proxy accepts the direct route after recording resumes.
 
 ### Common contract
 
