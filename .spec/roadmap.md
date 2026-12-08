@@ -37,7 +37,7 @@ In this order, named by their specs rather than letters, so a change of order re
 Milestones:
 
 - An outbox entry for every change, written in the transaction that makes it, so a node that dies between the commit and the dispatch loses nothing (`L-31`); it builds on the failure outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only when a send fails.
-- Proxy high availability: several proxy instances, with a leader that sequences and holds the queue in the critical phases ([027](specs/027-proxy-high-availability/spec.md)).
+- Proxy high availability: a data plane of several instances for the public traffic, and one instance for the control plane and the sequencer, with the data plane failing open to the drained-to cluster when that instance is lost during a drain ([027](specs/027-proxy-high-availability/spec.md)).
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
   Clients are a good first kind: a new application, a changed redirect URI and a rotated client secret are edits that cannot wait for a window, and Keycloak writes a client's secret expiry itself at a login, which the freeze cannot refuse (`L-44`).
