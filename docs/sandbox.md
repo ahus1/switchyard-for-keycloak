@@ -76,6 +76,7 @@ flowchart LR
 
     proxy <--> blueKc
     proxy <--> greenKc
+    blueKc <-. "direct route" .-> greenKc
     blueKc --> ldap[("LDAP directory")]
     greenKc --> ldap
     blueDb -. "green: clone" .-> greenDb
@@ -83,7 +84,7 @@ flowchart LR
 
 All containers run on a private network; only the ports in the table are mapped to `localhost`, including the admin consoles of `BLUE` and `GREEN`, which the diagram leaves out.
 Both clusters reach the same LDAP directory, as an operator keeps it for the migration window.
-The proxy routes the browser's traffic and carries the batches between the clusters; every component sends its traces to Jaeger.
+The proxy routes the browser's traffic and carries the batches between the clusters, unless you choose the direct route, where the clusters send them to each other; every component sends its traces to Jaeger.
 
 Commands in the sandbox console:
 
@@ -152,6 +153,33 @@ A browser keeps a login to only one admin console at a time, since both are on `
 8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
 9. Run `dev/status.sh`: no pending and no failed batches.
 10. Open the Jaeger UI and search for the service `keycloak-blue` or `keycloak-green` and the operation `switchyard dispatch`: each trace follows a batch from the request that changed it through the proxy's queue to the apply on the other cluster, and shows the latency each hop adds.
+
+### Choose the direct route
+
+The direct route lets the nodes send their changes to the other cluster without the proxy, see [The route of replication](operations.md#the-route-of-replication).
+Start after the walkthrough, in mode `BLUE` with `GREEN` running.
+
+1. Run `dev/route.sh direct`: the proxy checks that every node reaches the other cluster and answers with the route.
+   `dev/status.sh` shows `route` `direct`, and each node of both clusters with the route `direct`.
+2. Log in to the account console again, and run `dev/status.sh`: the login added no pending batch for `GREEN` at the proxy, because `BLUE` sent it to `GREEN` directly.
+3. Run `dev/cutover.sh GREEN 5s`: before the drain starts, the proxy hands the nodes over to the proxy route, so `dev/status.sh` during the drain shows each node with the route `proxy`.
+   After the switch, the nodes return to the route `direct`.
+4. Run `dev/route.sh proxy` to return to the default.
+
+### Requeue a dead letter
+
+A change that the other cluster refuses to apply becomes a dead letter in the outbox of the cluster that made it, and blocks the cutover until you requeue or remove it, see [Dead letters](operations.md#dead-letters).
+`BLUE` runs Keycloak 26.6, which has no outbox, so this starts in mode `GREEN` with the direct route, where `GREEN` sends its changes to `BLUE` itself.
+
+1. Run `dev/cutover.sh GREEN 0s` and `dev/route.sh direct`, unless the sandbox is already there.
+2. Break the freeze on purpose: in `GREEN`'s admin console, opened directly at `http://localhost:8082/admin/` and not through the proxy, add the realm role `only-on-green` in the realm `switchyard`, and assign it to `TEST_USERNAME`.
+   `GREEN` sends the user to `BLUE`, which answers `422`, because the role does not exist there.
+3. Run `dev/outbox.sh GREEN list`: the user's entry is a dead letter, with the reason that `BLUE` gave; `GREEN`'s log has the line `The outbox entry … is a dead letter: …`, and `dev/status.sh` shows `deadLetters` `1` in `GREEN`'s `capture.outbox`.
+4. Run `dev/cutover.sh BLUE 0s`: after waiting up to 10 seconds for the outboxes to empty, the proxy refuses with `409` and `OUTBOX_NOT_EMPTY`, naming `GREEN` and its dead letter, and the nodes keep the route `direct`.
+5. Fix the cause: add the realm role `only-on-green` in `BLUE`'s admin console, opened directly at `http://localhost:8081/admin/`.
+6. Run `dev/outbox.sh GREEN requeue`: `GREEN` sends the user again, `BLUE` applies it, and `dev/outbox.sh GREEN list` shows no entries.
+   Instead of requeueing, `dev/outbox.sh GREEN remove` drops the dead letter; `BLUE` then lacks the role assignment until the user changes again on `GREEN`.
+7. Run `dev/cutover.sh BLUE 0s`: the switch succeeds, and `BLUE`'s admin console shows the role assigned to the user.
 
 ### See the queue spill
 
