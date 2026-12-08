@@ -527,6 +527,7 @@ While it records, it captures every change and sends it to the other cluster, th
 You set one capture state for both clusters through the proxy.
 Every running node follows it within a second, and at the latest within the capture refresh interval.
 Each node reports its capture state to the proxy, and the status shows how many nodes of each cache cluster record; the advice tells you when all of them do, or, for nodes without a cache cluster, when one capture refresh interval has passed.
+On an orderly stop, a node attempts to remove its report from the proxy; if that message is lost or an earlier report arrives later, the proxy applies its existing silent-node and membership rules instead.
 The proxy refuses a cutover while a node that the reports of either cluster list does not record, or has not reported for two capture refresh intervals.
 A cluster keeps its capture state across restarts, and a cluster started on a clone of another cluster's database starts in that cluster's capture state, so it records from its first request if the other cluster recorded.
 A new installation sleeps until you set the capture state through the proxy.

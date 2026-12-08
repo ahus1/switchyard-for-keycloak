@@ -12,7 +12,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -23,6 +27,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.models.UserModel;
+import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.NodeReport;
 import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SessionSync;
@@ -78,6 +85,108 @@ class OutboxRelayTest {
         fixture.relay.round();
         assertEquals(2, fixture.outbox.summaryReads.get());
         assertNull(fixture.dispatcher.capture().report().outbox());
+    }
+
+    @Test
+    void shutdownDoesNotWaitIndefinitelyForABlockedRelayOrStartAnotherRound() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        var relay = new OutboxRelay(fixture.dispatcher, job -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("relay was not released");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }, fixture.clock::get);
+        var sent = new CountDownLatch(1);
+        var releaseReport = new CountDownLatch(1);
+        var departed = new CountDownLatch(1);
+        var reporter = new NodeReporter(() -> new NodeReport(ClusterName.BLUE, "n1", CaptureState.RECORDING, 1000, null,
+                new NodeReport.View(null, List.of("n1")), List.of(), null, 1), report -> {
+                    if (report.departing()) {
+                        departed.countDown();
+                    } else {
+                        sent.countDown();
+                        try {
+                            if (!releaseReport.await(5, TimeUnit.SECONDS)) {
+                                throw new AssertionError("report was not released");
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(e);
+                        }
+                    }
+
+                });
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            reporter.trigger();
+            assertTrue(sent.await(3, TimeUnit.SECONDS));
+            relay.tick();
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            var closing = pool.submit(() -> reporter.close(relay));
+            assertTrue(departed.await(1900, TimeUnit.MILLISECONDS), "both workers share one grace period");
+            closing.get(1, TimeUnit.SECONDS);
+            relay.tick();
+            release.countDown();
+            relay.awaitStopped(TimeUnit.SECONDS.toNanos(3));
+            assertEquals(1, calls.get());
+        } finally {
+            releaseReport.countDown();
+            release.countDown();
+            relay.close();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aRelayFinishingWithinTheGracePeriodFinishesBeforeDeparture() throws Exception {
+        fixture.dispatcher.capture().update(null);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var events = new CopyOnWriteArrayList<String>();
+        var relay = new OutboxRelay(fixture.dispatcher, job -> {
+            entered.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("relay was not released");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            events.add("relay");
+        }, fixture.clock::get);
+        var sent = new CountDownLatch(1);
+        var reporter = new NodeReporter(() -> new NodeReport(ClusterName.BLUE, "n1", CaptureState.RECORDING, 1000, null,
+                new NodeReport.View(null, List.of("n1")), List.of(), null, 1), report -> {
+                    if (report.departing()) {
+                        events.add("departure");
+                    } else {
+                        sent.countDown();
+                    }
+                });
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            reporter.trigger();
+            assertTrue(sent.await(3, TimeUnit.SECONDS));
+            relay.tick();
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            var closing = pool.submit(() -> reporter.close(relay));
+            release.countDown();
+            closing.get(3, TimeUnit.SECONDS);
+            assertEquals(List.of("relay", "departure"), events);
+        } finally {
+            release.countDown();
+            relay.close();
+            pool.shutdownNow();
+        }
     }
 
     @Test

@@ -16,7 +16,8 @@ T-322 is done: Keycloak closes factories before their dependencies on both suppo
 The standard timer has no dependencies; 26.8 disables it in import mode.
 T-323 adds the departure marker to node reports and verifies ordinary and departing reports round-trip with the process counts.
 T-324 removes matching departures while retaining final counts, and refuses a direct route for expected members without reports.
-Next: T-325.
+T-325 stops the reporter and relay with one shared grace period, then attempts a departure from the cached report.
+Next: T-326.
 The Kubernetes PR run exposed an import process's stale node report.
 The maintainer accepted a bounded best-effort shutdown and the possibility that a report arrives after departure.
 
@@ -39,7 +40,7 @@ The maintainer accepted a bounded best-effort shutdown and the possibility that 
   Done when: `NodeReportsTest` covers valid, duplicate, mismatched and unauthenticated departures, final counts and the missing-departure fallback, and `RouteRoutesTest` covers an expected missing member; focused proxy and documentation checks pass.
   Prerequisites: T-323.
 
-- [ ] **T-325 The extension announces an orderly departure.**
+- [x] **T-325 The extension announces an orderly departure.**
   Cache the report and identity, stop new work, give the reporter and relay a shared bounded grace period, then send the marked report even if work is still in flight; use the verified lifecycle ordering and preserve the silent fallback (`R-CAP-19`, `R-CAP-21`, `D-309`, `D-310`).
   Update the architecture guide and the coming release notes in the same commit.
   Done when: `NodeReporterTest` and the relay's shutdown test cover the grace period, a blocked report or relay, bounded departure, closing before the first identity is available, and no new sends after close; focused extension and documentation checks pass.

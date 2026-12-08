@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -62,7 +63,7 @@ import org.keycloak.timer.TimerProvider;
  */
 public final class OutboxRelay implements AutoCloseable {
 
-    static final String TASK_KEY = "switchyard-outbox-relay";
+    public static final String TASK_KEY = "switchyard-outbox-relay";
     static final long INTERVAL_MILLIS = 1000;
     /** How often the relay reads the outbox's counts at most, for the capture report and the gauges (R-STA-28, R-MET-27). */
     static final long SUMMARY_INTERVAL_MILLIS = 10_000;
@@ -89,6 +90,7 @@ public final class OutboxRelay implements AutoCloseable {
     private final Transactions transactions;
     private final LongSupplier clock;
     private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean closing = new AtomicBoolean();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, TASK_KEY);
         thread.setDaemon(true);
@@ -118,7 +120,7 @@ public final class OutboxRelay implements AutoCloseable {
     }
 
     void tick() {
-        if (!running.compareAndSet(false, true)) {
+        if (closing.get() || !running.compareAndSet(false, true)) {
             return;
         }
         try {
@@ -138,7 +140,7 @@ public final class OutboxRelay implements AutoCloseable {
 
     /** Sends the due entries, one entity after the other, until none is due or the route's destination stops answering (R-SPI-80). */
     void round() {
-        if (!dispatcher.outbox().durable()) {
+        if (closing.get() || !dispatcher.outbox().durable()) {
             return;
         }
         readSummary();
@@ -146,7 +148,7 @@ public final class OutboxRelay implements AutoCloseable {
             return;
         }
         for (int i = 0; i < MAX_ENTITIES_PER_ROUND; i++) {
-            if (!ready()) {
+            if (closing.get() || !ready()) {
                 return;
             }
             Result result = relayOne();
@@ -540,6 +542,15 @@ public final class OutboxRelay implements AutoCloseable {
 
     @Override
     public void close() {
-        executor.shutdownNow();
+        stop();
+    }
+
+    void stop() {
+        closing.set(true);
+        executor.shutdown();
+    }
+
+    void awaitStopped(long timeoutNanos) throws InterruptedException {
+        executor.awaitTermination(timeoutNanos, TimeUnit.NANOSECONDS);
     }
 }
