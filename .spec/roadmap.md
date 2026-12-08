@@ -23,6 +23,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - The findings of a code review: the target applies one user's batches in the proxy's order, a snapshot clears what the source cleared, the clocks gate the wake and the cutover, and one cutover request runs at a time ([023](specs/023-review-findings/spec.md)).
 - The findings of a security review: the proxy's memory stays bounded by its options during a long spill, many failed batches and nodes that restart under new names, and its shutdown counts the batches it loses instead of listing them ([024](specs/024-security-review/spec.md)).
 - Proxy packages by capability: the proxy's classes sit in one package per capability, so the code shows the boundaries of `.spec/capabilities/`, and a test refuses an import between them that the code map does not allow ([025](specs/025-proxy-packages/spec.md)).
+- Durable replication: a failed send leaves an outbox entry in the cluster's own database that a relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy, so the proxy carries no replication in the steady state ([026](specs/026-durable-replication/spec.md)).
 
 ## Milestone 2, hardening: remaining parts
 
@@ -35,8 +36,7 @@ In this order, named by their specs rather than letters, so a change of order re
 
 Milestones:
 
-- Durable replication: a failed send leaves an outbox entry in the cluster's own database that an outbox relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy; an entry for every change, which closes `L-31`, is a later enhancement ([026](specs/026-durable-replication/spec.md)).
-  A first version may use Keycloak's `OUTBOX_ENTRY` table, which 26.7 added for the Shared Signals Framework, through its internal classes.
+- An outbox entry for every change, written in the transaction that makes it, so a node that dies between the commit and the dispatch loses nothing (`L-31`); it builds on the failure outbox of [026](specs/026-durable-replication/spec.md), which writes an entry only when a send fails.
 - Proxy high availability: several proxy instances, with a leader that sequences and holds the queue in the critical phases ([027](specs/027-proxy-high-availability/spec.md)).
 - Canary routing, where the proxy sends chosen traffic to the cluster that does not serve the rest, by client IP address, a cookie, a user ID or chosen session IDs, so a new version can be tried before the switch (`D-129`, [012](specs/012-canary/spec.md)).
 - Capture of structural edits, one kind at a time, the first chosen by the answers on the [feedback page](../docs/feedback.md), for example clients or roles and groups, through wrapped providers and model proxies as in 2e, to shorten the freeze on structural realm, client, role and group edits (`C-14`, `D-105`).
