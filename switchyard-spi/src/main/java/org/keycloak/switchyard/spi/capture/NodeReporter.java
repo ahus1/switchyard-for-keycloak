@@ -23,7 +23,10 @@ import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -71,6 +74,7 @@ public final class NodeReporter implements AutoCloseable {
     /** Rows of {@code JGROUPS_PING} older than this belong to nodes that no longer run (R-CAP-14). */
     static final long STALE_SECONDS = 60;
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    static final Duration SHUTDOWN_GRACE = Duration.ofSeconds(1);
     // by name, since the revoked token SPI exists only from Keycloak 26.7 (D-41)
     private static final Set<String> WRAPPED = Set.of(UserProvider.class.getName(), UserFederatedStorageProvider.class.getName(),
             EventStoreProvider.class.getName(), SingleUseObjectProvider.class.getName(), "org.keycloak.models.RevokedTokenProvider");
@@ -84,6 +88,9 @@ public final class NodeReporter implements AutoCloseable {
     private final URI url;
     private final HttpClient http;
     private final PeerProbe peerProbe;
+    private final Supplier<NodeReport> buildReport;
+    private final Consumer<NodeReport> sendReport;
+    private final Object lifecycle = new Object();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "switchyard-node-report");
         thread.setDaemon(true);
@@ -94,6 +101,8 @@ public final class NodeReporter implements AutoCloseable {
     private final RateLimit warnings = new RateLimit(Duration.ofMinutes(1), Clock.systemUTC());
     private volatile CaptureRoute peerCheckedRoute;
     private volatile boolean failing;
+    private boolean closing;
+    private NodeReport lastReport;
 
     public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
         this.factory = factory;
@@ -101,15 +110,29 @@ public final class NodeReporter implements AutoCloseable {
         this.url = URI.create(dispatcher.config().proxyUrl().toString().replaceAll("/+$", "") + NODES_PATH);
         this.peerProbe = new PeerProbe(dispatcher.config());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build();
+        this.buildReport = this::buildReport;
+        this.sendReport = this::send;
+    }
+
+    NodeReporter(Supplier<NodeReport> buildReport, Consumer<NodeReport> sendReport) {
+        this.factory = null;
+        this.dispatcher = null;
+        this.url = null;
+        this.peerProbe = null;
+        this.http = null;
+        this.buildReport = buildReport;
+        this.sendReport = sendReport;
     }
 
     /** Sends a report soon, on the reporter's own thread; a request for a report while one waits joins it. */
     public void trigger() {
-        if (queued.compareAndSet(false, true)) {
-            try {
-                executor.execute(this::run);
-            } catch (RejectedExecutionException e) {
-                queued.set(false);
+        synchronized (lifecycle) {
+            if (!closing && queued.compareAndSet(false, true)) {
+                try {
+                    executor.execute(this::run);
+                } catch (RejectedExecutionException e) {
+                    queued.set(false);
+                }
             }
         }
     }
@@ -117,17 +140,37 @@ public final class NodeReporter implements AutoCloseable {
     private void run() {
         queued.set(false);
         try {
-            NodeReport report = KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build);
-            if (shouldProbePeer(report.captureState(), report.route(), peerCheckedRoute)) {
-                PeerProbe.Result probe = peerProbe.probe();
-                dispatcher.peerReached(probe.reachable());
-                report = report.withPeerProbe(probe.reachable(), probe.checkedAt());
-                peerCheckedRoute = report.route();
+            synchronized (lifecycle) {
+                if (closing) {
+                    return;
+                }
             }
-            send(report);
+            NodeReport report = buildReport.get();
+            synchronized (lifecycle) {
+                if (closing) {
+                    return;
+                }
+                lastReport = report;
+            }
+            sendReport.accept(report);
         } catch (RuntimeException e) {
-            failed(e.toString());
+            if (dispatcher != null) {
+                failed(e.toString());
+            } else {
+                LOG.warnf("Cannot build or send the node report: %s", e.toString());
+            }
         }
+    }
+
+    private NodeReport buildReport() {
+        NodeReport report = KeycloakModelUtils.runJobInTransactionWithResult(factory, this::build);
+        if (shouldProbePeer(report.captureState(), report.route(), peerCheckedRoute)) {
+            PeerProbe.Result probe = peerProbe.probe();
+            dispatcher.peerReached(probe.reachable());
+            report = report.withPeerProbe(probe.reachable(), probe.checkedAt());
+            peerCheckedRoute = report.route();
+        }
+        return report;
     }
 
     static boolean shouldProbePeer(CaptureState state, CaptureRoute route, CaptureRoute lastCheckedRoute) {
@@ -334,6 +377,47 @@ public final class NodeReporter implements AutoCloseable {
 
     @Override
     public void close() {
-        executor.shutdownNow();
+        close(null);
+    }
+
+    /** Stops both workers, waits at most one shared grace period, and sends the cached departure. */
+    public void close(OutboxRelay relay) {
+        NodeReport departure;
+        synchronized (lifecycle) {
+            if (closing) {
+                return;
+            }
+            closing = true;
+            departure = lastReport;
+            executor.shutdown();
+        }
+        if (relay != null) {
+            relay.stop();
+        }
+        long deadline = System.nanoTime() + SHUTDOWN_GRACE.toNanos();
+        boolean interrupted = false;
+        try {
+            awaitStopped(Math.max(0, deadline - System.nanoTime()));
+            if (relay != null) {
+                relay.awaitStopped(Math.max(0, deadline - System.nanoTime()));
+            }
+        } catch (InterruptedException e) {
+            interrupted = true;
+        }
+        try {
+            if (departure != null) {
+                sendReport.accept(departure.asDeparture());
+            }
+        } catch (RuntimeException e) {
+            LOG.warnf("Cannot send the node departure: %s", e.toString());
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    void awaitStopped(long timeoutNanos) throws InterruptedException {
+        executor.awaitTermination(timeoutNanos, TimeUnit.NANOSECONDS);
     }
 }

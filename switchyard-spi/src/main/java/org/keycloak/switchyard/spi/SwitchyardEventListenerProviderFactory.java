@@ -3,6 +3,7 @@ package org.keycloak.switchyard.spi;
 
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.micrometer.core.instrument.Metrics;
 import org.jboss.logging.Logger;
@@ -37,6 +38,8 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     private Dispatcher dispatcher;
     private NodeReporter reporter;
     private OutboxRelay relay;
+    private TimerProvider timer;
+    private final AtomicBoolean closing = new AtomicBoolean();
 
     @Override
     public void init(Config.Scope scope) {
@@ -109,11 +112,14 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
     // R-CAP-2, D-74, D-75: read before Keycloak serves requests, on the notification of another node, and every refresh interval;
     // R-CAP-12: report the node to the proxy at the same times and after each change
-    private static void startCapture(KeycloakSessionFactory factory, CaptureSwitch capture, NodeReporter reporter) {
+    private void startCapture(KeycloakSessionFactory factory, CaptureSwitch capture, NodeReporter reporter) {
         KeycloakModelUtils.runJobInTransaction(factory, capture::read);
         capture.onChange(reporter::trigger);
         reporter.trigger();
         Runnable reread = () -> {
+            if (closing.get()) {
+                return;
+            }
             try {
                 KeycloakModelUtils.runJobInTransaction(factory, capture::read);
             } catch (RuntimeException e) {
@@ -121,9 +127,11 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
             }
             reporter.trigger();
         };
-        KeycloakModelUtils.runJobInTransaction(factory, session -> {
+        timer = KeycloakModelUtils.runJobInTransactionWithResult(factory, session -> {
             session.getProvider(ClusterProvider.class).registerListener(CaptureSwitch.TASK_KEY, event -> reread.run());
-            session.getProvider(TimerProvider.class).schedule(reread, capture.refreshIntervalMillis(), CaptureSwitch.TASK_KEY);
+            TimerProvider provider = session.getProvider(TimerProvider.class);
+            provider.schedule(reread, capture.refreshIntervalMillis(), CaptureSwitch.TASK_KEY);
+            return provider;
         });
         LOG.infof("Switchyard on this node is %s", capture.report());
     }
@@ -131,7 +139,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     // R-CAP-2: the record is read in postInit, after the database has its schema
     @Override
     public Set<Class<? extends Provider>> dependsOn() {
-        return Set.of(ServerConfigStorageProvider.class, ClusterProvider.class, JpaConnectionProvider.class);
+        return Set.of(ServerConfigStorageProvider.class, ClusterProvider.class, JpaConnectionProvider.class, TimerProvider.class);
     }
 
     // D-27: Keycloak sends every realm's user and admin events to a global listener, as the model events of D-20
@@ -142,10 +150,18 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
 
     @Override
     public void close() {
-        if (reporter != null) {
-            reporter.close();
+        closing.set(true);
+        if (timer != null) {
+            try {
+                timer.cancelTask(CaptureSwitch.TASK_KEY);
+                timer.cancelTask(OutboxRelay.TASK_KEY);
+            } catch (RuntimeException e) {
+                LOG.warnf("Cannot cancel Switchyard's timer tasks: %s", e.toString());
+            }
         }
-        if (relay != null) {
+        if (reporter != null) {
+            reporter.close(relay);
+        } else if (relay != null) {
             relay.close();
         }
     }
