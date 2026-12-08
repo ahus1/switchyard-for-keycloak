@@ -131,6 +131,10 @@ Operators plan around a constraint or do extra work.
 - **L-49** A destination that becomes ready and not ready again, without end, never makes an outbox entry a dead letter, as the relay restarts an entry's retry time whenever it finds the destination not ready (`R-SPI-81`).
   The entries then stay pending: the status and the metrics show their number and age, and the cutover refuses while they exist (`R-PRX-112`).
   - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as a restart of the time is simpler than a pause; not planned.
+- **L-50** While the nodes switch between the routes, a batch that the proxy could not deliver within the forward timeout is answered as queued and delivered later, so it can arrive after a newer direct send of the same user or session and undo it (`R-PRX-114`).
+  The proxy logs a `WARN` line with the resync body of each such batch; resync those users and sessions.
+  The window lasts from the proxy telling the nodes the new route until every node reports it, usually one capture refresh, and needs the other cluster to take longer than the forward timeout.
+  - Source: [026 spec](specs/026-durable-replication/spec.md); status: accepted, as preventing it needs a version check in the apply; not planned.
 
 ## Removed
 

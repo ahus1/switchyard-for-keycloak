@@ -64,7 +64,8 @@ The maintainer accepted the feature for T-310.
 T-308 states `CA-26` and `CA-27` in the constitution, adds `L-45`, `L-47`, `L-48` and `L-49`, since `L-46` was taken, narrows `L-4` to the drain and the proxy route, adds the calls between the clusters to `L-15` and the outbox to `L-31`, adds `KF-18` and the threat model's `TM-25`; lint, docs and the ID check pass.
 T-309 describes the routes, the outbox and its dead letters in the operations guide, with one diagram per route, the outbox relay, the direct route's fence and `OutboxEntryEntity` in the architecture guide, the outbox and route log lines and the fresh outbox counts of `R-SPI-93` in the reference, and the direct route and the proxy restart in the PRFAQ; the sandbox guide's two new walkthroughs ran as written on a fresh sandbox, which showed that on the direct route `OUTBOX_NOT_EMPTY` answers only after the handover's 10 seconds; lint, docs and the ID check pass.
 T-310 is done, as the maintainer accepted the feature and its prerequisites are done.
-Next: T-311, the fold into the capability files.
+After the acceptance, the maintainer asked how the switch to the direct route treats batches in the proxy's queue, which could arrive after a newer direct send; T-321 adds `R-PRX-114` for it.
+Next: T-321, then T-311.
 
 ## Phase A: investigations
 
@@ -247,6 +248,12 @@ Next: T-311, the fold into the capability files.
   The maintainer tries the result, as the audience will see it, and approves it or names what to change; a change becomes a task before this one.
   Done when: the maintainer has approved the feature.
   Prerequisites: all tasks before it.
+
+- [ ] **T-321 The switch to the direct route empties the proxy's queues first.**
+  `CutoverRun` keeps the phase of the switch, `Ingestion` delivers before answering toward both clusters while it lasts, the capture push keeps `proxy` until the queues are empty, and `POST /q/switchyard/route` waits for the nodes' reports or refuses and keeps `proxy` (`R-PRX-110` restated, `R-PRX-114`, `L-50`); a cutover and another route choice are refused while a choice waits; the drain's end and the proxy's start go through the same switch.
+  Update the operations guide, the architecture guide, the reference, the sandbox guide's walkthrough, the example smoke tests if their waits change, and the release notes of 0.4.0.
+  Done when: `RouteRoutesTest` and `IngestionTest` cover the cases of the plan's row, the proxy module's tests and `dev/ci.sh lint docs` pass, and `route.sh direct` and a cutover with the direct route work in the sandbox.
+  Prerequisites: T-310.
 
 - [ ] **T-311 Fold into the capability files.**
   The requirements of this spec, as added and restated, move into their capability files; each decision that shaped one requirement, `D-302`, `D-303` and `D-308`, moves into that requirement's **Why** and leaves the decision log; the PRFAQ, the README, the release notes and the threat model are current (see [Keeping the documents current](../../../docs/development/keeping-docs-current.md)); the roadmap's entry moves out of "Not scheduled".
