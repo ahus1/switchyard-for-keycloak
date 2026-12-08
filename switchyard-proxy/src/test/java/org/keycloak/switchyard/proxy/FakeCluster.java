@@ -33,6 +33,9 @@ public final class FakeCluster {
     /** The route of the record, as the extension keeps it, and the route of each post, empty when the body had none. */
     public volatile String route = "proxy";
     public final List<String> routePosts = new CopyOnWriteArrayList<>();
+    /** What a delivery of a batch to {@code /switchyard/apply} is answered with; 404 unless a test sets it. */
+    public volatile int applyStatus = 404;
+    public final java.util.concurrent.atomic.AtomicInteger applies = new java.util.concurrent.atomic.AtomicInteger();
     public final List<ResyncCall> resyncs = new CopyOnWriteArrayList<>();
     public volatile Function<ResyncCall, CompletableFuture<ResyncAnswer>> resyncAnswer = call -> CompletableFuture.completedFuture(new ResyncAnswer(202, ""));
 
@@ -66,6 +69,11 @@ public final class FakeCluster {
                             request.response().setStatusCode(answer.status()).end(answer.body());
                         }
                     });
+                    return;
+                }
+                if (request.method().name().equals("POST") && request.path().equals("/realms/master/switchyard/apply")) {
+                    applies.incrementAndGet();
+                    request.response().setStatusCode(applyStatus).end();
                     return;
                 }
                 if (!request.path().equals("/realms/master/switchyard/capture")) {

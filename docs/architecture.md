@@ -202,6 +202,10 @@ The proxy stores it in its state file and in the capture record it sends to both
 While the route is `direct` and Switchyard records, each node sends its batches with the shared secret to the other cluster's apply endpoint at the extension option `peer-url`, instead of to the proxy, and the proxy's queue stays empty.
 
 - **Choosing it**: the proxy accepts `direct` only when both clusters are ready and every node of both reports that it reaches the other cluster's capture report with the shared secret, which each node checks when the route changes and while it records.
+- **Switching**: the apply has no version check, so a batch that waits in the proxy's queue must not arrive after a newer direct send of the same object. <!-- R-PRX-114 -->
+  `CutoverRun` keeps the switch as a phase in memory: `EMPTYING` delivers each batch before answering and keeps the route in use `proxy` until neither queue has a batch, `CONFIRMING` writes `direct` to the capture records and still delivers before answering until every live node reports `direct`, and `LEAVING` does the same on the way back until every live node reports `proxy`, as one node may still send directly while another already sends to the proxy.
+  The ticker advances the phase, so the drain's end and a restart take the same way; the route endpoint waits for it within 10 seconds and writes `proxy` back otherwise.
+  A batch answered as queued in `CONFIRMING` or `LEAVING`, as its delivery took longer than the forward timeout, is logged with its resync body.
 - **The fence**: a direct send carries `Switchyard-Apply-By` as the proxy's sends do, see [the apply's fence](#the-applys-fence).
 - **Failures**: a direct send that fails becomes outbox entries, never a send to the proxy, whose queue could hold an older snapshot of the same object that would then overtake it; on Keycloak 26.6, which has no outbox, the extension logs the body of a resync.
 - **The switch**: the entry step hands the nodes over to the proxy, and the closing step hands them back, see [the steps of a switch](#the-steps-of-a-switch), so the [hold](#the-hold) sees every change in flight from the proxy's queue alone.
