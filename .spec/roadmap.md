@@ -25,6 +25,10 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - Proxy packages by capability: the proxy's classes sit in one package per capability, so the code shows the boundaries of `.spec/capabilities/`, and a test refuses an import between them that the code map does not allow ([025](specs/025-proxy-packages/spec.md)).
 - Durable replication: a failed send leaves an outbox entry in the cluster's own database that a relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy, so the proxy carries no replication in the steady state ([026](specs/026-durable-replication/spec.md)).
 
+## Current fixes
+
+- Orderly node departure: a Keycloak process tells the proxy when it exits cleanly, so its report does not hold a switch or a direct route back ([029](specs/029-node-departure/spec.md)).
+
 ## Milestone 2, hardening: remaining parts
 
 In this order, named by their specs rather than letters, so a change of order renames nothing (`D-209`, `D-235`):
