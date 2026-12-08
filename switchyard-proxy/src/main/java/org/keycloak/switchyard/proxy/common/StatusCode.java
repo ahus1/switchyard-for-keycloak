@@ -63,6 +63,12 @@ public enum StatusCode {
     CAPTURE_CHANGE_WHILE_DRAINING(Kind.REFUSAL),
     /** The direct route needs both clusters ready and every node reaching the other cluster (R-PRX-110). */
     ROUTE_NOT_READY(Kind.REFUSAL),
+    /** A queue still holds a batch when the bound of the switch to the direct route ended, so the route stays proxy (R-PRX-114). */
+    QUEUE_NOT_EMPTY(Kind.REFUSAL),
+    /** A live node does not report the route direct when the bound of the switch ended, so the route stays proxy (R-PRX-114). */
+    ROUTE_NOT_CONFIRMED(Kind.REFUSAL),
+    /** A choice of the route direct waits for the queues and the nodes, so another choice of the route and a cutover wait (R-PRX-114). */
+    ROUTE_CHANGE_RUNNING(Kind.REFUSAL),
     /** A queue cannot be purged while draining. */
     PURGE_WHILE_DRAINING(Kind.REFUSAL),
     /** The queue of the cluster that the mode routes to cannot be purged. */

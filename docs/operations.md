@@ -591,7 +591,7 @@ The extension sends the changes of a recording cluster to the other cluster on o
   An unplanned restart of the proxy then loses no change, as long as its queue was empty; public traffic still stops until the proxy runs again.
   On Keycloak 26.7 and later, a change that a node cannot send directly waits in its cluster's [outbox](#the-outbox) until the other cluster takes it; it never goes to the proxy instead, where it could overtake a newer change.
 
-Choose the direct route once both clusters run and are ready, and the status shows no pending batches toward either cluster:
+Choose the direct route once both clusters run and are ready:
 
 ```shell
 curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
@@ -600,8 +600,15 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 The proxy accepts `direct` only while both clusters are ready and every node of both reports that it reaches the other cluster.
 Otherwise it answers `409` with `ROUTE_NOT_READY` and names each cluster that is not ready and each node that does not reach the other cluster, for example because it has no `peer-url` or its call fails a TLS check; fix those, wait for the nodes' next reports, and request again.
-It writes the chosen route to its [state file](#the-state-file), sends it to both clusters, and logs `Route change by 10.0.0.5: PROXY -> DIRECT`; every node follows it within the capture refresh interval.
-Return to the proxy route the same way, with `{"route":"proxy"}`, which the proxy always accepts.
+It writes the chosen route to its [state file](#the-state-file) and switches the nodes in two steps, so that no batch in its queue arrives after a newer direct send of the same user or session: <!-- R-PRX-114 -->
+
+1. It delivers each new batch before it answers the node, and keeps the nodes on the proxy route until neither cluster's queue has a batch.
+2. It then sends the direct route to both clusters, and answers once every live node reports it, usually within a second.
+
+It answers `200` with the route, and logs `Route change by 10.0.0.5: PROXY -> DIRECT`.
+If the queues do not empty or the nodes do not report the direct route within 10 seconds, it keeps the proxy route and answers `409` with `QUEUE_NOT_EMPTY` and the batches of each queue, or `ROUTE_NOT_CONFIRMED` and the nodes it waited for; check the status for failed batches and for the nodes, and request again.
+While it waits, it refuses another choice of the route and a switch with `ROUTE_CHANGE_RUNNING`.
+Return to the proxy route the same way, with `{"route":"proxy"}`, which the proxy always accepts at once; until every live node reports the proxy route, the proxy delivers each batch before it answers, as some nodes may still send directly.
 The proxy never changes the chosen route by itself, but it has the nodes send to it during a drain, see [The route in a drain](#the-route-in-a-drain).
 The status shows the chosen `route`, and for each node the route it uses and whether it reaches the other cluster; the status page shows the same without node names.
 
@@ -623,7 +630,8 @@ When you request a switch while the route is `direct`, the proxy first has every
 Only then does the drain start.
 If that does not happen in time, the proxy refuses the switch with `409` and `ROUTE_NOT_PROXY`, or `OUTBOX_NOT_EMPTY` when an outbox did not empty, names the nodes and the entries it waited for, and returns the nodes to the direct route; fix what it names, and request again.
 While the switch drains and closes, the batches pass through the proxy's queue, so a restart of the proxy in that time loses the batches in its queue, as on the proxy route.
-When the switch ends, or you return to the mode you came from, the nodes return to the direct route.
+When the switch ends, or you return to the mode you came from, the nodes return to the direct route in the same two steps as when you choose it, but without a time limit: they stay on the proxy route until both queues are empty.
+A proxy that starts with the direct route in its state file has an empty queue, and sends the direct route to the nodes at once.
 
 ## The freeze
 
@@ -1862,6 +1870,9 @@ Delivery and switching:
 - A change that waits in the outbox becomes a dead letter only after it failed for `outbox-max-retry-time` while its destination was ready, and that time starts again whenever a node finds the destination not ready. <!-- L-49 -->
   So a destination that becomes ready and not ready again without end never turns its entries into dead letters: they stay pending, the status and the metrics show their number and age, and a switch is refused while they exist.
   Fix the destination, or requeue or remove the entries, see [Dead letters](#dead-letters).
+- While the nodes switch between the routes, a batch that the proxy cannot deliver within its forward timeout, `200ms`, is answered as queued and delivered later, so it can arrive after a newer direct send of the same user or session and undo it. <!-- L-50 -->
+  The proxy then logs `Batch … for … was answered before it was applied while the nodes switch between the routes` with the body to resync; resync those users and sessions, see [Failed dispatches and resync](#failed-dispatches-and-resync).
+  This needs the other cluster to take longer than the forward timeout during the second or so until every node reports the new route.
 
 Logins and email links:
 

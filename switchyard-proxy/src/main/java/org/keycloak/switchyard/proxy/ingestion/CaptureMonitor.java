@@ -87,6 +87,9 @@ public class CaptureMonitor {
     CutoverRun cutoverRun;
 
     @Inject
+    NodeReports nodeReports;
+
+    @Inject
     public CaptureMonitor(Vertx vertx, SwitchyardConfig config, StateStore states, ReadinessMonitor readiness, ObjectMapper mapper,
             ClusterVersions versions) {
         this.vertx = vertx;
@@ -108,6 +111,10 @@ public class CaptureMonitor {
         if (cutoverRun != null) {
             cutoverRun.observeCaptures(this::observed);
             cutoverRun.observeCaptureRefresh(this::refreshReportsForCutover);
+            cutoverRun.observeCapturePush(this::pushAll);
+            if (nodeReports != null) {
+                cutoverRun.observeRouteReports(route -> RouteHandover.unmet(route, true, this::observed, nodeReports::reports).routes());
+            }
         }
         for (ClusterName name : insecureClusters(config)) {
             LOG.warnf(

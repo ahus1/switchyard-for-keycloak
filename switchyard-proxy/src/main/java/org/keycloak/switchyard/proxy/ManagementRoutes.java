@@ -800,6 +800,10 @@ public class ManagementRoutes {
                     "wait for that request to finish, read the status, then request again");
             return;
         }
+        if (entered == null && cutoverRun.routeChangeWaiting()) {
+            refusal.conflict(StatusCode.ROUTE_CHANGE_RUNNING, ROUTE_CHANGE_WAITS, WAIT_THEN_REQUEST);
+            return;
+        }
         if (entered != null && entered != current) {
             refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + current, "read the status and request again");
             return;
@@ -1113,6 +1117,9 @@ public class ManagementRoutes {
         }
     }
 
+    private static final String ROUTE_CHANGE_WAITS = "a choice of the route direct waits for the queues and the nodes";
+    private static final String WAIT_THEN_REQUEST = "wait for that request to finish, read the status, then request again";
+
     private void changeRoute(RoutingContext ctx) {
         String caller = caller(ctx);
         CaptureRoute next;
@@ -1127,6 +1134,10 @@ public class ManagementRoutes {
             return;
         }
         CaptureRoute previous = modes.current().route();
+        if (cutoverRun.routeChangeWaiting()) {
+            new Refusal(ctx, "Route change", caller, previous + " -> " + next).conflict(StatusCode.ROUTE_CHANGE_RUNNING, ROUTE_CHANGE_WAITS, WAIT_THEN_REQUEST);
+            return;
+        }
         if (next == CaptureRoute.DIRECT) {
             var unmet = RouteCheck.directRefusals(readiness::isReady, nodeReports::reports);
             if (!unmet.isEmpty()) {
@@ -1151,15 +1162,19 @@ public class ManagementRoutes {
                 refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
                 return;
             }
+            cutoverRun.advanceRouteSwitch();
+            // the nodes switch to direct once the queues are empty; a drain or an entry step takes effect after it (R-PRX-114)
+            if (next == CaptureRoute.DIRECT && cutoverRun.entering() == null && !modes.current().mode().draining()) {
+                waitForDirect(ctx, caller, previous);
+                return;
+            }
             LOG.infof("Route change by %s: %s -> %s", caller, previous, next);
         }
-        try {
-            captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
-        }
+        answerRoute(ctx, next);
+    }
+
+    private void answerRoute(RoutingContext ctx, CaptureRoute next) {
+        pushAndWait();
         var targets = new EnumMap<ClusterName, StatusResponse.Capture>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
             targets.put(cluster, captureStatus(cluster));
@@ -1170,6 +1185,99 @@ public class ManagementRoutes {
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
+    }
+
+    private void pushAndWait() {
+        try {
+            captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
+        }
+    }
+
+    /**
+     * Waits without blocking until the nodes are confirmed on {@code direct}, then answers; at the bound of the entry step, or when the caller
+     * closed the connection, it writes {@code proxy} back and refuses with the queues or the nodes it waited for (R-PRX-114).
+     * Call it under {@link CutoverRun#stateChange()}.
+     */
+    private void waitForDirect(RoutingContext ctx, String caller, CaptureRoute previous) {
+        cutoverRun.beginRouteChange();
+        long deadline = System.nanoTime() + cutoverRun.entryLimit().toNanos();
+        vertx.setPeriodic(ENTRY_POLL_MILLIS, timer -> {
+            boolean gone = ctx.response().closed();
+            cutoverRun.advanceRouteSwitch();
+            if (cutoverRun.routeSwitch() != CutoverRun.RouteSwitch.DIRECT && !gone && System.nanoTime() < deadline) {
+                return;
+            }
+            vertx.cancelTimer(timer);
+            vertx.<Void>executeBlocking(() -> {
+                synchronized (cutoverRun.stateChange()) {
+                    try {
+                        finishDirectChoice(ctx, caller, previous, gone);
+                    } finally {
+                        cutoverRun.endRouteChange();
+                    }
+                }
+                return null;
+            }, false).onFailure(e -> {
+                LOG.warnf(e, "Route change by %s: %s -> DIRECT failed", caller, previous);
+                cutoverRun.endRouteChange();
+                if (!ctx.response().ended()) {
+                    ctx.fail(e);
+                }
+            });
+        });
+    }
+
+    private void finishDirectChoice(RoutingContext ctx, String caller, CaptureRoute previous, boolean gone) {
+        cutoverRun.advanceRouteSwitch();
+        CutoverRun.RouteSwitch phase = cutoverRun.routeSwitch();
+        if (phase == CutoverRun.RouteSwitch.DIRECT) {
+            LOG.infof("Route change by %s: %s -> DIRECT", caller, previous);
+            if (!gone) {
+                answerRoute(ctx, CaptureRoute.DIRECT);
+            }
+            return;
+        }
+        StatusCode code;
+        String reason;
+        String nextStep;
+        if (phase == CutoverRun.RouteSwitch.EMPTYING) {
+            long seconds = cutoverRun.entryLimit().toSeconds();
+            var queues = new ArrayList<String>();
+            cutoverRun.queues().forEach((cluster, stats) -> {
+                if (stats.pending() + stats.inFlight() > 0) {
+                    queues.add(cluster + " has " + stats.pending() + " pending and " + stats.inFlight() + " in-flight batches");
+                }
+            });
+            code = StatusCode.QUEUE_NOT_EMPTY;
+            reason = "the queues did not empty within " + seconds + " seconds: " + String.join(", ", queues);
+            nextStep = "read the status for the queues and the failed batches of both clusters, wait until both queues are empty, then request again";
+        } else {
+            code = StatusCode.ROUTE_NOT_CONFIRMED;
+            reason = "the nodes did not report the route direct within " + cutoverRun.entryLimit().toSeconds() + " seconds: "
+                    + String.join("; ", cutoverRun.routeReportsUnmet(CaptureRoute.DIRECT));
+            nextStep = "check that both capture endpoints and their nodes are reachable and that each node reports, then request again";
+        }
+        try {
+            modes.setRoute(previous);
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("Route change by %s: %s -> DIRECT cannot write the route %s back: %s", caller, previous, previous, e.getMessage());
+            if (!gone) {
+                refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
+            }
+            return;
+        }
+        cutoverRun.advanceRouteSwitch();
+        pushAndWait();
+        if (gone) {
+            LOG.warnf("Route change by %s abandoned: %s -> DIRECT: the caller closed the connection; the previous route stays", caller, previous);
+            return;
+        }
+        LOG.warnf("Route change by %s refused: %s -> DIRECT: %s; the previous route stays", caller, previous, reason);
+        refuse(ctx, 409, code, reason, nextStep);
     }
 
     record RouteResponse(CaptureRoute route, Map<ClusterName, StatusResponse.Capture> targets) {

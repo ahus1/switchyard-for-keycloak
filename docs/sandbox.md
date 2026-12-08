@@ -159,7 +159,7 @@ A browser keeps a login to only one admin console at a time, since both are on `
 The direct route lets the nodes send their changes to the other cluster without the proxy, see [The route of replication](operations.md#the-route-of-replication).
 Start after the walkthrough, in mode `BLUE` with `GREEN` running.
 
-1. Run `dev/route.sh direct`: the proxy checks that every node reaches the other cluster and answers with the route.
+1. Run `dev/route.sh direct`: the proxy checks that every node reaches the other cluster, waits until its queues are empty and every node reports the direct route, and answers with the route.
    `dev/status.sh` shows `route` `direct`, and each node of both clusters with the route `direct`.
 2. Log in to the account console again, and run `dev/status.sh`: the login added no pending batch for `GREEN` at the proxy, because `BLUE` sent it to `GREEN` directly.
 3. Run `dev/cutover.sh GREEN 5s`: before the drain starts, the proxy hands the nodes over to the proxy route, so `dev/status.sh` during the drain shows each node with the route `proxy`.

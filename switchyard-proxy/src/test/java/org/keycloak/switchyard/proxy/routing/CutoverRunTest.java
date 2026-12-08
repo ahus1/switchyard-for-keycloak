@@ -139,9 +139,11 @@ class CutoverRunTest {
 
     private void chooseDirect() throws Exception {
         nodes(CaptureRoute.PROXY);
-        var response = http.send(request("route", "{\"route\":\"direct\"}").build(), HttpResponse.BodyHandlers.ofString());
-        assertEquals(200, response.statusCode(), response.body());
+        var waiting = http.sendAsync(request("route", "{\"route\":\"direct\"}").build(), HttpResponse.BodyHandlers.ofString());
+        await("both clusters told direct").until(() -> blue.route.equals("direct") && green.route.equals("direct"));
         nodes(CaptureRoute.DIRECT);
+        var response = waiting.get(10, TimeUnit.SECONDS);
+        assertEquals(200, response.statusCode(), response.body());
     }
 
     @Test
