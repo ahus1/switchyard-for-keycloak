@@ -279,7 +279,7 @@ Those that do are under their requirement.
 | `R-PRX-103` | `HoldTest` (a token request over HTTP/2 without a length is held and its marker stripped; a form past the limit arrives whole) |
 | `R-PRX-87` … `R-PRX-89` | `CutoverTest` |
 | `R-PRX-90` | `AdviceTest`, `ManagementLogTest` |
-| `R-PRX-110` | `RouteRoutesTest` |
+| `R-PRX-110` | `RouteRoutesTest` (including a member named by a live view without a report), `NodeDepartureIT` (an independent import departs without holding the direct route back) |
 | `R-PRX-111`, `R-PRX-112` | `CutoverCheckTest`, `DirectRouteIT` |
 | `R-PRX-113` | `CutoverTest` |
 | `R-PRX-114` | `RouteRoutesTest`, `IngestionTest`, `dev/ci.sh compose kubernetes` |
@@ -296,3 +296,4 @@ Those that do are under their requirement.
 - [022](../specs/022-cutover-body/spec.md) moved the cutover's values into a JSON body (`R-PRX-87` to `R-PRX-90`) and restated `R-PRX-10`, with `D-253` and `D-254`.
 - [023](../specs/023-review-findings/spec.md) allowed one cutover request at a time through the entry step and checked the clusters again after the preflight (`R-PRX-101`, `R-PRX-104`), kept delivering before the answer until the drain (`R-DLV-19`), and read forms without a length (`R-PRX-103`), with `D-271`, `D-274` and `A-80`.
 - [026](../specs/026-durable-replication/spec.md) added the route of replication, its handover in a drain, the outbox's refusal of a cutover and the switch between the routes (`R-PRX-110` to `R-PRX-114`).
+- [029](../specs/029-node-departure/spec.md) restored the direct-route check for expected members without reports (`R-PRX-110`).

@@ -1,6 +1,6 @@
 # 029 Orderly node departure: technical plan
 
-Status: approved.
+Status: accepted; frozen.
 
 This plan implements [spec.md](spec.md) within the rules of the [constitution](../../constitution.md).
 The cross-requirement decision is in [decisions.md](../../decisions.md); the feature's last task folds the other into its requirement.

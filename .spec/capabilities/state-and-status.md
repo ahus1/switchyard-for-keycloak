@@ -244,7 +244,7 @@ Those that do are under their requirement.
 | `R-STA-8`, `R-STA-31` … `R-STA-33` | `StatusTest`, `StatusPageTest`, `StatusPageSecretTest` |
 | `R-STA-28` | `StatusResponseTest` |
 | `R-STA-29`, `R-STA-30` | `StatusResponseTest`, `StatusPageTest`, `RouteRoutesTest` |
-| `R-STA-34` | `NodeReportsTest`, `StatusTest` |
+| `R-STA-34` | `NodeReportsTest` (including final counts and duplicate or mismatched departures), `StatusTest` |
 
 ## History
 
@@ -258,3 +258,4 @@ Those that do are under their requirement.
 - [024](../specs/024-security-review/spec.md) added the bounded list of failed batches and the removal of the reports of gone nodes (`R-STA-25`, `R-STA-26`), and restated `R-PRX-52` for the shutdown's counts, with `D-282`, `D-283` and `D-288`.
 - A review during 025 corrected how long the first round of `R-PRX-100` takes: within the readiness timeout, not about one capture interval (user input).
 - [026](../specs/026-durable-replication/spec.md) added the outboxes, the routes, the peers and the direct sends to the status (`R-STA-28` to `R-STA-34`), with `D-308`, and restated `R-STA-8` for the outbox.
+- [029](../specs/029-node-departure/spec.md) kept the departing process's final direct-send counts under `R-STA-34`.

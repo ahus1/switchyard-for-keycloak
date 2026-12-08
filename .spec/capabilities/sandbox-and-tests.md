@@ -284,7 +284,7 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | `R-CMP-1` … `R-CMP-4` | the `compose` job, nightly and on a pull request that changes the example, and the guide's steps by hand |
 | `R-K8S-1` … `R-K8S-3`, `A-61` | the `kubernetes` job, nightly and on a pull request that changes the example; review of the notes' links |
 | `R-SBX-28` | `dev/ci.sh lint`; the scripts ran against the sandbox once, by hand |
-| `R-SBX-29` | `dev/ci.sh compose kubernetes` |
+| `R-SBX-29` | `dev/ci.sh compose kubernetes` (including the Kubernetes import job before choosing the direct route) |
 
 ## History
 
@@ -305,3 +305,4 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 - [025](../specs/025-proxy-packages/spec.md) shortened the tests' runtime (`R-TST-18` to `R-TST-20`), with `D-298` to `D-300`.
 - The proxy's tests moved to Awaitility (`D-236`) after a CI failure of `StatusTest`, on the user's decision.
 - [026](../specs/026-durable-replication/spec.md) added `dev/route.sh` and `dev/outbox.sh` with their walkthroughs, and the examples' peers with the route in their smoke test (`R-SBX-28`, `R-SBX-29`).
+- [029](../specs/029-node-departure/spec.md) verified the Kubernetes import job and direct-route smoke test with orderly departures (`R-SBX-29`).

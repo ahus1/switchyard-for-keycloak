@@ -353,7 +353,7 @@ sequenceDiagram
   The report carries the node's name from Keycloak's node info, the view and cluster name of its Infinispan transport, and the cache clusters whose nodes announce themselves in the `JGROUPS_PING` table of the node's database within the last minute, the staleness timeout of `KEYCLOAK_JDBC_PING2`.
   Keycloak before 26.7 records no time in that table and a node without a transport has no view, so such a node reports only its own cache cluster or none.
   It also carries the facts a preflight checks: the versions, the encryption key's ID, the dispatch timeout, the providers of each SPI that Switchyard wraps and those whose default is not Switchyard's wrapper.
-  At orderly shutdown the extension stops new reporter and relay work, waits up to one second for both workers together, and sends a marked departure from its cached report with current direct-send counts, using the same five-second timeout as a report.
+  At orderly shutdown the extension stops new reporter and relay work, waits up to one second for both workers together, and attempts a marked departure from its cached report with current direct-send counts, using the same five-second timeout as a report.
   The proxy removes only the report of that process, identified by its incarnation; a missing departure or an earlier report arriving later leaves the existing silent-node rules as the fallback.
   This is a best-effort status signal, not a barrier for Keycloak requests or a guarantee that every earlier report has finished.
 - **The preflight endpoint**: the facts that the cluster's database holds come from the extension's preflight endpoint on request, in a transaction that it rolls back, rather than in every report.

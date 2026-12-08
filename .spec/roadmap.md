@@ -24,10 +24,7 @@ Update it when a spec or decision adds, moves or completes a milestone (`R-DEV-1
 - The findings of a security review: the proxy's memory stays bounded by its options during a long spill, many failed batches and nodes that restart under new names, and its shutdown counts the batches it loses instead of listing them ([024](specs/024-security-review/spec.md)).
 - Proxy packages by capability: the proxy's classes sit in one package per capability, so the code shows the boundaries of `.spec/capabilities/`, and a test refuses an import between them that the code map does not allow ([025](specs/025-proxy-packages/spec.md)).
 - Durable replication: a failed send leaves an outbox entry in the cluster's own database that a relay sends later, on Keycloak 26.7 and later, and the clusters may send to each other directly while healthy, so the proxy carries no replication in the steady state ([026](specs/026-durable-replication/spec.md)).
-
-## Current fixes
-
-- Orderly node departure: a Keycloak process tells the proxy when it exits cleanly, so its report does not hold a switch or a direct route back ([029](specs/029-node-departure/spec.md)).
+- Orderly node departure: a Keycloak process that exits cleanly attempts to remove its report from the proxy, so it need not hold a switch or a direct route back ([029](specs/029-node-departure/spec.md)).
 
 ## Milestone 2, hardening: remaining parts
 

@@ -1,6 +1,6 @@
 # 029 Orderly node departure
 
-Status: approved.
+Status: accepted; frozen.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # 029 Orderly node departure: tasks
 
-Status: approved; implementation in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its "Done when" items hold and its focused checks pass.
@@ -20,7 +20,7 @@ T-325 stops the reporter and relay with one shared grace period, then attempts a
 T-326 verifies serving and import process departures on both supported versions and the Kubernetes smoke test.
 The full verify passed in 9m02s, above the 7m30s budget.
 T-327 records the maintainer's acceptance.
-Next: T-328, fold the requirements into the capability files and freeze the feature.
+T-328 folds the requirements and verification into the capability files and freezes the feature.
 The Kubernetes PR run exposed an import process's stale node report.
 The maintainer accepted a bounded best-effort shutdown and the possibility that a report arrives after departure.
 
@@ -60,7 +60,7 @@ The maintainer accepted a bounded best-effort shutdown and the possibility that 
   Done when: the maintainer has approved the feature.
   Prerequisites: all tasks before it.
 
-- [ ] **T-328 Fold into the capability files.**
+- [x] **T-328 Fold into the capability files.**
   Move the new and restated requirements into the capture capability and the single-requirement decision into its why; review the other capability mappings and living documents as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.
   Done when: the documentation checks and `CheckIds.java` pass, every requirement is in a capability file, and the spec, plan and tasks are frozen.
   Prerequisites: all other tasks.

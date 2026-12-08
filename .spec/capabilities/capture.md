@@ -1,10 +1,10 @@
 # Capture
 
-Status: living; moved from the specs 001 to 006, 009, 011 and 023 (`D-278`).
+Status: living; moved from the specs 001 to 006, 009, 011, 023, 026 and 029 (`D-278`).
 
 This is the current contract of how the Switchyard extension records the changes on the cluster where they happen and sends them to the proxy or, on the direct route, to the other cluster: the capture state and the per-node reports, the capture context of a transaction and its dispatch after the commit, the race guard, and what the extension captures from events, from the wrapped user provider, its user models and federated storage, from the single-use store, the revoked tokens and the event store.
 Its code home is the module `switchyard-spi`: the packages `org.keycloak.switchyard.spi.capture` (the capture context, the capture switch, the dispatcher, the guard, the node reporter and the listener for session rows), `org.keycloak.switchyard.spi.user`, `org.keycloak.switchyard.spi.singleuse` and `org.keycloak.switchyard.spi.events` (the wrappers), and the entry point `org.keycloak.switchyard.spi` (the event listener's factory and the configuration); the proxy's side of the capture state is its `CaptureMonitor` and its node reports in `switchyard-proxy`.
-It collects the capture requirements (`R-CAP-*`, and the `R-SPI-*` that record and dispatch) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [011](../specs/011-metrics/spec.md), [023](../specs/023-review-findings/spec.md) and [026](../specs/026-durable-replication/spec.md), as they hold now, with the latest restatement of each, and `R-SML-3` of 009.
+It collects the capture requirements (`R-CAP-*`, and the `R-SPI-*` that record and dispatch) of [001](../specs/001-walking-skeleton/spec.md), [002](../specs/002-single-upgrade/spec.md), [003](../specs/003-multi-node/spec.md), [004](../specs/004-operating/spec.md), [005](../specs/005-completeness/spec.md), [006](../specs/006-federated-users/spec.md), [009](../specs/009-hardening/spec.md), [011](../specs/011-metrics/spec.md), [023](../specs/023-review-findings/spec.md), [026](../specs/026-durable-replication/spec.md) and [029](../specs/029-node-departure/spec.md), as they hold now, with the latest restatement of each, and `R-SML-3` of 009.
 These specs keep requirements of other capabilities and stay as they are.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-SPI-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
@@ -61,6 +61,14 @@ Out of scope:
 - **R-CAP-13** THE extension SHALL take the node name from Keycloak's node info and the view from the transport of its embedded cache manager, whose members carry the same names; WHERE a node has no transport, with the local caches of a single node or only an external Infinispan, it SHALL report itself as the only member, and the advice falls back to waiting one capture refresh interval.
 - **R-CAP-14** THE extension SHALL read the cache clusters that share its database, and their members, from Keycloak's membership table `JGROUPS_PING`, read-only, ignoring rows older than 60 seconds; WHERE the table has no column `last_update`, as in 26.6, or no rows, as with a discovery other than JDBC_PING, it SHALL report only its own cache cluster.
   Why the table: with multi-cluster v2 (the feature `stateless`), several Keycloak clusters, each with its own cache cluster, share one database, and `BLUE` or `GREEN` is then all of them behind the one URL the proxy knows; no Keycloak API lists the other cache clusters.
+- **R-CAP-19** WHEN a configured Keycloak process shuts down orderly, THE extension SHALL attempt to notify the proxy of that process's departure, including when the process has no cache cluster.
+  The attempt SHALL be bounded and a failure SHALL NOT prevent Keycloak from shutting down.
+  Why: an import process can report independently of the serving node and then exit, leaving no shared cache view that can report its departure.
+- **R-CAP-21** WHEN sending an orderly departure, THE extension SHALL make a bounded best-effort attempt to let in-flight work and earlier node-report requests finish, and SHALL still attempt the departure if they have not finished within that bound.
+  Why: node reports are periodic, not a transactional record of work, so the maintainer accepts a departure concurrent with either request rather than requiring an indefinite wait (`D-310`, user input).
+  An earlier report may arrive after the departure and temporarily reappear; a later report from another process or the existing silent-node and removal rules address it.
+  Rejected: indefinite waiting; an immediate departure without a chance to finish; tombstones and persistent ordering for arbitrarily late messages.
+  Revisit: if a deployment observes delayed reports after departure or needs a stronger guarantee.
 
 ### Capture state and node reports (proxy)
 
@@ -72,11 +80,17 @@ Out of scope:
   Revisit: if the requests show up in Keycloak's load.
 - **R-CAP-10** IF a capture change is requested while the mode is draining, THEN THE PROXY SHALL reject it with `409` and the reason.
 - **R-CAP-11** (restated, 009) IF a cutover is requested and a cluster does not report `RECORDING`, or a member of a reported view of either cluster does not report `RECORDING` or has not reported, THEN THE proxy SHALL refuse it with `409`, naming the cluster and the nodes (`C-9`); a cutover with a cluster that sleeps is refused too, because nothing was captured for the other one (as `CutoverCheck` does; before this, the text said "while Switchyard records"); today it refuses only while the node that answers the capture report does not record.
-- **R-CAP-15** WHEN the proxy receives a per-node report, THE proxy SHALL keep it in memory until a newer one of the node replaces it, and count a node whose last report is older than two capture refresh intervals as not reporting; IF the report has a missing or wrong secret, THEN it SHALL answer `401` and keep nothing.
+- **R-CAP-15** (restated, 029) WHEN the proxy receives a per-node report, THE proxy SHALL keep it in memory until a newer one of the node replaces it, an orderly departure removes it (`R-CAP-20`), or the rules of `R-STA-26` remove it, and count a node whose last report is older than two capture refresh intervals as not reporting; IF the report has a missing or wrong secret, THEN it SHALL answer `401` and keep nothing.
 - **R-CAP-16** THE status SHALL show per cluster, grouped by cache cluster, how many nodes record out of all the members of the reported views, and a cache cluster that shares the database but from which no node has reported as not reporting; THE authenticated status JSON SHALL name the members that have not reported or report another state.
   Why the names only in the status JSON: node names can be internal host names, and the page needs no credentials (`D-84`).
 - **R-CAP-17** WHEN the nodes of one cache cluster report different views, THE status SHALL show that cache cluster as split, the status JSON with the nodes of each view, and the advice SHALL say not to clone or switch until it has merged; different views of different cache clusters are expected.
 - **R-CAP-18** THE proxy SHALL keep in its state file when the capture state last changed, and the status SHALL show it as recording or sleeping since that time; after a wake, the advice SHALL say to clone a cluster's database once all its members record, or, without views, once one capture refresh interval has passed; after a sleep, it SHALL say that removing the proxy is safe once Keycloak's login timeout has passed since then.
+- **R-CAP-20** WHEN the proxy receives an authenticated orderly departure, THE proxy SHALL promptly remove the node report only if it belongs to the departing process, from the status and from the checks that use node reports, without changing the accumulated direct-send totals of `R-STA-34`.
+  A node that another live report still names as a member SHALL remain subject to the existing checks for an expected node that has not reported.
+  The departure is a marked node report with the process UUID on the existing authenticated endpoint (`D-309`).
+  The proxy incorporates the final counts under the existing sequence and checkpoint rules before removing a matching report; a duplicate or mismatched departure does not count them again.
+- **R-CAP-22** IF a departure is not received, THEN THE proxy SHALL retain the existing treatment of a node that stops reporting, including the silent-node timeout and removal by the rules of `R-CAP-16` and `R-STA-26`.
+  IF a departure has a missing or wrong secret, THEN THE proxy SHALL reject it and change no node report.
 
 ### Configuration
 
@@ -431,6 +445,8 @@ Those that do are under their requirement.
 - **A-85** A first version favours a correct result over speed: a send of an entity that has an entry waits for the relay, and a relay that holds a lock delays the next send.
 - **A-86** Keycloak's own drainer, its retention purges and its cleanup act only on rows of their own `ENTRY_KIND`.
   Verified by: the source of 26.8 (`OutboxStore.lockDueForDrain`, `promoteStaleQueuedToDeadLetter` and the purges take the kind), and a run of 26.8.2 with the shared signals feature on (the plan's investigation 2); `OutboxIT` keeps it tested.
+- **A-87** Keycloak calls the extension's shutdown lifecycle for both a serving node and a separate import process.
+  Verified by: `NodeDepartureIT` observes both processes report and depart on Keycloak 26.6.4 and 26.8.2, with each import running alongside a serving process while Switchyard sleeps.
 
 ## Verification
 
@@ -440,6 +456,8 @@ Those that do are under their requirement.
 | `R-CAP-7` … `R-CAP-11` | `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest` |
 | `R-CAP-12` … `R-CAP-17` | `NodeReportsTest`, `NodeReporterTest`, `MultiNodeIT` step 2, `StatelessIT` |
 | `R-CAP-18` | `StatusTest`, `StatusPageTest`, `StateFileTest`, `AdviceTest`, `OperatingIT` |
+| `R-CAP-19`, `R-CAP-21`, `A-87` | `NodeReporterTest`, `OutboxRelayTest`, `WireContractTest`, `NodeDepartureIT` (serving and import processes on both supported versions) |
+| `R-CAP-20`, `R-CAP-22`, `R-CAP-15` | `NodeReportsTest` (matching, absent and mismatched departures, final counts, authentication and the silent fallback), `RouteRoutesTest`, `NodeDepartureIT` |
 | `R-SPI-16` | `SwitchyardConfigTest` |
 | `R-SPI-8` … `R-SPI-11` | `CaptureIT`, `CaptureContextTest`, `DispatcherTest`, `GuardIT` |
 | `R-SPI-25` | `ResyncIT`, `ShutdownReportTest`, `DispatcherTest`, `WireContractTest` |
@@ -479,3 +497,4 @@ Those that do are under their requirement.
 - [011](../specs/011-metrics/spec.md) restated `R-SPI-12`, which [Observability](observability.md) holds.
 - [023](../specs/023-review-findings/spec.md) added `R-SPI-71` and restated `R-SPI-8`, with `D-267`.
 - [026](../specs/026-durable-replication/spec.md) added the failure outbox and the direct route (`R-SPI-72` to `R-SPI-95`), with `D-302`, `D-303`, `D-305` and `D-306`, and restated `R-SPI-12`, which [Observability](observability.md) holds.
+- [029](../specs/029-node-departure/spec.md) added orderly node departure (`R-CAP-19` to `R-CAP-22`, `A-87`), with `D-309` and `D-310`, and restated `R-CAP-15`.
