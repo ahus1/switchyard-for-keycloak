@@ -199,6 +199,32 @@ class RouteRoutesTest {
     }
 
     @Test
+    void refusesDirectForMembersWithoutReportsUntilTheyLeaveTheViewAndDatabase() throws Exception {
+        bothClustersReadyAndReaching();
+        try {
+            nodeReports.put(new NodeReport(ClusterName.BLUE, "route-blue-1", CaptureState.RECORDING, CaptureRoute.PROXY, true, true, 1L, 3_600_000L,
+                    "route-kc-BLUE", new NodeReport.View("v1", List.of("route-blue-1", "missing-view")),
+                    List.of(new NodeReport.CacheCluster("other-cache", List.of("missing-database"))),
+                    new NodeReport.Facts(proxyVersion, "26.6.4", "key", 300L, Map.of(), List.of()), SENT_AT.incrementAndGet()));
+
+            var response = choose("direct");
+            Refusals.assertRefusal(response, 409, StatusCode.ROUTE_NOT_READY, "every node reaching the other cluster", "peer-url");
+            var nodes = mapper.readTree(response.body()).path("nodes").toString();
+            assertTrue(nodes.contains("BLUE/missing-view: the node has not reported"), nodes);
+            assertTrue(nodes.contains("BLUE/missing-database: the node has not reported"), nodes);
+            assertEquals(CaptureRoute.PROXY, modes.current().route());
+
+            report(ClusterName.BLUE, "route-blue-1", true);
+            var waiting = chooseAsync("direct");
+            await("both clusters told direct").until(() -> blue.route.equals("direct") && green.route.equals("direct"));
+            reportRoutes(CaptureRoute.DIRECT);
+            assertEquals(200, waiting.get(10, TimeUnit.SECONDS).statusCode());
+        } finally {
+            report(ClusterName.BLUE, "route-blue-1", true);
+        }
+    }
+
+    @Test
     void refusesDirectWhileAClusterIsNotReady() throws Exception {
         bothClustersReadyAndReaching();
         blue.stop();

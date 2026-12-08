@@ -171,19 +171,35 @@ public class NodeReports {
         var key = new Key(report.cluster(), report.nodeName());
         Instant receivedAt = clock.instant();
         long took = Math.max(0, tookMillis);
-        var stored = new Stored(report, receivedAt, took, null);
-        if (latest.putIfAbsent(key, stored) == null) {
-            LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
-        } else {
-            latest.computeIfPresent(key, (k, old) -> report.sentAt() < old.report().sentAt() ? old
-                    : new Stored(report, receivedAt, took, new ClockReading(old.report().sentAt(), old.receivedAt(), old.tookMillis())));
+        latest.compute(key, (k, old) -> {
+            if (old == null) {
+                LOG.infof("Node %s of %s reports for the first time", report.nodeName(), report.cluster());
+                return new Stored(report, receivedAt, took, null);
+            }
             LOG.debugf("Node %s of %s reported", report.nodeName(), report.cluster());
-        }
+            return report.sentAt() < old.report().sentAt() ? old
+                    : new Stored(report, receivedAt, took, new ClockReading(old.report().sentAt(), old.receivedAt(), old.tookMillis()));
+        });
         for (Entry gone : plan(reports(report.cluster())).removed()) {
             // only the report the plan saw, so a report that arrived meanwhile stays
             latest.computeIfPresent(new Key(report.cluster(), gone.report().nodeName()), (k, v) -> v.report() == gone.report() ? null : v);
             LOG.infof("Node %s of %s no longer belongs to its cache cluster, its report is removed", gone.report().nodeName(), report.cluster());
         }
+    }
+
+    /** Removes only the departing process's report, while keeping its final observed counts. */
+    public void depart(NodeReport report) {
+        var key = new Key(report.cluster(), report.nodeName());
+        latest.computeIfPresent(key, (k, old) -> {
+            DirectSendCounts current = old.report().directSends();
+            DirectSendCounts departing = report.directSends();
+            if (current == null || departing == null || departing.incarnation() == null || !departing.incarnation().equals(current.incarnation())) {
+                return old;
+            }
+            observed.get(report.cluster()).accept(departing, checkpointLimit);
+            LOG.infof("Node %s of %s departed", report.nodeName(), report.cluster());
+            return null;
+        });
     }
 
     public List<Entry> reports(ClusterName cluster) {

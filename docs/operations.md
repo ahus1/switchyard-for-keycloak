@@ -599,7 +599,8 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 ```
 
 The proxy accepts `direct` only while both clusters are ready and every node of both reports that it reaches the other cluster.
-Otherwise it answers `409` with `ROUTE_NOT_READY` and names each cluster that is not ready and each node that does not reach the other cluster, for example because it has no `peer-url` or its call fails a TLS check; fix those, wait for the nodes' next reports, and request again.
+Otherwise it answers `409` with `ROUTE_NOT_READY` and names each cluster that is not ready, each node named by a live cache view or the shared database that has no report, and each node that does not reach the other cluster, for example because it has no `peer-url` or its call fails a TLS check.
+Check the named nodes and their `peer-url`, wait for their next reports or for the cluster's view and database to reflect nodes that have left, and request again.
 It writes the chosen route to its [state file](#the-state-file) and switches the nodes in two steps, so that no batch in its queue arrives after a newer direct send of the same user or session: <!-- R-PRX-114 -->
 
 1. It delivers each new batch before it answers the node, and keeps the nodes on the proxy route until neither cluster's queue has a batch.

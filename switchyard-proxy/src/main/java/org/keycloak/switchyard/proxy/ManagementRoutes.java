@@ -219,6 +219,15 @@ public class ManagementRoutes {
             reject(ctx, "a node report needs a cluster, a node name, a capture state and a positive refresh interval");
             return;
         }
+        if (report.departing()) {
+            if (report.directSends() == null || report.directSends().incarnation() == null) {
+                reject(ctx, "a departure needs a process incarnation");
+                return;
+            }
+            nodeReports.depart(report);
+            ctx.response().setStatusCode(204).end();
+            return;
+        }
         Long started = ctx.get(RECEIVE_STARTED);
         nodeReports.put(report, started == null ? 0 : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         ctx.response().setStatusCode(204).end();
@@ -1139,7 +1148,7 @@ public class ManagementRoutes {
             return;
         }
         if (next == CaptureRoute.DIRECT) {
-            var unmet = RouteCheck.directRefusals(readiness::isReady, nodeReports::reports);
+            var unmet = RouteCheck.directRefusals(readiness::isReady, nodeReports::reports, nodeReports::summary);
             if (!unmet.isEmpty()) {
                 LOG.warnf("Route change by %s refused: %s -> %s: %s", caller, previous, next,
                         unmet.stream().map(RouteCheck.Unmet::describe).collect(Collectors.joining("; ")));
