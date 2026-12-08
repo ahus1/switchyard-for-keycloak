@@ -259,6 +259,39 @@ class NodeReportsTest {
         return total(totals, Origin.LIVE, Outcome.ACKNOWLEDGED);
     }
 
+    @Test
+    void departureRemovesOnlyTheMatchingIncarnationAndCountsItsFinalAttemptsOnce() {
+        var old = UUID.randomUUID();
+        var current = UUID.randomUUID();
+        unit.put(counting(ClusterName.BLUE, "n1", old, 1, 0, 0));
+        unit.put(counting(ClusterName.BLUE, "n1", current, 1, 10, 0).withSentAt(2));
+
+        unit.depart(counting(ClusterName.BLUE, "n1", old, 2, 20, 0).asDeparture());
+        assertEquals(current, unit.reports(ClusterName.BLUE).get(0).report().directSends().incarnation());
+        assertEquals(0, live(unit.directTotals(ClusterName.BLUE)));
+
+        var departure = counting(ClusterName.BLUE, "n1", current, 2, 14, 2).asDeparture();
+        unit.depart(departure);
+        unit.depart(departure);
+        assertTrue(unit.reports(ClusterName.BLUE).isEmpty());
+        assertEquals(4, live(unit.directTotals(ClusterName.BLUE)));
+        assertEquals(2, total(unit.directTotals(ClusterName.BLUE), Origin.OUTBOX_RELAY, Outcome.FAILURE));
+    }
+
+    @Test
+    void departureDoesNotRemoveAnotherClusterOrHideAnExpectedMember() {
+        var departing = UUID.randomUUID();
+        unit.put(counting(ClusterName.BLUE, "n1", departing, 1, 0, 0));
+        unit.put(counting(ClusterName.GREEN, "n1", departing, 1, 0, 0));
+        unit.put(viewed("n2", "kc", "v1", List.of("n1", "n2"), CaptureState.RECORDING, List.of()));
+
+        unit.depart(counting(ClusterName.BLUE, "n1", departing, 2, 0, 0).asDeparture());
+
+        assertEquals(List.of("n2"), unit.reports(ClusterName.BLUE).stream().map(e -> e.report().nodeName()).toList());
+        assertEquals(List.of("n1"), unit.summary(ClusterName.BLUE).get(0).notReporting());
+        assertEquals(1, unit.reports(ClusterName.GREEN).size());
+    }
+
     // R-STA-34
     @Test
     void directTotalsStartAtZeroForEveryOriginAndOutcome() {
@@ -541,5 +574,21 @@ class NodeReportsTest {
 
         assertEquals(204, response.statusCode());
         assertTrue(stored("http-ok"));
+    }
+
+    @Test
+    void departureRequiresAuthenticationAndAProcessIncarnation() throws Exception {
+        var node = "http-departure";
+        var normal = counting(ClusterName.BLUE, node, UUID.randomUUID(), 1, 0, 0);
+        assertEquals(204, post(mapper.writeValueAsString(normal), SECRET).statusCode());
+        var departure = mapper.writeValueAsString(normal.asDeparture());
+
+        assertEquals(401, post(departure, null).statusCode());
+        assertEquals(401, post(departure, "Bearer wrong-secret-wrong-secret-wrong-secret").statusCode());
+        assertEquals(400, post(mapper.writeValueAsString(report(ClusterName.BLUE, node, 2, CaptureState.RECORDING).asDeparture()), SECRET).statusCode());
+        assertTrue(stored(node));
+        assertEquals(204, post(departure, SECRET).statusCode());
+        assertEquals(204, post(departure, SECRET).statusCode());
+        assertFalse(stored(node));
     }
 }

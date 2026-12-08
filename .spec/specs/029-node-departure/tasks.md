@@ -15,8 +15,9 @@ The Keycloak lifecycle and extension tasks run in the main loop.
 T-322 is done: Keycloak closes factories before their dependencies on both supported versions, but that does not prove that requests or Switchyard's workers have finished.
 The standard timer has no dependencies; 26.8 disables it in import mode.
 T-323 adds the departure marker to node reports and verifies ordinary and departing reports round-trip with the process counts.
-Next: T-324.
-The Kubernetes PR run exposed an import process's stale node report, and `RouteCheck` does not yet refuse an expected member without a report.
+T-324 removes matching departures while retaining final counts, and refuses a direct route for expected members without reports.
+Next: T-325.
+The Kubernetes PR run exposed an import process's stale node report.
 The maintainer accepted a bounded best-effort shutdown and the possibility that a report arrives after departure.
 
 ## Phase A: departure
@@ -32,7 +33,7 @@ The maintainer accepted a bounded best-effort shutdown and the possibility that 
   Done when: `WireContractTest` covers ordinary reports and departure round trips, and the common module's focused checks pass.
   Prerequisites: T-322.
 
-- [ ] **T-324 The proxy removes only the departing process.**
+- [x] **T-324 The proxy removes only the departing process.**
   Validate the authenticated departure on the existing endpoint, atomically remove a matching incarnation, retain the observed direct totals, and refuse a direct route when a reported view or shared database names a member without a report (`R-CAP-15`, `R-CAP-20`, `R-CAP-22`, `R-PRX-110`, `R-STA-34`).
   Update the reference, the operations guide, the threat model if its mitigation changes, and the coming release notes with the behavior operators notice.
   Done when: `NodeReportsTest` covers valid, duplicate, mismatched and unauthenticated departures, final counts and the missing-departure fallback, and `RouteRoutesTest` covers an expected missing member; focused proxy and documentation checks pass.
