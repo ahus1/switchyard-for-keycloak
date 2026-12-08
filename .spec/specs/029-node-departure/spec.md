@@ -52,7 +52,7 @@ Out of scope:
 ## Assumptions
 
 - **A-87** Keycloak calls the extension's shutdown lifecycle for both a serving node and a separate import process.
-  Verified by: research and tests against the supported Keycloak versions; still open.
+  Verified by: `NodeDepartureIT` observes both processes report and depart on Keycloak 26.6.4 and 26.8.2, with each import running alongside a serving process while Switchyard sleeps.
 
 ## Ideas for the plan
 

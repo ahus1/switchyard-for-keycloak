@@ -504,6 +504,30 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             throw new IllegalStateException("GREEN does not run");
         }
         stopGreen();
+        return startStoppedGreen();
+    }
+
+    /** Stops {@code BLUE} without removing its database. */
+    void stopBlue() {
+        if (blueNode != null) {
+            GenericContainer<?> container = blueNode.container();
+            synchronized (containers) {
+                containers.remove(container);
+                keycloakContainers.remove(container);
+            }
+            stopKeycloakContainer(container);
+            blueNode = null;
+        }
+    }
+
+    /** Starts a stopped serving node on its existing database. */
+    KeycloakNode startStoppedBlue() {
+        blueNode = startKeycloak("BLUE", "BLUE", "kc-blue", blueImage, "db-blue", false, Map.of());
+        return blueNode;
+    }
+
+    /** Starts a stopped serving node on its existing database. */
+    KeycloakNode startStoppedGreen() {
         greenNode = startKeycloak("GREEN", "GREEN", "kc-green", greenImage, "db-green", false, Map.of());
         return greenNode;
     }

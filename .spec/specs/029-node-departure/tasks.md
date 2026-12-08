@@ -17,7 +17,9 @@ The standard timer has no dependencies; 26.8 disables it in import mode.
 T-323 adds the departure marker to node reports and verifies ordinary and departing reports round-trip with the process counts.
 T-324 removes matching departures while retaining final counts, and refuses a direct route for expected members without reports.
 T-325 stops the reporter and relay with one shared grace period, then attempts a departure from the cached report.
-Next: T-326.
+T-326 verifies serving and import process departures on both supported versions and the Kubernetes smoke test.
+The full verify passed in 9m02s, above the 7m30s budget.
+Next: T-327, maintainer acceptance.
 The Kubernetes PR run exposed an import process's stale node report.
 The maintainer accepted a bounded best-effort shutdown and the possibility that a report arrives after departure.
 
@@ -46,7 +48,7 @@ The maintainer accepted a bounded best-effort shutdown and the possibility that 
   Done when: `NodeReporterTest` and the relay's shutdown test cover the grace period, a blocked report or relay, bounded departure, closing before the first identity is available, and no new sends after close; focused extension and documentation checks pass.
   Prerequisites: T-322, T-323, T-324.
 
-- [ ] **T-326 Real Keycloak and the Kubernetes example show departure.**
+- [x] **T-326 Real Keycloak and the Kubernetes example show departure.**
   Test a serving node's orderly stop and a separate import process alongside a serving node on both supported Keycloak versions; verify the proxy removes only the departing process and the import does not hold a direct-route choice back (`A-87`, `R-CAP-19`, `R-CAP-20`, `R-SBX-29`).
   Run the existing Kubernetes example smoke test, the phase's full verify and its documented checks.
   Done when: the real-process tests and `dev/ci.sh kubernetes` pass, `A-87` records the evidence, `./mvnw -B verify` passes with its runtime reported, and a runtime over the testing budget is raised with the maintainer.
