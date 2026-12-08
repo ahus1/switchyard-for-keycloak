@@ -20,6 +20,7 @@ In scope:
 - The landing page, a single page that scrolls, with animations that explain and links to the repository.
 - The slide decks, built from the repository and published under `/slides/`.
 - The build that fetches what the site takes from this repository.
+- The request to rebuild the site when its inputs change in this repository.
 
 Out of scope:
 
@@ -58,6 +59,10 @@ Out of scope:
 - **R-WEB-14** WHEN a visitor opens a slide's own address, such as `/slides/pitch/3`, THE site SHALL show that slide, and WHEN a visitor opens an address that does not exist, THE site SHALL show a not-found page in the layout of the start page, with a link back to it.
   Why: Slidev routes each slide as a path of its own, and Netlify reads only the root-level redirects, so the deck's own `_redirects` does not work and a shared link to a slide led to Netlify's 404.
   The `netlify.toml` rewrites each deck's paths to the deck's `index.html`.
+- **R-WEB-15** WHEN a push to `main` changes `docs/logo/`, `docs/slides/` or the website workflow, THE repository SHALL request a Netlify build of the website, and SHALL report a missing hook or a failed request without exposing the hook's secret.
+  The build hook's URL is a GitHub Actions repository secret, and the contributing guide says how to configure it and where to see the request and build results.
+  The website still builds the ref configured by `SWITCHYARD_REF` (`R-WEB-7`); accepting a request does not guarantee that the build or deployment succeeds.
+  Why: the website fetches these files from this repository, so a change here does not itself start a build there.
 
 ## Open
 
@@ -80,6 +85,7 @@ The site has no automated test, as the docs have none (`C-15`); a review looks a
 | `R-WEB-12` | `npm run build`; `/slides/third-party-notices.txt` lists the packages, and no `.map` file is in `public/` |
 | `R-WEB-13` | `npm run build`: `public/img/social-card.png` is 1280 by 640 pixels; after the first deploy, a link preview shows the card |
 | `R-WEB-14` | Open `/slides/pitch/3` and a made-up path after a deploy |
+| `R-WEB-15` | A relevant push to `main` requests a build; an unrelated push does not; a missing hook or rejected request fails the workflow without exposing the hook |
 
 ## History
 
