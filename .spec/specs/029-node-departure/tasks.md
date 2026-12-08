@@ -14,7 +14,8 @@ The Keycloak lifecycle and extension tasks run in the main loop.
 
 T-322 is done: Keycloak closes factories before their dependencies on both supported versions, but that does not prove that requests or Switchyard's workers have finished.
 The standard timer has no dependencies; 26.8 disables it in import mode.
-Next: T-323.
+T-323 adds the departure marker to node reports and verifies ordinary and departing reports round-trip with the process counts.
+Next: T-324.
 The Kubernetes PR run exposed an import process's stale node report, and `RouteCheck` does not yet refuse an expected member without a report.
 The maintainer accepted a bounded best-effort shutdown and the possibility that a report arrives after departure.
 
@@ -26,7 +27,7 @@ The maintainer accepted a bounded best-effort shutdown and the possibility that 
   Done when: the plan names the source and lifecycle for both versions, and any proposed factory dependency is checked for cycles; a fact that contradicts the plan is reported before implementation.
   The real-process verification of `A-87` follows in T-326.
 
-- [ ] **T-323 The node report carries an orderly departure.**
+- [x] **T-323 The node report carries an orderly departure.**
   Add the departure marker to `NodeReport`, with the existing process UUID and direct-send counts (`R-CAP-19`, `R-CAP-20`, `D-309`).
   Done when: `WireContractTest` covers ordinary reports and departure round trips, and the common module's focused checks pass.
   Prerequisites: T-322.

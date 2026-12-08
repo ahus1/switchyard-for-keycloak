@@ -372,6 +372,10 @@ class WireContractTest {
         NodeReport report = fullNodeReport().withDirectSends(new DirectSendCounts(UUID.randomUUID(), 2,
                 List.of(new DirectSendCounts.Count(DirectSendCounts.Origin.OUTBOX_RELAY, DirectSendCounts.Outcome.TIMEOUT, 3))));
         assertEquals(report, mapper.readValue(mapper.writeValueAsString(report), NodeReport.class));
+        NodeReport departure = report.asDeparture();
+        assertEquals(departure, mapper.readValue(mapper.writeValueAsString(departure), NodeReport.class));
+        assertTrue(departure.withSentAt(2L).departing());
+        assertTrue(departure.withDirectSends(departure.directSends()).departing());
         assertTrue(mapper.writeValueAsString(report).contains("\"origin\":\"outbox_relay\""));
         assertEquals(report.directSends(), report.withSentAt(2L).directSends());
         assertTrue(report.withSentAt(2L).peerConfigured());
