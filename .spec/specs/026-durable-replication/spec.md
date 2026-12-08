@@ -1,6 +1,8 @@
 # 026 Durable replication
 
-Status: accepted.
+Status: accepted; frozen.
+
+The requirements now live in the [capture](../../capabilities/capture.md), [apply and resync](../../capabilities/apply-and-resync.md), [queue and delivery](../../capabilities/queue-and-delivery.md), [routing and cutover](../../capabilities/routing-and-cutover.md), [state and status](../../capabilities/state-and-status.md), [observability](../../capabilities/observability.md), [configuration](../../capabilities/configuration.md), [preflight and hardening](../../capabilities/preflight-and-hardening.md), [sandbox and tests](../../capabilities/sandbox-and-tests.md) and [docs](../../capabilities/docs.md) capabilities; this spec is history.
 
 ## Goal
 

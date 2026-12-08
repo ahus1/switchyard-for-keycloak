@@ -1,6 +1,6 @@
 # 026 Durable replication: tasks
 
-Status: approved.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order: the investigations first, then Part A, the failure outbox, in the extension, the proxy and end to end, then Part B, direct sending, in the same order, the status, dashboard and example revision, and the documents last.
 Part A works and is tested before Part B starts, so Part B builds on a relay that already runs.
@@ -65,7 +65,7 @@ T-308 states `CA-26` and `CA-27` in the constitution, adds `L-45`, `L-47`, `L-48
 T-309 describes the routes, the outbox and its dead letters in the operations guide, with one diagram per route, the outbox relay, the direct route's fence and `OutboxEntryEntity` in the architecture guide, the outbox and route log lines and the fresh outbox counts of `R-SPI-93` in the reference, and the direct route and the proxy restart in the PRFAQ; the sandbox guide's two new walkthroughs ran as written on a fresh sandbox, which showed that on the direct route `OUTBOX_NOT_EMPTY` answers only after the handover's 10 seconds; lint, docs and the ID check pass.
 T-310 is done, as the maintainer accepted the feature and its prerequisites are done.
 After the acceptance, the maintainer asked how the switch to the direct route treats batches in the proxy's queue, which could arrive after a newer direct send; T-321 adds `R-PRX-114` for it and is done: the proxy delivers before answering while the nodes switch between the routes, and a choice of `direct` waits for empty queues and the nodes' reports.
-Next: T-311.
+T-311 folded the requirements into the capability files and froze the feature; nothing is next.
 
 ## Phase A: investigations
 
@@ -255,7 +255,7 @@ Next: T-311.
   Done when: `RouteRoutesTest` and `IngestionTest` cover the cases of the plan's row, the proxy module's tests and `dev/ci.sh lint docs` pass, and `route.sh direct` and a cutover with the direct route work in the sandbox.
   Prerequisites: T-310.
 
-- [ ] **T-311 Fold into the capability files.**
+- [x] **T-311 Fold into the capability files.**
   The requirements of this spec, as added and restated, move into their capability files; each decision that shaped one requirement, `D-302`, `D-303` and `D-308`, moves into that requirement's **Why** and leaves the decision log; the PRFAQ, the README, the release notes and the threat model are current (see [Keeping the documents current](../../../docs/development/keeping-docs-current.md)); the roadmap's entry moves out of "Not scheduled".
   Done when: `java .github/scripts/CheckIds.java` passes, every requirement of the spec is in a capability file, and the spec, plan and tasks are `frozen`.
   Prerequisites: all other tasks.
