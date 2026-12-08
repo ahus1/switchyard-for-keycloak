@@ -61,7 +61,8 @@ The `promtool` and `MetricsIT` runs and the lint and docs checks pass.
 T-320 configures trusted peer URLs in both examples, and their shared smoke test checks each cluster's live peer and route reports before restoring the proxy route; the focused fixtures, lint, docs, Compose and Kubernetes checks pass.
 The Phase G full verify passes in 7:57, 27 seconds over the 7:30 runtime budget.
 T-308 states `CA-26` and `CA-27` in the constitution, adds `L-45`, `L-47`, `L-48` and `L-49`, since `L-46` was taken, narrows `L-4` to the drain and the proxy route, adds the calls between the clusters to `L-15` and the outbox to `L-31`, adds `KF-18` and the threat model's `TM-25`; lint, docs and the ID check pass.
-Next: T-309, the user docs.
+T-309 describes the routes, the outbox and its dead letters in the operations guide, with one diagram per route, the outbox relay, the direct route's fence and `OutboxEntryEntity` in the architecture guide, the outbox and route log lines and the fresh outbox counts of `R-SPI-93` in the reference, and the direct route and the proxy restart in the PRFAQ; the sandbox guide's two new walkthroughs ran as written on a fresh sandbox, which showed that on the direct route `OUTBOX_NOT_EMPTY` answers only after the handover's 10 seconds; lint, docs and the ID check pass.
+Next: T-310, then T-311.
 
 ## Phase A: investigations
 
@@ -234,8 +235,9 @@ Next: T-309, the user docs.
   Done when: `dev/ci.sh lint docs` and `CheckIds.java` pass.
   Prerequisites: T-307.
 
-- [ ] **T-309 The user docs.**
+- [x] **T-309 The user docs.**
   The operations guide, the architecture guide and the reference as `R-DOC-60` and the plan's list say; the sandbox guide's walkthrough of a dead letter before a cutover and of the direct route with its handover, using `dev/outbox.sh` and `dev/route.sh` (the rest of `R-SBX-28`); the release notes of 0.4.0.
+  Explain that an unplanned proxy restart does not lose direct batches in steady state with an empty proxy queue, while public traffic is interrupted; distinguish a handover or drain, where batches use the proxy again, and failed direct sends on Keycloak 26.6.
   Done when: `dev/ci.sh lint docs` passes, a review against the personas finds each limitation stated in full, and the walkthrough runs as written in the sandbox.
   Prerequisites: T-308.
 
