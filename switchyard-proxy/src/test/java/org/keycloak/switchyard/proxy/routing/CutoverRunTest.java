@@ -228,18 +228,14 @@ class CutoverRunTest {
     }
 
     @Test
-    void theClosingStepWaitsForTheOutboxThenRestoresTheChosenRoute() throws Exception {
+    void theClosingStepDoesNotWaitForTheOutboxAndRestoresTheChosenRoute() throws Exception {
         chooseDirect();
         var started = cutover("1s");
         nodes(CaptureRoute.PROXY);
         assertEquals(200, started.get(10, TimeUnit.SECONDS).statusCode());
         green.outbox = ",\"outbox\":{\"pending\":0,\"deadLetters\":1,\"oldestCreatedAt\":1}";
+        blue.outbox = ",\"outbox\":{\"pending\":1,\"deadLetters\":0,\"oldestCreatedAt\":1}";
 
-        await("the closing step").atMost(Duration.ofSeconds(10)).until(() -> modes.current().closing(cutoverRun.now()));
-        await("the closing step holds").during(Duration.ofMillis(500)).until(() -> modes.current().mode() == Mode.DRAINING_TO_GREEN
-                && blue.route.equals("proxy") && green.route.equals("proxy"));
-
-        green.outbox = EMPTY;
         await("the cutover finished").atMost(Duration.ofSeconds(10)).until(() -> modes.current().mode() == Mode.GREEN);
         await("the chosen route restored").atMost(Duration.ofSeconds(10)).until(() -> blue.route.equals("direct") && green.route.equals("direct"));
     }

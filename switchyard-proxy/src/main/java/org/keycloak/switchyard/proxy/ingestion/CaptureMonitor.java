@@ -109,7 +109,6 @@ public class CaptureMonitor {
     @PostConstruct
     public void start() {
         if (cutoverRun != null) {
-            cutoverRun.observeCaptures(this::observed);
             cutoverRun.observeCaptureRefresh(this::refreshReportsForCutover);
             cutoverRun.observeCapturePush(this::pushAll);
             if (nodeReports != null) {

@@ -30,7 +30,6 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.ResyncRequest;
 import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.common.Mode;
-import org.keycloak.switchyard.proxy.common.ObservedCapture;
 import org.keycloak.switchyard.proxy.common.QueuedBatch;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
@@ -127,7 +126,6 @@ public class CutoverRun {
     private volatile ForcedCutover forcedCutover;
     private volatile ClusterName entering;
     private volatile Duration entryLimit = ENTRY_LIMIT;
-    private volatile Function<ClusterName, ObservedCapture> captures = c -> null;
     private volatile Runnable refreshCaptures = () -> {
     };
     private volatile Runnable pushCaptures = () -> {
@@ -136,8 +134,6 @@ public class CutoverRun {
     private final Object switching = new Object();
     private volatile RouteSwitch routeSwitch = RouteSwitch.OFF;
     private volatile boolean routeChangeWaiting;
-    private boolean captureRefreshDone;
-    private long lastCaptureRefreshNanos;
     private ScheduledExecutorService ticker;
 
     void start(@Observes StartupEvent event) {
@@ -408,12 +404,7 @@ public class CutoverRun {
         return counters;
     }
 
-    /** Tells the closing step where to read the clusters' capture reports, which the capture monitor above this layer provides (R-PRX-112). */
-    public void observeCaptures(Function<ClusterName, ObservedCapture> source) {
-        captures = source;
-    }
-
-    /** Tells the closing step how to refresh the capture reports, without depending on the ingestion layer (R-PRX-113). */
+    /** Tells the entry checks how to refresh the capture reports, without depending on the ingestion layer (R-PRX-113). */
     public void observeCaptureRefresh(Runnable refresh) {
         refreshCaptures = refresh;
     }
@@ -433,10 +424,6 @@ public class CutoverRun {
         refreshCaptures.run();
     }
 
-    private boolean outboxNotEmpty() {
-        return Arrays.stream(ClusterName.values()).map(captures).anyMatch(o -> o != null && o.outboxNotEmpty());
-    }
-
     /** What the closing step waits for now, empty when it can switch (R-PRX-45). */
     List<StatusCode> waitingFor(StateStore.State state) {
         var waiting = new ArrayList<StatusCode>();
@@ -448,9 +435,6 @@ public class CutoverRun {
         TargetStats stats = store.stats(target);
         if (!state.forced() && stats.pending() + stats.inFlight() > 0) {
             waiting.add(StatusCode.PENDING_BATCHES);
-        }
-        if (outboxNotEmpty()) {
-            waiting.add(StatusCode.OUTBOX_NOT_EMPTY);
         }
         if (!readiness.isReady(target)) {
             waiting.add(StatusCode.NOT_READY);
@@ -483,14 +467,7 @@ public class CutoverRun {
         try {
             advanceRouteSwitch();
             if (!modes.current().closing(clock.instant())) {
-                captureRefreshDone = false;
                 return;
-            }
-            long now = System.nanoTime();
-            if (!captureRefreshDone || now - lastCaptureRefreshNanos >= config.readiness().interval().toNanos()) {
-                captureRefreshDone = true;
-                lastCaptureRefreshNanos = now;
-                refreshCaptures.run();
             }
             synchronized (stateChange) {
                 StateStore.State state = modes.current();

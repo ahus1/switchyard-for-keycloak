@@ -455,9 +455,10 @@ Then the request starts the drain: the proxy writes the draining mode and the en
 A new request for the same mode moves the deadline to its own drain time, so a drain time of `0s` ends the drain at once, and a request for the mode the switch left returns to it at once.
 A proxy that restarts during a drain resumes it with the stored deadline, or goes on to the closing step when the deadline has passed.
 
-When the deadline has passed, the closing step runs: the proxy sends nothing more to the drained-from cluster, not even a request with a marker for it, keeps the [hold](#the-hold), and waits until the requests in flight to the drained-from cluster have finished, the queue of the drained-to cluster is empty, and the outboxes of both clusters are empty, which it reads from both clusters' capture reports at that moment.
+When the deadline has passed, the closing step runs: the proxy sends nothing more to the drained-from cluster, not even a request with a marker for it, keeps the [hold](#the-hold), and waits until the requests in flight to the drained-from cluster have finished, and the queue of the drained-to cluster is empty.
 Then it switches to the new mode, and sends the chosen route to both clusters again.
-An outbox entry sent after the switch would carry the drained-from cluster's state over newer changes of the new one, which is why the cutover waits for the outboxes as well.
+An outbox entry sent after the switch would carry the drained-from cluster's state over newer changes of the new one, which is why the proxy refuses to start a cutover while an outbox holds an entry, and reads both clusters' capture reports at that moment.
+The closing step does not wait for an entry that arises during the drain, as a send that keeps failing would hold the switch for the outbox's retry time.
 The wait is safe because Keycloak answers a request only after the extension has dispatched the batches that the request created, so a request that has finished has its batches in the queue, and a queue that is empty has delivered them.
 The proxy counts the requests in flight per cluster, and counts a request at the moment it routes it, so no request reaches the drained-from cluster without being counted.
 

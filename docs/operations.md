@@ -796,7 +796,8 @@ If a batch was accepted more than 10 seconds before the request, or the queued b
 A second request while the first waits answers `409` as well.
 The closing step waits until the queue of the new cluster is empty; a batch that keeps failing ends that wait once it has failed for `switchyard.delivery.max-retry-time`, `5m` by default, counting only the time while the cluster is ready, and the proxy then drops it as failed, so resync it as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 It refuses a request for the mode it is in, one that would send regular traffic to a cluster that is not ready, and a request that starts a switch while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
-It also refuses a request that starts a switch while the [outbox](#the-outbox) of either cluster holds an entry, a dead letter included, with `OUTBOX_NOT_EMPTY`, the cluster and the number of entries, because an entry sent after the switch would overwrite newer changes of the new cluster with an older state; the closing step waits for the same.
+It also refuses a request that starts a switch while the [outbox](#the-outbox) of either cluster holds an entry, a dead letter included, with `OUTBOX_NOT_EMPTY`, the cluster and the number of entries, because an entry sent after the switch would overwrite newer changes of the new cluster with an older state.
+The closing step does not wait for an entry that arises after the drain started; the status and the alerts show it, and the next switch refuses until it is sent or removed.
 The proxy reads both outboxes' counts from the clusters when it checks, and uses the last counts a cluster reported only when it does not answer.
 
 The procedure:
@@ -837,7 +838,7 @@ The procedure:
 5. Wait until the drain ends.
    A new request for `GREEN` moves the end of the drain to its own drain time, so `"drain": "0s"` ends it at once.
    Most users finish a login within a few minutes; one that is still open afterwards starts again on `GREEN`.
-   After the drain, the proxy sends nothing more to `BLUE` and switches to `GREEN` as soon as the requests in flight to `BLUE` have finished, the batches queued for `GREEN` are delivered and the outbox of both clusters is empty; until then the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
+   After the drain, the proxy sends nothing more to `BLUE` and switches to `GREEN` as soon as the requests in flight to `BLUE` have finished and the batches queued for `GREEN` are delivered; until then the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
    When the switch ends, the nodes return to the route you chose.
 6. Watch `GREEN`.
    Changes on `GREEN` now flow to `BLUE`, so `BLUE` stays ready for a rollback.
@@ -1353,7 +1354,7 @@ After a direct send that got no answer, a node waits until the other cluster can
 The status shows each cluster's pending entries, dead letters and the age of the oldest entry under `targets.<cluster>.capture.outbox`, and the cluster's verdict is `ATTENTION` with `OUTBOX_PENDING` while it has pending entries, and `PROBLEM` with `OUTBOX_DEAD_LETTERS` while it has dead letters.
 The [metrics](#metrics) and the [alerts](#the-alerts) show the same.
 A pending entry is only delayed: it is sent once its destination is ready.
-The proxy refuses a switch with `OUTBOX_NOT_EMPTY`, and the closing step of a drain waits, while either outbox holds an entry, see [Cutover](#cutover).
+The proxy refuses a switch with `OUTBOX_NOT_EMPTY` while either outbox holds an entry, see [Cutover](#cutover); an entry that arises during a drain does not hold the closing step.
 
 A sign-out of all of a user's sessions that waits in the outbox can reach the other cluster after the user signed in again there, and then also ends the user's new sessions, so the user signs in again. <!-- L-46 -->
 It happens rarely: on the other cluster, when the race guard's lock was not taken in time, and on the cluster that made the sign-out, while the proxy drains.

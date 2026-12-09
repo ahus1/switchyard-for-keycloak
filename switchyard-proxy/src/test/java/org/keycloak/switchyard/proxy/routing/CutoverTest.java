@@ -826,27 +826,25 @@ class CutoverTest {
         }
     }
 
+    // R-PRX-112: entries that arise during the drain, pending or dead, do not extend the closing step
     @Test
-    void theClosingStepKeepsTheLastOutboxCountsWhenAClusterStopsAnswering() throws Exception {
-        setReady(true, true);
-        setMode(Mode.DRAINING_TO_GREEN);
-        try {
-            STUBS.get(ClusterName.BLUE).outbox = ",\"outbox\":{\"pending\":1,\"deadLetters\":0,\"oldestCreatedAt\":1}";
-            await(() -> captures.observed(ClusterName.BLUE).outboxNotEmpty());
-            STUBS.get(ClusterName.BLUE).ready = false;
-            await(() -> !captures.observed(ClusterName.BLUE).reachable());
-            AtomicInteger refreshes = new AtomicInteger();
-            cutoverRun.observeCaptureRefresh(refreshes::incrementAndGet);
-            assertTrue(modes.moveDrainDeadline(Mode.DRAINING_TO_GREEN, Instant.now().minusSeconds(1), "test", "test"));
-            await(() -> refreshes.get() > 0);
-
-            assertEquals(1, captures.observed(ClusterName.BLUE).outbox().pending());
-            assertTrue(cutoverRun.waitingFor(modes.current()).contains(StatusCode.OUTBOX_NOT_EMPTY));
-        } finally {
-            cutoverRun.observeCaptureRefresh(captures::refreshReportsForCutover);
-            STUBS.get(ClusterName.BLUE).outbox = "";
+    void theClosingStepDoesNotWaitForOutboxEntriesThatArisedDuringTheDrain() throws Exception {
+        for (String outbox : List.of(",\"outbox\":{\"pending\":1,\"deadLetters\":0,\"oldestCreatedAt\":1}",
+                ",\"outbox\":{\"pending\":0,\"deadLetters\":1,\"oldestCreatedAt\":1}")) {
             setReady(true, true);
             setMode(Mode.BLUE);
+            try {
+                assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
+                STUBS.get(ClusterName.BLUE).outbox = outbox;
+                await(() -> captures.observed(ClusterName.BLUE).outboxNotEmpty());
+                assertTrue(modes.moveDrainDeadline(Mode.DRAINING_TO_GREEN, Instant.now().minusSeconds(1), "test", "test"));
+                await(() -> modes.current().mode() == Mode.GREEN);
+                assertTrue(captures.observed(ClusterName.BLUE).outboxNotEmpty());
+            } finally {
+                STUBS.get(ClusterName.BLUE).outbox = "";
+                setReady(true, true);
+                setMode(Mode.BLUE);
+            }
         }
     }
 
