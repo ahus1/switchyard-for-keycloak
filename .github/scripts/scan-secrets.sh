@@ -24,6 +24,7 @@ case "$mode" in
     ;;
   image)
     tag=switchyard-scan:local
+    mkdir -p "$target/data" "$target/spill" # an artifact drops the empty directories
     docker build --quiet --tag "$tag" "$target" > /dev/null
     "${scan[@]}" image "${common[@]}" "$tag"
     ;;
