@@ -268,9 +268,22 @@ class DrainingIT {
             assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
             assertTrue(dropped.get("resync").toString().contains(user.id()), dropped.toString());
             assertTrue(proxy.logs().contains("Gave up delivering batch " + dropped.get("batchId").asText()), "the WARN line");
-            proxy.cutover("BLUE");
-            HttpResponse<String> resync = environment.blueNode().admin().send("POST", SharedEnvironment.REALM_PATH + "/switchyard/resync", dropped.get("resync").toString());
-            assertEquals(202, resync.statusCode(), resync.body());
+            if (E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0")) {
+                // R-DLV-20, R-PRX-112: the source keeps the dropped change in its outbox, and a cutover waits until it reaches the target.
+                String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
+                Await.until(Duration.ofSeconds(10), "BLUE's outbox entry for the dropped batch",
+                        () -> environment.blueNode().admin().get(outbox).get("pending").toString().contains(user.id()));
+                HttpResponse<String> refused = proxy.requestCutover("BLUE");
+                assertEquals(409, refused.statusCode(), refused.body());
+                assertTrue(refused.body().contains("OUTBOX_NOT_EMPTY"), refused.body());
+                releaseInDatabase(environment::queryGreenDatabase, "12", lock);
+                Await.until(Duration.ofSeconds(30), "BLUE's outbox empty", () -> environment.blueNode().admin().get(outbox).get("pending").isEmpty());
+                proxy.cutover("BLUE");
+            } else {
+                proxy.cutover("BLUE");
+                HttpResponse<String> resync = environment.blueNode().admin().send("POST", SharedEnvironment.REALM_PATH + "/switchyard/resync", dropped.get("resync").toString());
+                assertEquals(202, resync.statusCode(), resync.body());
+            }
         } finally {
             releaseInDatabase(environment::queryGreenDatabase, "12", lock);
             awaitDelivered();
