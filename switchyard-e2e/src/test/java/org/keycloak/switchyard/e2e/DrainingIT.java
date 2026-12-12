@@ -253,10 +253,17 @@ class DrainingIT {
         long failedBefore = proxy.status().get("targets").get("GREEN").get("failed").asLong();
 
         proxy.cutover("GREEN", Duration.ofMinutes(10));
+        boolean hasOutbox = E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0");
         CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
-                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "12");
+                "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "30.5");
+        CompletableFuture<String> sourceLock = null;
         try {
             environment.blueNode().admin().put(SharedEnvironment.REALM_PATH + "/users/" + user.id(), java.util.Map.of("firstName", "Dropped"));
+            if (hasOutbox) {
+                // Keep the relay from consuming the entry before the cutover refusal is observed.
+                sourceLock = holdInDatabase(environment::queryBlueDatabase,
+                        "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "30.6");
+            }
             Await.until(Duration.ofSeconds(10), "the batch queued for GREEN", () -> proxy.status().get("targets").get("GREEN").get("pending").asLong()
                     + proxy.status().get("targets").get("GREEN").get("inFlight").asLong() > 0);
 
@@ -272,7 +279,7 @@ class DrainingIT {
             assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
             assertTrue(dropped.get("resync").toString().contains(user.id()), dropped.toString());
             assertTrue(proxy.logs().contains("Gave up delivering batch " + dropped.get("batchId").asText()), "the WARN line");
-            if (E2eSettings.atLeast(E2eSettings.load().blueVersion(), "26.7.0")) {
+            if (hasOutbox) {
                 // R-DLV-20, R-PRX-112: the source keeps the dropped change in its outbox; the closing step did not wait for it, but a new cutover does.
                 String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
                 Await.until(Duration.ofSeconds(10), "BLUE's outbox entry for the dropped batch",
@@ -281,7 +288,9 @@ class DrainingIT {
                 HttpResponse<String> refused = proxy.requestCutover("BLUE");
                 assertEquals(409, refused.statusCode(), refused.body());
                 assertTrue(refused.body().contains("OUTBOX_NOT_EMPTY"), refused.body());
-                releaseInDatabase(environment::queryGreenDatabase, "12", lock);
+                releaseInDatabase(environment::queryBlueDatabase, "30.6", sourceLock);
+                sourceLock = null;
+                releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
                 Await.until(Duration.ofSeconds(30), "BLUE's outbox empty", () -> environment.blueNode().admin().get(outbox).get("pending").isEmpty());
                 proxy.cutover("BLUE");
             } else {
@@ -290,7 +299,10 @@ class DrainingIT {
                 assertEquals(202, resync.statusCode(), resync.body());
             }
         } finally {
-            releaseInDatabase(environment::queryGreenDatabase, "12", lock);
+            if (sourceLock != null) {
+                releaseInDatabase(environment::queryBlueDatabase, "30.6", sourceLock);
+            }
+            releaseInDatabase(environment::queryGreenDatabase, "30.5", lock);
             awaitDelivered();
             if (!"BLUE".equals(proxy.status().get("mode").asText())) {
                 proxy.cutover("BLUE");
