@@ -47,7 +47,9 @@ public final class CaptureBarrier {
         /** Recording stopped and the release is published. */
         RELEASED,
         /** Nothing is pending and the capture state is not {@code RECORDING}. */
-        IDLE
+        IDLE,
+        /** Recording stays on: the proxies named in {@code blockers} have not applied the return from a drain, and may still route by the drain (D-317). */
+        RETURN_PENDING
     }
 
     /**
@@ -145,7 +147,8 @@ public final class CaptureBarrier {
     }
 
     /**
-     * Requests that recording stops: a pending start that has not begun is cancelled; otherwise the capture state becomes {@code SLEEPING} while the freeze stays,
+     * Requests that recording stops: a pending start that has not begun is cancelled; otherwise, while a known proxy has not applied the return from a drain
+     * the request is refused with {@link Kind#RETURN_PENDING} and nothing changes; otherwise the capture state becomes {@code SLEEPING} while the freeze stays,
      * and the freeze is released once every cluster answered a push after the stop.
      */
     public Result requestStop(String by) {
@@ -159,6 +162,10 @@ public final class CaptureBarrier {
                 return status(state);
             }
             if (pending == null || pending.target() == CaptureState.RECORDING) {
+                List<String> stale = membership.returnPending();
+                if (!stale.isEmpty()) {
+                    return new Result(Kind.RETURN_PENDING, stale, store.current().controller().returnBarrier().version());
+                }
                 // persisted before the capture state changes, so a crash between the two keeps the freeze; it also ends a begun start
                 replace(new PendingCapture(CaptureState.SLEEPING, state.controller().desiredVersion(), clock.instant(), by), false);
             }

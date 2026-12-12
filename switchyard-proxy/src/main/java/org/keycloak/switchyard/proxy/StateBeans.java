@@ -9,6 +9,7 @@ import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
+import jakarta.inject.Singleton;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.proxy.common.Sequencer;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
@@ -18,6 +19,7 @@ import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.state.FileStateStore;
 import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** Wires the single-instance state seams and the clock as CDI beans (C-12). */
@@ -64,5 +66,12 @@ class StateBeans {
             LOG.error(e.getMessage());
             throw e;
         }
+    }
+
+    /** The one membership that registration, reports, the capture barrier and the cutover share, so none works from a view of its own (D-312). */
+    @Produces
+    @Singleton
+    ProxyMembership proxyMembership(StateStore store) {
+        return new ProxyMembership(store);
     }
 }

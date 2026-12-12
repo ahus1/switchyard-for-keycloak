@@ -26,7 +26,8 @@ T-333 prepares controller rules distribution and atomic proxy snapshots without 
 T-334 prepares proxy-local admission and request counts under one snapshot.
 T-335 prepares the controller hold and proxy caller without activating split roles.
 T-336 prepares the distributed capture freeze and pending capture orchestration.
-Next: T-337, controller cutover and return coordination.
+T-337 prepares controller cutover and return coordination; T-339 activates its closing and return seams and the capture orchestration.
+Next: T-338, status and metrics for both roles.
 
 ## Phase A: complete the specification
 
@@ -87,7 +88,7 @@ The phase ends with the existing default verify still green.
   Done when: `CaptureBarrierTest` covers a join during the barrier, unavailable member, cancellation racing start, restart, rules and freeze acknowledgements, and release warnings.
   Prerequisites: T-331 and T-333.
 
-- [ ] **T-337 The controller coordinates drain and return.**
+- [x] **T-337 The controller coordinates drain and return.**
   Split controller cutover coordination from local admission, accept only fresh closing-version counts, and persist the return-version barrier that prevents stopping recording while a known proxy is stale.
   A return ends drain protections immediately and an ended drain's hold call answers without a hold; direct-route handover retains its existing safety checks.
   Done when: `CutoverRunTest` and `RouteHandoverTest` cover joins, delayed zero counts, isolation, return, a fenced proxy, restart and the direct route.

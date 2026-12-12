@@ -34,6 +34,11 @@ public record ControllerState(long desiredVersion, PendingCapture pendingCapture
         this(desiredVersion, pendingCapture, returnBarrier, counterHighWater, sessionHighWater, members, 0);
     }
 
+    /** The same state at {@code version} with {@code barrier} as its return barrier, or none; everything else, the release version included, is kept. */
+    public ControllerState published(long version, ReturnBarrier barrier) {
+        return new ControllerState(version, pendingCapture, barrier, counterHighWater, sessionHighWater, members, releaseVersion);
+    }
+
     /** The number of prior incarnations that a member keeps. */
     public static final int MAX_PRIOR_INCARNATIONS = 16;
 

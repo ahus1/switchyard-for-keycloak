@@ -37,6 +37,7 @@ import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.state.LocalAdmission;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
@@ -85,6 +86,12 @@ public class CutoverRun {
     SwitchyardConfig config;
 
     @Inject
+    ProxyMembership membership;
+
+    @Inject
+    ControllerHold controllerHold;
+
+    @Inject
     Clock clock;
 
     /** Serializes the changes of state, so a disk write never blocks the event loop and two changes never interleave. */
@@ -127,6 +134,21 @@ public class CutoverRun {
         if (ticker != null) {
             ticker.shutdownNow();
         }
+    }
+
+    private CutoverCoordination coordination;
+
+    /** The controller's side of the cutover, which the controller role will own once the roles split (T-339); no proxy is a member before then. */
+    public synchronized CutoverCoordination coordination() {
+        if (coordination == null) {
+            coordination = new CutoverCoordination(modes, membership != null ? membership : new ProxyMembership(modes), cluster -> store.stats(cluster), cluster -> readiness.isReady(cluster),
+                    () -> {
+                        if (controllerHold != null) {
+                            controllerHold.releaseAll();
+                        }
+                    });
+        }
+        return coordination;
     }
 
     /** The lock of every change of state: a cutover, a capture change and a clearing of the timeline. */
@@ -392,20 +414,7 @@ public class CutoverRun {
 
     /** What the closing step waits for now, empty when it can switch (R-PRX-45). */
     List<StatusCode> waitingFor(StateStore.State state) {
-        var waiting = new ArrayList<StatusCode>();
-        ClusterName target = Routing.defaultCluster(state.mode());
-        ClusterName origin = target.peer();
-        if (inFlight(origin) > 0) {
-            waiting.add(StatusCode.REQUESTS_IN_FLIGHT);
-        }
-        TargetStats stats = store.stats(target);
-        if (!state.forced() && stats.pending() + stats.inFlight() > 0) {
-            waiting.add(StatusCode.PENDING_BATCHES);
-        }
-        if (!readiness.isReady(target)) {
-            waiting.add(StatusCode.NOT_READY);
-        }
-        return waiting;
+        return coordination().waitingFor(state, inFlight(Routing.defaultCluster(state.mode()).peer()), false);
     }
 
     /** The cutover in progress for the status, or {@code null} while the mode is {@code BLUE} or {@code GREEN}. */

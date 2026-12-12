@@ -9,7 +9,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,12 +28,14 @@ import org.keycloak.switchyard.proxy.common.BearerAuth;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.state.ControllerClient;
+import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * The controller's hold: it waits, event-driven, until no batch queued for a target names any of the keys, or the hold timeout passes (R-PRX-19, R-PRX-132, D-47).
  * A proxy asks over {@link #handle} and holds the request meanwhile; {@link RequestHold} also uses it in-process while one process runs both roles.
  * The limit of held requests per target is the proxy's alone: every proxy takes a slot before it calls and its waiters free it on release, timeout or disconnect,
  * so the controller has no cap that one proxy's holds could use up for another; a call is bounded by the proxy's hold timeout and its connection (D-314).
+ * Once the drain has ended, a call answers {@code NONE} at once, without a hold (R-PRX-140).
  * Neither keys nor the secret are logged.
  */
 @ApplicationScoped
@@ -66,7 +70,25 @@ public class ControllerHold {
     @Inject
     BearerAuth auth;
 
+    @Inject
+    StateStore modes;
+
     private final Map<ClusterName, AtomicInteger> current = new EnumMap<>(ClusterName.class);
+    private final Set<Hold> holding = ConcurrentHashMap.newKeySet();
+    /**
+     * Counts the ends of a drain; a hold carries the count it saw before it checked the drain.
+     * A release ends the holds of the count it ends, which includes one that registers late, and never one of the next drain (R-PRX-140).
+     */
+    private final AtomicLong returns = new AtomicLong();
+    /** Runs between a call's check of the drain and its registration; a test pauses the call here. */
+    volatile Runnable afterDrainCheck = () -> {
+    };
+    /** Runs after a hold registered and before it installs its timer and waiter; a test ends the drain here. */
+    volatile Runnable afterRegister = () -> {
+    };
+    /** Runs after a release counted the end of a drain and before it visits the holds; a test starts a hold of the next drain here. */
+    volatile Runnable duringRelease = () -> {
+    };
 
     public ControllerHold() {
         for (ClusterName name : ClusterName.values()) {
@@ -89,6 +111,10 @@ public class ControllerHold {
      * The wait never fails.
      */
     Wait start(ClusterName target, Set<String> keys, io.vertx.core.Context context, Future<Void> gone, int limit) {
+        return start(target, keys, context, gone, limit, returns.get());
+    }
+
+    private Wait start(ClusterName target, Set<String> keys, io.vertx.core.Context context, Future<Void> gone, int limit, long seenReturns) {
         Optional<CompletionStage<Void>> blocking = keys.isEmpty() ? Optional.empty() : store.blocking(target, keys);
         if (blocking.isEmpty()) {
             return new Wait(Outcome.NONE, null);
@@ -98,11 +124,30 @@ public class ControllerHold {
             c.decrementAndGet();
             return new Wait(Outcome.OVERFLOW, null);
         }
-        Hold hold = new Hold(target, keys, c, context);
-        hold.timer = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> hold.finish(true, false));
-        hold.waitFor(blocking.get());
+        Hold hold = new Hold(target, keys, c, context, seenReturns);
+        holding.add(hold);
+        afterRegister.run();
+        hold.begin(blocking.get());
         gone.onSuccess(v -> hold.cancel());
+        if (returns.get() > seenReturns) {
+            hold.release();
+        }
         return new Wait(null, hold.done.future());
+    }
+
+    /**
+     * Releases every held request now, without waiting for its batches or its timeout, as the drain's protection ends with a return (R-PRX-140).
+     * It ends only the holds of the drain that ended: one that began under an earlier count, wherever it is in its start, and not one of a drain that began since.
+     * A hold ends once, so one that already ended or ends meanwhile is unaffected; the release waits for nothing.
+     */
+    public void releaseAll() {
+        long ended = returns.getAndIncrement();
+        duringRelease.run();
+        for (Hold hold : holding) {
+            if (hold.epoch <= ended) {
+                hold.release();
+            }
+        }
     }
 
     /**
@@ -153,6 +198,11 @@ public class ControllerHold {
     }
 
     private Future<ControllerClient.Reply> answer(String body, Future<Void> gone) {
+        // a return or a finished cutover ends the drain's protection at once, also for a call that a proxy sent under the old mode
+        long seenReturns = returns.get();
+        if (!modes.current().mode().draining()) {
+            return Future.succeededFuture(answer(Outcome.NONE));
+        }
         ClusterName target;
         Set<String> keys = new HashSet<>();
         try {
@@ -171,7 +221,8 @@ public class ControllerHold {
         } catch (Exception e) {
             return Future.succeededFuture(new ControllerClient.Reply(400, ""));
         }
-        Wait started = start(target, keys, vertx.getOrCreateContext(), gone, Integer.MAX_VALUE);
+        afterDrainCheck.run();
+        Wait started = start(target, keys, vertx.getOrCreateContext(), gone, Integer.MAX_VALUE, seenReturns);
         Future<Outcome> outcome = started.immediate() != null ? Future.succeededFuture(started.immediate()) : started.done();
         return outcome.map(o -> answer(o == Outcome.CANCELLED ? Outcome.RELEASED : o));
     }
@@ -208,19 +259,33 @@ public class ControllerHold {
         private final Set<String> keys;
         private final AtomicInteger current;
         private final io.vertx.core.Context context;
+        final long epoch;
         final Promise<Outcome> done = Promise.promise();
-        long timer;
+        private long timer;
         private boolean finished;
         private Waiter waiter;
 
-        Hold(ClusterName target, Set<String> keys, AtomicInteger current, io.vertx.core.Context context) {
+        Hold(ClusterName target, Set<String> keys, AtomicInteger current, io.vertx.core.Context context, long epoch) {
             this.target = target;
             this.keys = keys;
             this.current = current;
             this.context = context;
+            this.epoch = epoch;
         }
 
-        void waitFor(CompletionStage<Void> stage) {
+        /** Installs the timer and the waiter unless the hold ended already; it and {@link #end} exclude each other, so nothing is installed after the end. */
+        synchronized void begin(CompletionStage<Void> stage) {
+            if (finished) {
+                return;
+            }
+            timer = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> finish(true, false));
+            waitFor(stage);
+        }
+
+        private synchronized void waitFor(CompletionStage<Void> stage) {
+            if (finished) {
+                return;
+            }
             Waiter next = new Waiter();
             waiter = next;
             next.action = () -> context.runOnContext(x -> next());
@@ -228,7 +293,7 @@ public class ControllerHold {
         }
 
         private void next() {
-            if (finished) {
+            if (isFinished()) {
                 return;
             }
             Optional<CompletionStage<Void>> blocking = store.blocking(target, keys);
@@ -239,22 +304,43 @@ public class ControllerHold {
             }
         }
 
+        private synchronized boolean isFinished() {
+            return finished;
+        }
+
         void cancel() {
             context.runOnContext(x -> finish(false, true));
         }
 
+        /** Ends the hold now and answers on its context, for a release from any thread. */
+        void release() {
+            Outcome outcome = end(false, false);
+            if (outcome != null) {
+                context.runOnContext(x -> done.complete(outcome));
+            }
+        }
+
         void finish(boolean expired, boolean cancelled) {
+            Outcome outcome = end(expired, cancelled);
+            if (outcome != null) {
+                done.complete(outcome);
+            }
+        }
+
+        /** The one transition to finished, which frees the slot, the timer and the waiter; {@code null} when the hold had ended already. */
+        private synchronized Outcome end(boolean expired, boolean cancelled) {
             if (finished) {
-                return;
+                return null;
             }
             finished = true;
+            holding.remove(this);
             if (waiter != null) {
                 waiter.cancel();
             }
             boolean timedOut = expired && store.blocking(target, keys).isPresent();
             vertx.cancelTimer(timer);
             current.decrementAndGet();
-            done.complete(cancelled ? Outcome.CANCELLED : timedOut ? Outcome.TIMEOUT : Outcome.RELEASED);
+            return cancelled ? Outcome.CANCELLED : timedOut ? Outcome.TIMEOUT : Outcome.RELEASED;
         }
     }
 }

@@ -32,6 +32,7 @@ import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.DeliveryOutcome;
 import org.keycloak.switchyard.proxy.common.BearerAuth;
 import org.keycloak.switchyard.proxy.common.ConfigTest;
+import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
@@ -40,6 +41,7 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.routing.ControllerHold.Outcome;
 import org.keycloak.switchyard.proxy.state.ControllerClient;
 import org.keycloak.switchyard.proxy.state.ControllerProtocol;
+import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 import org.keycloak.switchyard.proxy.state.LocalAdmission;
 
 // R-PRX-132 to R-PRX-135, R-PRX-19, plan "Cutover, hold and rollback"
@@ -66,6 +68,7 @@ class ControllerHoldTest {
         hold.config = config;
         hold.store = store;
         hold.auth = new BearerAuth(config.secret());
+        hold.modes = new InMemoryStateStore(Mode.DRAINING_TO_GREEN, Clock.systemUTC());
         return hold;
     }
 

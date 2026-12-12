@@ -70,4 +70,20 @@ class RouteHandoverTest {
         assertEquals(List.of("the capture report of cluster BLUE is not reachable, so its route and outbox are unknown"), unmet.routes());
         assertTrue(unmet.outboxes().isEmpty());
     }
+
+    @Test
+    void aReturnFromADrainDoesNotRelaxTheHandoverOfTheDirectRoute() {
+        // the return ends the drain's protections at once, but the nodes that chose direct still must show the proxy route before the next entry step
+        var direct = new NodeReport(ClusterName.BLUE, "b1", CaptureState.RECORDING, CaptureRoute.DIRECT, true, true, 1L, 1_000L, "kc", null, List.of(), null, 1L);
+        var nodes = Map.of(ClusterName.BLUE, List.of(new NodeReports.Entry(direct, Instant.EPOCH, 0, false)),
+                ClusterName.GREEN, List.of(node(ClusterName.GREEN, "g1", false)));
+
+        var unmet = unmet(nodes);
+
+        assertEquals(List.of("node b1 of cluster BLUE still reports the route direct"), unmet.routes());
+        assertEquals(List.of("node b1 of cluster BLUE still reports the route direct"),
+                RouteHandover.unmet(CaptureRoute.PROXY, true, RouteHandoverTest::proxy, nodes::get).routes());
+        assertTrue(RouteHandover.unmet(CaptureRoute.DIRECT, true, RouteHandoverTest::proxy, nodes::get).routes().stream()
+                .noneMatch(line -> line.contains("b1")), "the direct route is met by the node that reports it");
+    }
 }

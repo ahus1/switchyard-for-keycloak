@@ -275,6 +275,19 @@ public final class FileStateStore implements StateStore {
     }
 
     @Override
+    public synchronized boolean returnFromDrain(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
+        StateStore.requireReturn(Objects.requireNonNull(expected), Objects.requireNonNull(next));
+        State before = state;
+        if (before.mode() != expected) {
+            return false;
+        }
+        State after = before.withReturn(next, clock.instant(), source, by, counters);
+        write(after);
+        state = after;
+        return true;
+    }
+
+    @Override
     public synchronized boolean moveDrainDeadline(Mode expected, Instant deadline, String source, String by, Long forcedPending) {
         State before = state;
         if (before.mode() != Objects.requireNonNull(expected) || !before.mode().draining()) {
