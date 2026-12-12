@@ -12,6 +12,7 @@ The approved T-329 revision supplies complete replacement requirements for the c
 The approved hold-size revision bounds extracted keys and serialized calls and specifies the warning context.
 The approved proxy landing-page revision gives operators a role identification page on the proxy's management root.
 The approved admission-count revision permits a refused write to count until its refusal ends.
+The approved counter-reporting revision reports per-proxy samples, changes the status JSON to schema 2 and warns when preflight lacks a current sample.
 The capability files remain unchanged until the feature's last task.
 
 ## Versions and boundaries
@@ -91,7 +92,11 @@ Do not treat a hash alone as the rules or assume a reload has reached an isolate
 Keep the rule-change timeline, warning reset and counts required by `R-CFG-13`.
 
 The private authenticated protocol has counter issuance, registration, one long poll, graceful departure, operator fencing and a hold call under the controller's `/q/switchyard/` paths.
-The long poll carries the identity, incarnation, session, sample counter, applied version and in-flight counts per target; the controller responds immediately on a new version, otherwise within 10 seconds.
+The long poll carries the identity, incarnation, session, sample counter, applied version, in-flight counts and proxy-local counter sample; the controller responds immediately on a new version, otherwise within 10 seconds.
+The sample contains held requests, timeouts and overflows per target, refused writes per code with their recording-start time, and unknown-write counts per key since proxy start.
+Keep the existing bound of 1000 distinct unknown-write keys plus `other`, and the 200-character key limit; do not reduce the reported keys to a smaller list.
+Bound and validate the poll body while reading it, allowing the maximum validated rules text and all bounded counters together, including worst-case UTF-8 JSON escaping.
+Reject malformed or oversized reports without replacing an earlier valid sample or acknowledging their state.
 It includes a freshly calculated remaining drain time on every response, even without a new version.
 The proxy uses a monotonic local countdown from receipt; an update can extend a drain, including after its earlier countdown expired.
 The proxy has at most one poll in flight, reconnects after about one second during drain or closing, and otherwise backs off up to 10 seconds, with jitter.
@@ -143,6 +148,19 @@ The delayed proxy can continue serving its stale mode until repaired or fenced, 
 ### Observability and deployment
 
 `StatusResponse`, `Advice`, timeline and the page name the controller's desired state, pending capture, freeze progress, return barrier, membership, isolation and rule hashes.
+Retain the latest accepted counter sample in controller memory per current proxy incarnation, along with its controller receipt time; a new incarnation or controller restart has no sample until it reports.
+Reject delayed samples using the existing session and sample ordering, and never let a report without counts turn missing counts into zero.
+Mark an available sample `CURRENT` while its active proxy is connected, `STALE` after contact is lost or the proxy is closed or fenced, and `UNAVAILABLE` when no sample exists.
+Show receipt time and age for an available sample, and explain that even a connected proxy's sample can lag.
+Keep safely gone proxies' last available samples visible, but do not warn that preflight is incomplete merely because they are gone.
+
+The authenticated status JSON uses schema 2, removes `writes.refused` and `writes.since`, and shows each proxy's own sample and its availability without summing refused counts whose recording-start times differ.
+Preserve the bounded unknown keys and their counts for status and preflight; a missing sample is not an empty report.
+The controller page shows per-proxy refused and unknown totals and per-target hold counts with sample availability, without write paths, realms, keys or proxy identity details; it points to authenticated JSON for detail and keeps the existing page privacy and secret policy.
+Preflight warns for the unknown keys in available samples, and separately warns for every active proxy whose sample is unavailable or whose contact is lost, naming the proxy and giving the sample's age when available.
+This warning does not block preflight, and it does not claim that a current sample includes writes after it.
+Update every direct consumer of the removed fields, including `FreezeIT`, and document the schema migration, sample lag and the distinction between proxy-local metrics and controller samples.
+
 Role-specific metrics expose each proxy's last applied mode, freeze and connectivity, and a controller gauge counts disconnected known members without identity labels.
 Keep extension metrics on each Keycloak node, including capture and outbox state; none can report the inaccessible controller's queue.
 Update spans, dashboard queries and alerts with the same role ownership, including existing rules' Prometheus fixtures.
@@ -186,6 +204,10 @@ The Compose example and sandbox start both roles, and the test environment adds 
   Why: the freeze, routing and in-flight sample use one applied snapshot without holding a lock across the gate's asynchronous body read.
   Alternative rejected: check first and revalidate the snapshot before admission, which requires coordinating repeated asynchronous classification and its side effects.
   Revisit if conservative counts or slow request bodies materially delay drains.
+- **D-319** Report proxy-owned counters as ordered, per-incarnation poll samples and show their freshness instead of treating missing samples as zero.
+  Why: local counts have different lifetimes and can lag or be unavailable while a proxy is isolated.
+  Alternatives rejected: combining refusal counts across recording starts or adding a separate synchronous request for each status or preflight read.
+  Revisit if operators need durable or real-time cross-proxy accounting.
 
 ## Constitution amendment
 
@@ -213,7 +235,7 @@ Tests named for the new protocol are to be added; existing tests retain their co
 | `R-PRX-124`, `R-PRX-125`, `R-PRX-126`, `R-PRX-127`, `R-PRX-128`, `R-PRX-129`, `R-PRX-130` | New `ProxyMembershipTest` and `ProxyShutdownTest`: delay, in-flight requests and updates, authenticated fence, incarnation, reordered messages, restart and stale sessions |
 | `R-PRX-131`, `R-STA-35`, `R-STA-36`, `R-CAP-23`, `R-CAP-24` | New `ControllerClientTest` and `CaptureBarrierTest`: one poll, retry, timeout, freeze acknowledgements and release, pending and cancelled start, join and restart |
 | `R-PRX-132`, `R-PRX-133`, `R-PRX-134`, `R-PRX-135`, `R-PRX-19` | Existing `HoldTest`, `RequestHoldTest` and `FlowsIT`; new `ControllerHoldTest` and `ProxyHaIT`: UTF-8 key and serialized-call limits at and over the boundary, multibyte keys, partial omission, safe warning context and path templates, timeout, outage bypass and recovery |
-| `R-PRX-21`, `R-TRC-8` | `RequestHoldTest`, `ControllerHoldTest`, `HttpControllerTransportTest` and role-route tests: per-target overflow and counting, span completion and propagation, concurrent holds alongside one poll over HTTP/2 and HTTP/1.1 with and without TLS |
+| `R-PRX-21`, `R-PRX-22`, `R-TRC-8` | `RequestHoldTest`, `ControllerHoldTest`, `HttpControllerTransportTest`, `ProxyCountersTest`, `StatusTest` and `StatusPageTest`: per-proxy per-target hold counts and availability, overflow, span completion and propagation, concurrent holds alongside one poll over HTTP/2 and HTTP/1.1 with and without TLS |
 | `R-PRX-136`, `R-PRX-137`, `R-PRX-138`, `R-PRX-139`, `R-PRX-42`, `R-PRX-44` | Existing `CutoverTest` and `DrainingIT`; new `CutoverRunTest` and `ProxyHaIT`: expiry during isolation, moved deadline, fresh closing counts, joining and queue checks |
 | `R-PRX-140`, `R-PRX-10`, `R-PRX-11`, `R-DLV-8` | Existing `CutoverTest`, `DrainingIT`, `DeliveryTest`, `InMemoryEventStoreTest`, `IngestionTest` and `RouteRoutesTest`; new `CutoverRunTest`, `RouteHandoverTest` and `ProxyHaIT`: immediate return, stale proxy warning, sleep refusal, acknowledgement or fence, and direct-route handover |
 | `R-STA-37`, `R-DOC-61` | New `ProxyHaIT` and existing `FileStateStoreTest`: restart, lost queue and absent state; documentation review checks resync and external fencing |
@@ -227,7 +249,7 @@ Tests named for the new protocol are to be added; existing tests retain their co
 | `R-PRX-15`, `R-PRX-28`, `R-PRX-29`, `R-PRX-30`, `R-PRX-31`, `R-PRX-32`, `R-PRX-33`, `R-PRX-34`, `R-PRX-35`, `R-PRX-51`, `R-PRX-100` | Existing `FileStateStoreTest`, `StateFileTest`, `CaptureAdoptionTest`, `CaptureMonitorTest`, `CutoverTest`, `WriteGateTest` and `OperatingIT`; extend state tests for migration, membership, barriers and failed writes |
 | `R-PRX-49`, `R-PRX-50`, `R-PRX-52` | Existing `LifecycleTest`, `CaptureMonitorTest`, `FileStateStoreTest` and `ShutdownReportTest`; new `ProxyShutdownTest` and `RoleRoutesTest`: both roles, readiness, drain and warnings |
 | `R-ING-1`, `R-ING-2` | Existing `IngestionTest`: controller listener, sequence and outcomes; new `RoleRoutesTest` checks authentication and listener isolation |
-| `R-STA-1`, `R-STA-2`, `R-STA-16`, `R-STA-17`, `R-STA-18`, `R-STA-22` | Existing `StatusTest`, `StatusWritesTest`, `StatusPageTest`, `StateFileTest`, `FileStateStoreTest`, `LifecycleTest` and `OperatingIT`; extend status tests for roles and per-proxy counts |
+| `R-STA-1`, `R-STA-2`, `R-STA-16`, `R-STA-17`, `R-STA-18`, `R-STA-19`, `R-STA-22`, `R-PRE-12` | `ProxyCountersTest`, `ProxyMembershipTest`, `ControllerClientTest`, `RoleRoutesTest`, `StatusTest`, `StatusWritesTest`, `StatusPageTest`, `StatusPageSecretTest`, `PreflightTest` and `FreezeIT`: poll bounds with full rules and escaped keys, accepted and reordered samples, restart and replacement, availability and sample age, schema-2 migration, per-proxy totals and page privacy, unknown keys and incomplete preflight warnings for active but not safely gone proxies; retain `StateFileTest`, `FileStateStoreTest`, `LifecycleTest` and `OperatingIT` |
 | `R-PRX-72` | Existing spill and configuration tests, including `SpillStartTest`, and the image smoke test: controller-owned, separate spill and state directories |
 | `R-DOC-3`, `R-DOC-19`, `R-DOC-20`, `R-DOC-28`, `R-DOC-37`, `R-DOC-57`, `R-DOC-58` | `dev/ci.sh docs lint` and documentation review: TLS, safe rollout, state loss and operator recovery |
 | `R-MET-9`, `R-MET-13`, `R-MET-14`, `R-TRC-2`, `R-TRC-8` | Existing `ManagementMetricsTest`, `MetricsIT`, `StateMetricsTest`, `IngestionMetricsTest`, `RequestHoldTest`, `WriteGateTest` and `TracingIT`; new `ProxyMetricsTest` checks split ownership |

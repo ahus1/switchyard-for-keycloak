@@ -64,6 +64,7 @@ Capabilities: [State and status](../../capabilities/state-and-status.md), [Write
 
 - **R-PRX-117** THE controller SHALL distribute desired state to proxies by long polling, using an instance ID and the version each proxy has applied.
   EACH poll SHALL also report the proxy's in-flight request count per target; IF no state change is available, THE controller SHALL respond within 10 seconds so the proxy can report again (user decision).
+  EACH poll SHALL also report the proxy's local hold, refused-write and unknown-write counts (`R-PRX-21`, `R-PRX-22`, `R-STA-18`).
 - **R-PRX-118** WHEN a proxy receives desired state, THE proxy SHALL apply it before its next poll, which acknowledges the applied version.
 - **R-PRX-119** WHEN a desired-state change requires all proxies to apply it, THE controller SHALL wait for acknowledgements from every known proxy, including one that has just joined, or until an unresponsive proxy is safely gone (user input).
   A proxy's first configuration can become stale before it becomes ready; the controller considers the newer state applied only when that proxy reports it.
@@ -215,6 +216,11 @@ References to a replication route named `proxy` remain the name of that route, w
   WHEN the controller is known unreachable, the proxy bypasses the hold as `R-PRX-135` specifies.
   Oversized keys and hold calls follow `R-PRX-132`.
   The hold orders a request after batches queued before it; simultaneous changes to the same user or session can still diverge until another change or resync (`L-37`).
+- **R-PRX-21** (restated) IF the number of requests held for a target at a proxy reaches `switchyard.hold.max-requests`, 1000 by default, THEN THE proxy SHALL forward further requests without holding them and count them as `holdOverflows`.
+  The controller's status JSON and page SHALL show each proxy's last reported count per target, with its sample's availability (`R-STA-18`).
+  A held request that ends before its batch, because its hold timed out or its client disconnected, frees its slot at once, but leaves a small registration on the batch until the batch ends (`L-42`, `R-PRX-98`).
+- **R-PRX-22** (restated) EACH proxy SHALL count held requests and requests whose hold timed out per target cluster, as `held` and `holdTimeouts`.
+  THE controller's status JSON and page SHALL show each proxy's last reported counts per target, with their sample's availability (`R-STA-18`).
 - **R-PRX-42** (restated) WHEN a cutover enters the draining mode, THE controller SHALL end the drain through the closing step once the drain time has passed, `switchyard.drain.time`, 60 seconds by default.
   A request MAY name its own drain time, such as `"drain": "300s"`, and a new request for the same target during the drain or its closing step SHALL move the deadline to its own drain time from now, so `"drain": "0s"` ends the drain at once.
   THE status SHALL show the drain and the time left, the timeline records it, and the controller's state file keeps the deadline, so a restarted controller resumes the drain or goes on to the closing step if the deadline has passed (`D-173`).
@@ -258,6 +264,9 @@ References to a replication route named `proxy` remain the name of that route, w
 
 ### Freeze, ingestion and observability
 
+- **R-PRE-12** (restated) WHEN the preflight check runs and a proxy's last report contains unknown writes, THE controller SHALL warn, naming their keys, that Switchyard will refuse them while it records and that a rule opens or freezes them.
+  IF a known active proxy has not reported its counts or has lost contact, THEN THE preflight check SHALL warn that the unknown-write information is incomplete, identify that proxy and give the age of its last sample when available.
+  A report is a sample, not a guarantee that no unknown writes occurred after it.
 - **R-PRX-53** (restated) THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding; THE proxy SHALL forward every request that is not a write, also to an unknown endpoint, without a warning, as HTTP defines `GET`, `HEAD` and `OPTIONS` as safe.
   A rule matches the segments of the path without its query one by one: `{name}` matches any one segment, a trailing `**` matches any rest, also none, and every other segment matches itself, case-sensitive.
   The proxy SHALL classify with the same applied snapshot that selects and counts the request's target.
@@ -277,8 +286,13 @@ References to a replication route named `proxy` remain the name of that route, w
   IF the secret is missing or wrong, THEN THE controller SHALL respond `401` (`C-11`).
   It also shows the known proxies and their applied state as `R-STA-38` specifies.
 - **R-STA-2** (restated) WHEN the controller receives `GET /` on its regular HTTP port, THE controller SHALL respond with a minimal HTML page titled "Switchyard" that shows the desired mode, the desired capture state and, for each cluster, its URL, its readiness, its reported capture state, its number of pending batches, its nodes and its verdict, without the secret unless `R-STA-12` asks for it.
-- **R-STA-18** (restated) THE status JSON SHALL show the number of refused writes per code since Switchyard last woke, with the time of that wake, the keys of unknown writes with their counts since each proxy started, and the operator's rules in effect, with the file's path, its SHA-256 hash, the time it was loaded and its rules.
+- **R-STA-18** (restated) THE controller's status JSON SHALL show each known proxy's last reported refused-write counts per code since that proxy last applied recording, with the time its counts began, and its unknown-write keys and counts since that proxy started.
+  It SHALL identify each sample as current, stale or unavailable, and show when an available sample was received; a missing sample SHALL NOT be shown as zero.
+  The status JSON SHALL use schema version `2` and remove the former aggregate `writes.refused` and `writes.since` fields rather than combine counts with different start times (user decision).
+  It SHALL show the operator's rules in effect, with the file's path, its SHA-256 hash, the time it was loaded and its rules.
   It SHALL show each known proxy's applied rules and hash, including a warning while those differ from the desired rules (`R-CFG-20`, `R-STA-38`).
+- **R-STA-19** (restated) THE controller's status page SHALL show each known proxy's last reported totals of refused and unknown writes and whether its sample is current, stale or unavailable, and SHALL point to the status JSON for details.
+  It SHALL show no write paths, realms or keys.
 - **R-STA-16** (restated) THE controller SHALL keep a timeline of each change of mode and capture state with its time, the duration of each drain and the counters at each switch, in its state file and across sleeps and wakes, and the authenticated status JSON SHALL show it; it SHALL keep at most the latest 100 entries and show how many it dropped since the last clearing.
   The entries are of the kinds `MODE`, `CAPTURE`, `DEADLINE`, `CLOSING`, `REFUSED`, `CLEARED`, `RULES`, `START` and `STOP`; the requirements that add a kind say what it holds, such as `R-PRX-42`, `R-PRX-44`, `R-PRX-46`, `R-DLV-13`, `R-STA-21` and `R-STA-22`.
 - **R-STA-17** (restated) WHEN an operator clears the timeline through the controller's authenticated regular interface, `POST /q/switchyard/timeline/clear`, THE controller SHALL start a new timeline whose first entry records the clearing with the caller's address, and answer `200` with the new timeline; THE controller SHALL NOT clear the timeline on its own, also not at the start of a migration.

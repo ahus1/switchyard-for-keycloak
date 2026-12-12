@@ -109,15 +109,20 @@ The phase ends with the existing default verify still green.
   Move control and ingestion to the controller's internal regular listener, retain role metrics and health on management listeners, and ensure the proxy's public listener cannot expose control functions.
   Serve the proxy's version-free identification page on its management root without a secret, independently of controller contact (`R-STA-39`).
   Count a request before the freeze check under the same applied snapshot, including a write later refused, and release the count when the refusal ends (`R-PRX-53`, `D-318`).
+  Send the proxy's bounded hold, refusal and unknown-write counts with ordered polls, and retain each current incarnation's latest sample with its receipt time and availability (`D-319`).
+  Preserve all 1000 bounded unknown keys and `other`, and size and validate the poll body for those counts together with the largest rules report and worst-case JSON escaping.
+  Show per-proxy samples in schema-2 status JSON and per-proxy totals and per-target hold counts on the privacy-preserving status page, and warn in preflight when a known active proxy has no sample or has lost contact.
+  Update the removed `writes.refused` and `writes.since` fields' consumers, including `FreezeIT`, and document the new schema, sample freshness and counter ownership.
   Name the image's executable JAR `switchyard.jar` and the released JAR `switchyard-<version>.jar`.
   Done when: `RoleConfigTest` and `RoleRoutesTest` cover missing and invalid role, startup resources, listener ownership, the identification page and its headers, body limits, authentication and public refusals; role-routing tests cover a counted refusal, release, no hold or upstream call and a concurrent snapshot change; the image and release build use the new names.
+  `ProxyCountersTest`, `ProxyMembershipTest`, `ControllerClientTest`, `RoleRoutesTest`, `StatusTest`, `StatusWritesTest`, `StatusPageTest`, `StatusPageSecretTest` and `PreflightTest` cover maximum-sized escaped polls, the full bounded key set, sample ordering and replacement, restart, distinct recording-start times, availability and age, missing versus zero counts, schema-2 fields, per-proxy page totals and hold counts, privacy, and preflight warnings for active but not safely gone proxies.
   Prerequisites: T-338.
 
 - [ ] **T-340 The extension sends to the controller.**
   Replace `proxy-url` with `controller-url` in the extension's options, metadata, dispatch and node reports.
   An explicitly set old option, alone or with the new one, leaves the extension inactive without stopping Keycloak.
   Update the default test environment, sandbox and CI launchers to run one proxy and one controller with the required settings, so the existing end-to-end suite exercises the split.
-  Done when: extension `ConfigTest`, `NodeDepartureIT`, the existing capture and direct-route tests, and `SandboxIT` pass with real Keycloak; the old option is diagnosed.
+  Done when: extension `ConfigTest`, `NodeDepartureIT`, the existing capture and direct-route tests, the migrated `FreezeIT`, and `SandboxIT` pass with real Keycloak; the old option is diagnosed.
   Prerequisites: T-339.
 
 - [ ] **T-341 The examples deploy both roles.**
