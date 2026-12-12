@@ -20,7 +20,8 @@ Operator-visible changes update the next release notes in the same commit, and t
 The spec, plan, task list and T-329 requirement revision are accepted.
 The earlier decisions in `CA-28` are folded into the constitution.
 T-330 persists controller coordination state in format 3 and reads earlier formats.
-Next: T-331, membership ordering and fencing.
+T-331 orders membership and confirmed fencing behind the state seam.
+Next: T-332, versioned controller state and proxy polling.
 
 ## Phase A: complete the specification
 
@@ -43,7 +44,7 @@ The phase ends with the existing default verify still green.
   Done when: `FileStateStoreTest` and `StateFileTest` cover old-file migration, round trips, restart and failed writes without exposing uncommitted state.
   Prerequisites: T-329.
 
-- [ ] **T-331 Membership orders arrivals, departures and reports.**
+- [x] **T-331 Membership orders arrivals, departures and reports.**
   Add controller-side membership, incarnation and counter allocation, registration, closure and authenticated fencing behind the new state seam.
   Preserve members across restart, retain the bounded incarnation history, and reject delayed registration, departure, status and acknowledgement messages as the plan states.
   Done when: `ProxyMembershipTest` covers retries, conditional issuance, same-Pod restart, reordered messages, registration racing departure, write failure, new sessions after controller restart and external-fence confirmation.
