@@ -187,6 +187,55 @@ class CaptureMonitorTest {
         assertEquals(CaptureState.SLEEPING, states.current().capture());
     }
 
+    private Map<ClusterName, CaptureState> confirmed() throws Exception {
+        return monitor.pushAllConfirmed().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    @Order(6)
+    void aConfirmedPushAnswersOnlyAfterTheOlderQueuedRecordingPushWasApplied() throws Exception {
+        await(() -> monitor.observed(ClusterName.GREEN).reachable());
+        blue.posts.clear();
+        int arrived = blue.postsArrived.get();
+        blue.postHold = new java.util.concurrent.CompletableFuture<>();
+        states.setCapture(CaptureState.RECORDING, "test");
+        monitor.pushAll();
+        await(() -> blue.postsArrived.get() > arrived);
+        states.setCapture(CaptureState.SLEEPING, "test");
+
+        var confirmed = monitor.pushAllConfirmed().toCompletionStage().toCompletableFuture();
+        Awaitility.await("the stop push queues behind the held recording push").during(Duration.ofMillis(300)).until(() -> !confirmed.isDone());
+        assertEquals(CaptureState.SLEEPING, monitor.observed(ClusterName.BLUE).report().record().state(), "the older report says SLEEPING, which is no evidence");
+
+        blue.postHold.complete(null);
+        blue.postHold = java.util.concurrent.CompletableFuture.completedFuture(null);
+        Map<ClusterName, CaptureState> answers = confirmed.get(10, TimeUnit.SECONDS);
+
+        assertEquals(CaptureState.SLEEPING, answers.get(ClusterName.BLUE));
+        assertEquals(CaptureState.SLEEPING, answers.get(ClusterName.GREEN));
+        assertTrue(blue.posts.indexOf(CaptureState.RECORDING) < blue.posts.lastIndexOf(CaptureState.SLEEPING), blue.posts.toString());
+        assertEquals(CaptureState.SLEEPING, blue.state);
+    }
+
+    @Test
+    @Order(7)
+    void aConfirmedPushCarriesEachClustersOwnAnswerAndLeavesOutAClusterThatDoesNotAnswer() throws Exception {
+        blue.acceptsCapture = false;
+        blue.state = CaptureState.RECORDING;
+        states.setCapture(CaptureState.SLEEPING, "test");
+        Map<ClusterName, CaptureState> answers = confirmed();
+        assertEquals(CaptureState.RECORDING, answers.get(ClusterName.BLUE), "a cluster that did not store the state answers with its own");
+        assertEquals(CaptureState.SLEEPING, answers.get(ClusterName.GREEN));
+        blue.acceptsCapture = true;
+
+        green.stop();
+        await(() -> !monitor.observed(ClusterName.GREEN).reachable());
+        answers = confirmed();
+        assertEquals(CaptureState.SLEEPING, answers.get(ClusterName.BLUE));
+        assertFalse(answers.containsKey(ClusterName.GREEN), "an unreachable cluster, whose old report says SLEEPING, is no evidence");
+        green.start();
+    }
+
     private HttpResponse<String> capture(String state) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")

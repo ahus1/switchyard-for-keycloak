@@ -25,7 +25,8 @@ T-332 prepares versioned state and proxy polling without making them the live ro
 T-333 prepares controller rules distribution and atomic proxy snapshots without activating split roles.
 T-334 prepares proxy-local admission and request counts under one snapshot.
 T-335 prepares the controller hold and proxy caller without activating split roles.
-Next: T-336, the distributed capture freeze.
+T-336 prepares the distributed capture freeze and pending capture orchestration.
+Next: T-337, controller cutover and return coordination.
 
 ## Phase A: complete the specification
 
@@ -80,7 +81,7 @@ The phase ends with the existing default verify still green.
   Done when: `RequestHoldTest`, `ControllerHoldTest` and `HttpControllerTransportTest` cover byte boundaries, multibyte and partially omitted keys, warning context and safe paths, release, cancellation, overflow counting, tracing, protocol fallback, concurrent holds and poll, timeout, outage bypass, restart and recovery without token or key logging.
   Prerequisites: T-332.
 
-- [ ] **T-336 Capture waits for the distributed freeze.**
+- [x] **T-336 Capture waits for the distributed freeze.**
   Add the persisted pending start, freeze acknowledgement barrier, prompt pending response and cancellation, and resume the operation safely after controller restart.
   Serialize registration, barrier evaluation, cancellation and the first recording push; retain the existing capture checks and release only after recording stops.
   Done when: `CaptureBarrierTest` covers a join during the barrier, unavailable member, cancellation racing start, restart, rules and freeze acknowledgements, and release warnings.

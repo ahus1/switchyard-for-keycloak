@@ -317,6 +317,11 @@ public final class ProxyMembership {
         return new Result(Outcome.OK, current.applied);
     }
 
+    /** Runs {@code action} while no registration, departure, fence or report changes the membership, so a barrier decision and its transition see the same members. */
+    public synchronized <T> T serialized(java.util.function.Supplier<T> action) {
+        return action.get();
+    }
+
     /** The latest sample of the member's current polling session, or {@code null} while it has reported none since the session or controller process started. */
     public synchronized Sample latestSample(String instanceId) {
         Live l = live.get(instanceId);
@@ -375,7 +380,8 @@ public final class ProxyMembership {
     }
 
     private static ControllerState with(ControllerState before, long counterHighWater, long sessionHighWater, Map<String, Member> members) {
-        return new ControllerState(before.desiredVersion(), before.pendingCapture(), before.returnBarrier(), counterHighWater, sessionHighWater, members);
+        return new ControllerState(before.desiredVersion(), before.pendingCapture(), before.returnBarrier(), counterHighWater, sessionHighWater, members,
+                before.releaseVersion());
     }
 
     private static Key key(String instanceId, String incarnationId) {
