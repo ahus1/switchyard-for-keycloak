@@ -103,7 +103,3 @@ Ideas:
   Unknown: how much room the writer needs, as 018 measured stalls of up to 215 ms, a backlog of about 70 KB at the guide's example rate; whether a large window in memory helps a cluster that spills, as only `switchyard.delivery.concurrency` batches are in flight; and how long a cluster that does not spill should ride out an outage with its `switchyard.queue.memory-size`.
   Gauges of the largest bytes in memory and waiting for the writer per target, read in the sandbox's load runs and from early users, would give the numbers first; whether it becomes a feature of its own or a step of the queue's capability is open.
 - The public repository's ideas ([010](specs/010-public/spec.md)).
-
-## Not planned
-
-Rolling updates of the proxy and several proxy instances while Switchyard records; the proxy runs as a single instance then, and is replaced, or runs as several instances, only while Switchyard sleeps (`D-60`, `D-130`).
