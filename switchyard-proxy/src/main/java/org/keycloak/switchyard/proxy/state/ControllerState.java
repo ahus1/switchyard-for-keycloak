@@ -21,11 +21,18 @@ import org.keycloak.switchyard.common.CaptureState;
  * @param counterHighWater     the highest registration counter issued so far
  * @param sessionHighWater     the highest polling-session counter reserved so far; a new session starts above it
  * @param members              the members by instance ID, in order of first registration
+ * @param releaseVersion       the desired-state version that last released the write freeze, {@code 0} if none did; a known proxy that has not applied it may still
+ *                             enforce the freeze (R-STA-36), so it is kept across a restart
  */
 public record ControllerState(long desiredVersion, PendingCapture pendingCapture, ReturnBarrier returnBarrier, long counterHighWater,
-        long sessionHighWater, Map<String, Member> members) {
+        long sessionHighWater, Map<String, Member> members, long releaseVersion) {
 
-    public static final ControllerState EMPTY = new ControllerState(0, null, null, 0, 0, Map.of());
+    public static final ControllerState EMPTY = new ControllerState(0, null, null, 0, 0, Map.of(), 0);
+
+    public ControllerState(long desiredVersion, PendingCapture pendingCapture, ReturnBarrier returnBarrier, long counterHighWater, long sessionHighWater,
+            Map<String, Member> members) {
+        this(desiredVersion, pendingCapture, returnBarrier, counterHighWater, sessionHighWater, members, 0);
+    }
 
     /** The number of prior incarnations that a member keeps. */
     public static final int MAX_PRIOR_INCARNATIONS = 16;

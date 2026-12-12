@@ -170,7 +170,8 @@ public final class FileStateStore implements StateStore {
             }
         }
         return new ControllerState(requiredCount(node, "desiredVersion"), readPending(node.get("pendingCapture")), readBarrier(node.get("returnBarrier")),
-                requiredCount(node, "counterHighWater"), requiredCount(node, "sessionHighWater"), members);
+                requiredCount(node, "counterHighWater"), requiredCount(node, "sessionHighWater"), members,
+                node.has("releaseVersion") ? requiredCount(node, "releaseVersion") : 0);
     }
 
     private static ControllerState.PendingCapture readPending(JsonNode node) throws IOException {
@@ -387,6 +388,9 @@ public final class FileStateStore implements StateStore {
         node.put("desiredVersion", value.desiredVersion());
         node.put("counterHighWater", value.counterHighWater());
         node.put("sessionHighWater", value.sessionHighWater());
+        if (value.releaseVersion() > 0) {
+            node.put("releaseVersion", value.releaseVersion());
+        }
         if (value.pendingCapture() != null) {
             var p = node.putObject("pendingCapture");
             p.put("target", value.pendingCapture().target().name());

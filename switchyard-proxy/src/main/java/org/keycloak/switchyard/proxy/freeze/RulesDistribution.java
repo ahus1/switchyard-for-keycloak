@@ -37,6 +37,13 @@ public final class RulesDistribution {
         }
     }
 
+    /** The desired-state version at the last controller start or valid reload; every proxy must apply at least this version for the rules to be in force. */
+    public long rulesRevision() {
+        synchronized (file) {
+            return rulesRevision;
+        }
+    }
+
     /** Reads the version and rules together; the caller builds the other fields from that state. */
     public DesiredState desired(Function<StateStore.State, DesiredState> build) {
         synchronized (file) {
@@ -54,7 +61,7 @@ public final class RulesDistribution {
         while (true) {
             ControllerState before = store.current().controller();
             ControllerState next = new ControllerState(Math.addExact(before.desiredVersion(), 1), before.pendingCapture(), before.returnBarrier(),
-                    before.counterHighWater(), before.sessionHighWater(), before.members());
+                    before.counterHighWater(), before.sessionHighWater(), before.members(), before.releaseVersion());
             if (store.compareAndSetController(before, next)) {
                 return next.desiredVersion();
             }

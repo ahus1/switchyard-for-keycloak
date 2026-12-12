@@ -176,13 +176,38 @@ public class CaptureMonitor {
 
     /** Sends the desired capture state to both clusters at once and completes when both have answered or failed; it never fails. */
     public Future<Void> pushAll() {
-        return Future.all(Arrays.stream(ClusterName.values()).map(name -> {
+        return Future.all(startPushes()).<Void>mapEmpty();
+    }
+
+    /**
+     * Starts the same push as {@link #pushAll} and completes with the capture state that each cluster answered this very exchange with; a cluster that did not answer
+     * is absent, so an older report or a failed exchange is not evidence of its state.
+     * The exchanges with one cluster are queued, so the answer also follows every write queued before the push.
+     * It never fails, and holds no lock while it waits.
+     */
+    public Future<Map<ClusterName, CaptureState>> pushAllConfirmed() {
+        List<Future<CaptureReport>> started = startPushes();
+        return Future.all(started).map(all -> {
+            Map<ClusterName, CaptureState> answered = new EnumMap<>(ClusterName.class);
+            ClusterName[] names = ClusterName.values();
+            for (int i = 0; i < names.length; i++) {
+                CaptureReport report = started.get(i).result();
+                if (report != null) {
+                    answered.put(names[i], report.record().state());
+                }
+            }
+            return answered;
+        });
+    }
+
+    private List<Future<CaptureReport>> startPushes() {
+        return Arrays.stream(ClusterName.values()).map(name -> {
             Cluster cluster = clusters.get(name);
             synchronized (cluster) {
                 cluster.backingOff = false;
             }
             return exchange(name, states.current().capture());
-        }).toList()).<Void>mapEmpty();
+        }).toList();
     }
 
     private void tick(ClusterName name) {
@@ -242,16 +267,17 @@ public class CaptureMonitor {
      * The exchanges with one cluster run one after the other, and each takes the route in use when it starts, so an older write that
      * is on its way cannot apply the chosen route after the handover wrote {@code proxy} (R-PRX-111).
      */
-    private Future<Void> exchange(ClusterName name, CaptureState push) {
+    private Future<CaptureReport> exchange(ClusterName name, CaptureState push) {
         Cluster cluster = clusters.get(name);
         synchronized (cluster) {
-            Future<Void> queued = cluster.tail.transform(previous -> send(name, push));
-            cluster.tail = queued;
+            Future<CaptureReport> queued = cluster.tail.transform(previous -> send(name, push));
+            cluster.tail = queued.<Void>mapEmpty();
             return queued;
         }
     }
 
-    private Future<Void> send(ClusterName name, CaptureState push) {
+    /** Completes with the report that answered, or {@code null} when the exchange failed. */
+    private Future<CaptureReport> send(ClusterName name, CaptureState push) {
         Cluster cluster = clusters.get(name);
         String url = config.clusters().of(name).url().toString().replaceAll("/+$", "") + PATH;
         HttpRequest<Buffer> request = push == null ? client.getAbs(url) : client.postAbs(url);
@@ -313,7 +339,7 @@ public class CaptureMonitor {
                     }
                 }
             }
-            return Future.succeededFuture();
+            return Future.succeededFuture(answered ? report : null);
         });
     }
 
