@@ -7,7 +7,8 @@ It runs a minimal deployment of Switchyard with Docker Compose or Podman Compose
 
 - one PostgreSQL server with a database for each cluster, `blue` and `green`,
 - `BLUE` and `GREEN` Keycloak, one node each, with the Switchyard extension,
-- the Switchyard proxy, with TLS on its public port 8443 and on its management port 9000,
+- the Switchyard proxy, with TLS on its public port 8443,
+- the Switchyard controller from the same image, which keeps the mode and the state, and serves you, the extension and the proxy with TLS on its port 8443, published as 9443,
 - a realm `demo` with one client and one test user, and a minimal theme that shows which cluster serves the account console.
 
 The ports are published on `127.0.0.1` only, and the passwords you type in a browser are fixed: `admin` with the password `admin` for the admin console, and `test` with the password `password` for the realm `demo`.
@@ -18,7 +19,7 @@ Don't expose the example to a network, and don't reuse its settings in productio
 
 You need Docker Compose v2 or Podman Compose, and nothing else.
 
-1. Download and unpack the ZIP of the latest [release](https://github.com/ahus1/switchyard-for-keycloak/releases), which holds this example with the extension and points to the published proxy image of the same release.
+1. Download and unpack the ZIP of the latest [release](https://github.com/ahus1/switchyard-for-keycloak/releases), which holds this example with the extension and points to the published image of the same release, which runs the proxy and the controller.
    Download it from the release page, or with the GitHub CLI:
 
    ```shell
@@ -36,8 +37,8 @@ You need Docker Compose v2 or Podman Compose, and nothing else.
    docker compose up -d
    ```
 
-   The first command deletes the containers, the databases and the proxy's state of an earlier run, and does nothing on a first run.
-   The second builds every image again, as `docker compose up` would reuse an image of an earlier run even when the extension or the proxy has changed since; this takes a few minutes.
+   The first command deletes the containers, the databases and the controller's state of an earlier run, and does nothing on a first run.
+   The second builds every image again, as `docker compose up` would reuse an image of an earlier run even when the extension or Switchyard has changed since; this takes a few minutes.
    With Podman, use `podman compose` instead of `docker compose`, whether it calls `docker-compose` or `podman-compose`.
    If `podman compose` calls `docker-compose` and stops with "failed to connect to the docker API", start Podman's API socket once with `systemctl --user enable --now podman.socket`.
    The commands name the profile of each service that `up` does not start (`green`, `setup` and `clone`), so they work with both `docker compose` and `podman compose`.
@@ -49,24 +50,24 @@ The `setup` service creates a certificate authority, the certificates and the se
 `docker compose --profile setup run --rm setup --force` starts over; run `docker compose --profile green down -v` before, because the databases hold the old secrets.
 
 Keycloak needs a minute to start.
-Check that both the proxy and `BLUE` are ready:
+Check that the controller, the proxy and `BLUE` are ready:
 
 ```shell
 bin/status.sh
 ```
 
-`targets.BLUE.ready` is `true` once Keycloak runs.
-The management interface also serves a status page for a browser at <https://switchyard.localhost:9000/>, which needs no secret.
+`targets.BLUE.ready` is `true` once Keycloak runs, and `controller.proxies` lists the proxy as `ACTIVE` and `CONNECTED` once it applied the controller's first state.
+The controller also serves a status page for a browser at <https://localhost:9443/>, which needs no secret; the proxy has no status page, and a request for a path under `/q/switchyard/` on its public port goes to the cluster.
 
-Stop the example with `docker compose --profile green down`; add `-v` to delete the databases and the proxy's state as well.
+Stop the example with `docker compose --profile green down`; add `-v` to delete the databases and the controller's state as well.
 To start over, run step 2 again.
 
 <!-- checkout-only:start -->
 ## Developer mode
 
-In a checkout, the example builds the extension and the proxy from the checkout, so you can try a change, or a commit that has no release.
+In a checkout, the example builds the extension and Switchyard from the checkout, so you can try a change, or a commit that has no release.
 It needs Java 21 or later and the same Docker or Podman; the Maven wrapper brings Maven.
-In a checkout, `compose.yaml` builds the Keycloak images with the extension from `switchyard-spi/target/` and the proxy image from `switchyard-proxy/target/image/`; the ZIP's `compose.yaml` takes the published proxy image of its release instead.
+In a checkout, `compose.yaml` builds the Keycloak images with the extension from `switchyard-spi/target/` and the image of both roles from `switchyard-proxy/target/image/`; the ZIP's `compose.yaml` takes the published image of its release instead.
 
 From the repository root:
 
@@ -81,7 +82,7 @@ docker compose up -d
 
 After a change, build again and run `docker compose up -d --build`; after a change to `setup/`, run `docker compose --profile setup run --rm --build setup --force`; to replace only `GREEN`, see [Rebuild GREEN](#rebuild-green).
 If the JAR of the extension is missing, the build of the Keycloak images fails with a message that names the Maven command above.
-The proxy and the extension always come from the same release or the same commit.
+The proxy, the controller and the extension always come from the same release or the same commit.
 <!-- checkout-only:end -->
 
 ## Choose the versions and the realm
@@ -112,38 +113,45 @@ The theme sets the logo of the account console to the colour and the name of the
 |---|---|---|
 | `--hostname` (`KC_HOSTNAME`) | `https://switchyard.localhost:8443` | The same on both clusters, and the proxy's public URL: tokens carry it as their issuer, so a token from one cluster is valid on the other only with the same one. |
 | `--proxy-headers` | `forwarded` | The proxy sends a `Forwarded` header, which Keycloak trusts to build its URLs; it must match the proxy's `switchyard.proxy-headers`, whose default is `forwarded`. |
-| `--https-certificate-file` and `--https-certificate-key-file` | `kc-blue.pem` and `kc-green.pem`, with their keys | The certificate of each cluster names the host that the proxy calls, `kc-blue` or `kc-green`, and the proxy trusts its authority. |
-| `--truststore-paths` | `ca.pem` | The extension calls the proxy's management port over TLS, so Keycloak has to trust the authority that signed the proxy's certificate. |
-| `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN` | The name of the cluster; the proxy uses it to route batches to the other cluster. |
-| `--spi-events-listener--switchyard--proxy-url` | `https://proxy:9000` | The base URL of the proxy's management interface, which the extension calls. The host has to be in the proxy's certificate. |
+| `--https-certificate-file` and `--https-certificate-key-file` | `kc-blue.pem` and `kc-green.pem`, with their keys | The certificate of each cluster names the host that the proxy and the controller call, `kc-blue` or `kc-green`, and both trust its authority. |
+| `--truststore-paths` | `ca.pem` | The extension calls the controller over TLS, so Keycloak has to trust the authority that signed the controller's certificate. |
+| `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN` | The name of the cluster; the controller uses it to route batches to the other cluster. |
+| `--spi-events-listener--switchyard--controller-url` | `https://controller:8443` | The base URL of the controller's regular port, which the extension calls. The host has to be in the controller's certificate. |
 | `--spi-events-listener--switchyard--peer-url` | `https://kc-green:8443` on `BLUE`, `https://kc-blue:8443` on `GREEN` | The other cluster's base URL, which each cluster uses to check that it reaches the other and, once you choose the direct route, to send changes to it. The example's certificates name `kc-blue` and `kc-green`, and the shared authority in `--truststore-paths` lets each cluster trust the other's certificate. In your own deployment, use an endpoint of the other cluster that reaches its ready nodes, over TLS, with a certificate the cluster trusts. |
-| `--spi-events-listener--switchyard--secret` | the generated secret | The same as the proxy's `SWITCHYARD_SECRET` and on both clusters, because the calls between the components carry it as a bearer token. |
-| `--spi-events-listener--switchyard--encryption-key` | the generated key | The same on both clusters, and unknown to the proxy, which only carries the encrypted bodies. |
+| `--spi-events-listener--switchyard--secret` | the generated secret | The same as the `SWITCHYARD_SECRET` of the proxy and the controller and on both clusters, because the calls between the components carry it as a bearer token. |
+| `--spi-events-listener--switchyard--encryption-key` | the generated key | The same on both clusters, and unknown to the proxy and the controller, which only carry the encrypted bodies. |
 | `--db`, `--health-enabled`, `--metrics-enabled` | `postgres`, `true`, `true` | Build options, set in the Dockerfile. |
 
 The peer URL makes the direct route available but does not choose it: the proxy route stays in use until you choose `direct`, for example with `bin/route.sh direct` or a `POST` of `{"route":"direct"}` to `/q/switchyard/route`, and `bin/route.sh proxy` returns to it.
-The services do not wait for their peer: `BLUE` starts before `GREEN`, so its peer check fails, and the proxy refuses the direct route with `ROUTE_NOT_READY`, until `GREEN` runs and each node has reported again.
+The services do not wait for their peer: `BLUE` starts before `GREEN`, so its peer check fails, and the controller refuses the direct route with `ROUTE_NOT_READY`, until `GREEN` runs and each node has reported again.
 
-The [reference](../../docs/reference.md) lists every option of the extension and the proxy.
+The [reference](../../docs/reference.md) lists every option of the extension, the proxy and the controller.
 
-### The proxy
+### The proxy and the controller
+
+Both run the same image; `SWITCHYARD_ROLE` selects the role, and there is no default.
 
 | Option | Value | Must match, and why |
 |---|---|---|
-| `SWITCHYARD_SECRET` | the generated secret | The same as the extension's `secret`; a different one makes every call answer `401`. |
-| `SWITCHYARD_CLUSTERS_BLUE_URL`, `SWITCHYARD_CLUSTERS_GREEN_URL` | `https://kc-blue:8443`, `https://kc-green:8443` | Each cluster's URL for the proxy, which it uses to forward requests, to read the capture state and to deliver batches. |
-| `SWITCHYARD_INITIAL_MODE` | `BLUE` | The mode of a first start; the proxy keeps its mode in a state file on a volume after that. |
-| `QUARKUS_HTTP_SSL_CERTIFICATE_FILES` and `…_KEY_FILES` | `proxy.pem` with its key | The certificate of the public port, valid for `switchyard.localhost`, which the browser checks. |
-| `QUARKUS_HTTP_INSECURE_REQUESTS` | `disabled` | The proxy answers on HTTPS only. |
-| `QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES` and `…_KEY_FILES` | `proxy.pem` with its key | The certificate of the management port, valid for `proxy`, the host in the extension's ingestion URL. |
-| `JAVA_TOOL_OPTIONS` | `-Djavax.net.ssl.trustStore=/certs/truststore.p12 …` | The trust store of the whole JVM, with the generated authority, so the proxy trusts the certificates of the clusters. |
+| `SWITCHYARD_ROLE` | `controller` or `proxy` | One controller keeps the mode, the queue and the state file; each proxy serves the public port and takes its mode, capture state and rules from the controller. |
+| `SWITCHYARD_SECRET` | the generated secret | The same as the extension's `secret`, on the proxy and on the controller; a different one makes every call answer `401`. |
+| `SWITCHYARD_CONTROLLER_URL` | `https://controller:8443` | Proxy only: the controller's URL for the proxy, which the controller's certificate has to name. |
+| `SWITCHYARD_INSTANCE_ID` | `proxy` | Proxy only: the name that identifies the proxy to the controller. It is unique among the proxies and stable across restarts; give each further proxy its own. |
+| `SWITCHYARD_CLUSTERS_BLUE_URL`, `SWITCHYARD_CLUSTERS_GREEN_URL` | `https://kc-blue:8443`, `https://kc-green:8443` | Each cluster's URL, which the proxy uses to forward requests and the controller to read the capture state and to deliver batches. |
+| `SWITCHYARD_INITIAL_MODE` | `BLUE` | Controller only: the mode of a first start; the controller keeps its mode in a state file on a volume after that. |
+| `QUARKUS_HTTP_SSL_CERTIFICATE_FILES` and `…_KEY_FILES` | `proxy.pem` or `controller.pem`, with its key | The certificate of the regular port: the proxy's public port, valid for `switchyard.localhost`, which the browser checks, and the controller's port, valid for `controller` and `localhost`. |
+| `QUARKUS_HTTP_INSECURE_REQUESTS` | `disabled` | Both answer on HTTPS only. |
+| `QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES` and `…_KEY_FILES` | the same certificate and key | The certificate of the management port with the health checks and the metrics. |
+| `JAVA_TOOL_OPTIONS` | `-Djavax.net.ssl.trustStore=/certs/truststore.p12 …` | The trust store of the whole JVM, with the generated authority, so the proxy trusts the certificates of the clusters and the controller, and the controller trusts those of the clusters. |
 
-The proxy's image has no shell and its entry point does not read `JAVA_OPTS`, so the example passes the trust store through `JAVA_TOOL_OPTIONS`, which every JVM reads.
+The image has no shell and its entry point does not read `JAVA_OPTS`, so the example passes the trust store through `JAVA_TOOL_OPTIONS`, which every JVM reads.
+The controller's port 8443 serves the operator endpoints, the extension and the proxies, so the example publishes it on `127.0.0.1:9443` only; don't expose that port beyond your operators.
+Start another proxy by adding a service like `proxy` with its own `SWITCHYARD_INSTANCE_ID`; it serves once it applied the controller's first state.
 
 ### The secrets, the key and the URLs
 
-`.generated/keycloak.env`, `.generated/proxy.env` and `.generated/postgres.env` hold the generated values under the variable names that each service reads with `env_file`, and each file holds only what its service needs.
-The proxy never gets the encryption key: it only queues the encrypted bodies of the batches and cannot read them, so a compromised proxy still does not expose the replicated data.
+`.generated/keycloak.env`, `.generated/proxy.env`, `.generated/controller.env` and `.generated/postgres.env` hold the generated values under the variable names that each service reads with `env_file`, and each file holds only what its service needs.
+Neither the proxy nor the controller gets the encryption key: they only carry the encrypted bodies of the batches and cannot read them, so a compromised proxy or controller still does not expose the replicated data.
 Only the Keycloak nodes hold the key.
 `.generated/sandbox.env` holds the same for the helper scripts in `bin/` and the smoke test, with the URLs and the path of the authority.
 
@@ -153,42 +161,42 @@ Only the Keycloak nodes hold the key.
 | The encryption key, a base64 256-bit key | `ENCRYPTION_KEY` in `.generated/sandbox.env` |
 | The client secret of the client `demo-app` | `CLIENT_SECRET` in `.generated/sandbox.env` |
 | The public URL, which users and the `--hostname` use | `https://switchyard.localhost:8443` |
-| The proxy's management URL, for you: status, capture and cutover | `https://switchyard.localhost:9000` |
-| The proxy's URL for the extension | `https://proxy:9000`, inside the Compose network only |
-| Each cluster's URL for the proxy | `https://kc-blue:8443` and `https://kc-green:8443`, inside the Compose network only |
+| The controller's URL, for you: status, capture and cutover | `https://switchyard.localhost:9443` |
+| The controller's URL for the extension and the proxy | `https://controller:8443`, inside the Compose network only |
+| Each cluster's URL for the proxy and the controller | `https://kc-blue:8443` and `https://kc-green:8443`, inside the Compose network only |
 
 ### Verify the setup
 
-- The certificate of the management port, and that it chains to the generated authority:
+- The certificate of the controller's port, and that it chains to the generated authority:
 
   ```shell
-  echo | openssl s_client -connect localhost:9000 -servername switchyard.localhost -CAfile .generated/certs/ca.pem 2>&1 | grep 'Verification'
+  echo | openssl s_client -connect localhost:9443 -servername localhost -CAfile .generated/certs/ca.pem 2>&1 | grep 'Verification'
   ```
 
   The answer is `Verification: OK`.
-- The status JSON, shown in the quick start: for each running cluster `ready` is `true`, `keycloakVersion` is the version you chose, `switchyardVersion` equals `proxyVersion`, and `failed` is `0`.
-- The capture report of a cluster, which the proxy reads and which is only reachable inside the network: `targets.<cluster>.capture` in the status JSON shows `reachable`, the `state` and whether it is `stored`.
+- The status JSON, shown in the quick start: for each running cluster `ready` is `true`, `keycloakVersion` is the version you chose, `switchyardVersion` equals `proxyVersion`, `failed` is `0`, and `controller.proxies` shows the proxy `ACTIVE` and `CONNECTED`.
+- The capture report of a cluster, which the controller reads and which is only reachable inside the network: `targets.<cluster>.capture` in the status JSON shows `reachable`, the `state` and whether it is `stored`.
 - A login whose session the other cluster receives, which the walkthrough shows: after the switch, you are still logged in to the account console, and the smoke test refreshes a token from before it.
 
 ### First-run errors
 
 | What you see | Cause and fix |
 |---|---|
-| The status shows a cluster `ready: false`, or a switch is refused with a reason that says the capture endpoint answers `401`. | The extension and the proxy have different secrets. Run `setup --force` and `docker compose --profile green down -v`, or set the same secret on both. |
-| The same, with `capture` not `reachable` and no `401`; or the extension's log shows a failed TLS handshake when it calls the proxy; or the proxy's debug log shows an `SSLHandshakeException`. | A side does not trust the authority that signed the other's certificate: check `JAVA_TOOL_OPTIONS` of the proxy and `--truststore-paths` of Keycloak, and that the certificate names the host in the URL. |
-| A batch is `failed` in the status, with `failedBatches` showing a reason the receiving cluster gave with `422`. | The clusters have different encryption keys. The proxy cannot tell, and the receiving cluster cannot decrypt the batch and rejects it. Give both the same key, and resync. |
+| The status shows a cluster `ready: false`, or a switch is refused with a reason that says the capture endpoint answers `401`. | The extension, the proxy and the controller have different secrets. Run `setup --force` and `docker compose --profile green down -v`, or set the same secret on both. |
+| The same, with `capture` not `reachable` and no `401`; or the extension's log shows a failed TLS handshake when it calls the controller; or the proxy's or controller's debug log shows an `SSLHandshakeException`. | A side does not trust the authority that signed the other's certificate: check `JAVA_TOOL_OPTIONS` of the proxy and the controller and `--truststore-paths` of Keycloak, and that the certificate names the host in the URL. |
+| A batch is `failed` in the status, with `failedBatches` showing a reason the receiving cluster gave with `422`. | The clusters have different encryption keys. The controller cannot tell, and the receiving cluster cannot decrypt the batch and rejects it. Give both the same key, and resync. |
 | The browser shows a warning. | The browser does not know the generated authority. Accept it for this example, or import `.generated/certs/ca.pem` into your browser or your system. |
 | `switchyard.localhost` does not resolve. | Most systems resolve `*.localhost` to the loopback interface; if yours does not, add `127.0.0.1 switchyard.localhost` to your hosts file. |
 
 ## Walkthrough: an upgrade and a rollback
 
 The walkthrough follows the [checklist of the operations guide](../../docs/operations.md#checklist), in the browser and with the helper scripts in `bin/`, run from this directory: `status.sh`, `preflight.sh`, `wake.sh`, `cutover.sh`, `sleep.sh`, `capture.sh` and `purge.sh`.
-Each script finds the example's settings in `.generated/sandbox.env` and prints the `curl` request it sends to the proxy's management API, with the secret as `$SWITCHYARD_SECRET`, so you learn the requests for your own runbook.
+Each script finds the example's settings in `.generated/sandbox.env` and prints the `curl` request it sends to the controller's operator API, with the secret as `$SWITCHYARD_SECRET`, so you learn the requests for your own runbook.
 
 In production, you promote a read replica of the database instead of the dump and restore that the clone service uses here.
 
 1. **Install asleep.**
-   `docker compose up -d` started `BLUE` and the proxy with Switchyard asleep: the extension records nothing.
+   `docker compose up -d` started `BLUE`, the controller and the proxy with Switchyard asleep: the extension records nothing.
    `bin/status.sh` shows `BLUE` ready and `GREEN` not ready, which is fine, because `GREEN` does not exist yet.
 
 2. **Wake.**
@@ -218,14 +226,14 @@ In production, you promote a read replica of the database instead of the dump an
    ```
 
    `GREEN` migrates the database, which takes a minute.
-   The proxy queues the changes on `BLUE` and delivers them once `GREEN` is ready.
+   The controller queues the changes on `BLUE` and delivers them once `GREEN` is ready.
    Run `bin/status.sh` until both clusters are `ready`, with `pending` `0` and `failed` `0`, and each `keycloakVersion` is the one you chose.
-   Run `bin/preflight.sh` to see what could surprise you during the switch; the proxy runs the same check before it switches, and refuses only on an `ERROR`.
+   Run `bin/preflight.sh` to see what could surprise you during the switch; the controller runs the same check before it switches, and refuses only on an `ERROR`.
 
 5. **Switch.**
    Request `GREEN` with a drain time.
    New requests go to `GREEN` while the drain lasts, and a login that a user started on `BLUE` finishes there; the logins take a few minutes in practice and no time here, so a few seconds are enough.
-   When the drain ends, the proxy switches to `GREEN` by itself:
+   When the drain ends, the controller switches to `GREEN` by itself:
 
    ```shell
    bin/cutover.sh GREEN 5s
@@ -254,7 +262,7 @@ In production, you promote a read replica of the database instead of the dump an
 
    The [operations guide](../../docs/operations.md) has the details of each step, and the [reference](../../docs/reference.md) the answers and refusals of the endpoints.
 
-A request the proxy refuses answers `409` with the reason, for example when `GREEN` has pending batches or does not record yet; wait and ask again.
+A request the controller refuses answers `409` with the reason, for example when `GREEN` has pending batches or does not record yet; wait and ask again.
 
 ### Smoke test
 
@@ -282,9 +290,9 @@ docker compose --profile clone run --rm clone
 docker compose --profile green up -d --build kc-green
 ```
 
-`BLUE` and the proxy keep running.
+`BLUE`, the controller and the proxy keep running.
 If `bin/status.sh` shows `pending` batches for `GREEN` once it is not ready, they were queued for the old `GREEN`: [purge](../../docs/operations.md#purge-the-queue-of-a-cluster-that-will-not-return) them as in step 7, before the clone, not after it.
-If Switchyard sleeps, for example after step 7, wake it as in step 2 before the clone: the clone then records too, and the proxy refuses a switch to `GREEN` unless both clusters record.
+If Switchyard sleeps, for example after step 7, wake it as in step 2 before the clone: the clone then records too, and the controller refuses a switch to `GREEN` unless both clusters record.
 For another version, set `GREEN_VERSION` in `.env` before the last command.
 Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so don't clone over it; see the operations guide.
 
@@ -293,9 +301,9 @@ Once `GREEN` is the active cluster, Keycloak cannot downgrade its database, so d
 | Path | Purpose |
 |---|---|
 | `../smoke-test.sh` | The smoke test, see [Smoke test](#smoke-test). |
-| `compose.yaml` | The services: `postgres`, `kc-blue`, `kc-green` (profile `green`), `proxy`, `clone` (profile `clone`) and `setup` (profile `setup`). |
+| `compose.yaml` | The services: `postgres`, `kc-blue`, `kc-green` (profile `green`), `controller`, `proxy`, `clone` (profile `clone`) and `setup` (profile `setup`). |
 | `.env` | In the distribution ZIP only: the versions and the realm to choose, commented out. |
-| `bin/` | The helper scripts, which call the proxy's management API and print each request; in a checkout, links to the scripts in `dev/`. |
+| `bin/` | The helper scripts, which call the controller's operator API and print each request; in a checkout, links to the scripts in `dev/`. |
 | `setup/` | The helper container: a Red Hat UBI image with `openssl`, and `setup.sh`, which creates `.generated/`. |
 | `keycloak/` | The Dockerfile of both clusters and the theme. |
 | `realm/realm-demo.json` | The realm `demo` with the client `demo-app` and the user `test`. |

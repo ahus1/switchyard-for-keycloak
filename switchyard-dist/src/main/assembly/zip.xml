@@ -32,9 +32,10 @@
         </file>
         <file>
             <source>../switchyard-proxy/target/switchyard-proxy-${project.version}-runner.jar</source>
+            <destName>switchyard-${project.version}.jar</destName>
         </file>
         <file>
-            <!-- the proxy's built-in rules, as a reference for the operator's rules file -->
+            <!-- the built-in rules, as a reference for the operator's rules file -->
             <source>../switchyard-proxy/src/main/resources/builtin-rules.yaml</source>
         </file>
         <file>

@@ -74,20 +74,20 @@ public class StageDist {
         }
     }
 
-    // The ZIP's example pulls the proxy image of the release instead of building it, in the one file that every Compose
+    // The ZIP's example pulls the image of the release, which both roles share, instead of building it, in the one file that every Compose
     // implementation reads: podman-compose reads neither COMPOSE_FILE from .env nor the tag !reset of a second file.
     private static String publishedProxyImage(String compose, String version) {
         String build = """
-                    build:
-                      context: ../../switchyard-proxy/target/image
-                    image: switchyard-example/proxy:dev
+                  build:
+                    context: ../../switchyard-proxy/target/image
+                  image: switchyard-example/proxy:dev
                 """;
         if (!compose.contains(build)) {
-            throw new IllegalStateException("The proxy's build in examples/compose/compose.yaml has changed; update StageDist.publishedProxyImage");
+            throw new IllegalStateException("The Switchyard image's build in examples/compose/compose.yaml has changed; update StageDist.publishedProxyImage");
         }
         return compose.replace(build, """
-                    image: quay.io/ahus1/switchyard:%s
-                    pull_policy: missing
+                  image: quay.io/ahus1/switchyard:%s
+                  pull_policy: missing
                 """.formatted(version));
     }
 

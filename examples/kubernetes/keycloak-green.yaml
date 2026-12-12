@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# GREEN: a Keycloak custom resource for the Operator and the Service kc-green that the proxy and its certificate name.
+# GREEN: a Keycloak custom resource for the Operator and the Service kc-green that the proxy, the controller and the certificates name.
 # Apply it after the clone job: GREEN starts on a copy of BLUE's database and imports no realm.
 apiVersion: k8s.keycloak.org/v2beta1
 kind: Keycloak
@@ -40,8 +40,8 @@ spec:
   additionalOptions:
     - name: spi-events-listener--switchyard--cluster
       value: GREEN
-    - name: spi-events-listener--switchyard--proxy-url
-      value: https://proxy:9000
+    - name: spi-events-listener--switchyard--controller-url
+      value: https://controller:8443
     - name: spi-events-listener--switchyard--peer-url
       value: https://kc-blue:8443
     - name: spi-events-listener--switchyard--secret

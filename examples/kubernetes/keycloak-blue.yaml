@@ -40,8 +40,8 @@ spec:
   additionalOptions:
     - name: spi-events-listener--switchyard--cluster
       value: BLUE
-    - name: spi-events-listener--switchyard--proxy-url
-      value: https://proxy:9000
+    - name: spi-events-listener--switchyard--controller-url
+      value: https://controller:8443
     - name: spi-events-listener--switchyard--peer-url
       value: https://kc-green:8443
     - name: spi-events-listener--switchyard--secret
