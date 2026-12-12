@@ -73,9 +73,11 @@ import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.routing.Routing;
 import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.CaptureChange;
+import org.keycloak.switchyard.proxy.state.ControllerProtocol;
 import org.keycloak.switchyard.proxy.state.ControllerState;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.ProxyCounters;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
@@ -87,6 +89,9 @@ public class ManagementRoutes {
     private static final Logger LOG = Logger.getLogger(ManagementRoutes.class);
     private static final long MAX_BODY_BYTES = 16L * 1024 * 1024;
     private static final long MAX_PURGE_BODY_BYTES = 1024;
+    /** As the controller's control calls: two names of {@link #MAX_NAME_CHARS} characters may be escaped to six bytes each. */
+    private static final long MAX_FENCE_BODY_BYTES = 16L * 1024;
+    private static final int MAX_NAME_CHARS = 256;
     private static final long MAX_NODE_REPORT_BYTES = 64L * 1024;
     private static final String RECEIVE_STARTED = "switchyard.receiveStarted";
     private static final String HOMEPAGE = "https://github.com/ahus1/switchyard-for-keycloak";
@@ -152,6 +157,9 @@ public class ManagementRoutes {
     @Inject
     CaptureOperations captureOperations;
 
+    @Inject
+    ProxyMembership membership;
+
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
 
@@ -184,6 +192,9 @@ public class ManagementRoutes {
         router.post("/q/switchyard/route")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
                 .blockingHandler(this::route, false);
+        router.post("/q/switchyard/proxies/fence")
+                .handler(BodyHandler.create(false).setBodyLimit(MAX_FENCE_BODY_BYTES))
+                .blockingHandler(this::fence, false);
         router.post("/q/switchyard/preflight").blockingHandler(this::runPreflight, false);
         router.post("/q/switchyard/timeline/clear").blockingHandler(this::clearTimeline, false);
         router.post("/q/switchyard/rules/reload").blockingHandler(this::reloadRules, false);
@@ -1112,6 +1123,68 @@ public class ManagementRoutes {
         synchronized (cutoverRun.stateChange()) {
             changeCapture(ctx);
         }
+    }
+
+    /**
+     * Reports a proxy as safely gone (R-PRX-126): the operator names the instance, incarnation and registration counter they fenced and confirms the fence with
+     * {@code "externallyFenced":true}; a request for a different incarnation or an active registration with another counter excludes nobody.
+     * It answers {@code 200} with {@code {"outcome":"OK","value":counter}} (also when repeated), {@code 409} with the refusing outcome, {@code 400} for a malformed body
+     * and {@code 503} when the fence cannot be persisted, in which case the member stays active.
+     */
+    private void fence(RoutingContext ctx) {
+        String caller = caller(ctx);
+        String instance;
+        String incarnation;
+        long counter;
+        boolean confirmed;
+        try {
+            JsonNode body = mapper.readTree(ctx.body().buffer().getBytes());
+            instance = fenceName(body, "instanceId");
+            incarnation = fenceName(body, "incarnationId");
+            JsonNode number = body.path("registrationCounter");
+            if (!number.isIntegralNumber() || !number.canConvertToLong() || number.asLong() < 0) {
+                throw new IllegalArgumentException("registrationCounter");
+            }
+            counter = number.asLong();
+            JsonNode confirmation = body.path("externallyFenced");
+            if (!confirmation.isMissingNode() && !confirmation.isBoolean()) {
+                throw new IllegalArgumentException("externallyFenced");
+            }
+            confirmed = confirmation.asBoolean(false);
+        } catch (IOException | RuntimeException e) {
+            reject(ctx, "missing or malformed instanceId, incarnationId, registrationCounter or externallyFenced");
+            return;
+        }
+        String proxy = LogValues.quote(instance, MAX_NAME_CHARS) + " (" + LogValues.quote(incarnation, MAX_NAME_CHARS) + ", registration " + counter + ")";
+        ProxyMembership.Result result;
+        try {
+            synchronized (cutoverRun.stateChange()) {
+                result = membership.fence(instance, incarnation, counter, caller, confirmed);
+            }
+        } catch (StateStore.StateWriteException e) {
+            LOG.warnf("Fence of proxy %s by %s cannot be persisted: %s; the member stays active", proxy, caller, e.getMessage());
+            refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
+            return;
+        }
+        if (result.ok()) {
+            LOG.infof("Proxy %s reported as safely gone by %s", proxy, caller);
+            try {
+                captureOperations.resume();
+            } catch (RuntimeException e) {
+                LOG.debugf("Resuming the capture operation after a fence failed: %s", e.toString());
+            }
+        } else {
+            LOG.warnf("Fence of proxy %s by %s refused: %s", proxy, caller, result.outcome());
+        }
+        ctx.response().setStatusCode(ControllerProtocol.status(result)).putHeader(HttpHeaders.CONTENT_TYPE, "application/json").end(ControllerProtocol.body(result));
+    }
+
+    private static String fenceName(JsonNode body, String field) {
+        JsonNode value = body.path(field);
+        if (!value.isTextual() || value.asText().isBlank() || value.asText().length() > MAX_NAME_CHARS) {
+            throw new IllegalArgumentException(field);
+        }
+        return value.asText();
     }
 
     private void changeCapture(RoutingContext ctx) {
