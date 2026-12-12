@@ -14,7 +14,7 @@
     "from": "now-1h",
     "to": "now"
   },
-  "description": "The extension, the proxy and Keycloak's requests during a blue-green upgrade. Choose the target cluster, the one the proxy delivers to.",
+  "description": "The extension, the controller, the public proxies and Keycloak's requests during a blue-green upgrade. Choose the target cluster, the one the controller delivers to.",
   "templating": {
     "list": [
       {
@@ -78,7 +78,7 @@
       "id": 1,
       "type": "stat",
       "title": "Mode",
-      "description": "The proxy's mode: BLUE and GREEN serve one cluster, DRAINING_TO_* is a switch in progress.",
+      "description": "The controller's mode: BLUE and GREEN serve one cluster, DRAINING_TO_* is a switch in progress. Without the controller's series, see the applied mode of each public proxy in the last row.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -104,6 +104,7 @@
       ],
       "fieldConfig": {
         "defaults": {
+          "noValue": "no controller data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -198,7 +199,7 @@
       "id": 2,
       "type": "stat",
       "title": "Cluster readiness",
-      "description": "Whether the proxy sees each cluster's Keycloak as ready.",
+      "description": "Whether the controller sees each cluster's Keycloak as ready.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -235,6 +236,7 @@
       ],
       "fieldConfig": {
         "defaults": {
+          "noValue": "no controller data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -312,6 +314,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
+          "noValue": "no controller data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -380,6 +383,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
+          "noValue": "no controller data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -849,7 +853,7 @@
       "id": 12,
       "type": "timeseries",
       "title": "Send latency",
-      "description": "How long a send to the proxy takes; the buckets stop at 1 s and the default timeout is 300 ms.",
+      "description": "How long a send to the controller takes; the buckets stop at 1 s and the default timeout is 300 ms.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1709,6 +1713,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "none",
+          "noValue": "no controller data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -1835,7 +1840,7 @@
       "id": 31,
       "type": "timeseries",
       "title": "Spill disk and unread bytes",
-      "description": "The bytes the target's spill takes on disk, and the bytes in it that the proxy has not yet read back.",
+      "description": "The bytes the target's spill takes on disk, and the bytes in it that the controller has not yet read back.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1896,7 +1901,7 @@
       "id": 32,
       "type": "timeseries",
       "title": "Spill write time",
-      "description": "The mean and the maximum time of a write of a batch to the target's spill; the example alert warns when the maximum passes 150 ms, which shows a disk that stalls or too little room for the cache in the proxy's memory limit.",
+      "description": "The mean and the maximum time of a write of a batch to the target's spill; the example alert warns when the maximum passes 150 ms, which shows a disk that stalls or too little room for the cache in the controller's memory limit.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2731,6 +2736,264 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 47,
+      "type": "row",
+      "title": "Controller and public proxies",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 119
+      },
+      "panels": []
+    },
+    {
+      "id": 48,
+      "type": "stat",
+      "title": "Proxies without contact",
+      "description": "The known public proxies that have lost contact with the controller; this does not mean that a proxy is gone. The status names them. No data when the controller is not scraped.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 120
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "switchyard_controller_proxies_disconnected",
+          "legendFormat": "without contact",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "no controller data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 49,
+      "type": "stat",
+      "title": "Isolated public proxies",
+      "description": "The public proxies that report having lost the controller, which keep serving with their last applied state. No data means that no public proxy is scraped; it does not show a single proxy that is missing from the scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 120
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(switchyard_proxy_isolated)",
+          "legendFormat": "isolated",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "no proxy data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 50,
+      "type": "stat",
+      "title": "Applied mode of each public proxy",
+      "description": "The mode that each public proxy applies, which stays visible while the controller is lost. It differs from the controller's mode while a proxy has not yet polled the change. No data means that no public proxy is scraped; it does not show a single proxy that is missing from the scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 120
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "switchyard_proxy_applied_mode == 1",
+          "legendFormat": "{{instance}} {{state}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no proxy data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 51,
+      "type": "timeseries",
+      "title": "Controller connection of each public proxy",
+      "description": "1 while the proxy's latest poll of the controller succeeded, 0 otherwise. No data means that no public proxy is scraped; it does not show a single proxy that is missing from the scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 120
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "switchyard_proxy_controller_connected",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 1,
+          "noValue": "no proxy data",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
         },
         "tooltip": {
           "mode": "multi"

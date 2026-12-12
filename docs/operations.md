@@ -1256,7 +1256,7 @@ Most symptoms are a delay that heals itself; a change is lost only when the prox
 ### A proxy that lost contact
 
 A proxy that lost contact with the controller may still serve with old routing or write rules.
-The controller keeps waiting for it during operations that need every proxy to apply a state; a timeout alone does not remove it.
+The controller keeps waiting for it during operations that need every proxy to apply a state; a timeout alone does not remove it, and `"force": true` on a cutover does not skip this barrier.
 Restore its connection if you can.
 
 Otherwise, first make sure it cannot serve or resume serving, for example by powering off or isolating its node.
@@ -1724,17 +1724,21 @@ The proxy always serves its metrics on its management port, `:9000/q/metrics`, w
 They hold no secret and no ID, but tell the mode, the queues, the names of the rules that refused writes and the keys of unknown writes, which name the paths of extensions, so keep the port on the internal network, as for [the status page](#the-status-page).
 Besides Switchyard's, the proxy serves the JVM's metrics, such as the heap, the garbage collection and the uptime, and no metrics per request path.
 
-### Scrape the nodes and the proxy
+### Scrape the controller, the proxies and the nodes
 
-Each Keycloak node reports only its own metrics, so Prometheus scrapes every node, and a label tells which cluster each belongs to.
-The scrape configuration of [`examples/metrics/prometheus/prometheus.yaml`](../examples/metrics/prometheus/prometheus.yaml) does this for one node per cluster; list all nodes of a cluster as its targets:
+Each process reports only its own metrics, so Prometheus scrapes the controller, every public proxy and every Keycloak node, and a label tells which cluster each node belongs to.
+The scrape configuration of [`examples/metrics/prometheus/prometheus.yaml`](../examples/metrics/prometheus/prometheus.yaml) does this for one proxy and one node per cluster; list all proxies and all nodes of a cluster as targets:
 
 ```yaml
 scrape_configs:
+  - job_name: switchyard-controller
+    metrics_path: /q/metrics
+    static_configs:
+      - targets: ["switchyard-controller:9000"]
   - job_name: switchyard-proxy
     metrics_path: /q/metrics
     static_configs:
-      - targets: ["switchyard-proxy:9000"]
+      - targets: ["switchyard-proxy-1:9000", "switchyard-proxy-2:9000"]
   - job_name: keycloak-blue
     metrics_path: /metrics
     static_configs:
@@ -1749,7 +1753,10 @@ scrape_configs:
           cluster: GREEN
 ```
 
-Use `BLUE` and `GREEN` as the values of `cluster`, as the proxy names the clusters, since the dashboard and the alerts compare the two.
+Use `BLUE` and `GREEN` as the values of `cluster`, as the controller names the clusters, since the dashboard and the alerts compare the two.
+The alerts of the controller and the proxies select their series by the job names `switchyard-controller` and `switchyard-proxy`, so keep them.
+The dashboard shows "no controller data" when the controller is not scraped and "no proxy data" when no public proxy is scraped, not zero; neither detects an individual proxy that is missing from the scrape, which the controller's count of proxies without contact and its status show.
+The alerts raise nothing for a series that is missing.
 With TLS on a management port, add `scheme: https` and the `tls_config` that trusts its certificate authority, as the comments of the file show.
 To get a cluster's total, sum over its nodes, for example the items that `BLUE` captures per second, by type:
 
@@ -1834,7 +1841,10 @@ Read the row with these three caveats:
 | `SwitchyardItemsBehindSpill` | `warning` | A cluster wrote while the proxy still held its changes in a spill. | Look for a workflow or a client that calls that cluster directly while the other cluster is served. |
 | `SwitchyardUserDeleteBehindSpill` | `warning` | The proxy forwarded the deletion of a user that a cluster behind its spill sent; it cannot be undone. | Find the user in the proxy's log, and the workflow or client that deleted it. |
 | `SwitchyardSpillWriteSlow` | `warning` | A write to a spill took more than 150 ms, which shows a disk that stalls or too little room for the cache in the proxy's memory limit. | Check the disk and the memory limit of the proxy. |
-| `SwitchyardProxyRestarted` | `info` | The proxy restarted in the last 5 minutes, which loses the queue. | See [After a proxy restart](#after-a-proxy-restart). |
+| `SwitchyardProxiesWithoutContact` | `warning` | The controller has lost contact with a known public proxy for 5 minutes; that does not mean the proxy is gone, and a switch waits for it, also with `force`. | Restore the proxy's connection, or first make sure it cannot serve or resume serving, for example by powering off or isolating its node, and only then [report it as fenced](#a-proxy-that-lost-contact). |
+| `SwitchyardProxyIsolated` | `warning` | A public proxy has lost the controller for 2 minutes and serves with its last applied state. | Check the controller and the network between them. |
+| `SwitchyardControllerRestarted` | `info` | The controller restarted in the last 5 minutes, which loses the queue. | See [After a proxy restart](#after-a-proxy-restart). |
+| `SwitchyardProxyRestarted` | `info` | A public proxy restarted in the last 5 minutes; it has no replication queue to lose, but requests in flight at the restart may have failed. | Check that it serves again once it has applied the controller's state. |
 | `SwitchyardMixedVersionsInCluster` | `info` | The nodes of a cluster have run different extension versions for 30 minutes. | Finish the rolling update, or find the node that did not restart. |
 | `SwitchyardWritesRefused` | `info` | The freeze refused writes. | Expected during a switch; otherwise find who sends them, see [What callers see](#what-callers-see). |
 
@@ -1851,13 +1861,13 @@ bin/kc.sh start --optimized --tracing-endpoint=http://otel-collector:4317 --trac
 ```
 
 The extension uses Keycloak's tracing and has no option of its own.
-Enable it in the proxy with Quarkus' properties:
+Enable it in the controller and in each public proxy with Quarkus' properties, and give each role its own service name, so a trace shows where each span ran:
 
 | Property | Environment variable | Value |
 |---|---|---|
-| `quarkus.otel.sdk.disabled` | `QUARKUS_OTEL_SDK_DISABLED` | `false` to enable tracing; the proxy sets `true`. |
+| `quarkus.otel.sdk.disabled` | `QUARKUS_OTEL_SDK_DISABLED` | `false` to enable tracing; Switchyard sets `true`. |
 | `quarkus.otel.exporter.otlp.endpoint` | `QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT` | The OTLP endpoint of your collector, for example `http://otel-collector:4317`. |
-| `quarkus.otel.service.name` | `QUARKUS_OTEL_SERVICE_NAME` | The service name, for example `switchyard-proxy`. |
+| `quarkus.otel.service.name` | `QUARKUS_OTEL_SERVICE_NAME` | The service name, for example `switchyard-controller` and `switchyard-proxy`. |
 
 The other [Quarkus OpenTelemetry options](https://quarkus.io/guides/opentelemetry), such as sampling and TLS to the collector, apply as well.
 Sample all traces while you measure: with a ratio below one, each component samples on its own, and a trace can miss a hop.
@@ -1866,14 +1876,14 @@ A trace of a batch has these spans:
 
 | Span | Recorded by | Covers |
 |---|---|---|
-| `switchyard dispatch` | the extension on the source, as a child of the Keycloak request's span | the race guard's lock, the read of the batch and the call to the proxy, which the Keycloak request waits for after its commit; the guard's retries and timeout are events on it |
-| `switchyard ingest` | the proxy | the ingestion, including the immediate delivery when the target is ready |
-| `switchyard deliver` | the proxy, one per attempt | the delivery to the target; a later attempt continues the trace of the batch |
+| `switchyard dispatch` | the extension on the source, as a child of the Keycloak request's span | the race guard's lock, the read of the batch and the call to the controller, which the Keycloak request waits for after its commit; the guard's retries and timeout are events on it |
+| `switchyard ingest` | the controller | the ingestion, including the immediate delivery when the target is ready |
+| `switchyard deliver` | the controller, one per attempt | the delivery to the target; a later attempt continues the trace of the batch |
 | `switchyard apply` | the extension on the target | the apply in Keycloak's transaction |
 
-Each span carries the batch ID (`switchyard.batch.id`), the realm, the source and target cluster, the source's Keycloak version, the item types with their counts, such as `USER_UPSERT=1,SESSION_SYNC=1`, whether the race guard's lock was held, and the outcome; the proxy's spans also carry the `seqId`.
+Each span carries the batch ID (`switchyard.batch.id`), the realm, the source and target cluster, the source's Keycloak version, the item types with their counts, such as `USER_UPSERT=1,SESSION_SYNC=1`, whether the race guard's lock was held, and the outcome; the controller's spans also carry the `seqId`.
 They carry no user ID, session ID, single-use key or credential material.
-While draining, the proxy records [the hold](#the-hold) of a public request as a child span `switchyard hold` of the request's span, with the target, the number of keys it waited for and the outcome (`released`, `cancelled`, `timeout` or `overflow`; the last two are errors; `cancelled` means the client disconnected and its slot was freed), and links to the ingest spans of up to 10 batches it waited for.
+While draining, a public proxy records [the hold](#the-hold) of a public request as a child span `switchyard hold` of the request's span, with the target, the number of keys it waited for and the outcome (`released`, `cancelled`, `timeout` or `overflow`; the last two are errors; `cancelled` means the client disconnected and its slot was freed), and links to the ingest spans of up to 10 batches it waited for.
 
 With tracing and metrics on, Keycloak and the proxy attach a recent sampled trace to their histograms as an exemplar, such as a delivery's trace on the proxy's `switchyard_replication_lag_seconds`, so a dashboard can lead from a slow request or delivery to its trace.
 To see the exemplars, follow Keycloak's guide [Analyzing outliers and errors with exemplars](https://www.keycloak.org/observability/exemplars) for the nodes and the proxy alike: enable exemplar storage in Prometheus, scrape with the protocol `OpenMetricsText1.0.0` only, as the proxy, like Keycloak, answers with the plain text format, which has no exemplars, whenever Prometheus also offers that, link the Prometheus data source to your traces, and turn on exemplars in the dashboard's queries.

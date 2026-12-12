@@ -1,4 +1,4 @@
-# Scrape configuration for Switchyard: the proxy and the Keycloak nodes of both clusters.
+# Scrape configuration for Switchyard: the controller, the public proxies and the Keycloak nodes of both clusters.
 # Keycloak must run with --metrics-enabled=true; add --http-metrics-histograms-enabled=true for the dashboard's latency heatmaps.
 # The rules file is loaded from the folder of this file.
 global:
@@ -8,11 +8,18 @@ rule_files:
   - switchyard-rules.yaml
 
 scrape_configs:
-  # The proxy's management port, without a token.
+  # The management port of the controller and of each public proxy, without a token.
+  # The controller's queue, delivery and cluster metrics, and its alerts, come from the first job; each proxy's applied mode, freeze and holds from the second.
+  # Each proxy reports its own metrics, so list every proxy as a target.
   # With TLS on that port, use `scheme: https` and trust its certificate authority:
   #   scheme: https
   #   tls_config:
   #     ca_file: /etc/prometheus/ca.crt
+  - job_name: switchyard-controller
+    metrics_path: /q/metrics
+    static_configs:
+      - targets: ["switchyard-controller:9000"]
+
   - job_name: switchyard-proxy
     metrics_path: /q/metrics
     static_configs:

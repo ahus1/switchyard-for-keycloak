@@ -223,7 +223,7 @@ tests:
               cluster: BLUE
             exp_annotations:
               summary: "A change of BLUE has waited more than a minute in its outbox"
-              description: "The oldest pending outbox entry of BLUE is 1m 30s old. Check that the destination, the proxy or the other cluster, is ready, and the nodes' log for failed sends."
+              description: "The oldest pending outbox entry of BLUE is 1m 30s old. Check that the destination, the controller or the other cluster, is ready, and the nodes' log for failed sends."
       - alertname: SwitchyardOutboxDeadLetter
         eval_time: 5m
         exp_alerts: []
@@ -254,7 +254,7 @@ tests:
               cluster: BLUE
             exp_annotations:
               summary: "A change of BLUE has waited more than a minute in its outbox"
-              description: "The oldest pending outbox entry of BLUE is 2m 0s old. Check that the destination, the proxy or the other cluster, is ready, and the nodes' log for failed sends."
+              description: "The oldest pending outbox entry of BLUE is 2m 0s old. Check that the destination, the controller or the other cluster, is ready, and the nodes' log for failed sends."
       - alertname: SwitchyardOutboxPendingTooOld
         eval_time: 15m
         exp_alerts: []
