@@ -130,6 +130,12 @@ class ControllerClientTest {
     }
 
     private ControllerClient newClient(String instance, String incarnation, Map<String, Long> counts) {
+        LocalAdmission admission = new LocalAdmission(() -> nanos);
+        counts.forEach((target, n) -> {
+            for (long i = 0; i < n; i++) {
+                admission.admit(() -> target, t -> org.keycloak.switchyard.common.ClusterName.valueOf(t));
+            }
+        });
         ControllerClient.Transport transport = (path, body, connect, response) -> {
             Pending p = new Pending(path, body, connect, response);
             calls.add(p);
@@ -146,8 +152,8 @@ class ControllerClientTest {
             tasks.add(new Task(nanos + delay.toNanos(), run, cancelled));
             return () -> cancelled[0] = true;
         };
-        return new ControllerClient(instance, incarnation, VERSION, transport, scheduler, () -> nanos, () -> jitter, ControllerClient.Timing.DEFAULT,
-                snapshot -> counts, ProxyRules::prepare, (old, next) -> ProxyRules.resetForReload(old, next, () -> warningResets++));
+        return new ControllerClient(instance, incarnation, VERSION, transport, scheduler, () -> jitter, ControllerClient.Timing.DEFAULT,
+                admission, ProxyRules::prepare, (old, next) -> ProxyRules.resetForReload(old, next, () -> warningResets++));
     }
 
     private void advance(Duration d) {
@@ -254,7 +260,7 @@ class ControllerClientTest {
         assertEquals(2, last().body.path("inFlight").path("BLUE").asLong());
         serve(last());
         assertTrue(membership.acknowledged(1));
-        assertEquals(new ProxyMembership.Sample(2, 1L, Map.of("BLUE", 2L)), membership.latestSample("pod-1"));
+        assertEquals(new ProxyMembership.Sample(2, 1L, Map.of("BLUE", 2L, "GREEN", 0L)), membership.latestSample("pod-1"));
         assertEquals(1, maxPolls);
     }
 
@@ -629,7 +635,7 @@ class ControllerClientTest {
         client = new ControllerClient("pod-1", "inc-1", VERSION, (p, b, c, r) -> {
             sent[0]++;
             throw new IllegalStateException("boom");
-        }, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> Map.of());
+        }, scheduler, () -> 0.5, ControllerClient.Timing.DEFAULT, new LocalAdmission(() -> nanos));
         client.start();
         assertEquals(1, sent[0]);
         advance(Duration.ofSeconds(1));
@@ -894,8 +900,11 @@ class ControllerClientTest {
                     }
                 };
             };
-        }, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> {
-            throw new IllegalStateException("counts");
+        }, scheduler, () -> 0.5, ControllerClient.Timing.DEFAULT, new LocalAdmission(() -> nanos) {
+            @Override
+            public Reading sample(boolean nothingApplied) {
+                throw new IllegalStateException("counts");
+            }
         });
         client.start();
         advance(Duration.ofSeconds(1));
@@ -920,11 +929,14 @@ class ControllerClientTest {
             p.stage = p.future.whenComplete((r, e) -> open.remove(p));
             return p;
         };
-        client = new ControllerClient("pod-1", "inc-1", VERSION, transport, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> {
-            if (fail[0]) {
-                throw new IllegalStateException("counts");
+        client = new ControllerClient("pod-1", "inc-1", VERSION, transport, scheduler, () -> 0.5, ControllerClient.Timing.DEFAULT, new LocalAdmission(() -> nanos) {
+            @Override
+            public Reading sample(boolean nothingApplied) {
+                if (fail[0]) {
+                    throw new IllegalStateException("counts");
+                }
+                return super.sample(nothingApplied);
             }
-            return Map.of();
         });
         joinAndFirstPoll();
         fail[0] = true;
@@ -970,7 +982,7 @@ class ControllerClientTest {
                 public void cancel() {
                 }
             };
-        }, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> Map.of());
+        }, scheduler, () -> 0.5, ControllerClient.Timing.DEFAULT, new LocalAdmission(() -> nanos));
         client.start();
         assertEquals(limit + 1, sent[0]);
         assertTrue(client.ready());

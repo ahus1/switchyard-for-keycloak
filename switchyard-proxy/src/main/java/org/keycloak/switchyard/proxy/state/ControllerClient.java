@@ -3,7 +3,6 @@ package org.keycloak.switchyard.proxy.state;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -11,7 +10,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
-import java.util.function.LongSupplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,7 +24,8 @@ import org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome;
  * session and then keeps one long poll in flight, replacing the {@link ProxySnapshot} atomically with each response.
  * A poll reports the version and in-flight counts of the snapshot installed at that moment, so a version is acknowledged only after it was applied.
  * The first snapshot makes the proxy {@link #ready()}; an established proxy keeps its last snapshot, with its rules, while the controller is unreachable.
- * Nothing reads the snapshot for routing yet, and no listener, worker or route starts it.
+ * The snapshot lives in a {@link LocalAdmission}, which publishes it, admits requests and samples the counts under one lock; routing does not read it yet,
+ * and no listener, worker or route starts the client.
  * <p>
  * At most one network operation is unsettled at any time: a timeout, {@link #close()} or {@link #depart()} cancels the operation, and the next one starts only
  * after the transport has settled the cancelled one, so a transport that is slow to cancel delays the next poll rather than overlapping it.
@@ -108,17 +107,15 @@ public final class ControllerClient {
     private final String ownVersion;
     private final Transport transport;
     private final Scheduler scheduler;
-    private final LongSupplier nanoTime;
     private final DoubleSupplier jitter;
     private final Timing timing;
-    private final Function<ProxySnapshot, Map<String, Long>> inFlight;
+    private final LocalAdmission admission;
     private final Function<ProxySnapshot, ProxySnapshot> prepareSnapshot;
     private final BiConsumer<ProxySnapshot, ProxySnapshot> afterPublish;
 
     private final ArrayDeque<Runnable> queue = new ArrayDeque<>();
     private boolean running;
 
-    private volatile ProxySnapshot snapshot;
     private volatile boolean connected;
     private volatile Phase phase = Phase.IDLE;
     private volatile CompletableFuture<Boolean> departed;
@@ -139,12 +136,12 @@ public final class ControllerClient {
     private boolean reportNothingApplied;
 
     /**
-     * @param inFlight reads the in-flight request count per target for the snapshot a poll reports; T-334 makes it count under the snapshot's lock
+     * @param admission holds the applied snapshot and the in-flight counts under one lock, and the monotonic clock that stamps a received countdown
      * @param jitter   returns values in {@code [0, 1)}
      */
-    public ControllerClient(String instanceId, String incarnationId, String ownVersion, Transport transport, Scheduler scheduler, LongSupplier nanoTime,
-            DoubleSupplier jitter, Timing timing, Function<ProxySnapshot, Map<String, Long>> inFlight) {
-        this(instanceId, incarnationId, ownVersion, transport, scheduler, nanoTime, jitter, timing, inFlight, snapshot -> {
+    public ControllerClient(String instanceId, String incarnationId, String ownVersion, Transport transport, Scheduler scheduler,
+            DoubleSupplier jitter, Timing timing, LocalAdmission admission) {
+        this(instanceId, incarnationId, ownVersion, transport, scheduler, jitter, timing, admission, snapshot -> {
             if (snapshot.rules() != null || snapshot.rulesHash() != null) {
                 throw new IllegalStateException("no rules validator");
             }
@@ -154,30 +151,29 @@ public final class ControllerClient {
     }
 
     /** The preparer validates and attaches the parsed rules; the publication hook resets warning throttles for a reload. */
-    public ControllerClient(String instanceId, String incarnationId, String ownVersion, Transport transport, Scheduler scheduler, LongSupplier nanoTime,
-            DoubleSupplier jitter, Timing timing, Function<ProxySnapshot, Map<String, Long>> inFlight,
+    public ControllerClient(String instanceId, String incarnationId, String ownVersion, Transport transport, Scheduler scheduler,
+            DoubleSupplier jitter, Timing timing, LocalAdmission admission,
             Function<ProxySnapshot, ProxySnapshot> prepareSnapshot, BiConsumer<ProxySnapshot, ProxySnapshot> afterPublish) {
         this.instanceId = Objects.requireNonNull(instanceId);
         this.incarnationId = Objects.requireNonNull(incarnationId);
         this.ownVersion = Objects.requireNonNull(ownVersion);
         this.transport = Objects.requireNonNull(transport);
         this.scheduler = Objects.requireNonNull(scheduler);
-        this.nanoTime = Objects.requireNonNull(nanoTime);
         this.jitter = Objects.requireNonNull(jitter);
         this.timing = Objects.requireNonNull(timing);
-        this.inFlight = Objects.requireNonNull(inFlight);
+        this.admission = Objects.requireNonNull(admission);
         this.prepareSnapshot = Objects.requireNonNull(prepareSnapshot);
         this.afterPublish = Objects.requireNonNull(afterPublish);
     }
 
     /** The latest applied snapshot, or {@code null} until the first configuration has been applied. */
     public ProxySnapshot snapshot() {
-        return snapshot;
+        return admission.snapshot();
     }
 
     /** Whether the first configuration has been applied (R-PRX-121). */
     public boolean ready() {
-        return snapshot != null;
+        return admission.snapshot() != null;
     }
 
     /** Whether the latest poll succeeded; false before the first one and after a failed one. */
@@ -187,7 +183,7 @@ public final class ControllerClient {
 
     /** Whether an established proxy has lost contact and serves its last snapshot (R-PRX-122). */
     public boolean isolated() {
-        return snapshot != null && !connected;
+        return admission.snapshot() != null && !connected;
     }
 
     public Phase phase() {
@@ -327,17 +323,16 @@ public final class ControllerClient {
                 case POLL -> {
                     path = ControllerProtocol.POLL_PATH;
                     timeout = timing.pollTimeout();
-                    ProxySnapshot applied = snapshot;
+                    LocalAdmission.Reading reading = admission.sample(reportNothingApplied);
                     node.put("session", session).put("sampleCounter", ++sampleCounter);
-                    if (reportNothingApplied || applied == null) {
+                    if (reading.appliedVersion() == null) {
                         node.putNull("appliedVersion");
                     } else {
-                        node.put("appliedVersion", applied.version());
+                        node.put("appliedVersion", reading.appliedVersion());
                     }
                     reportNothingApplied = false;
                     ObjectNode counts = node.putObject("inFlight");
-                    Map<String, Long> read = inFlight.apply(applied);
-                    for (Map.Entry<String, Long> e : (read == null ? Map.<String, Long>of() : new LinkedHashMap<>(read)).entrySet()) {
+                    for (Map.Entry<String, Long> e : reading.inFlight().entrySet()) {
                         counts.put(e.getKey(), e.getValue());
                     }
                 }
@@ -555,7 +550,7 @@ public final class ControllerClient {
 
     /** About a second during a drain or its closing step (R-PRX-131), otherwise a backoff up to the maximum, each with jitter and never above the maximum. */
     Duration retryDelay() {
-        ProxySnapshot applied = snapshot;
+        ProxySnapshot applied = admission.snapshot();
         long baseNanos;
         if (applied != null && (applied.mode().draining() || applied.closing())) {
             baseNanos = timing.drainRetry().toNanos();
@@ -568,7 +563,7 @@ public final class ControllerClient {
     }
 
     private Runnable applied(JsonNode body) {
-        ProxySnapshot next = snapshotOf(body, nanoTime.getAsLong());
+        ProxySnapshot next = snapshotOf(body, admission.nanoTime());
         if (next == null) {
             return failed(Phase.POLL);
         }
@@ -577,9 +572,7 @@ public final class ControllerClient {
                 || (next.rules() != null && next.installedRules() == null)) {
             return failed(Phase.POLL);
         }
-        ProxySnapshot previous = snapshot;
-        snapshot = next;
-        afterPublish.accept(previous, next);
+        admission.publish(next, afterPublish);
         connected = true;
         failures = 0;
         resets = 0;
@@ -593,7 +586,7 @@ public final class ControllerClient {
         }
         long version = versionNode.asLong();
         String controllerVersion = body.get("controllerVersion").asText();
-        ProxySnapshot previous = snapshot;
+        ProxySnapshot previous = admission.snapshot();
         Mode mode = parseEnum(Mode.class, body.path("mode"));
         if (!controllerVersion.equals(ownVersion)) {
             if (mode == null) {

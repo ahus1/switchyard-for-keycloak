@@ -4,6 +4,9 @@ package org.keycloak.switchyard.proxy.routing;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -11,10 +14,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import io.quarkus.test.junit.QuarkusTest;
@@ -38,6 +46,8 @@ import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.state.LocalAdmission;
+import org.keycloak.switchyard.proxy.state.ProxySnapshot;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** The hand-over to the proxy route in the entry step of a cutover and the return to the chosen route in the closing step (R-PRX-111, R-PRX-112). */
@@ -247,5 +257,204 @@ class CutoverRunTest {
         assertEquals(200, response.statusCode(), response.body());
         await("the cutover finished").atMost(Duration.ofSeconds(10)).until(() -> modes.current().mode() == Mode.GREEN);
         assertFalse(blue.routePosts.contains("direct") || green.routePosts.contains("direct"));
+    }
+
+    private static ProxySnapshot applied(long version, Mode mode) {
+        return new ProxySnapshot(version, "test", mode, false, CaptureState.RECORDING, false, null, null, false, null);
+    }
+
+    private static LocalAdmission.Router byVersion() {
+        return (snapshot, closing) -> snapshot.version() % 2 == 0 ? ClusterName.BLUE : ClusterName.GREEN;
+    }
+
+    @Test
+    void aRequestIsCountedUnderTheStateItWasRoutedUnderAndReleasedOnce() throws Exception {
+        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        assertEquals(Mode.BLUE, held.state().mode());
+        assertEquals(1, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(1, cutoverRun.localAdmission().inFlight(ClusterName.BLUE));
+
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            var start = new CountDownLatch(1);
+            var releases = new ArrayList<CompletableFuture<Void>>();
+            for (int i = 0; i < 8; i++) {
+                releases.add(CompletableFuture.runAsync(() -> {
+                    try {
+                        start.await();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    held.release();
+                }, pool));
+            }
+            start.countDown();
+            CompletableFuture.allOf(releases.toArray(CompletableFuture[]::new)).get(5, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        held.release();
+        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+    }
+
+    @Test
+    void aFailedRoutingCountsNothing() {
+        assertThrows(IllegalStateException.class, () -> cutoverRun.admit((state, closing) -> {
+            throw new IllegalStateException("no route");
+        }));
+        assertThrows(NullPointerException.class, () -> cutoverRun.admit((state, closing) -> null));
+        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE) + cutoverRun.inFlight(ClusterName.GREEN));
+    }
+
+    @Test
+    void aPollSamplesTheVersionAndEveryTargetsCountTogether() {
+        var admission = new LocalAdmission(() -> 0);
+        assertNull(admission.sample(false).appliedVersion());
+        admission.publish(applied(4, Mode.BLUE), (old, next) -> {
+        });
+        var first = admission.admit((snapshot, closing) -> ClusterName.BLUE);
+        admission.admit((snapshot, closing) -> ClusterName.BLUE);
+        admission.admit((snapshot, closing) -> ClusterName.GREEN);
+        first.release();
+
+        var reading = admission.sample(false);
+        assertEquals(4L, reading.appliedVersion());
+        assertEquals(Map.of("BLUE", 1L, "GREEN", 1L), reading.inFlight());
+        assertNull(admission.sample(true).appliedVersion());
+    }
+
+    @Test
+    void publicationAdmissionAndSamplingExcludeEachOther() throws Exception {
+        var admission = new LocalAdmission(() -> 0);
+        admission.publish(applied(2, Mode.BLUE), (old, next) -> {
+        });
+        var inside = new CountDownLatch(1);
+        var leave = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            var admitting = CompletableFuture.supplyAsync(() -> admission.admit(() -> {
+                inside.countDown();
+                try {
+                    leave.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return admission.snapshot();
+            }, snapshot -> ClusterName.BLUE), pool);
+            assertTrue(inside.await(5, TimeUnit.SECONDS));
+            var publishing = CompletableFuture.runAsync(() -> admission.publish(applied(3, Mode.GREEN), (old, next) -> {
+            }), pool);
+            var sampling = CompletableFuture.supplyAsync(() -> admission.sample(false), pool);
+            Thread.sleep(100);
+            assertFalse(publishing.isDone());
+            assertFalse(sampling.isDone());
+            leave.countDown();
+            assertEquals(2, admitting.get(5, TimeUnit.SECONDS).state().version());
+            publishing.get(5, TimeUnit.SECONDS);
+            var reading = sampling.get(5, TimeUnit.SECONDS);
+            assertEquals(1L, reading.inFlight().get("BLUE"));
+        } finally {
+            leave.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentSnapshotChangesNeverSplitARequestFromItsSnapshot() throws Exception {
+        var admission = new LocalAdmission(() -> 0);
+        var chosen = new AtomicInteger();
+        var mismatches = new AtomicInteger();
+        admission.publish(applied(0, Mode.BLUE), (old, next) -> {
+        });
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            var futures = new ArrayList<CompletableFuture<Void>>();
+            var publisher = CompletableFuture.runAsync(() -> {
+                for (int v = 1; v <= 2000; v++) {
+                    admission.publish(applied(v, Mode.BLUE), (old, next) -> {
+                        // under the lock, the counts equal the admissions made so far
+                        if (admission.inFlight(ClusterName.BLUE) + admission.inFlight(ClusterName.GREEN) != chosen.get()) {
+                            mismatches.incrementAndGet();
+                        }
+                    });
+                }
+            }, pool);
+            for (int t = 0; t < 6; t++) {
+                futures.add(CompletableFuture.runAsync(() -> {
+                    for (int i = 0; i < 2000; i++) {
+                        var admitted = admission.admit((snapshot, closing) -> {
+                            chosen.incrementAndGet();
+                            return byVersion().route(snapshot, closing);
+                        });
+                        if (admitted.cluster() != byVersion().route(admitted.state(), false)) {
+                            mismatches.incrementAndGet();
+                        }
+                    }
+                }, pool));
+            }
+            publisher.get(30, TimeUnit.SECONDS);
+            CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(0, mismatches.get());
+        assertEquals(12000, admission.inFlight(ClusterName.BLUE) + admission.inFlight(ClusterName.GREEN));
+    }
+
+    @Test
+    void aBlockedPublicationKeepsTheNewSnapshotInvisibleUntilItsHookFinished() throws Exception {
+        var admission = new LocalAdmission(() -> 0);
+        admission.publish(applied(2, Mode.BLUE), (old, next) -> {
+        });
+        var inHook = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            var publishing = CompletableFuture.runAsync(() -> admission.publish(applied(3, Mode.GREEN), (old, next) -> {
+                assertEquals(2, old.version());
+                assertSame(next, admission.snapshot());
+                inHook.countDown();
+                try {
+                    finish.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }), pool);
+            assertTrue(inHook.await(5, TimeUnit.SECONDS));
+            var reading = CompletableFuture.supplyAsync(admission::snapshot, pool);
+            assertFalse(reading.isDone());
+            var sampling = CompletableFuture.supplyAsync(() -> admission.sample(false), pool);
+            assertFalse(sampling.isDone());
+            finish.countDown();
+            publishing.get(5, TimeUnit.SECONDS);
+            assertEquals(3, reading.get(5, TimeUnit.SECONDS).version());
+            assertEquals(3, admission.snapshot().version());
+            assertEquals(3L, admission.sample(false).appliedVersion());
+            assertEquals(Mode.GREEN, admission.admit(byVersion()).state().mode());
+        } finally {
+            finish.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aFailedPublicationLeavesTheSnapshotReadinessAndReportedVersionUnchanged() {
+        var admission = new LocalAdmission(() -> 0);
+        assertThrows(IllegalStateException.class, () -> admission.publish(applied(1, Mode.BLUE), (old, next) -> {
+            throw new IllegalStateException("hook");
+        }));
+        assertNull(admission.snapshot());
+        assertNull(admission.sample(false).appliedVersion());
+
+        admission.publish(applied(2, Mode.BLUE), (old, next) -> {
+        });
+        assertThrows(IllegalStateException.class, () -> admission.publish(applied(3, Mode.GREEN), (old, next) -> {
+            assertEquals(2, old.version());
+            throw new IllegalStateException("hook");
+        }));
+        assertEquals(2, admission.snapshot().version());
+        assertEquals(2L, admission.sample(false).appliedVersion());
+        assertEquals(Mode.BLUE, admission.admit(byVersion()).state().mode());
     }
 }
