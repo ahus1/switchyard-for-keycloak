@@ -108,8 +108,9 @@ The phase ends with the existing default verify still green.
   Extract the propagated hold trace context at the controller route and verify propagation through the live route.
   Move control and ingestion to the controller's internal regular listener, retain role metrics and health on management listeners, and ensure the proxy's public listener cannot expose control functions.
   Serve the proxy's version-free identification page on its management root without a secret, independently of controller contact (`R-STA-39`).
+  Count a request before the freeze check under the same applied snapshot, including a write later refused, and release the count when the refusal ends (`R-PRX-53`, `D-318`).
   Name the image's executable JAR `switchyard.jar` and the released JAR `switchyard-<version>.jar`.
-  Done when: `RoleConfigTest` and `RoleRoutesTest` cover missing and invalid role, startup resources, listener ownership, the identification page and its headers, body limits, authentication and public refusals; the image and release build use the new names.
+  Done when: `RoleConfigTest` and `RoleRoutesTest` cover missing and invalid role, startup resources, listener ownership, the identification page and its headers, body limits, authentication and public refusals; role-routing tests cover a counted refusal, release, no hold or upstream call and a concurrent snapshot change; the image and release build use the new names.
   Prerequisites: T-338.
 
 - [ ] **T-340 The extension sends to the controller.**

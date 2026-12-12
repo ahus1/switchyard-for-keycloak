@@ -258,6 +258,11 @@ References to a replication route named `proxy` remain the name of that route, w
 
 ### Freeze, ingestion and observability
 
+- **R-PRX-53** (restated) THE proxy SHALL classify each write on its public listener whose path is under `/admin/` or under `/realms/{realm}/` as open, frozen or unknown, from the operator's rules (`R-CFG-12`) first and the built-in rules second, the first matching rule deciding; THE proxy SHALL forward every request that is not a write, also to an unknown endpoint, without a warning, as HTTP defines `GET`, `HEAD` and `OPTIONS` as safe.
+  A rule matches the segments of the path without its query one by one: `{name}` matches any one segment, a trailing `**` matches any rest, also none, and every other segment matches itself, case-sensitive.
+  The proxy SHALL classify with the same applied snapshot that selects and counts the request's target.
+  A write refused by the freeze SHALL NOT reach an upstream or wait for a replication hold, but MAY count as in flight to its selected target until its refusal ends.
+  An in-flight count can therefore include a write that Keycloak never receives and can conservatively delay the closing step (user decision).
 - **R-PRX-56** (restated) WHILE the proxy's applied state freezes writes, WHEN a write is frozen, THE proxy SHALL refuse it without contacting any upstream, with `409`, `403` for SSF's stream management, or the status that a matching operator's rule sets, and the code `STRUCTURAL_FREEZE`, or `UMA_FREEZE` for the writes of `D-185`; WHILE its applied state does not freeze writes, THE proxy SHALL forward frozen writes.
   The code is not in the refusal's body (`R-PRX-59`); the log line (`R-LOG-5`) and the status JSON's counts (`R-STA-18`) name it.
 - **R-PRX-57** (restated) WHILE the proxy's applied state freezes writes, WHEN a write is unknown, THE proxy SHALL refuse it as `R-PRX-56` does, with `409` and the code `UNKNOWN_WRITE`; WHILE its applied state does not freeze writes, THE proxy SHALL forward it, count it and warn about it (`R-LOG-4`), so the operator can add a rule before waking Switchyard.
