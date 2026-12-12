@@ -54,7 +54,7 @@ Neither module duplicates its contracts.
 - During `onEvent`, the SPI only records which entities to capture.
 - The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) only after the Keycloak transaction that triggered the capture has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion` (`CA-8`).
 - It reads them in a new transaction after the original commit, so it never ships uncommitted data.
-  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots and sends the batch to the destination of the route, the proxy or, with the direct route, the other cluster (`C-4`), unless it writes outbox entries instead (`CA-26`).
+  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots and sends the batch to the destination of the route, the controller or, with the direct route, the other cluster (`C-4`), unless it writes outbox entries instead (`CA-26`, `CA-28`).
   When it sends, the transaction ends only after the dispatch has completed, failed or timed out.
   So for one user or session, on any node of a cluster, snapshot order and send order are the same: a capture that waits for the lock reads its snapshot only after the earlier batch's dispatch has ended.
 - On Keycloak 26.7 and later, that transaction writes an outbox entry for each entity of the batch, instead of sending it, when its send fails, times out or is rejected, when its lock is not taken, or when an entity of the batch, or the user of a session of it, has a pending entry; the entry is committed before the lock is released, and the outbox relay sends the entity's current state later under the same lock (`CA-26`).
@@ -69,9 +69,9 @@ Neither module duplicates its contracts.
 ## C-4 Ordering and causality
 
 - Keycloak nodes never generate sequence IDs.
-  `switchyard-proxy` is the only sequencer.
+  The single Switchyard controller is the only sequencer (`CA-28`).
   It assigns a strictly increasing `seqId` to each accepted batch.
-- With the direct route, which the operator chooses, the SPI sends its batches to the other cluster without a `seqId`, and the race guard's lock (`C-3`), the outbox and the apply's fence keep each entity's order; the proxy stays the only sequencer for the proxy route and the drain, which always goes through the proxy (`CA-27`).
+- With the direct route, which the operator chooses, the SPI sends its batches to the other cluster without a `seqId`, and the race guard's lock (`C-3`), the outbox and the apply's fence keep each entity's order; the controller stays the only sequencer for the proxy route and the drain, which always goes through it (`CA-27`, `CA-28`).
 - One committed Keycloak transaction produces at most one batch per realm, sent as one HTTP request with one JSON array of items.
 - A batch keeps causal order: a user's `USER_UPSERT` comes before any `SESSION_SYNC` that references that user.
 - Within one batch, repeated triggers for the same entity collapse into a single item that holds the latest state, at the position of its first occurrence.
@@ -81,7 +81,7 @@ Neither module duplicates its contracts.
 
 ## C-5 Fail-safe on the request path
 
-- Problems in Switchyard (proxy unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`).
+- Problems in Switchyard (controller unreachable, timeout, rejected batch, serialization error) never fail end-user requests on the source cluster, and never delay them by more than the wait for the race guard's lock plus the dispatch timeout, each bounded by the dispatch timeout (`CA-12`, `CA-28`).
 - A batch that cannot be dispatched leaves outbox entries on Keycloak 26.7 and later, which the outbox relay sends in the background (`C-3`); on Keycloak 26.6, or when an entry cannot be written, it is logged at `WARN`, with enough identifiers to reconcile it later, and counted (`CA-26`).
   The SPI does not retry it on the request path, and never sends a failed direct send to the proxy instead.
 - The proxy never fails over to the other cluster on its own.
@@ -113,39 +113,40 @@ Neither module duplicates its contracts.
 
 ## C-8 Readiness-gated, per-user and per-session ordered delivery
 
-- The proxy keeps one logical queue per target cluster.
-- Every batch declares the user IDs, the session IDs and the single-use key hashes it touches, so the proxy can order batches without reading their items.
+- The controller keeps one logical queue per target cluster (`CA-28`).
+- Every batch declares the user IDs, the session IDs and the single-use key hashes it touches, so the controller can order batches without reading their items.
   Batches that share a user ID, a session ID or a single-use key hash are delivered in strictly increasing `seqId` order, one at a time.
   Batches that share none may be delivered concurrently.
   Items never depend on another user's state, because realm-level objects are frozen during a migration window (`C-14`).
   Ordering per user and per session therefore preserves every causal dependency that `C-4` establishes.
   Removing a session changes no user, so a batch that removes a session whose user it cannot name is ordered by the session ID alone.
   The writes of one single-use record, for example a device code and its approval, are ordered by the hash of its key, which does not reveal the key (`CA-9`).
-- The proxy delivers to a target only while that target is ready, as the proxy observes it on the extension's capture report on the cluster's URL (`CA-21`).
+- The controller delivers to a target only while that target is ready, as it observes on the extension's capture report on the cluster's URL (`CA-21`, `CA-28`).
   While the target is not ready, batches stay queued.
 - A batch that the target explicitly rejects as not applicable is marked failed and stays visible.
   Delivery then continues with the batches behind it.
 - Any other failure (network error, timeout, other non-success status) leaves the batch queued.
-  The proxy retries it with backoff before any later batch that shares a user ID, a session ID or a single-use key hash with it.
-  Once a batch has failed for longer than a maximum retry time, counted while the target is ready, the proxy stops retrying it, marks it failed and logs the users and sessions to resync (`CA-22`).
+  The controller retries it with backoff before any later batch that shares a user ID, a session ID or a single-use key hash with it.
+  Once a batch has failed for longer than a maximum retry time, counted while the target is ready, the controller stops retrying it, marks it failed and logs the users and sessions to resync (`CA-22`, `CA-28`).
 - Delivery to `BLUE` and delivery to `GREEN` are independent of each other.
-- While a cutover runs, from the wait for the target's queue through the drain to its closing step, the proxy delivers a batch for a ready target before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout (`CA-22`).
+- While a cutover runs, from the wait for the target's queue through the drain to its closing step, the controller delivers a batch for a ready target before it answers the SPI, keeping the per-user and per-session order, bounded by a forward timeout shorter than the SPI's dispatch timeout (`CA-22`, `CA-28`).
   So while both clusters serve traffic, a change is applied on the peer before the source cluster answers the client.
-  If the forward timeout expires, the batch stays queued and the proxy answers anyway.
-- Outside a cutover, the proxy answers the SPI once it has queued the batch and delivers it in the background (`CA-22`).
-- With the direct route, batches go from one cluster to the other without the proxy's queue, and each entity's order comes from the race guard, the outbox and the apply's fence (`C-4`); before the drain routes any user, every node sends to the proxy again and both outboxes are empty, so the rules above hold for the whole drain (`CA-27`).
+  If the forward timeout expires, the batch stays queued and the controller answers anyway.
+- Outside a cutover, the controller answers the SPI once it has queued the batch and delivers it in the background (`CA-22`, `CA-28`).
+- With the direct route, batches go from one cluster to the other without the controller's queue, and each entity's order comes from the race guard, the outbox and the apply's fence (`C-4`); before the drain routes any user, every node sends to the controller again and both outboxes are empty, so the rules above hold for the whole drain (`CA-27`, `CA-28`).
 
 ## C-9 Bidirectional symmetry
 
 - Both clusters run the same SPI with the same capture and apply logic.
   The only difference is the configured cluster name.
-- The proxy queues a batch from one cluster for the other cluster.
+- The controller queues a batch from one cluster for the other cluster (`CA-28`).
   Rollback uses exactly the same mechanisms as forward migration.
 
 ## C-10 Cutover state machine
 
-- The proxy is the only component that decides where public traffic goes.
-- Its modes are `BLUE`, `DRAINING_TO_GREEN`, `GREEN` and `DRAINING_TO_BLUE`.
+- The controller coordinates the desired mode, and each public proxy routes using its locally applied mode (`CA-28`).
+  Proxies may temporarily apply different modes during a transition or while one is isolated.
+- The modes are `BLUE`, `DRAINING_TO_GREEN`, `GREEN` and `DRAINING_TO_BLUE`.
   Every switch between `BLUE` and `GREEN`, in either direction, passes through the matching draining mode.
 - While draining, every step of an authentication flow that started on one cluster completes on that cluster, including redemption of the authorization code that cluster issued.
   All other traffic goes to the cluster being drained to.
@@ -153,15 +154,15 @@ Neither module duplicates its contracts.
   The proxy keeps no per-flow server state; it marks routing information in what the client sends back anyway (cookies, authorization codes).
 - Protocol steps the proxy cannot attribute to a cluster follow the mode's default routing.
   Each specification lists which steps are attributed and which fall back.
-- A mode change affects only requests that arrive after the change.
+- A mode change at a proxy affects only requests that arrive after that proxy applies the change.
   Requests already in progress finish on their original upstream.
 
 ## C-11 Plane separation and security
 
 - The public listener only reverse-proxies Keycloak traffic.
   It never exposes Switchyard control functions, and it refuses to forward requests to the SPI's inbound apply endpoint.
-- Event ingestion, status and cutover live only on the proxy's management interface.
-- All machine-to-machine calls (SPI → proxy, proxy → SPI and, with the direct route, SPI → the other cluster's apply endpoint and capture report) and all management calls are authenticated with a shared secret (`CA-27`).
+- Event ingestion, status and cutover live only on the controller's internal regular listener (`CA-28`).
+- All machine-to-machine calls (SPI → controller, controller → SPI, public proxy → controller and, with the direct route, SPI → the other cluster's apply endpoint and capture report) and all management calls are authenticated with a shared secret (`CA-27`, `CA-28`).
   The secret is compared in constant time.
 - Neither component ships a default secret or encryption key.
   The proxy refuses to start without a configured secret.
@@ -173,15 +174,16 @@ Neither module duplicates its contracts.
 
 ## C-12 State seams
 
-- The proxy runs as a single instance while Switchyard records; several instances, all in the same mode, may run only while it sleeps (`CA-25`).
-  It keeps its state behind abstractions (`CA-15`):
+- Several public proxies may serve while Switchyard sleeps or records, coordinated by one controller and sequencer (`CA-28`).
+  An isolated proxy is not automatically excluded from the controller's coordination.
+  The controller keeps its state behind abstractions (`CA-15`):
   - `SwitchyardEventStore` for queueing, claiming batches for delivery, acknowledgement and statistics;
   - a sequencer that hands out `seqId` values (`C-4`);
-  - a state store that holds the cutover mode, the desired capture state and the timeline in the proxy's state file, and changes the mode only by compare-and-set from an expected mode (`C-10`, `D-77`).
+  - a state store that holds the cutover mode, the desired capture state and the timeline in the controller's state file, and changes the mode only by compare-and-set from an expected mode (`C-10`, `D-77`, `CA-28`).
 - Ingestion, delivery, routing and management code use only these abstractions, never their in-memory state.
 - Milestone 1 provides in-memory implementations.
   Milestone 2i lets the event store spill a target's queue to local files, without changes to the ingestion, delivery or management code (`CA-19`).
-- Every implementation keeps the ordering of `C-4` and `C-8`: the proxy acknowledges a batch only after its `seqId` is assigned and the batch is stored.
+- Every implementation keeps the ordering of `C-4` and `C-8`: the controller acknowledges a batch only after its `seqId` is assigned and the batch is stored.
 
 ## C-13 Extension seams, not features
 
@@ -205,8 +207,8 @@ Switchyard assumes the following during a migration window, and its documentatio
   Only the direct route's calls from one cluster's nodes to the other cluster's apply endpoint and capture report bypass it (`CA-27`).
   Tests and the developer sandbox may reach a cluster directly to observe it.
 - Each cluster's URL, which the proxy calls, is a load balancer that routes only to ready nodes (`CA-21`).
-- The proxy's management interface and the Keycloak instances are reachable only on the internal network.
-- The calls between the components use TLS: the SPI's ingestion calls, the proxy's apply and readiness calls, the direct route's calls between the clusters, and the operator's calls to the management interface (`CA-7`).
+- The controller's regular listener, each role's management interface and the Keycloak instances are reachable only on the internal network (`CA-28`).
+- The calls between the components use TLS: the SPI's ingestion calls, the controller's apply and readiness calls, the public proxies' calls to the controller, the direct route's calls between the clusters, and the operator's calls to the controller (`CA-7`, `CA-28`).
   Batches carry credential material, and OTP secrets travel in the form Keycloak stores them, which is not hashed.
   Tests and the developer sandbox may use plain HTTP.
 - `BLUE` and `GREEN` never form one Keycloak cluster.
