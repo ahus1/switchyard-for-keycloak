@@ -79,6 +79,7 @@ Look up an ID such as `D-98`, `L-21`, `R-SPI-16`, `TM-5` or `KF-3` by searching 
 
 ## Build and verify
 
+- Design logic so its error paths can be tested separately, and prefer unit tests for those paths where possible to keep integration-test time down.
 - JDK 25 runs the build locally and JDK 21 in CI; all modules compile with `--release 21`: `export JAVA_HOME=$HOME/.jdks/corretto-25.0.4.1`.
 - `dev/ci.sh [JOB...]` runs CI's jobs locally through the same scripts, such as `verify`, `upgrade-paths`, `compose`, `kubernetes`, `docs`, `lint` and `dco`; `CONTRIBUTING.md` has the Maven options, the debug ports and the extended tests.
 - Report the runtime after each full verify, and raise it with the user when it exceeds the budget in [Testing](docs/development/testing.md#runtime-budget).
