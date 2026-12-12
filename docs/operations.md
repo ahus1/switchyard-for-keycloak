@@ -344,7 +344,7 @@ bin/kc.sh start --optimized \
   --truststore-paths=/certs/switchyard-ca.pem \
   --db-url=jdbc:postgresql://db-blue:5432/keycloak --db-username=keycloak \
   --spi-events-listener--switchyard--cluster=BLUE \
-  --spi-events-listener--switchyard--proxy-url=https://switchyard-proxy:9000 \
+  --spi-events-listener--switchyard--controller-url=https://switchyard-controller:8080 \
   --spi-events-listener--switchyard--peer-url=https://keycloak-green.internal:8443
 ```
 
@@ -1068,7 +1068,7 @@ The proxy and the extension log a `WARN` line at startup for each of their URLs 
 |---|---|---|---|
 | Browsers and applications to the proxy's public port | The proxy's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files`, and `quarkus.http.insecure-requests=disabled` for HTTPS only | The clients' usual trust in public authorities | Its name is the host of `--hostname`, which both clusters share, so the token issuer and the cookies are the same on both, and a client checks the proxy's certificate against it. |
 | The proxy to each cluster's URL | Keycloak's `--https-certificate-file` and `--https-certificate-key-file`, or the certificate of the cluster's load balancer | The proxy's trust store, through `JAVA_TOOL_OPTIONS` | The certificate names the host of `switchyard.clusters.<cluster>.url`, and the proxy's trust store holds its authority. |
-| The extension to the controller's ingestion endpoint | The controller's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--proxy-url`, an `https` URL, and Keycloak's trust store holds its authority. |
+| The extension to the controller's ingestion endpoint | The controller's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--controller-url`, an `https` URL, and Keycloak's trust store holds its authority. |
 | You to the controller's regular port | The same certificate as the regular port | `curl --cacert` for a private authority | Your status, cutover and capture requests use `https` as well. |
 | The extension to the other cluster's URL, for the direct route | The other cluster's Keycloak certificate, or the certificate of its load balancer | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--peer-url`, an `https` URL, and Keycloak's trust store holds its authority. |
 
@@ -1133,8 +1133,8 @@ spec:
   additionalOptions:
     - name: spi-events-listener--switchyard--cluster
       value: BLUE
-    - name: spi-events-listener--switchyard--proxy-url
-      value: https://switchyard-proxy:9000
+    - name: spi-events-listener--switchyard--controller-url
+      value: https://switchyard-controller:8080
     - name: spi-events-listener--switchyard--secret
       secret: {name: switchyard-keycloak, key: secret}
     - name: spi-events-listener--switchyard--encryption-key

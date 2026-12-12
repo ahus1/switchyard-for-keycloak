@@ -10,7 +10,7 @@ The Switchyard extension reads these options of Keycloak; as environment variabl
 | Option | Value |
 |---|---|
 | `--spi-events-listener--switchyard--cluster` | `BLUE` or `GREEN`, the name of this cluster. |
-| `--spi-events-listener--switchyard--proxy-url` | The base URL of the proxy's management interface, such as `https://<proxy>:9000`, without a path; the extension appends the paths of the endpoints it calls. |
+| `--spi-events-listener--switchyard--controller-url` | The base URL of the controller's regular interface, such as `https://<controller>:8080`, without a path; the extension appends the paths of the endpoints it calls. |
 | `--spi-events-listener--switchyard--secret` | The shared secret, the same as the proxy's, at least 32 bytes in UTF-8. |
 | `--spi-events-listener--switchyard--encryption-key` | The [encryption key](operations.md#the-encryption-key), a base64-encoded 256-bit key, the same on both clusters and unknown to the proxy. |
 | `--spi-events-listener--switchyard--dispatch-timeout` | How long a Keycloak request waits after its commit for the lock of the [race guard](operations.md#the-race-guard), and then for the proxy; default `300ms`. |

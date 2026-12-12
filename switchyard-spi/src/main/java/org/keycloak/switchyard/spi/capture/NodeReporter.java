@@ -69,7 +69,7 @@ import org.keycloak.switchyard.spi.SwitchyardConfig;
  */
 public final class NodeReporter implements AutoCloseable {
 
-    /** The path of the proxy's node report endpoint, below {@code proxy-url}. */
+    /** The path of the controller's node report endpoint, below {@code controller-url}. */
     static final String NODES_PATH = "/q/switchyard/nodes";
     /** Rows of {@code JGROUPS_PING} older than this belong to nodes that no longer run (R-CAP-14). */
     static final long STALE_SECONDS = 60;
@@ -107,7 +107,7 @@ public final class NodeReporter implements AutoCloseable {
     public NodeReporter(KeycloakSessionFactory factory, Dispatcher dispatcher) {
         this.factory = factory;
         this.dispatcher = dispatcher;
-        this.url = URI.create(dispatcher.config().proxyUrl().toString().replaceAll("/+$", "") + NODES_PATH);
+        this.url = URI.create(dispatcher.config().controllerUrl().toString().replaceAll("/+$", "") + NODES_PATH);
         this.peerProbe = new PeerProbe(dispatcher.config());
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build();
         this.buildReport = this::buildReport;

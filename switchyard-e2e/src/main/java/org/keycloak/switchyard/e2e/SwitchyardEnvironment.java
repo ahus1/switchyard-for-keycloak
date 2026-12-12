@@ -78,6 +78,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final int LOG_TAIL_LINES = 60;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PROXY_ALIAS = "switchyard-proxy";
+    private static final String CONTROLLER_ALIAS = "switchyard-controller";
     private static final String JAEGER_ALIAS = "jaeger";
     private static final String OTLP_ENDPOINT = "http://" + JAEGER_ALIAS + ":4317";
     private static final int JAEGER_UI_PORT = 16686;
@@ -110,7 +111,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Consumer<String> progress = line -> {
     };
     private String publicUrl;
-    private String proxyUrl;
+    private String controllerUrl = "http://" + CONTROLLER_ALIAS + ":8080";
     private String dispatchTimeout;
     private final Network network = Network.newNetwork();
     private final List<GenericContainer<?>> containers = new ArrayList<>();
@@ -283,7 +284,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     private static SwitchyardEnvironment start(SwitchyardEnvironment environment) {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            environment.proxyUrl = "http://" + PROXY_ALIAS + ":9000";
             environment.dispatchTimeout = environment.sandbox == null ? "2s" : null;
             Future<String> blueImage = environment.latestFeatures == null
                     ? environment.keycloakImage("BLUE", environment.settings.blueVersion())
@@ -612,7 +612,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * file and the same host ports, so the clusters' {@code --hostname} still matches. The queue in memory is lost.
      */
     public ProxyNode restartProxy() {
-        GenericContainer<?> old = proxy.container();
+        GenericContainer<?> old = proxy.controller();
         byte[] state = old.copyFileFromContainer(STATE_FILE, InputStream::readAllBytes);
         List<String> bindings = List.of(old.getMappedPort(8080) + ":8080", old.getMappedPort(9000) + ":9000");
         synchronized (containers) {
@@ -622,7 +622,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         DockerClientFactory.instance().client().stopContainerCmd(old.getContainerId()).withTimeout(30).exec();
         stoppedProxyLogs = old.getLogs();
         old.stop();
-        proxy = startProxy(state, bindings);
+        proxy = new ProxyNode(proxy.container(), startController(state, bindings), secrets.switchyardSecret());
         return proxy;
     }
 
@@ -638,13 +638,37 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         proxyImage = new ImageFromDockerfile("switchyard-proxy-e2e", true)
                 .withDockerfile(dockerfile)
                 .withBuildArg("BASE_IMAGE", baseImage(dockerfile));
-        return startProxy(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.publicPort(), 8080), sandbox.binding(sandbox.managementPort(), 9000)));
-    }
-
-    private ProxyNode startProxy(byte[] state, List<String> bindings) {
+        GenericContainer<?> controller = startController(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.managementPort(), 8080)));
         GenericContainer<?> container = new GenericContainer<>(proxyImage)
                 .withNetwork(network)
                 .withNetworkAliases(PROXY_ALIAS)
+                .withEnv("SWITCHYARD_ROLE", "proxy")
+                .withEnv("SWITCHYARD_INSTANCE_ID", "test-proxy")
+                .withEnv("SWITCHYARD_CONTROLLER_URL", controllerUrl)
+                .withEnv("SWITCHYARD_SECRET", secrets.switchyardSecret())
+                .withEnv("SWITCHYARD_CLUSTERS_BLUE_URL", "http://kc-blue:8080")
+                .withEnv("SWITCHYARD_CLUSTERS_GREEN_URL", "http://kc-green:8080")
+                .withEnv("QUARKUS_SHUTDOWN_DELAY", "0s")
+                .withEnv("QUARKUS_OTEL_SDK_DISABLED", "false")
+                .withEnv("QUARKUS_OTEL_SERVICE_NAME", "switchyard-public-proxy")
+                .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)
+                .withEnv(proxyEnv)
+                .withExposedPorts(8080, 9000)
+                .waitingFor(Wait.forHttp("/q/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(2)));
+        if (sandbox != null) {
+            container.setPortBindings(List.of(sandbox.binding(sandbox.publicPort(), 8080)));
+        }
+        forwardLogs(container, "proxy");
+        start(container);
+        progress.accept("Proxy ready");
+        return new ProxyNode(container, controller, secrets.switchyardSecret());
+    }
+
+    private GenericContainer<?> startController(byte[] state, List<String> bindings) {
+        GenericContainer<?> container = new GenericContainer<>(proxyImage)
+                .withNetwork(network)
+                .withNetworkAliases(CONTROLLER_ALIAS)
+                .withEnv("SWITCHYARD_ROLE", "controller")
                 .withEnv("SWITCHYARD_SECRET", secrets.switchyardSecret())
                 .withEnv("SWITCHYARD_INITIAL_MODE", "BLUE")
                 .withEnv("SWITCHYARD_CLUSTERS_BLUE_URL", "http://kc-blue:8080")
@@ -655,7 +679,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", OTLP_ENDPOINT)
                 .withEnv(proxyEnv)
                 .withExposedPorts(8080, 9000)
-                .waitingFor(Wait.forHttp("/q/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(2)));
+                .waitingFor(Wait.forHttp("/").forPort(8080).withStartupTimeout(Duration.ofMinutes(2)));
         if (sandbox == null) {
             // the tests give up a failing batch within seconds (R-DLV-5); the sandbox keeps the defaults
             container.withEnv("SWITCHYARD_DELIVERY_REQUEST_TIMEOUT", "3s").withEnv("SWITCHYARD_DELIVERY_MAX_RETRY_TIME", "5s");
@@ -684,11 +708,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if (state != null) {
             container.withCopyToContainer(Transferable.of(state, 0666), STATE_FILE);
         }
-        forwardLogs(container, "proxy");
+        forwardLogs(container, "controller");
         start(container);
-        logDebugPort(container, "proxy");
-        progress.accept("Proxy ready" + debugPortNote("proxy"));
-        return new ProxyNode(container, secrets.switchyardSecret());
+        logDebugPort(container, "controller");
+        progress.accept("Controller ready");
+        return container;
     }
 
     private static String baseImage(Path dockerfile) {
@@ -1039,7 +1063,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv("KC_TRACING_ENDPOINT", OTLP_ENDPOINT)
                 .withEnv("KC_TRACING_SERVICE_NAME", "keycloak-" + cluster.toLowerCase(Locale.ROOT))
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER", cluster)
-                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PROXY_URL", proxyUrl)
+                .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CONTROLLER_URL", controllerUrl)
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET", secrets.switchyardSecret())
                 .withEnv("KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY", secrets.encryptionKey())
                 .withEnv("KC_SHUTDOWN_DELAY", "0")

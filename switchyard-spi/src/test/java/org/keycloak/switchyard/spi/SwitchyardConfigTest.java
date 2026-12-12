@@ -64,7 +64,7 @@ class SwitchyardConfigTest {
     }
 
     private static Map<String, String> options(String... extra) {
-        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "proxy-url", "https://proxy:9000", "secret", SECRET, "encryption-key", KEY));
+        Map<String, String> options = new HashMap<>(Map.of("cluster", "blue", "controller-url", "https://controller:8080", "secret", SECRET, "encryption-key", KEY));
         for (int i = 0; i < extra.length; i += 2) {
             options.put(extra[i], extra[i + 1]);
         }
@@ -80,9 +80,9 @@ class SwitchyardConfigTest {
     }
 
     @Test
-    void httpProxyUrlLogsWarning() {
-        assertTrue(SwitchyardConfig.read(options("proxy-url", "http://proxy:9000")::get).isPresent());
-        assertTrue(lines.stream().anyMatch(line -> line.startsWith("WARN The option --spi-events-listener--switchyard--proxy-url uses http")), lines.toString());
+    void httpControllerUrlLogsWarning() {
+        assertTrue(SwitchyardConfig.read(options("controller-url", "http://controller:8080")::get).isPresent());
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("WARN The option --spi-events-listener--switchyard--controller-url uses http")), lines.toString());
         lines.clear();
         assertTrue(SwitchyardConfig.read(options()::get).isPresent());
         assertTrue(lines.stream().noneMatch(line -> line.contains("uses http")), lines.toString());
@@ -90,13 +90,28 @@ class SwitchyardConfigTest {
 
     /** R-CFG-3: the extension appends the paths of its endpoints to the base URL, which has no path of its own. */
     @Test
-    void proxyUrlIsTheBaseOfTheEndpoints() {
-        assertEquals(URI.create("https://proxy:9000/q/switchyard/events"), SwitchyardConfig.read(options()::get).orElseThrow().eventsUrl());
-        assertEquals(URI.create("https://proxy:9000/q/switchyard/events"),
-                SwitchyardConfig.read(options("proxy-url", "https://proxy:9000/")::get).orElseThrow().eventsUrl());
+    void controllerUrlIsTheBaseOfTheEndpoints() {
+        assertEquals(URI.create("https://controller:8080/q/switchyard/events"), SwitchyardConfig.read(options()::get).orElseThrow().eventsUrl());
+        assertEquals(URI.create("https://controller:8080/q/switchyard/events"),
+                SwitchyardConfig.read(options("controller-url", "https://controller:8080/")::get).orElseThrow().eventsUrl());
         var e = assertThrows(IllegalArgumentException.class,
-                () -> SwitchyardConfig.read(options("proxy-url", "https://proxy:9000/q/switchyard/events")::get));
-        assertTrue(e.getMessage().startsWith("--spi-events-listener--switchyard--proxy-url must be the base URL"), e.getMessage());
+                () -> SwitchyardConfig.read(options("controller-url", "https://controller:8080/q/switchyard/events")::get));
+        assertTrue(e.getMessage().startsWith("--spi-events-listener--switchyard--controller-url must be the base URL"), e.getMessage());
+    }
+
+    @Test
+    void removedProxyUrlDisablesTheExtensionEvenWhenTheControllerUrlIsSet() {
+        for (String value : List.of("https://proxy:9000", "")) {
+            var both = options("proxy-url", value);
+            assertTrue(SwitchyardConfig.read(both::get).isEmpty());
+            assertTrue(lines.stream().anyMatch(line -> line.startsWith("ERROR ") && line.contains("--switchyard--proxy-url")
+                    && line.contains("--switchyard--controller-url")), lines.toString());
+            lines.clear();
+            both.remove("controller-url");
+            assertTrue(SwitchyardConfig.read(both::get).isEmpty());
+            assertTrue(lines.stream().anyMatch(line -> line.startsWith("ERROR ") && line.contains("--switchyard--controller-url")), lines.toString());
+            lines.clear();
+        }
     }
 
     /** R-CFG-10: an unknown or removed option logs a WARN with the closest option or its replacement, in both property forms. */
@@ -106,6 +121,7 @@ class SwitchyardConfigTest {
                 "kc.spi-events-listener--switchyard--secret",
                 "kc.spi-events-listener--switchyard--dispatch-timout",
                 "kc.spi-events-listener-switchyard-ingestion-url",
+                "kc.spi-events-listener--switchyard--proxy-url",
                 "kc.spi-events-listener--switchyard--default-capture-state",
                 "kc.spi-events-listener--switchyard--peer-url",
                 "kc.spi-events-listener--switchyard--direct-apply-window",
@@ -116,8 +132,9 @@ class SwitchyardConfigTest {
                         + "a new installation sleeps, and the proxy sets the capture state",
                 "Switchyard ignores the unknown option --spi-events-listener--switchyard--dispatch-timout; "
                         + "did you mean --spi-events-listener--switchyard--dispatch-timeout?",
+                "The option --spi-events-listener--switchyard--proxy-url was removed; use --spi-events-listener--switchyard--controller-url instead",
                 "The option --spi-events-listener--switchyard--ingestion-url was removed and Switchyard ignores it; "
-                        + "use --spi-events-listener--switchyard--proxy-url with the base URL of the proxy's management interface, such as https://proxy:9000"),
+                        + "use --spi-events-listener--switchyard--controller-url with the base URL of the controller's regular interface, such as https://controller:8080"),
                 warnings);
     }
 

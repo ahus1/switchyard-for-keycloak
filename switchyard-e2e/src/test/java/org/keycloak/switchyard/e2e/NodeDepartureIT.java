@@ -69,6 +69,27 @@ class NodeDepartureIT {
     }
 
     @Test
+    void removedProxyUrlLeavesKeycloakRunningButTheExtensionInactive() {
+        for (boolean withController : List.of(false, true)) {
+            var options = new java.util.HashMap<String, String>();
+            options.put("KC_SPI_EVENTS_LISTENER__SWITCHYARD__PROXY_URL", "http://old-proxy:9000");
+            if (!withController) {
+                options.put("KC_SPI_EVENTS_LISTENER__SWITCHYARD__CONTROLLER_URL", "");
+            }
+            KeycloakNode node = environment.startSecondBlueNode(options);
+            try {
+                String logs = node.logs();
+                assertTrue(logs.contains("--spi-events-listener--switchyard--proxy-url")
+                        && logs.contains("--spi-events-listener--switchyard--controller-url")
+                        && logs.contains("captures nothing"), logs);
+                assertEquals(1, nodes("BLUE").size(), "the inactive extension does not report a second node");
+            } finally {
+                node.container().stop();
+            }
+        }
+    }
+
+    @Test
     void independentImportProcessesDepartWithoutHoldingTheDirectRouteBack() throws Exception {
         SharedEnvironment.awaitDelivered(environment);
         try {
@@ -120,13 +141,13 @@ class NodeDepartureIT {
             for (int i = 0; i < 100; i++) {
                 users.addObject().put("username", "user-" + i).put("enabled", true);
             }
-            String before = environment.proxy().logs();
+            String before = environment.proxy().controllerLogs();
             serving.container().copyFileToContainer(Transferable.of(JSON.writeValueAsBytes(representation)), path);
             try {
                 var result = serving.container().execInContainer("env", "KC_HTTP_MANAGEMENT_PORT=9001",
                         "/opt/keycloak/bin/kc.sh", "import", "--optimized", "--file", path, "--override=false");
                 assertEquals(0, result.getExitCode(), result.getStdout() + result.getStderr());
-                String logs = environment.proxy().logs().substring(before.length());
+                String logs = environment.proxy().controllerLogs().substring(before.length());
                 var matcher = Pattern.compile("Node (\\S+) of " + cluster + " reports for the first time").matcher(logs);
                 var imports = new ArrayList<String>();
                 while (matcher.find()) {

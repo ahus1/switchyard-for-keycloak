@@ -44,7 +44,7 @@ import org.keycloak.switchyard.spi.outbox.NoOutbox;
  */
 class CaptureSwitchTest {
 
-    private static final Map<String, String> REQUIRED = Map.of("cluster", "blue", "proxy-url", "https://proxy:9000",
+    private static final Map<String, String> REQUIRED = Map.of("cluster", "blue", "controller-url", "https://controller:8080",
             "secret", "a-shared-secret-of-at-least-32-bytes", "encryption-key", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 
     private final Map<String, String> serverConfig = new HashMap<>();
