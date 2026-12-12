@@ -11,6 +11,7 @@ T-329 numbers the new requirements and restates affected earlier ones; the revis
 The approved T-329 revision supplies complete replacement requirements for the changed ownership and behavior and assigns IDs to the new requirements.
 The approved hold-size revision bounds extracted keys and serialized calls and specifies the warning context.
 The approved proxy landing-page revision gives operators a role identification page on the proxy's management root.
+The approved admission-count revision permits a refused write to count until its refusal ends.
 The capability files remain unchanged until the feature's last task.
 
 ## Versions and boundaries
@@ -77,6 +78,8 @@ The state volume and `Recreate` do not fence a partitioned controller; document 
 Add a controller-side `ProxyMembership` and `DesiredState` service in `state`, and a proxy-side `ControllerClient` that applies an immutable local snapshot.
 The snapshot contains the version, capture and freeze decisions, mode, closing state, remaining drain time, controller version and the validated custom rules and their hash.
 Use one atomic snapshot for `WriteGate`, markers, `Routing` and the per-target request counters; a proxy starts unready and publishes the first snapshot before becoming ready.
+Admit and count a request with that snapshot before the write gate runs; a refused write releases its count when the refusal ends and never reaches the hold or an upstream.
+The reported in-flight count can include such a write, including while the gate reads a SCIM request body.
 It never adopts capture from Keycloak reports.
 Established proxies retain their last snapshot, including rules, indefinitely while isolated.
 On a version mismatch, apply the spec's sleeping and not-frozen assumption; mixed versions are permitted only while sleeping.
@@ -179,6 +182,10 @@ The Compose example and sandbox start both roles, and the test environment adds 
   Why: the operator can reverse routing promptly and repair or fence a stale proxy without silently losing its subsequent changes.
   Alternatives rejected: keeping drain delivery protections until every proxy reconnects or permitting sleep while an old proxy still routes.
   Revisit if operational experience needs a stronger return guarantee.
+- **D-318** Count admission before the freeze check, including a write later refused.
+  Why: the freeze, routing and in-flight sample use one applied snapshot without holding a lock across the gate's asynchronous body read.
+  Alternative rejected: check first and revalidate the snapshot before admission, which requires coordinating repeated asynchronous classification and its side effects.
+  Revisit if conservative counts or slow request bodies materially delay drains.
 
 ## Constitution amendment
 
@@ -215,7 +222,7 @@ Tests named for the new protocol are to be added; existing tests retain their co
 | `R-STA-38`, `R-MET-33`, `R-MET-34`, `R-MET-35` | Existing `StatusResponseTest`, `ManagementMetricsTest`, `TracingIT` and `dev/promtool.sh`; new `ProxyMetricsTest`: role-local state, isolation, label bounds, spans, dashboard and alerts |
 | `R-SBX-30`, `R-SBX-31`, `R-K8S-3` | `dev/ci.sh kubernetes` and new `RoleRoutesTest`: roles, Service, ingress, volume, `Recreate`, protected controller port and management endpoints; documentation review checks fencing and port-forward |
 | `R-DOC-62`, `R-TST-21`, `R-CMP-1`, `R-CMP-2`, `R-SBX-2`, `R-SBX-22`, `R-SBX-26` | `dev/ci.sh compose docs lint`, existing `SandboxIT` and new `ProxyHaIT`; review the example's guide and documentation against the spec and personas |
-| `R-CAP-7`, `R-CAP-10`, `R-PRX-56`, `R-PRX-57` | Existing `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest` and `WriteGateTest`; new `CaptureBarrierTest` and `ProxyRulesTest`: pending start, release, recording refusal and local freeze enforcement |
+| `R-CAP-7`, `R-CAP-10`, `R-PRX-53`, `R-PRX-56`, `R-PRX-57` | Existing `CaptureMonitorTest`, `CutoverTest`, `CaptureAdoptionTest` and `WriteGateTest`; new `CaptureBarrierTest` and `ProxyRulesTest`: pending start, release, recording refusal and local freeze enforcement; role-routing tests cover a counted refusal, its release, no hold or upstream call, and a concurrent snapshot change |
 | `R-CAP-12`, `R-CAP-18` | Existing `NodeReportsTest`, `NodeReporterTest`, `MultiNodeIT`, `StatelessIT`, `StatusTest`, `StatusPageTest`, `StateFileTest`, `AdviceTest` and `OperatingIT`: reports to the controller and capture advice |
 | `R-PRX-15`, `R-PRX-28`, `R-PRX-29`, `R-PRX-30`, `R-PRX-31`, `R-PRX-32`, `R-PRX-33`, `R-PRX-34`, `R-PRX-35`, `R-PRX-51`, `R-PRX-100` | Existing `FileStateStoreTest`, `StateFileTest`, `CaptureAdoptionTest`, `CaptureMonitorTest`, `CutoverTest`, `WriteGateTest` and `OperatingIT`; extend state tests for migration, membership, barriers and failed writes |
 | `R-PRX-49`, `R-PRX-50`, `R-PRX-52` | Existing `LifecycleTest`, `CaptureMonitorTest`, `FileStateStoreTest` and `ShutdownReportTest`; new `ProxyShutdownTest` and `RoleRoutesTest`: both roles, readiness, drain and warnings |
