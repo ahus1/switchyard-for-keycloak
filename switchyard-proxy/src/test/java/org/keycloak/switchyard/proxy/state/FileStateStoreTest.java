@@ -322,13 +322,14 @@ class FileStateStoreTest {
         assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
 
         JsonNode json = new ObjectMapper().readTree(file().toFile());
-        assertEquals(2, json.get("formatVersion").asInt());
+        assertEquals(3, json.get("formatVersion").asInt());
         assertEquals("DRAINING_TO_GREEN", json.get("mode").asText());
         assertTrue(json.get("capture").isNull());
         assertEquals("2026-01-02T03:04:05Z", json.get("changedAt").asText());
         assertEquals("cutover", json.get("changedBy").asText());
         assertEquals(1, json.get("timeline").get("entries").size());
-        assertEquals(10, json.size());
+        assertEquals(11, json.size());
+        assertEquals(0, json.get("controller").get("members").size());
         assertEquals("proxy", json.get("route").asText());
         assertFalse(json.get("running").asBoolean());
         assertTrue(tempFiles(dir).isEmpty());
@@ -367,7 +368,7 @@ class FileStateStoreTest {
 
     @Test
     void refusesAnUnknownFormatVersion() throws IOException {
-        Files.writeString(file(), "{\"formatVersion\":3,\"mode\":\"BLUE\"}");
+        Files.writeString(file(), "{\"formatVersion\":4,\"mode\":\"BLUE\"}");
         var e = assertThrows(IllegalStateException.class, () -> FileStateStore.open(dir, Mode.BLUE, CLOCK));
         assertTrue(e.getMessage().contains(file().toString()) && e.getMessage().contains("format version"), e.getMessage());
     }
@@ -394,5 +395,167 @@ class FileStateStoreTest {
         assertEquals(Mode.DRAINING_TO_GREEN, store.current().mode());
         assertEquals("DRAINING_TO_GREEN", new ObjectMapper().readTree(file().toFile()).get("mode").asText());
         assertNull(store.current().capture());
+    }
+
+    private static ControllerState controllerState() {
+        var history = new ArrayList<String>();
+        for (int i = 0; i < ControllerState.MAX_PRIOR_INCARNATIONS + 3; i++) {
+            history.add("old-" + i);
+        }
+        var members = new java.util.LinkedHashMap<String, ControllerState.Member>();
+        members.put("pod-b", new ControllerState.Member("pod-b", "inc-2", 7, ControllerState.MemberState.ACTIVE, history));
+        members.put("pod-a", new ControllerState.Member("pod-a", "inc-1", 3, ControllerState.MemberState.FENCED, List.of("older")));
+        members.put("pod-c", new ControllerState.Member("pod-c", "inc-9", 9, ControllerState.MemberState.CLOSED, null));
+        return new ControllerState(12, new ControllerState.PendingCapture(CaptureState.RECORDING, 11, Instant.parse("2026-01-02T03:04:05Z"), "operator"),
+                new ControllerState.ReturnBarrier(10, Instant.parse("2026-01-02T03:00:00Z"), null), 42, 100, members);
+    }
+
+    // D-312, R-PRX-33
+    @Test
+    void migratesFormats1And2ToFormat3AtTheNextChangeKeepingWhatTheyHold() throws IOException {
+        Files.writeString(file(), "{\"formatVersion\":1,\"mode\":\"GREEN\",\"capture\":\"RECORDING\",\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"capture\"}");
+        var fromV1 = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertEquals(ControllerState.EMPTY, fromV1.current().controller());
+        assertEquals(1, new ObjectMapper().readTree(file().toFile()).get("formatVersion").asInt(), "reading does not rewrite the file");
+        fromV1.setRoute(CaptureRoute.DIRECT);
+        JsonNode migrated = new ObjectMapper().readTree(file().toFile());
+        assertEquals(3, migrated.get("formatVersion").asInt());
+        assertTrue(migrated.get("controller").isObject());
+        var again = FileStateStore.open(dir, Mode.BLUE, CLOCK).current();
+        assertEquals(Mode.GREEN, again.mode());
+        assertEquals(CaptureState.RECORDING, again.capture());
+        assertEquals(CaptureRoute.DIRECT, again.route());
+
+        Files.writeString(file(), "{\"formatVersion\":2,\"mode\":\"BLUE\",\"capture\":null,\"route\":\"direct\",\"timeline\":{\"entries\":["
+                + "{\"at\":\"2026-01-02T03:04:05Z\",\"kind\":\"CAPTURE\",\"to\":\"SLEEPING\"}],\"dropped\":0}}");
+        var fromV2 = FileStateStore.open(dir, Mode.GREEN, CLOCK);
+        assertEquals(ControllerState.EMPTY, fromV2.current().controller());
+        assertEquals(Mode.BLUE, fromV2.current().mode());
+        assertEquals(CaptureRoute.DIRECT, fromV2.current().route());
+        assertEquals(1, fromV2.current().timeline().entries().size());
+        fromV2.setRoute(CaptureRoute.PROXY);
+        assertEquals(3, new ObjectMapper().readTree(file().toFile()).get("formatVersion").asInt());
+        assertEquals(1, FileStateStore.open(dir, Mode.BLUE, CLOCK).current().timeline().entries().size());
+    }
+
+    // D-312
+    @Test
+    void anEmptyControllerStateIsWrittenExplicitlyAndReadsBackEmpty() throws IOException {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        var used = controllerState();
+        assertTrue(store.compareAndSetController(ControllerState.EMPTY, used));
+        assertTrue(store.compareAndSetController(used, ControllerState.EMPTY));
+        JsonNode json = new ObjectMapper().readTree(file().toFile());
+        assertEquals(3, json.get("formatVersion").asInt());
+        assertEquals(0, json.get("controller").get("members").size());
+        assertEquals(ControllerState.EMPTY, FileStateStore.open(dir, Mode.BLUE, CLOCK).current().controller());
+    }
+
+    // D-312, R-PRX-30
+    @Test
+    void aMalformedFormat3ControllerRefusesTheStartAndLeavesTheFileUntouched() throws IOException {
+        String prefix = "{\"formatVersion\":3,\"mode\":\"GREEN\",\"capture\":null,\"controller\":";
+        String member = "{\"instanceId\":\"a\",\"incarnationId\":\"i\",\"registrationCounter\":1,\"state\":\"ACTIVE\",\"priorIncarnations\":[]}";
+        String counters = "\"desiredVersion\":1,\"counterHighWater\":1,\"sessionHighWater\":1";
+        List<String> bad = List.of(
+                prefix + "}}",
+                "{\"formatVersion\":3,\"mode\":\"GREEN\"}",
+                prefix + "null}",
+                prefix + "[]}",
+                prefix + "{" + counters + "}}",
+                prefix + "{" + counters + ",\"members\":{}}}",
+                prefix + "{" + counters + ",\"members\":\"x\"}}",
+                prefix + "{\"counterHighWater\":1,\"sessionHighWater\":1,\"members\":[]}}",
+                prefix + "{\"desiredVersion\":\"1\",\"counterHighWater\":1,\"sessionHighWater\":1,\"members\":[]}}",
+                prefix + "{\"desiredVersion\":1.5,\"counterHighWater\":1,\"sessionHighWater\":1,\"members\":[]}}",
+                prefix + "{\"desiredVersion\":-1,\"counterHighWater\":1,\"sessionHighWater\":1,\"members\":[]}}",
+                prefix + "{\"desiredVersion\":1,\"sessionHighWater\":1,\"members\":[]}}",
+                prefix + "{\"desiredVersion\":1,\"counterHighWater\":1,\"members\":[]}}",
+                prefix + "{" + counters + ",\"members\":[" + member.replace("\"registrationCounter\":1,", "") + "]}}",
+                prefix + "{" + counters + ",\"members\":[" + member.replace("\"registrationCounter\":1", "\"registrationCounter\":\"1\"") + "]}}",
+                prefix + "{" + counters + ",\"members\":[" + member.replace("ACTIVE", "GONE") + "]}}",
+                prefix + "{" + counters + ",\"members\":[" + member.replace("\"priorIncarnations\":[]", "\"priorIncarnations\":\"x\"") + "]}}",
+                prefix + "{" + counters + ",\"members\":[" + member.replace("\"priorIncarnations\":[]", "\"priorIncarnations\":[1]") + "]}}",
+                prefix + "{" + counters + ",\"members\":[" + member.replace("\"instanceId\":\"a\",", "") + "]}}",
+                prefix + "{" + counters + ",\"members\":[" + member + "," + member + "]}}",
+                prefix + "{" + counters + ",\"members\":[1]}}",
+                prefix + "{" + counters + ",\"members\":[],\"pendingCapture\":{\"target\":\"RECORDING\",\"version\":1}}}",
+                prefix + "{" + counters + ",\"members\":[],\"pendingCapture\":\"x\"}}",
+                prefix + "{" + counters + ",\"members\":[],\"returnBarrier\":{\"version\":1,\"at\":\"yesterday\"}}}",
+                prefix + "{" + counters + ",\"members\":[],\"returnBarrier\":{\"at\":\"2026-01-02T03:04:05Z\"}}}");
+        for (String content : bad) {
+            Files.writeString(file(), content);
+            var e = assertThrows(IllegalStateException.class, () -> FileStateStore.open(dir, Mode.BLUE, CLOCK), content);
+            assertTrue(e.getMessage().contains(file().toString()), e.getMessage());
+            assertEquals(content, Files.readString(file()), "the refused file is not replaced");
+        }
+        String valid = prefix + "{" + counters + ",\"members\":[" + member + "]}}";
+        Files.writeString(file(), valid);
+        assertEquals(1, FileStateStore.open(dir, Mode.BLUE, CLOCK).current().controller().members().size());
+    }
+
+    // D-312
+    @Test
+    void persistsTheControllerStateInFormat3AndReadsItBackAfterARestart() throws IOException {
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
+        var next = controllerState();
+        assertTrue(store.compareAndSetController(ControllerState.EMPTY, next));
+        assertEquals(next, store.current().controller());
+        assertEquals(ControllerState.MAX_PRIOR_INCARNATIONS, store.current().controller().members().get("pod-b").priorIncarnations().size());
+        assertEquals("old-3", store.current().controller().members().get("pod-b").priorIncarnations().get(0), "the oldest incarnations are dropped");
+
+        JsonNode json = new ObjectMapper().readTree(file().toFile());
+        assertEquals(3, json.get("formatVersion").asInt());
+        assertEquals(12, json.get("controller").get("desiredVersion").asLong());
+        assertTrue(tempFiles(dir).isEmpty());
+
+        var again = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertEquals(store.current(), again.current());
+        assertEquals(List.of("pod-b", "pod-a", "pod-c"), List.copyOf(again.current().controller().members().keySet()), "members keep their order");
+
+        // Other changes keep the controller state, and a stale expectation changes nothing
+        assertTrue(again.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
+        assertEquals(next, again.current().controller());
+        assertFalse(again.compareAndSetController(ControllerState.EMPTY, ControllerState.EMPTY));
+        assertEquals(next, FileStateStore.open(dir, Mode.BLUE, CLOCK).current().controller());
+    }
+
+    // D-312, R-PRX-32
+    @Test
+    void failedControllerWriteExposesNothingAndLeavesTheFileAndPreviousStateIntact() throws IOException {
+        var failing = new java.util.concurrent.atomic.AtomicBoolean();
+        var store = FileStateStore.open(dir, Mode.BLUE, CLOCK, (temp, target, bytes) -> {
+            if (failing.get()) {
+                throw new IOException("disk full");
+            }
+            FileStateStore.syncAndRename(temp, target, bytes);
+        });
+        var first = new ControllerState(1, null, null, 1, 0, Map.of());
+        assertTrue(store.compareAndSetController(ControllerState.EMPTY, first));
+        String before = Files.readString(file());
+
+        failing.set(true);
+        var e = assertThrows(StateStore.StateWriteException.class, () -> store.compareAndSetController(first, controllerState()));
+        assertTrue(e.getMessage().contains(file().toString()) && e.getMessage().contains("disk full"), e.getMessage());
+        assertEquals(first, store.current().controller());
+        assertEquals(Mode.BLUE, store.current().mode());
+        assertEquals(before, Files.readString(file()));
+        assertEquals(first, FileStateStore.open(dir, Mode.BLUE, CLOCK).current().controller());
+
+        failing.set(false);
+        assertTrue(store.compareAndSetController(first, controllerState()), "a later write succeeds from the unchanged state");
+    }
+
+    // D-312
+    @Test
+    void theInMemoryStoreChangesControllerStateOnlyFromTheExpectedOne() {
+        var store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+        var next = controllerState();
+        assertTrue(store.compareAndSetController(ControllerState.EMPTY, next));
+        assertFalse(store.compareAndSetController(ControllerState.EMPTY, new ControllerState(1, null, null, 0, 0, Map.of())));
+        assertEquals(next, store.current().controller());
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover"));
+        assertEquals(next, store.current().controller());
     }
 }

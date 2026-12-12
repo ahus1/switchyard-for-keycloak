@@ -26,12 +26,19 @@ public interface StateStore {
      * @param captureRoundDone whether each cluster has answered or failed its first capture report since the proxy started, and the adoption that
      *                         followed has run; never written to the state file, so each start waits for a new round (R-PRX-100, D-294)
      * @param route    the route of replication that the operator chose, {@code proxy} until they choose another (R-PRX-110)
+     * @param controller the desired-state version, membership, counters and barrier intent, {@link ControllerState#EMPTY} while unused (D-312)
      */
     record State(Mode mode, CaptureState capture, Instant changedAt, String changedBy, Instant captureChangedAt, Instant drainDeadline,
-            Timeline timeline, boolean captureRoundDone, CaptureRoute route) {
+            Timeline timeline, boolean captureRoundDone, CaptureRoute route, ControllerState controller) {
 
         public State {
             route = route == null ? CaptureRoute.PROXY : route;
+            controller = controller == null ? ControllerState.EMPTY : controller;
+        }
+
+        public State(Mode mode, CaptureState capture, Instant changedAt, String changedBy, Instant captureChangedAt, Instant drainDeadline,
+                Timeline timeline, boolean captureRoundDone, CaptureRoute route) {
+            this(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, captureRoundDone, route, ControllerState.EMPTY);
         }
 
         public State(Mode mode, CaptureState capture, Instant changedAt, String changedBy) {
@@ -49,11 +56,15 @@ public interface StateStore {
         }
 
         State withCaptureRoundDone() {
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, true, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, true, route, controller);
         }
 
         State withRoute(CaptureRoute next) {
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, captureRoundDone, next);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, captureRoundDone, next, controller);
+        }
+
+        State withController(ControllerState next) {
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline, captureRoundDone, route, next);
         }
 
         /** Whether the drain's time has passed, so the closing step runs (R-PRX-44). */
@@ -91,17 +102,17 @@ public interface StateStore {
             Instant nextDeadline = next.draining() ? deadline : null;
             var entry = new Timeline.Entry(now, Timeline.Kind.MODE, mode.name(), next.name(), by, drainMillis, counters, nextDeadline,
                     next.draining() ? forcedPending : null);
-            return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         State withDeadline(Instant now, Instant deadline, String source, String by, Long forcedPending) {
             var entry = new Timeline.Entry(now, Timeline.Kind.DEADLINE, null, mode.name(), by, null, null, deadline, forcedPending);
-            return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         State withRefusal(Instant now, Mode requested, String by, long pendingBatches) {
             var entry = new Timeline.Entry(now, Timeline.Kind.REFUSED, mode.name(), requested.name(), by, null, null, null, null, pendingBatches);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         /** Whether the timeline already records the closing step of the drain in progress. */
@@ -121,7 +132,7 @@ public interface StateStore {
 
         State withClosing(Instant now, String by) {
             var entry = new Timeline.Entry(now, Timeline.Kind.CLOSING, null, mode.name(), by, null, null, null);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         /** The hash of the rules file that the latest entry holding one records, or {@code null} (R-STA-21). */
@@ -142,7 +153,7 @@ public interface StateStore {
 
         State withRules(Instant now, String hash, String by) {
             var entry = new Timeline.Entry(now, Timeline.Kind.RULES, null, null, by, null, null, null, null, null, hash, null, null);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         State withStart(Instant now, String version, String hash, boolean lastStopGraceful) {
@@ -150,7 +161,7 @@ public interface StateStore {
                 return this;
             }
             var entry = new Timeline.Entry(now, Timeline.Kind.START, null, null, null, null, null, null, null, null, hash, version, lastStopGraceful);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         State withStop(Instant now, Map<ClusterName, Timeline.Counters> counters) {
@@ -158,16 +169,16 @@ public interface StateStore {
                 return this;
             }
             var entry = new Timeline.Entry(now, Timeline.Kind.STOP, null, null, null, null, counters);
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         State withCapture(CaptureState next, Instant now, String source, String by, String rulesHash) {
             if (next == capture) {
-                return new State(mode, next, now, source, captureChangedAt, drainDeadline, timeline, captureRoundDone, route);
+                return new State(mode, next, now, source, captureChangedAt, drainDeadline, timeline, captureRoundDone, route, controller);
             }
             var entry = new Timeline.Entry(now, Timeline.Kind.CAPTURE, capture == null ? null : capture.name(), next.name(), by, null, null, null, null, null,
                     next == CaptureState.RECORDING ? rulesHash : null, null, null);
-            return new State(mode, next, now, source, now, drainDeadline, timeline.with(entry), captureRoundDone, route);
+            return new State(mode, next, now, source, now, drainDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
         State cleared(Instant now, String by) {
@@ -183,7 +194,7 @@ public interface StateStore {
                     }
                 }
             }
-            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, new Timeline(kept, 0), captureRoundDone, route);
+            return new State(mode, capture, changedAt, changedBy, captureChangedAt, drainDeadline, new Timeline(kept, 0), captureRoundDone, route, controller);
         }
     }
 
@@ -315,6 +326,14 @@ public interface StateStore {
 
     /** Records in memory, without writing the state file, that the first round of capture reports and its adoption are done (R-PRX-100). */
     void captureRoundDone();
+
+    /**
+     * Replaces the controller state with {@code next} only if it is still {@code expected}; returns whether it did.
+     * The mode, capture state, route and timeline stay as they are.
+     *
+     * @throws StateWriteException if the state could not be persisted; the previous controller state then remains (R-PRX-32)
+     */
+    boolean compareAndSetController(ControllerState expected, ControllerState next);
 
     /**
      * Replaces the timeline by one entry that records the clearing by {@code by} (R-STA-17).

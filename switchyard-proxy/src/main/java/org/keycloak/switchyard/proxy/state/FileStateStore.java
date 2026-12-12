@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -31,12 +32,15 @@ import org.keycloak.switchyard.proxy.common.Mode;
  * and no queue data, no {@code seqId} and no secret (R-PRX-33).
  * It also holds {@code running}, true from a start to a graceful stop, so the next start knows whether the last stop was graceful (D-199),
  * and {@code route}, the route of replication that the operator chose, which a file without it reads as {@code proxy} (R-PRX-110).
- * Format version 1, which has none of the last three, is read with an empty timeline and written as version 2 at the next change (R-PRX-42).
+ * Format version 1, which has none of the last three, is read with an empty timeline and written as version 3 at the next change (R-PRX-42).
+ * Format version 3 adds {@code controller}: the desired-state version, pending capture, return barrier, counter high-water marks and membership (D-312).
+ * Every write uses version 3, also with an empty controller state; a file of version 1 or 2 is read with an empty controller state.
+ * A version 3 file without a well-formed controller state refuses the start rather than reset the membership (R-PRX-30).
  */
 public final class FileStateStore implements StateStore {
 
     static final String FILE_NAME = "switchyard-state.json";
-    static final int FORMAT_VERSION = 2;
+    static final int FORMAT_VERSION = 3;
 
     private static final Logger LOG = Logger.getLogger(FileStateStore.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -44,16 +48,18 @@ public final class FileStateStore implements StateStore {
     private final Path file;
     private final Path temp;
     private final Clock clock;
+    private final FileWriter writer;
     private final boolean lastStopGraceful;
     private volatile State state;
     private volatile boolean running;
 
-    private FileStateStore(Path directory, State state, Clock clock, UUID instance, boolean lastStopGraceful) {
+    private FileStateStore(Path directory, State state, Clock clock, UUID instance, boolean lastStopGraceful, FileWriter writer) {
         this.file = directory.resolve(FILE_NAME);
         this.temp = directory.resolve(tempName(instance));
         this.state = state;
         this.clock = clock;
         this.lastStopGraceful = lastStopGraceful;
+        this.writer = writer;
     }
 
     private static String tempName(UUID instance) {
@@ -66,6 +72,10 @@ public final class FileStateStore implements StateStore {
      * @throws IllegalStateException with the file or directory and the cause if the proxy must not start
      */
     public static FileStateStore open(Path directory, Mode initialMode, Clock clock) {
+        return open(directory, initialMode, clock, FileStateStore::syncAndRename);
+    }
+
+    static FileStateStore open(Path directory, Mode initialMode, Clock clock, FileWriter writer) {
         Path dir = directory.toAbsolutePath();
         UUID instance = UUID.randomUUID();
         Path temp = dir.resolve(tempName(instance));
@@ -94,7 +104,7 @@ public final class FileStateStore implements StateStore {
             LOG.warnf("The state file %s says that a cluster records; this is expected only after a restart of the single proxy instance, "
                     + "so check that no other proxy instance runs on the same clusters", file);
         }
-        return new FileStateStore(dir, state, clock, instance, gracefulStop);
+        return new FileStateStore(dir, state, clock, instance, gracefulStop, writer);
     }
 
     private static State read(Path file) throws IOException {
@@ -123,7 +133,84 @@ public final class FileStateStore implements StateStore {
                 deadline == null ? null : Instant.parse(deadline),
                 readTimeline(root.get("timeline")),
                 false,
-                CaptureRoute.fromWireValue(optional(root, "route")));
+                CaptureRoute.fromWireValue(optional(root, "route")),
+                version.intValue() < 3 ? ControllerState.EMPTY : readController(root.get("controller")));
+    }
+
+    /** Reads the controller state strictly: a missing or malformed field fails the start, never reads as zero or empty (R-PRX-30). */
+    private static ControllerState readController(JsonNode node) throws IOException {
+        if (node == null || !node.isObject()) {
+            throw new IOException("missing or malformed controller");
+        }
+        JsonNode memberNodes = node.get("members");
+        if (memberNodes == null || !memberNodes.isArray()) {
+            throw new IOException("missing or malformed controller members");
+        }
+        var members = new LinkedHashMap<String, ControllerState.Member>();
+        for (JsonNode m : memberNodes) {
+            if (!m.isObject()) {
+                throw new IOException("malformed member");
+            }
+            JsonNode priorNodes = m.get("priorIncarnations");
+            if (priorNodes == null || !priorNodes.isArray()) {
+                throw new IOException("missing or malformed priorIncarnations");
+            }
+            var prior = new ArrayList<String>();
+            for (JsonNode p : priorNodes) {
+                if (!p.isTextual()) {
+                    throw new IOException("malformed prior incarnation");
+                }
+                prior.add(p.asText());
+            }
+            String instanceId = requiredText(m, "instanceId");
+            var member = new ControllerState.Member(instanceId, requiredText(m, "incarnationId"), requiredCount(m, "registrationCounter"),
+                    ControllerState.MemberState.valueOf(requiredText(m, "state")), prior);
+            if (members.put(instanceId, member) != null) {
+                throw new IOException("duplicate member " + instanceId);
+            }
+        }
+        return new ControllerState(requiredCount(node, "desiredVersion"), readPending(node.get("pendingCapture")), readBarrier(node.get("returnBarrier")),
+                requiredCount(node, "counterHighWater"), requiredCount(node, "sessionHighWater"), members);
+    }
+
+    private static ControllerState.PendingCapture readPending(JsonNode node) throws IOException {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isObject()) {
+            throw new IOException("malformed pendingCapture");
+        }
+        return new ControllerState.PendingCapture(CaptureState.valueOf(requiredText(node, "target")), requiredCount(node, "version"),
+                Instant.parse(requiredText(node, "requestedAt")), optionalText(node, "by"));
+    }
+
+    private static ControllerState.ReturnBarrier readBarrier(JsonNode node) throws IOException {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isObject()) {
+            throw new IOException("malformed returnBarrier");
+        }
+        return new ControllerState.ReturnBarrier(requiredCount(node, "version"), Instant.parse(requiredText(node, "at")), optionalText(node, "by"));
+    }
+
+    private static long requiredCount(JsonNode root, String name) throws IOException {
+        JsonNode node = root.get(name);
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong() || node.longValue() < 0) {
+            throw new IOException("missing or malformed " + name);
+        }
+        return node.longValue();
+    }
+
+    private static String optionalText(JsonNode root, String name) throws IOException {
+        JsonNode node = root.get(name);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IOException("malformed " + name);
+        }
+        return node.asText();
     }
 
     private static String optional(JsonNode root, String name) {
@@ -278,10 +365,55 @@ public final class FileStateStore implements StateStore {
     }
 
     @Override
+    public synchronized boolean compareAndSetController(ControllerState expected, ControllerState next) {
+        State before = state;
+        if (!before.controller().equals(Objects.requireNonNull(expected))) {
+            return false;
+        }
+        State after = before.withController(Objects.requireNonNull(next));
+        write(after);
+        state = after;
+        return true;
+    }
+
+    @Override
     public synchronized void clearTimeline(String by) {
         State after = state.cleared(clock.instant(), by);
         write(after);
         state = after;
+    }
+
+    private static void writeController(com.fasterxml.jackson.databind.node.ObjectNode node, ControllerState value) {
+        node.put("desiredVersion", value.desiredVersion());
+        node.put("counterHighWater", value.counterHighWater());
+        node.put("sessionHighWater", value.sessionHighWater());
+        if (value.pendingCapture() != null) {
+            var p = node.putObject("pendingCapture");
+            p.put("target", value.pendingCapture().target().name());
+            p.put("version", value.pendingCapture().version());
+            p.put("requestedAt", value.pendingCapture().requestedAt().toString());
+            if (value.pendingCapture().by() != null) {
+                p.put("by", value.pendingCapture().by());
+            }
+        }
+        if (value.returnBarrier() != null) {
+            var b = node.putObject("returnBarrier");
+            b.put("version", value.returnBarrier().version());
+            b.put("at", value.returnBarrier().at().toString());
+            if (value.returnBarrier().by() != null) {
+                b.put("by", value.returnBarrier().by());
+            }
+        }
+        var members = node.putArray("members");
+        for (ControllerState.Member member : value.members().values()) {
+            var m = members.addObject();
+            m.put("instanceId", member.instanceId());
+            m.put("incarnationId", member.incarnationId());
+            m.put("registrationCounter", member.registrationCounter());
+            m.put("state", member.state().name());
+            var prior = m.putArray("priorIncarnations");
+            member.priorIncarnations().forEach(prior::add);
+        }
     }
 
     private void write(State value) {
@@ -338,19 +470,29 @@ public final class FileStateStore implements StateStore {
             }
         }
         timeline.put("dropped", value.timeline().dropped());
+        writeController(node.putObject("controller"), value.controller());
         try {
             byte[] bytes = (MAPPER.writeValueAsString(node) + "\n").getBytes(StandardCharsets.UTF_8);
-            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING)) {
-                ByteBuffer buffer = ByteBuffer.wrap(bytes);
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
-                channel.force(true);
-            }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            writer.replace(temp, file, bytes);
         } catch (IOException | RuntimeException e) {
             throw new StateWriteException("Cannot write the state file " + file + ": " + e, e);
         }
+    }
+
+    /** Replaces the state file by {@code bytes}, so that a reader sees the old or the new file and never a partial one; a seam for tests of failed writes. */
+    @FunctionalInterface
+    interface FileWriter {
+        void replace(Path temp, Path file, byte[] bytes) throws IOException;
+    }
+
+    static void syncAndRename(Path temp, Path file, byte[] bytes) throws IOException {
+        try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            ByteBuffer buffer = ByteBuffer.wrap(bytes);
+            while (buffer.hasRemaining()) {
+                channel.write(buffer);
+            }
+            channel.force(true);
+        }
+        Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 }
