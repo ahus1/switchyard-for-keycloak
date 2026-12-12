@@ -111,6 +111,6 @@ class StateBeans {
     @Singleton
     ControllerStatus controllerStatus(StateStore store, ProxyMembership membership, CutoverRun cutover, CaptureBarrier barrier, RulesFile file, Clock clock) {
         return new ControllerStatus(store, membership, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null), barrier::blockers, barrier::releaseWarnings,
-                state -> state.closing(clock.instant()) ? cutover.coordination().proxiesWaiting(Routing.defaultCluster(state.mode()).peer()) : List.of(), true);
+                state -> state.closing(clock.instant()) ? cutover.coordination().proxiesWaiting(state, Routing.defaultCluster(state.mode()).peer()) : List.of(), true);
     }
 }

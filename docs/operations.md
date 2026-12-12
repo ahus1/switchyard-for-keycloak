@@ -852,8 +852,20 @@ The procedure:
 5. Wait until the drain ends.
    A new request for `GREEN` moves the end of the drain to its own drain time, so `"drain": "0s"` ends it at once.
    Most users finish a login within a few minutes; one that is still open afterwards starts again on `GREEN`.
-   After the drain, the proxy sends nothing more to `BLUE` and switches to `GREEN` as soon as the requests in flight to `BLUE` have finished and the batches queued for `GREEN` are delivered; until then the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
-   When the switch ends, the nodes return to the route you chose.
+   After the drain, the proxies send nothing more to `BLUE`.
+   The controller waits for every known proxy to acknowledge the closing step and report its requests in flight to `BLUE`, or to be safely gone.
+   It also waits for the batches queued for `GREEN` to be delivered and for `GREEN` to be ready; a forced switch skips the wait for the queue.
+   It waits for the reported in-flight requests to finish only until `switchyard.hold.timeout` after the drain ends, `2s` by default.
+   Missing proxy acknowledgements or reports can still keep the switch waiting after that time.
+   Until the switch finishes, the status shows `cutover` with the step `CLOSING` and says what it waits for, and the timeline records each step.
+   When the switch ends, the nodes return to the route you chose; during a direct-route handover the controller continues delivering batches before it answers, up to the forward timeout.
+   If the controller switches while a proxy's last report still counts requests, it logs a warning naming the proxy and its count.
+   With a drain long enough for ordinary requests to finish, requests to `BLUE` near its end are mostly login-flow continuations, marked code exchanges and logout confirmations.
+   An unusually long request routed before the drain can still be running too.
+   The count can include requests that already finished, but a request still running on `BLUE` can write after the switch and overwrite a newer change on `GREEN`, or leave the clusters with different states.
+   Check the proxy and Keycloak access logs around the switch to identify affected requests, wait for them to finish, and reconcile affected users and sessions or resync them from the cluster with the intended state.
+   Until a late single-use record arrives, `GREEN` might accept its token, code or proof once more, or lack an authorization request.
+   The record cannot be resynced; restart an affected flow that cannot finish.
 6. Watch `GREEN`.
    Changes on `GREEN` now flow to `BLUE`, so `BLUE` stays ready for a rollback.
 7. To roll back, request `BLUE`, the same way.
@@ -897,7 +909,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 ```
 
 A forced request skips only the waits for pending batches: the entry step's wait and refusals when it starts the switch, and the closing step's wait for the new cluster's queue.
-It still refuses a cluster that is not ready or does not record, and the closing step still waits for the requests in flight to the cluster you leave.
+It still refuses a cluster that is not ready or does not record, and the closing step still applies the bounded wait for requests in flight and the proxy acknowledgement barrier described above.
 The drain lasts the request's drain time, and the proxy keeps delivering the queue in the background.
 A forced request for the same mode during a drain or the closing step makes that switch forced; a later request without `force` makes it wait again.
 
@@ -923,6 +935,7 @@ This covers:
 - a CIBA poll, until no batch with a single-use record of its realm is queued, as the poll does not tell which record it reads.
 
 - `switchyard.hold.timeout` bounds each hold; after it, the proxy forwards the request anyway, which may then fail as if the session did not exist.
+  The controller's value also bounds its closing-step wait for reported in-flight requests; configure each proxy and the controller separately.
 - `switchyard.hold.max-requests` bounds the requests held at once per target; further requests are forwarded at once.
 - Requests that name neither a user nor a session in one of these ways, such as the steps of a login, and form bodies larger than `switchyard.token-body-limit`, are not held.
 - The proxy does not verify the IDs it holds by, so a request that names someone else's user only waits, at most the hold timeout, and is answered as without the hold.

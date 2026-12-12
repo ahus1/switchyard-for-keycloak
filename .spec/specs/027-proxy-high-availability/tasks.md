@@ -31,7 +31,8 @@ T-337 prepares controller cutover and return coordination; T-339 activates its c
 T-338 prepares status and metrics for both roles.
 T-339 activates both roles, their listeners and counter reporting; the migrated `FreezeIT` runs with the split environment in T-340.
 T-340 points the extension and the shared test environment at the controller.
-Next: T-347 bounds the closing wait and closes the direct-route handover gap before the examples and multi-proxy tests.
+T-347 bounds the closing wait and closes the direct-route handover gap.
+Next: T-341 updates the distribution and deployment examples for both roles.
 
 ## Phase A: complete the specification
 
@@ -128,7 +129,7 @@ The phase ends with the existing default verify still green.
   Done when: extension `ConfigTest`, `NodeDepartureIT`, the existing capture and direct-route tests, the migrated `FreezeIT`, and `SandboxIT` pass with real Keycloak; the old option is diagnosed.
   Prerequisites: T-339.
 
-- [ ] **T-347 Closing waits are bounded and direct handover stays protected.**
+- [x] **T-347 Closing waits are bounded and direct handover stays protected.**
   Use the controller's existing `switchyard.hold.timeout` to bound the wait for reported nonzero in-flight counts from the persisted drain deadline, without treating a missing closing acknowledgement or sample as zero.
   Keep the readiness, queue and membership barriers, including for a forced switch, and log the last reported nonzero counts and late-write risk when the bound is used.
   Carry delivery-before-answer across the mode change into direct-route handover without a gap, also under concurrent ingestion, and retain the existing forward timeout and failed-state-write behavior.

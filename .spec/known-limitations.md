@@ -50,6 +50,8 @@ Users see an error, log in again, or see outdated data.
   - Source: [003 spec](specs/003-multi-node/spec.md); status: accepted for now, may be revisited in a later milestone; not planned.
 - **L-37** While draining, when both clusters change the same user or session at the same moment, for example an administrator on the drained-to cluster and a required action of a login on the drained-from cluster, each cluster applies the other's state over its own, as the last write wins, so each ends with the other's state and they disagree until the next change of that user or a resync.
   The holds of [013](specs/013-completeness/spec.md), by the paths of the admin API, the admin console's extensions, the admin API v2 and SCIM, and by bearer tokens, hold such a request until the batches of that user reach its cluster, which leaves login flows, whose user the proxy cannot tell, and requests in flight to the other cluster, which [017](specs/017-in-flight-hold/spec.md) would hold.
+  A request still running after the bounded closing wait can write after the switch, when the hold has ended, with the same risk.
+  The controller warns if the proxies' last counts still show requests when it switches; the samples may include requests that already finished.
   - Source: the architecture guide's review of consistency and availability; status: narrowed by 013; accepted; planned to be narrowed further by Milestone 2's remaining part Hold by requests in flight ([017](specs/017-in-flight-hold/spec.md), a draft); reporting the binding of an authentication session to its user and convergence by `seqId` are ideas on the [roadmap](roadmap.md#not-scheduled).
 - **L-30** After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can fail: the React application of the other version has different chunks, so loading one fails, and the other version may refuse tokens that the open console holds.
   For example, the fix for CVE-2026-19688 makes the Admin API require the `kc-admin-api` scope and audience, which tokens from a version without the fix lack; this is one example of such incompatibilities between Keycloak versions, not a complete list.
@@ -138,6 +140,7 @@ Operators plan around a constraint or do extra work.
 
 ## Removed
 
+- **L-51** A draft entry for late writes after the closing wait: folded into `L-37` before delivery, because it is another case of the same cross-cluster race.
 - **L-2** A request routed to a cluster before a queued batch it depends on: removed by Milestone 2b, the per-request hold (`R-PRX-19`), and for device and CIBA polls by Milestone 2g (`L-19`).
 - **L-7** Two nodes of one cluster delivering one user's snapshots in the opposite order: removed by Milestone 2b, the race guard of `D-29` (`R-SPI-28`), and for users without a stored row by Milestone 2e, the lock on their `FEDERATED_USER` row (`D-99`).
 - **L-9** A refresh rejected for token reuse detaching the client session on one cluster only: removed by Milestone 2b (`R-SPI-33`, `R-APL-16`).

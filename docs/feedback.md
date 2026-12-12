@@ -33,6 +33,11 @@ Tell us:
 - whether you keep the rollback for hours or for days after a switch, and what makes you sure you won't need it;
 - which edits you could not postpone for that long, so we know which kind to capture first: clients, for example a new application, a changed redirect URI or a rotated client secret, or roles and groups, for example access granted to a new team, or another kind such as identity providers or authentication flows.
 
+## Do requests outlive the closing wait?
+
+The controller warns if the proxies' last reports still show requests on the old cluster after the bounded closing wait; a late write can overwrite a newer change on the new cluster ([known limitation](../.spec/known-limitations.md#users)). <!-- L-37 -->
+Tell us whether you see these warnings, whether the requests were still running, and whether you had to reconcile any changes.
+
 ## Does the clock check refuse on clocks you keep in sync?
 
 The proxy refuses to wake Switchyard or start a cutover while a Keycloak node's clock differs from its own by more than 2 seconds, as a cluster then refuses batches that it would apply too late (see the [preconditions](operations.md#preconditions)). <!-- D-276 -->
