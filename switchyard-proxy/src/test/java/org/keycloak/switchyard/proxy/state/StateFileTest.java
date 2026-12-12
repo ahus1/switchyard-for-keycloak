@@ -2,8 +2,10 @@
 package org.keycloak.switchyard.proxy.state;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -81,11 +83,14 @@ class StateFileTest {
         }
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     StateStore state;
+
+    @Inject
+    ProxyMembership membership;
 
     @Inject
     ReadinessMonitor readiness;
@@ -107,7 +112,7 @@ class StateFileTest {
     }
 
     private HttpResponse<String> cutover(Mode mode, String drain) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/cutover"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"" + mode + "\",\"drain\":\"" + drain + "\"}")).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -149,22 +154,31 @@ class StateFileTest {
 
     // D-312
     @Test
-    void startsWithEmptyControllerStateAndPersistsChangesToItBeforeItActs() throws Exception {
+    void startsWithEmptyControllerStateAndPersistsChangesToItBeforeItActs() {
         var mapper = new ObjectMapper();
-        assertEquals(ControllerState.EMPTY, state.current().controller());
+        membership.serialized(() -> {
+            var empty = state.current().controller();
+            assertTrue(empty.members().isEmpty());
+            assertNull(empty.pendingCapture());
 
-        var member = new ControllerState.Member("pod-1", "incarnation-1", 1, ControllerState.MemberState.ACTIVE, java.util.List.of());
-        var next = new ControllerState(1, null, null, 1, 0, Map.of("pod-1", member));
-        assertTrue(state.compareAndSetController(ControllerState.EMPTY, next));
-        assertEquals(next, state.current().controller());
-        assertEquals(3, mapper.readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).get("formatVersion").asInt());
-        assertEquals(next, FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC()).current().controller());
+            var member = new ControllerState.Member("pod-1", "incarnation-1", 1, ControllerState.MemberState.ACTIVE, java.util.List.of());
+            var next = new ControllerState(empty.desiredVersion(), null, null, 1, 0, Map.of("pod-1", member));
+            assertTrue(state.compareAndSetController(empty, next));
+            try {
+                assertEquals(next, state.current().controller());
+                assertEquals(3, assertDoesNotThrow(() -> mapper.readTree(DIRECTORY.resolve("switchyard-state.json").toFile())).get("formatVersion").asInt());
+                assertEquals(next, assertDoesNotThrow(() -> FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC())).current().controller());
+            } finally {
+                assertTrue(state.compareAndSetController(next, empty), "the test member must not delay other tests");
+            }
+            return null;
+        });
     }
 
     // R-STA-17
     @Test
     void clearingTheTimelineStartsANewOneWithTheCallerAndSurvivesARestart() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/timeline/clear"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/timeline/clear"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -182,7 +196,7 @@ class StateFileTest {
         var reopened = FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC()).current().timeline();
         assertEquals(Timeline.Kind.CLEARED, reopened.entries().get(0).kind());
 
-        var status = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+        var status = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").GET().build(), HttpResponse.BodyHandlers.ofString());
         var timeline = new ObjectMapper().readTree(status.body()).get("timeline");
         assertEquals("CLEARED", timeline.get("entries").get(0).get("kind").asText());

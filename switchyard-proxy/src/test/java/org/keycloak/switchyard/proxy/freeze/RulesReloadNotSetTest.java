@@ -17,12 +17,12 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 class RulesReloadNotSetTest {
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Test
     void answers409WithItsOwnCode() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/rules/reload"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/rules/reload"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").POST(HttpRequest.BodyPublishers.noBody()).build();
         HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(409, response.statusCode(), response.body());

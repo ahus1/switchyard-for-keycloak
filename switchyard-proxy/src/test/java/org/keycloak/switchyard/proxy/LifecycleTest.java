@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import io.quarkus.smallrye.health.runtime.ShutdownReadinessListener;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
@@ -42,9 +41,9 @@ class LifecycleTest {
     private static final int BLUE_PORT = 19291;
     private static final int GREEN_PORT = 19292;
 
-    public static class Profile implements QuarkusTestProfile {
+    public static class Profile extends ProxyRoleProfile {
         @Override
-        public Map<String, String> getConfigOverrides() {
+        protected Map<String, String> options() {
             return Map.of(
                     "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT);
@@ -100,7 +99,7 @@ class LifecycleTest {
             assertFalse(response.body().contains("localhost:" + BLUE_PORT), response.body());
             assertFalse(response.body().contains("test-secret"), response.body());
         }
-        assertEquals(401, management("/q/switchyard/status").statusCode());
+        assertEquals(404, management("/q/switchyard/status").statusCode(), "the proxy role serves no control function");
     }
 
     @Test

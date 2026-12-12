@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy.state;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -54,15 +55,41 @@ public final class ControllerStatus {
     public enum Warning { RULES_DIFFER, FREEZE_RELEASE_UNACKNOWLEDGED, RETURN_UNACKNOWLEDGED, PROXY_LOST_CONTACT }
 
     /**
+     * How fresh a proxy's counts are: {@code CURRENT} while the proxy is connected, {@code STALE} while it lost contact or is closed or fenced, so its counts are the last it reported,
+     * and {@code UNAVAILABLE} while it reported none since its incarnation registered or the controller started.
+     */
+    public enum Availability { CURRENT, STALE, UNAVAILABLE }
+
+    /**
+     * The latest counts that one proxy reported in a poll (R-STA-18, R-PRX-21, R-PRX-22, R-PRE-12), owned by that proxy: the requests it held per target and the unknown writes per key
+     * since it started, and the writes it refused per code since {@code refusedSince}, the time it last woke, absent while it has not.
+     * {@code ageMillis} and {@code sampledAt} tell when the controller received them, and are absent while they are unavailable.
+     * No count is shown without its proxy, as counts of different incarnations and wake periods do not add up.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Counters(Availability availability, Long ageMillis, Instant sampledAt, Map<String, ProxyCounters.Target> targets, Map<String, Long> refused,
+            Instant refusedSince, Map<String, Long> unknown) {
+
+        static Counters unavailable() {
+            return new Counters(Availability.UNAVAILABLE, null, null, null, null, null, null);
+        }
+    }
+
+    /** How many known proxies have each {@link Availability} of counts. */
+    public record Sampling(long current, long stale, long unavailable) {
+    }
+
+    /**
      * One known proxy.
      * {@code connection} is absent for a closed or fenced member, which is safely gone.
      * {@code appliedVersion} is the latest version it acknowledged since the controller started, absent before.
      * {@code applied} is what its applied snapshot enforces, as the proxy itself reported it together with that version: absent while the controller has no report since it started,
      * and without rules and hash for a proxy without custom rules, so a proxy behind the desired state shows its old rules and hash.
+     * {@code counters} are the counts the proxy last reported, with their freshness.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Proxy(String instanceId, String incarnationId, long registrationCounter, MemberState state, Connection connection, Long appliedVersion,
-            AppliedState applied, List<Delay> delays) {
+            AppliedState applied, List<Delay> delays, Counters counters) {
 
         public Proxy {
             delays = List.copyOf(delays);
@@ -90,10 +117,11 @@ public final class ControllerStatus {
      * @param rulesHash      the hash of the rules in force, absent without custom rules
      * @param disconnected   the active proxies without contact, as the gauge counts them
      * @param releasePending the proxies that have not applied the latest freeze release
+     * @param sampling       how many known proxies' counts are current, stale or unavailable
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record View(long desiredVersion, Freeze freeze, String rulesHash, Pending pendingCapture, Return returnBarrier, long disconnected,
-            List<String> releasePending, List<Warning> warnings, List<Proxy> proxies) {
+            List<String> releasePending, List<Warning> warnings, Sampling sampling, List<Proxy> proxies) {
 
         public View {
             releasePending = List.copyOf(releasePending);
@@ -143,6 +171,59 @@ public final class ControllerStatus {
         return membership.serialized(this::build);
     }
 
+    /**
+     * The unknown writes per key that the proxies reported, each count since its proxy started (R-STA-18), summed per key over every proxy that reported, stale ones too;
+     * {@code null} while none reported, so that an absent report is not shown as no unknown write.
+     */
+    public static Map<String, Long> unknownWrites(View view) {
+        if (view == null) {
+            return null;
+        }
+        Map<String, Long> sum = new java.util.TreeMap<>();
+        boolean any = false;
+        for (Proxy proxy : view.proxies()) {
+            if (proxy.counters().availability() != Availability.UNAVAILABLE) {
+                any = true;
+                proxy.counters().unknown().forEach((key, count) -> sum.merge(key, count, Long::sum));
+            }
+        }
+        return any ? sum : null;
+    }
+
+    /**
+     * The hold counts of one target, each since its proxy started, summed over every proxy that reported, stale ones too; {@code null} while none reported.
+     * The sum does not include the requests held by a proxy incarnation that is gone, nor by a proxy that has not reported yet.
+     */
+    public static ProxyCounters.Target holds(View view, String target) {
+        if (view == null) {
+            return null;
+        }
+        long held = 0;
+        long timeouts = 0;
+        long overflows = 0;
+        boolean any = false;
+        for (Proxy proxy : view.proxies()) {
+            ProxyCounters.Target t = proxy.counters().availability() == Availability.UNAVAILABLE ? null : proxy.counters().targets().get(target);
+            if (t != null) {
+                any = true;
+                held += t.held();
+                timeouts += t.holdTimeouts();
+                overflows += t.holdOverflows();
+            }
+        }
+        return any ? new ProxyCounters.Target(held, timeouts, overflows) : null;
+    }
+
+    private Counters counters(String instanceId, boolean connected) {
+        ProxyMembership.CounterSample sample = membership.latestCounters(instanceId);
+        if (sample == null) {
+            return Counters.unavailable();
+        }
+        ProxyCounters counts = sample.counters();
+        return new Counters(connected ? Availability.CURRENT : Availability.STALE, membership.ageMillis(sample), sample.receivedAt(), counts.targets(), counts.refused(),
+                counts.refusedSince(), counts.unknown());
+    }
+
     /** The active proxies without contact, for the page's counts. */
     public long disconnected() {
         return membership.disconnected().size();
@@ -169,6 +250,9 @@ public final class ControllerStatus {
         boolean freezeUnconfirmed = false;
         List<Proxy> proxies = new ArrayList<>();
         boolean rulesDiffer = false;
+        long current = 0;
+        long stale = 0;
+        long unavailable = 0;
         for (Member member : controller.members().values()) {
             String id = member.instanceId();
             boolean active = member.state() == MemberState.ACTIVE;
@@ -194,8 +278,15 @@ public final class ControllerStatus {
                     rulesDiffer = true;
                 }
             }
+            boolean connected = active && !lost.contains(id);
+            Counters counters = counters(id, connected);
+            switch (counters.availability()) {
+                case CURRENT -> current++;
+                case STALE -> stale++;
+                case UNAVAILABLE -> unavailable++;
+            }
             proxies.add(new Proxy(id, member.incarnationId(), member.registrationCounter(), member.state(),
-                    !active ? null : lost.contains(id) ? Connection.LOST_CONTACT : Connection.CONNECTED, applied, appliedState, delays));
+                    !active ? null : connected ? Connection.CONNECTED : Connection.LOST_CONTACT, applied, appliedState, delays, counters));
         }
 
         List<Warning> warnings = new ArrayList<>();
@@ -216,6 +307,6 @@ public final class ControllerStatus {
         return new View(controller.desiredVersion(), freeze, hash,
                 pending == null ? null : new Pending(pending.target(), pending.version(), pending.requestedAt(), pending.by(), blockers),
                 barrier == null ? null : new Return(barrier.version(), barrier.at(), barrier.by(), returnWaiting),
-                lost.size(), releaseWaiting, warnings, proxies);
+                lost.size(), releaseWaiting, warnings, new Sampling(current, stale, unavailable), proxies);
     }
 }

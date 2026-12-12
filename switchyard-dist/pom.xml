@@ -91,13 +91,14 @@
                                 <property name="release" value="${project.build.directory}/release"/>
                                 <property name="spi" value="${project.basedir}/../switchyard-spi/target"/>
                                 <property name="proxy" value="${project.basedir}/../switchyard-proxy/target"/>
+                                <property name="proxy.jar" value="switchyard-proxy-${project.version}-runner.jar"/>
                                 <delete dir="${release}"/>
                                 <copy file="${spi}/switchyard-spi-${project.version}.jar" todir="${release}"/>
                                 <copy file="${spi}/bom.json"
                                       tofile="${release}/switchyard-spi-${project.version}.cdx.json"/>
-                                <copy file="${proxy}/switchyard-proxy-${project.version}-runner.jar" todir="${release}"/>
+                                <copy file="${proxy}/${proxy.jar}" tofile="${release}/switchyard-${project.version}.jar"/>
                                 <copy file="${proxy}/bom.json"
-                                      tofile="${release}/switchyard-proxy-${project.version}-runner.cdx.json"/>
+                                      tofile="${release}/switchyard-${project.version}.jar.cdx.json"/>
                                 <copy file="${project.build.directory}/switchyard-${project.version}.zip" todir="${release}"/>
                                 <copy file="${project.build.directory}/bom.json"
                                       tofile="${release}/switchyard-${project.version}.cdx.json"/>

@@ -10,7 +10,6 @@ import java.util.Optional;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-import io.quarkus.runtime.StartupEvent;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
@@ -20,10 +19,8 @@ import io.vertx.httpproxy.ProxyContext;
 import io.vertx.httpproxy.ProxyRequest;
 import io.vertx.httpproxy.ProxyResponse;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
-import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.proxy.common.BearerCaller;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
@@ -31,7 +28,6 @@ import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.state.ProxySnapshot;
-import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
  * Classifies the writes of the public listener as open, frozen or unknown and refuses the frozen and unknown ones while Switchyard records
@@ -50,16 +46,10 @@ public class WriteGate {
     SwitchyardConfig config;
 
     @Inject
-    StateStore modes;
-
-    @Inject
     WriteStats stats;
 
     @Inject
     FreezeMetrics metrics;
-
-    @Inject
-    OperatorRules operatorRules;
 
     private final RateLimitedLog refusals = new RateLimitedLog(LOG);
     private final RateLimitedLog sleepingWrites = new RateLimitedLog(LOG);
@@ -69,9 +59,8 @@ public class WriteGate {
     private final SecretKeySpec referenceKey = newReferenceKey();
 
     /** Fails the start when the refusal message is blank (R-CFG-14). */
-    void validate(@Observes StartupEvent event) {
+    public void validate() {
         validateMessage(config.freeze().message());
-        operatorRules.installed().onReplaced(this::resetLogs);
     }
 
     static void validateMessage(String message) {
@@ -120,15 +109,8 @@ public class WriteGate {
 
     /**
      * Completes with the refusal of a write that is frozen or unknown while Switchyard records, otherwise with {@code null}, and then the request is forwarded.
-     * The capture state is read once (D-193).
+     * It uses the freeze and rules of one snapshot, read once (D-193).
      */
-    public Future<Refusal> check(ProxyContext context) {
-        StateStore.State state = modes.current();
-        boolean recording = state.capture() == CaptureState.RECORDING || !state.captureDecided();
-        return check(context, recording, operatorRules.rules().orElse(null));
-    }
-
-    /** Checks with the freeze and rules of one controller snapshot; the split role wires this in T-339. */
     public Future<Refusal> check(ProxyContext context, ProxySnapshot snapshot) {
         if (snapshot.rules() != null && snapshot.installedRules() == null) {
             throw new IllegalArgumentException("snapshot rules have not been validated");

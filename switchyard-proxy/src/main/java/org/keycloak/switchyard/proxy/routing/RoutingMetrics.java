@@ -7,13 +7,11 @@ import java.util.Map;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.keycloak.switchyard.common.ClusterName;
 
 /** The counter of held requests, registered at start (R-MET-13, D-293). */
-@Startup
 @ApplicationScoped
 public class RoutingMetrics {
 

@@ -47,10 +47,11 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
 import org.keycloak.switchyard.proxy.freeze.WriteRules;
-import org.keycloak.switchyard.proxy.freeze.WriteStats;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.state.ControllerState;
+import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
@@ -152,7 +153,7 @@ public class Preflight {
     StateStore states;
 
     @Inject
-    WriteStats writeStats;
+    ControllerStatus controllerStatus;
 
     @Inject
     OperatorRules operatorRules;
@@ -217,9 +218,11 @@ public class Preflight {
         }
         var current = states.current();
         Instant now = Instant.now();
-        var result = new Result(now, evaluate(new Inputs(proxyVersion, current.capture(), config.forwardTimeout(), testedMinors, now, clusters,
-                writeStats.unknown(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()), spillDirectory.space(),
+        var checks = new ArrayList<>(evaluate(new Inputs(proxyVersion, current.capture(), config.forwardTimeout(), testedMinors, now, clusters,
+                unknownWrites(), operatorRules.rules().map(WriteRules::rules).orElse(List.of()), spillDirectory.space(),
                 current.route())));
+        checks.addAll(proxyCounts(controllerStatus.view()));
+        var result = new Result(now, checks);
         remember(result);
         LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
         return result;
@@ -722,6 +725,39 @@ public class Preflight {
     private static long saturatedAdd(long a, long b) {
         long sum = a + b;
         return sum < 0 ? Long.MAX_VALUE : sum;
+    }
+
+    /** The unknown writes the proxies reported (R-PRE-12); none while no proxy reported, which names no key and so warns of none. */
+    private Map<String, Long> unknownWrites() {
+        Map<String, Long> reported = ControllerStatus.unknownWrites(controllerStatus.view());
+        return reported == null ? Map.of() : reported;
+    }
+
+    /**
+     * One warning for every active proxy whose counts are unavailable or whose contact is lost (R-PRE-12): the unknown writes in the other counts may then lack its writes.
+     * A closed or fenced proxy is safely gone and does not warn; a connected proxy's counts can lag, which the warning does not claim otherwise.
+     */
+    static List<Check> proxyCounts(ControllerStatus.View view) {
+        var problems = new ArrayList<Check>();
+        if (view != null) {
+            for (ControllerStatus.Proxy proxy : view.proxies()) {
+                if (proxy.state() != ControllerState.MemberState.ACTIVE) {
+                    continue;
+                }
+                var counters = proxy.counters();
+                boolean unavailable = counters.availability() == ControllerStatus.Availability.UNAVAILABLE;
+                if (!unavailable && proxy.connection() != ControllerStatus.Connection.LOST_CONTACT) {
+                    continue;
+                }
+                String detail = unavailable
+                        ? "proxy " + proxy.instanceId() + " has not reported its counts, so the unknown writes above may lack its writes"
+                        : "proxy " + proxy.instanceId() + " lost contact; its last counts are " + Duration.ofMillis(counters.ageMillis()).toSeconds()
+                                + " s old, and the unknown writes above lack its writes since then";
+                problems.add(problem(StatusCode.PROXY_COUNTS_INCOMPLETE, Status.WARN, null, detail,
+                        "Wait for the proxy to report, or check it and, once it is stopped, fence it, then run the preflight check again; this does not block anything"));
+            }
+        }
+        return outcome(StatusCode.PROXY_COUNTS_INCOMPLETE, problems);
     }
 
     private static List<Check> unknownWrites(Inputs in) {

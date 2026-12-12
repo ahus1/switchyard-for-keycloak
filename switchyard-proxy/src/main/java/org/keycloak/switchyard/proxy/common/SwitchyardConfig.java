@@ -22,6 +22,18 @@ public interface SwitchyardConfig {
     /** Minimum length of the shared secret in bytes of UTF-8 (R-CFG-11), checked when {@link BearerAuth} starts. */
     int MIN_SECRET_BYTES = 32;
 
+    /** The role of this process, {@code proxy} or {@code controller}; there is no default (R-CFG-18). */
+    Role role();
+
+    /** The role-specific options of a proxy that needs a controller (R-CFG-1). */
+    Controller controller();
+
+    /**
+     * The stable, unique identity of this proxy instance, such as the Pod UID; the controller keys the proxy's registration by it (R-PRX-127).
+     * Required for the proxy role, ignored by the controller.
+     */
+    Optional<String> instanceId();
+
     @WithDefault("BLUE")
     Mode initialMode();
 
@@ -68,6 +80,11 @@ public interface SwitchyardConfig {
 
     /** Path of the operator's YAML file of write rules, which the proxy classifies before its built-in rules (R-CFG-12); none by default. */
     Optional<String> rulesFile();
+
+    interface Controller {
+        /** Base URL of the controller's regular listener, which the proxy calls for its desired state and the hold; required for the proxy role (R-CFG-1). */
+        Optional<URI> url();
+    }
 
     interface Freeze {
         /** What a refused write tells its caller, before the reference; it must not be blank (R-CFG-14). */

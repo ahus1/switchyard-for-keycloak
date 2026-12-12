@@ -16,22 +16,22 @@ import java.util.concurrent.TimeUnit;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.ProxyRoleProfile;
 
 /** R-PRX-48 for public traffic: the proxy replaces a connection to a cluster once its maximum lifetime ended. */
 @QuarkusTest
 @TestProfile(ConnectionLifetimeTest.ShortLifetime.class)
 class ConnectionLifetimeTest {
 
-    public static class ShortLifetime implements QuarkusTestProfile {
+    public static class ShortLifetime extends ProxyRoleProfile {
         @Override
-        public Map<String, String> getConfigOverrides() {
+        protected Map<String, String> options() {
             return Map.of("switchyard.connection.max-lifetime", "300ms");
         }
     }

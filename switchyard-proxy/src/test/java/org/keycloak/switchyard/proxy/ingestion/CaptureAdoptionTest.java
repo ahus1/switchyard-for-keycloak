@@ -3,12 +3,13 @@ package org.keycloak.switchyard.proxy.ingestion;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.net.URI;
-import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -20,7 +21,6 @@ import java.util.concurrent.TimeUnit;
 import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import io.quarkus.test.common.TestResourceScope;
 import io.quarkus.test.common.WithTestResource;
-import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
@@ -36,10 +36,11 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.FakeCluster;
+import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
- * Without a state file, the proxy freezes and stays unready until each cluster answered or failed its first capture report (R-PRX-100),
+ * Without a state file, the controller freezes its desired state and stays unready until each cluster answered or failed its first capture report (R-PRX-100),
  * and adopts SLEEPING once both clusters answered and none records, and sends nothing (R-PRX-29).
  */
 @QuarkusTest
@@ -104,9 +105,6 @@ class CaptureAdoptionTest {
     @Inject
     StateStore states;
 
-    @TestHTTPResource
-    URL publicUrl;
-
     @ConfigProperty(name = "quarkus.management.port")
     int managementPort;
 
@@ -133,12 +131,12 @@ class CaptureAdoptionTest {
     void freezesAndIsNotReadyUntilEachClusterAnsweredOrFailed() throws Exception {
         assertNull(states.current().capture());
         assertEquals(503, status(managementPort, "/q/health/ready", "GET"));
-        assertEquals(409, status(publicUrl.getPort(), "/admin/realms/r/clients", "POST"));
+        assertTrue(CaptureBarrier.frozen(states.current()), "the controller's desired state freezes while the capture state is unknown");
 
         holdOfBlue.complete(null);
         await("ready with GREEN down").pollInterval(Duration.ofMillis(10)).until(() -> status(managementPort, "/q/health/ready", "GET") == 200);
         assertNull(states.current().capture(), "one answer of a sleeping cluster adopts nothing while GREEN is unknown");
-        assertEquals(404, status(publicUrl.getPort(), "/admin/realms/r/clients", "POST"), "the write passes to the stub, which knows no such path");
+        assertFalse(CaptureBarrier.frozen(states.current()), "the desired state no longer freezes once each cluster answered or failed");
     }
 
     @Test

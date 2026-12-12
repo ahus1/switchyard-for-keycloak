@@ -13,7 +13,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.quarkus.runtime.Startup;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -48,7 +47,6 @@ import org.keycloak.switchyard.proxy.state.StateStore;
  * It tells the state store when the first round of reports is done, which a proxy without a state file waits for (R-PRX-100, D-294).
  */
 @ApplicationScoped
-@Startup
 public class CaptureMonitor {
 
     private static final Logger LOG = Logger.getLogger(CaptureMonitor.class);

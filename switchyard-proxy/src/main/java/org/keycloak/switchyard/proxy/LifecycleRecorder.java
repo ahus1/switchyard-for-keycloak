@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy;
 
-import io.quarkus.runtime.ShutdownEvent;
-import io.quarkus.runtime.StartupEvent;
-import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
@@ -35,7 +31,7 @@ public class LifecycleRecorder {
     @ConfigProperty(name = "quarkus.application.version")
     String version;
 
-    void onStart(@Observes StartupEvent event) {
+    void onStart() {
         String hash = operatorRules.hash().orElse(null);
         if (hash != null) {
             states.recordRules(hash, "start");
@@ -43,8 +39,8 @@ public class LifecycleRecorder {
         states.recordStart(version, hash);
     }
 
-    /** Runs before {@link ShutdownReport}, which reports the batches that the shutdown discards. */
-    void onStop(@Observes @Priority(2000) ShutdownEvent event) {
+    /** Runs before {@link ShutdownReport#onShutdown()}, which reports the batches that the shutdown discards. */
+    void onStop() {
         try {
             states.recordStop(cutoverRun.counters());
         } catch (StateStore.StateWriteException e) {

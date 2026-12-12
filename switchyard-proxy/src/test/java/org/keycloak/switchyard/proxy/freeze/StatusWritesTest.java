@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy.freeze;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -23,11 +24,10 @@ import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
-import org.keycloak.switchyard.common.CaptureState;
-import org.keycloak.switchyard.proxy.common.StatusCode;
-import org.keycloak.switchyard.proxy.state.StateStore;
+import org.keycloak.switchyard.proxy.state.ProxyCounters;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 
-/** The {@code writes} of the status JSON with a rules file (R-STA-18); it has its own application, so no capture change came before. */
+/** The {@code writes} of the status JSON with a rules file and the counts that proxies report (R-STA-18, R-STA-19, R-PRX-21, R-PRX-22); it has its own application, so no proxy came before. */
 @QuarkusTest
 @TestProfile(StatusWritesTest.Own.class)
 class StatusWritesTest {
@@ -57,42 +57,113 @@ class StatusWritesTest {
         }
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
-    StateStore modes;
-
-    @Inject
-    WriteStats writeStats;
+    ProxyMembership membership;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
-    private JsonNode status() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+    private JsonNode root() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").build();
         HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
-        return mapper.readTree(response.body()).get("writes");
+        return mapper.readTree(response.body());
+    }
+
+    private JsonNode status() throws Exception {
+        return root().get("writes");
+    }
+
+    private JsonNode proxy(String instance) throws Exception {
+        for (JsonNode p : root().path("controller").path("proxies")) {
+            if (p.get("instanceId").asText().equals(instance)) {
+                return p;
+            }
+        }
+        throw new AssertionError("no proxy " + instance);
+    }
+
+    private String page() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/")).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).body();
+    }
+
+    private final java.util.Map<String, Long> registrations = new java.util.HashMap<>();
+
+    private long register(String instance, String incarnation) {
+        long counter = membership.issueCounter(instance, incarnation, registrations.getOrDefault(instance, 0L)).value();
+        var registered = membership.register(instance, incarnation, counter);
+        assertTrue(registered.ok(), registered.toString());
+        registrations.put(instance, registered.value());
+        return registered.value();
+    }
+
+    private void report(String instance, String incarnation, long sample, ProxyCounters counters) {
+        long session = membership.openSession(instance, incarnation).value();
+        assertTrue(membership.report(instance, incarnation, session, sample, 0L, null, Map.of(), counters).ok());
     }
 
     @Test
-    void showsTheCountsSinceWakingAndTheRulesInEffect() throws Exception {
-        JsonNode before = status();
-        assertTrue(before.get("since").isNull(), "Switchyard has not woken since the proxy started");
-        assertEquals(0, before.get("refused").size());
+    void showsTheLatestCountsOfEachProxyWithTheirFreshnessAndNoCountsOfNoProxy() throws Exception {
+        assertNull(status().get("unknown"), "no proxy reported: no unknown write count, not an empty one");
+        for (JsonNode target : root().get("targets")) {
+            assertTrue(target.get("held").isNull(), "no proxy reported: the hold counts are unavailable, not zero");
+        }
 
-        modes.setCapture(CaptureState.RECORDING, "test");
-        writeStats.refused(StatusCode.STRUCTURAL_FREEZE);
-        writeStats.refused(StatusCode.STRUCTURAL_FREEZE);
-        writeStats.refused(StatusCode.UMA_FREEZE);
-        writeStats.unknown("POST /admin/realms/{realm}/my-extension/…");
+        String one = "writes-one-" + System.nanoTime();
+        String two = "writes-two-" + System.nanoTime();
+        long registration = register(one, "a");
+        register(two, "a");
+        assertEquals("UNAVAILABLE", proxy(one).get("counters").get("availability").asText());
+        assertFalse(proxy(one).get("counters").has("unknown"));
+        assertNull(status().get("unknown"));
+
+        Instant wokeOne = Instant.parse("2026-01-01T10:00:00Z");
+        report(one, "a", 1, new ProxyCounters(Map.of("BLUE", new ProxyCounters.Target(3, 1, 2), "GREEN", new ProxyCounters.Target(0, 0, 0)),
+                Map.of("STRUCTURAL_FREEZE", 2L, "UMA_FREEZE", 1L), wokeOne, Map.of("POST /admin/realms/{realm}/my-extension/…", 1L, "other", 4L)));
+        report(two, "a", 1, new ProxyCounters(Map.of("BLUE", new ProxyCounters.Target(5, 0, 0)), Map.of("STRUCTURAL_FREEZE", 7L), Instant.parse("2026-01-01T10:05:00Z"),
+                Map.of("POST /admin/realms/{realm}/my-extension/…", 2L)));
+
+        JsonNode counters = proxy(one).get("counters");
+        assertEquals("CURRENT", counters.get("availability").asText());
+        assertEquals(3, counters.get("targets").get("BLUE").get("held").asInt());
+        assertEquals(2, counters.get("targets").get("BLUE").get("holdOverflows").asInt());
+        assertEquals(2, counters.get("refused").get("STRUCTURAL_FREEZE").asInt());
+        assertEquals("2026-01-01T10:00:00Z", counters.get("refusedSince").asText());
+        assertEquals(7, proxy(two).get("counters").get("refused").get("STRUCTURAL_FREEZE").asInt(), "each proxy's refusals stay its own");
+
+        JsonNode writes = status();
+        assertEquals(3, writes.get("unknown").get("POST /admin/realms/{realm}/my-extension/…").asInt(), "unknown writes add up per key since each proxy started");
+        assertEquals(4, writes.get("unknown").get("other").asInt());
+        assertFalse(writes.has("refused"), "refusals of different wake periods are not added up");
+        assertEquals(8, root().get("targets").get("BLUE").get("held").asInt());
+        assertEquals(1, root().get("targets").get("BLUE").get("holdTimeouts").asInt());
+        String html = page();
+        assertTrue(html.contains("<th>Held for BLUE</th><th>Hold timeouts for BLUE</th><th>Hold overflows for BLUE</th>"), html);
+        assertTrue(html.matches("(?s).*<tr><td>1</td><td>current</td><td>\\d+ s</td><td>3</td><td>5</td><td>3</td><td>1</td><td>2</td><td>0</td><td>0</td><td>0</td></tr>.*"), html);
+        assertTrue(html.matches("(?s).*<tr><td>2</td><td>current</td><td>\\d+ s</td><td>7</td><td>2</td><td>5</td><td>0</td><td>0</td><td>unavailable</td><td>unavailable</td><td>unavailable</td></tr>.*"), html);
+        assertFalse(html.contains(one) || html.contains(two) || html.contains("STRUCTURAL_FREEZE"), html);
+        assertFalse(html.contains("my-extension"), html);
+
+        assertTrue(membership.depart(one, "a", registration).ok());
+        JsonNode stale = proxy(one).get("counters");
+        assertEquals("STALE", stale.get("availability").asText(), "a proxy that left shows the counts it last reported");
+        assertEquals(3, stale.get("targets").get("BLUE").get("held").asInt());
+        assertTrue(stale.has("ageMillis") && stale.has("sampledAt"));
+
+        // a restarted proxy counts from zero and shows nothing of its earlier incarnation until it reports
+        register(two, "b");
+        assertEquals("UNAVAILABLE", proxy(two).get("counters").get("availability").asText());
+        assertEquals(1, status().get("unknown").get("POST /admin/realms/{realm}/my-extension/…").asInt());
+        assertTrue(page().contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td>"), "no report is shown as unavailable, not as zero");
+    }
+
+    @Test
+    void showsTheRulesInEffect() throws Exception {
         JsonNode after = status();
-        assertEquals(2, after.get("refused").get("STRUCTURAL_FREEZE").asInt());
-        assertEquals(1, after.get("refused").get("UMA_FREEZE").asInt());
-        assertEquals(modes.current().captureChangedAt(), Instant.parse(after.get("since").asText()));
-        assertEquals(1, after.get("unknown").get("POST /admin/realms/{realm}/my-extension/…").asInt());
-
         JsonNode rules = after.get("rules");
         assertEquals(RULES.toAbsolutePath().toString(), rules.get("path").asText());
         assertEquals(WriteRules.read(RULES).sha256(), rules.get("sha256").asText());

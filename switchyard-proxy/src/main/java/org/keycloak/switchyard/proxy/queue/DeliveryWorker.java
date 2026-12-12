@@ -3,7 +3,6 @@ package org.keycloak.switchyard.proxy.queue;
 
 import java.util.List;
 
-import io.quarkus.runtime.Startup;
 import io.vertx.core.Vertx;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -19,7 +18,6 @@ import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
  * It runs on a periodic timer and on wake-ups after a finished attempt, a retry backoff and a cluster turning ready.
  * Each target is handled independently, so a blocked target never holds back the other.
  */
-@Startup
 @ApplicationScoped
 public class DeliveryWorker {
 

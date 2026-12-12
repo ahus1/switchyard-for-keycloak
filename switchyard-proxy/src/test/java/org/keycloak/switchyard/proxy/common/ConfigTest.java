@@ -23,11 +23,13 @@ public class ConfigTest {
             "switchyard.clusters.green.url", "http://green:8080");
 
     public static SwitchyardConfig map(Map<String, String> properties) {
+        var withRole = new java.util.HashMap<>(properties);
+        withRole.putIfAbsent("switchyard.role", "controller");
         SmallRyeConfig config = new SmallRyeConfigBuilder()
                 .addDefaultInterceptors()
                 .addDiscoveredConverters()
                 .withMapping(SwitchyardConfig.class)
-                .withSources(new io.smallrye.config.PropertiesConfigSource(properties, "test", 100))
+                .withSources(new io.smallrye.config.PropertiesConfigSource(withRole, "test", 100))
                 .build();
         return config.getConfigMapping(SwitchyardConfig.class);
     }

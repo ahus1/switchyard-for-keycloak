@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -21,7 +20,6 @@ import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
  * An invalid file stops the start, and an invalid reload keeps the rules before it.
  * What a proxy applies is {@link ProxyRules}, never this file.
  */
-@Startup
 @ApplicationScoped
 public class RulesFile {
 

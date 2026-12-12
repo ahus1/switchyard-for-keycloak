@@ -2,6 +2,7 @@
 package org.keycloak.switchyard.proxy.state;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -71,6 +72,13 @@ public final class ProxyMembership {
         }
     }
 
+    /**
+     * The latest counts that an incarnation reported, with the sample counter they came with and when the controller received them.
+     * They outlive the polling session and a departure, so a proxy that lost contact or left still shows what it counted; they belong to one incarnation only.
+     */
+    public record CounterSample(String incarnationId, long sampleCounter, Instant receivedAt, long receivedNanos, ProxyCounters counters) {
+    }
+
     private static final class Live {
         final long session;
         long lastSample;
@@ -104,6 +112,7 @@ public final class ProxyMembership {
     private final LongSupplier nanoTime;
     private final Map<Key, Issue> issued = new HashMap<>();
     private final Map<String, Live> live = new HashMap<>();
+    private final Map<String, CounterSample> counterSamples = new HashMap<>();
 
     public ProxyMembership(StateStore store) {
         this(store, System::nanoTime);
@@ -321,6 +330,15 @@ public final class ProxyMembership {
      */
     public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, Long appliedVersion, AppliedState applied,
             Map<String, Long> inFlight) {
+        return report(instanceId, incarnationId, session, sampleCounter, appliedVersion, applied, inFlight, null);
+    }
+
+    /**
+     * As above, with the proxy's own counts, or {@code null} when the sample carries none, which keeps the counts of an earlier sample.
+     * The counts of an accepted sample replace those of an earlier one of the same incarnation and those of any other incarnation, as a restarted proxy counts from zero.
+     */
+    public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, Long appliedVersion, AppliedState applied,
+            Map<String, Long> inFlight, ProxyCounters counters) {
         Objects.requireNonNull(instanceId);
         Objects.requireNonNull(incarnationId);
         ControllerState state = store.current().controller();
@@ -359,6 +377,9 @@ public final class ProxyMembership {
                     : applied;
         }
         current.latest = new Sample(sampleCounter, appliedVersion, applied, inFlight);
+        if (counters != null) {
+            counterSamples.put(instanceId, new CounterSample(incarnationId, sampleCounter, Instant.now(), nanoTime.getAsLong(), counters));
+        }
         return new Result(Outcome.OK, current.applied);
     }
 
@@ -371,6 +392,21 @@ public final class ProxyMembership {
     public synchronized Sample latestSample(String instanceId) {
         Live l = live.get(instanceId);
         return l == null ? null : l.latest;
+    }
+
+    /**
+     * The latest counts that the member's current incarnation reported, also after its session ended or it left, or {@code null} while it reported none:
+     * a new incarnation, or a controller restart, starts without any, and nothing of an earlier incarnation is shown for it.
+     */
+    public synchronized CounterSample latestCounters(String instanceId) {
+        CounterSample sample = counterSamples.get(instanceId);
+        Member member = store.current().controller().members().get(instanceId);
+        return sample == null || member == null || !member.incarnationId().equals(sample.incarnationId()) ? null : sample;
+    }
+
+    /** How long ago the controller received the counts, in milliseconds. */
+    public synchronized long ageMillis(CounterSample sample) {
+        return Math.max(0, (nanoTime.getAsLong() - sample.receivedNanos()) / 1_000_000);
     }
 
     /** The highest desired-state version that the member's current session acknowledged, or {@code null} while it acknowledged none since the session or controller process started. */

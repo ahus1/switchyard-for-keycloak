@@ -3,14 +3,12 @@ package org.keycloak.switchyard.proxy.state;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.proxy.common.Mode;
 
 /** The gauges of the proxy's mode and its desired capture state, registered at start (R-MET-14, D-293). */
-@Startup
 @ApplicationScoped
 public class StateMetrics {
 

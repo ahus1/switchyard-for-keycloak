@@ -67,8 +67,8 @@ class FailedClearTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     SwitchyardEventStore store;
@@ -109,7 +109,7 @@ class FailedClearTest {
     }
 
     private HttpResponse<String> clear(String body, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/queue/failed/clear"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/queue/failed/clear"))
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (authorization != null) {
             request.header("Authorization", authorization);
@@ -118,7 +118,7 @@ class FailedClearTest {
     }
 
     private JsonNode green() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status")).header("Authorization", SECRET);
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status")).header("Authorization", SECRET);
         return mapper.readTree(http.send(request.build(), HttpResponse.BodyHandlers.ofString()).body()).get("targets").get("GREEN");
     }
 

@@ -137,6 +137,19 @@ public final class CutoverCoordination {
         return waiting;
     }
 
+    /** The requests in flight toward {@code origin} that the active known proxies show in their latest samples, for the status. */
+    public long reportedInFlight(ClusterName origin) {
+        long total = 0;
+        for (ControllerState.Member member : store.current().controller().members().values()) {
+            if (member.state() == ControllerState.MemberState.ACTIVE) {
+                ProxyMembership.Sample sample = membership.latestSample(member.instanceId());
+                Long count = sample == null ? null : sample.inFlight().get(origin.name());
+                total += count == null ? 0 : count;
+            }
+        }
+        return total;
+    }
+
     /**
      * What the closing step waits for now, empty when it can switch (R-PRX-45, R-PRX-139).
      *

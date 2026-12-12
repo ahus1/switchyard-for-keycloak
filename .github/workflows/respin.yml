@@ -63,12 +63,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/release" image
           cd "$RUNNER_TEMP/release"
-          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "switchyard-proxy-$VERSION-runner.jar*" -p "switchyard-$VERSION.zip*"
-          sha256sum -c "switchyard-proxy-$VERSION-runner.jar.sha256" "switchyard-$VERSION.zip.sha256"
+          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "switchyard-$VERSION.jar*" -p "switchyard-$VERSION.zip*"
+          sha256sum -c "switchyard-$VERSION.jar.sha256" "switchyard-$VERSION.zip.sha256"
           unzip -q "switchyard-$VERSION.zip" "switchyard-$VERSION/licenses/switchyard-proxy-THIRD-PARTY.txt"
           cd "$GITHUB_WORKSPACE"
           cp tag/switchyard-proxy/src/main/docker/Dockerfile image/
-          cp "$RUNNER_TEMP/release/switchyard-proxy-$VERSION-runner.jar" image/switchyard-proxy.jar
+          cp "$RUNNER_TEMP/release/switchyard-$VERSION.jar" image/switchyard.jar
           cp "$RUNNER_TEMP/release/switchyard-$VERSION/licenses/switchyard-proxy-THIRD-PARTY.txt" image/THIRD-PARTY.txt
           echo "sha=$(git -C tag rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

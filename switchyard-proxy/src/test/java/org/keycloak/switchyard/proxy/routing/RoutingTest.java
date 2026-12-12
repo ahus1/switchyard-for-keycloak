@@ -23,6 +23,7 @@ import java.util.stream.Stream;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -43,14 +44,19 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.proxy.ProxyRoleProfile;
+import org.keycloak.switchyard.proxy.StubController;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.state.LocalAdmission;
 import org.keycloak.switchyard.proxy.state.ProxySnapshot;
-import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** Runs the public listener against in-process Vert.x stubs on the ports of the test configuration. */
 @QuarkusTest
+@TestProfile(RoutingTest.Own.class)
 class RoutingTest {
+
+    public static class Own extends ProxyRoleProfile {
+    }
 
     private static final int BLUE_PORT = 18081;
     private static final int GREEN_PORT = 18082;
@@ -72,11 +78,10 @@ class RoutingTest {
     private static HttpServer greenStub;
     private static HttpClient client;
 
-    @Inject
-    StateStore modes;
+    private final StubController.States modes = StubController.states();
 
     @Inject
-    CutoverRun cutoverRun;
+    LocalAdmission localAdmission;
 
     @TestHTTPResource
     URL publicUrl;
@@ -359,7 +364,7 @@ class RoutingTest {
 
     @Test
     void aClientThatDisconnectsReleasesItsAdmissionOnceAndALaterCompletionChangesNothing() throws Exception {
-        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(0, localAdmission.inFlight(ClusterName.BLUE));
         var connection = new CompletableFuture<io.vertx.core.http.HttpConnection>();
         client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setURI("/slow"))
                 .compose(request -> {
@@ -367,18 +372,18 @@ class RoutingTest {
                     return request.send();
                 });
         await(gate("slow-started").future().toCompletionStage().toCompletableFuture());
-        assertEquals(1, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(1, localAdmission.inFlight(ClusterName.BLUE));
 
         await(connection).close();
         org.awaitility.Awaitility.await("the disconnect released the admission").atMost(java.time.Duration.ofSeconds(10))
-                .until(() -> cutoverRun.inFlight(ClusterName.BLUE) == 0);
+                .until(() -> localAdmission.inFlight(ClusterName.BLUE) == 0);
 
         gate("slow-release").complete();
         assertEquals("blue", send("GET", "/", null).body());
         org.awaitility.Awaitility.await("nothing is counted").atMost(java.time.Duration.ofSeconds(10))
-                .until(() -> cutoverRun.inFlight(ClusterName.BLUE) == 0);
-        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
-        assertEquals(0, cutoverRun.inFlight(ClusterName.GREEN));
+                .until(() -> localAdmission.inFlight(ClusterName.BLUE) == 0);
+        assertEquals(0, localAdmission.inFlight(ClusterName.BLUE));
+        assertEquals(0, localAdmission.inFlight(ClusterName.GREEN));
     }
 
     @Test

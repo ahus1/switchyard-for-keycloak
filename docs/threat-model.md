@@ -47,9 +47,11 @@ Out of scope:
 | Boundary | Callers | Authentication |
 |---|---|---|
 | Public listener | Browsers, applications, administrators | Keycloak's own; the proxy adds none, and refuses frozen and unknown writes while Switchyard records |
-| Management interface (`:9000/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge, clearing of failed batches, reload of the rules file) | Shared secret as a bearer token |
-| Status page (`:9000/`) | Operators with a browser | None; read-only |
-| Metrics (`:9000/q/metrics`) | Prometheus | None; read-only |
+| Controller's regular listener (`/q/switchyard/*`) | The extension (ingestion), operators (status, cutover, capture, purge, clearing of failed batches, reload of the rules file) | Shared secret as a bearer token |
+| Controller's protocol for the proxies (`/q/switchyard/proxy/*`, on the controller's regular listener) | The proxies (registration, poll, departure, hold) | Shared secret as a bearer token; bodies bounded while they arrive |
+| Status page (controller's regular listener, `/`) | Operators with a browser | None; read-only |
+| Identification page (proxy's `:9000/`) | Operators, load balancers | None; read-only, fixed text with no version, status or control, sent with `Cache-Control: no-store`, a Content-Security-Policy that forbids scripts and framing, and `nosniff` <!-- R-STA-39 --> |
+| Metrics and health (`:9000/q/metrics`, `:9000/q/health/*` of either role) | Prometheus, load balancers, Kubernetes | None; read-only |
 | Extension apply endpoint (`/realms/{realm}/switchyard/apply`) | The proxy; with the direct route, the other cluster's nodes | Shared secret as a bearer token |
 | Extension capture endpoint (`/realms/master/switchyard/capture`) | The proxy; with the direct route, the other cluster's nodes, to check that it is ready | Shared secret as a bearer token |
 | Extension preflight endpoint (`/realms/master/switchyard/preflight`), read-only | The proxy | Shared secret as a bearer token |
@@ -289,3 +291,12 @@ An attacker who controls a node of one cluster writes into the other, an attacke
 - Mitigation: the outbox endpoint needs `manage-users` in the realm and is blocked on the public listener; it lists entries without their payloads, and each requeue and removal is logged with its count and counted in a metric. <!-- R-APL-33, R-PRX-39 -->
 - Residual: an administrator with `manage-users` who removes an entry keeps the change from the other cluster, as one who resyncs could overwrite it (`TM-8`); on Keycloak 26.6, a failed direct send is only logged, so a sign-out in it holds on the other cluster only after a resync. <!-- L-47 -->
   A node that dies between a commit and its send leaves no entry (`TM-9`). <!-- L-31 -->
+
+### TM-26 The calls between the proxies and the controller
+
+A proxy role and the controller role are two processes that share the secret and call each other: the proxies register, poll for the state, report what they applied and ask for holds on the controller's regular port.
+An attacker who reaches that port without the secret tries to register a proxy, to read the state, to exhaust the controller with large or slow bodies, or to make the public listener expose a control function; one who holds the secret impersonates a proxy.
+
+- Mitigation: the controller's regular listener routes no public traffic and the proxy's public listener routes nothing under `/q/switchyard/`, so a control function exists on one listener only: the controller's routes are on its regular listener and none is on the management listener, and the public listener of a proxy forwards such a path to the cluster as any other request. <!-- R-CFG-18, R-PRX-142, R-PRX-144 -->
+- Mitigation: every call under `/q/switchyard/` needs the secret as a bearer token, and a call without it is answered `401` before its body is read; the bodies are bounded while they arrive, 16 KiB for the registration calls, 6 MiB and 16 KiB for the poll and 1 MiB for the hold, so a body of any length costs no more than its limit. <!-- R-PRX-143 -->
+- Residual: a holder of the secret registers as a proxy, reads the state and the rules, and holds back a cutover by never applying the state, as for `TM-1`; the operator fences it, and protects the controller's port with the network policies and TLS of `TM-2`.

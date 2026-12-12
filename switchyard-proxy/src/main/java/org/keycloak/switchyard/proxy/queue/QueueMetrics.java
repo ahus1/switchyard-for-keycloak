@@ -16,7 +16,6 @@ import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.keycloak.switchyard.common.ClusterName;
@@ -29,7 +28,6 @@ import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
  * The meters of the queue, the delivery, the spill and the parked keys, registered at start with fixed tag values; the gauges read the
  * state the queue keeps already (R-MET-10 … R-MET-12, R-MET-23, R-MET-24, D-218, D-293).
  */
-@Startup
 @ApplicationScoped
 public class QueueMetrics {
 

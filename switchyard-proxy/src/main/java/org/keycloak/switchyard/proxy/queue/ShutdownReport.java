@@ -6,9 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import io.quarkus.runtime.ShutdownEvent;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
@@ -33,7 +31,7 @@ public class ShutdownReport {
         this.states = states;
     }
 
-    void onShutdown(@Observes ShutdownEvent event) {
+    public void onShutdown() {
         discardLines().forEach(LOG::warn);
         recordingLine().ifPresent(LOG::warn);
     }

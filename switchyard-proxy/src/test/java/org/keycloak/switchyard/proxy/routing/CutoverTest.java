@@ -60,6 +60,7 @@ import org.keycloak.switchyard.proxy.ingestion.Ingestion;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.state.FileStateStore;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
@@ -139,8 +140,8 @@ class CutoverTest {
     private static Vertx vertx;
     private static final Map<ClusterName, Stub> STUBS = new EnumMap<>(ClusterName.class);
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
@@ -159,6 +160,21 @@ class CutoverTest {
 
     @Inject
     CutoverRun cutoverRun;
+
+    @Inject
+    ProxyMembership membership;
+
+    @Inject
+    DesiredStates desiredStates;
+
+    private TestProxy proxy;
+
+    private synchronized TestProxy proxy() {
+        if (proxy == null) {
+            proxy = new TestProxy(membership, desiredStates, "test-proxy");
+        }
+        return proxy;
+    }
 
     @Inject
     CaptureMonitor captures;
@@ -189,7 +205,7 @@ class CutoverTest {
     }
 
     private HttpResponse<String> cutover(String query, String body, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/cutover" + query))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/cutover" + query))
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) {
             request.header("Content-Type", "application/json");
@@ -224,7 +240,7 @@ class CutoverTest {
     }
 
     private HttpResponse<String> capture(CaptureState state) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/capture"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
@@ -254,7 +270,7 @@ class CutoverTest {
     }
 
     private JsonNode status() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").GET().build();
         return new ObjectMapper().readTree(http.send(request, HttpResponse.BodyHandlers.ofString()).body());
     }
@@ -315,7 +331,7 @@ class CutoverTest {
         assertNull(modes.current().drainDeadline());
 
         assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
-        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        var held = proxy().admit((state, closing) -> ClusterName.BLUE);
         try {
             assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
             await(() -> modes.current().closing(Instant.now()));
@@ -380,7 +396,7 @@ class CutoverTest {
     void theClosingStepWaitsForRequestsInFlightToTheDrainedFromCluster() throws Exception {
         setReady(true, true);
         setMode(Mode.BLUE);
-        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        var held = proxy().admit((state, closing) -> ClusterName.BLUE);
         try {
             assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
             await(() -> modes.current().closing(Instant.now()) && kinds().contains(Timeline.Kind.CLOSING));
@@ -394,7 +410,7 @@ class CutoverTest {
             held.release();
         }
         await(() -> modes.current().mode() == Mode.GREEN);
-        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(0, proxy().inFlight(ClusterName.BLUE));
     }
 
     @Test
@@ -423,15 +439,16 @@ class CutoverTest {
         setReady(true, true);
         setMode(Mode.BLUE);
         assertEquals(200, cutover(Mode.GREEN, "1h").statusCode());
-        var drain = cutoverRun.admit((state, closing) -> Routing.route(state.mode(), closing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null));
+        var drain = proxy().admit((state, closing) -> Routing.route(state.mode(), closing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null));
         assertEquals(ClusterName.BLUE, drain.cluster());
         drain.release();
 
-        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        var held = proxy().admit((state, closing) -> ClusterName.BLUE);
         try {
             assertEquals(200, cutover(Mode.GREEN, "0s").statusCode());
             await(() -> modes.current().closing(Instant.now()));
-            var closing = cutoverRun.admit((state, isClosing) -> Routing.route(state.mode(), isClosing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null));
+            await(() -> proxy().admission().snapshot().closing());
+            var closing = proxy().admit((state, isClosing) -> Routing.route(state.mode(), isClosing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null));
             assertEquals(ClusterName.GREEN, closing.cluster());
             closing.release();
         } finally {
@@ -487,6 +504,10 @@ class CutoverTest {
     @AfterEach
     void restoreTheEntryLimit() {
         cutoverRun.entryLimit(CutoverRun.ENTRY_LIMIT);
+        if (proxy != null) {
+            proxy.close();
+            proxy = null;
+        }
     }
 
     private List<Timeline.Entry> refusals() {
@@ -749,7 +770,7 @@ class CutoverTest {
         assertFalse(modes.current().forced());
         Promise<Void> gate = Promise.promise();
         STUBS.get(ClusterName.GREEN).gate = gate;
-        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        var held = proxy().admit((state, closing) -> ClusterName.BLUE);
         try {
             store.store(batchFrom(ClusterName.BLUE));
             await(() -> store.stats(ClusterName.GREEN).inFlight() == 1);

@@ -194,7 +194,7 @@
                                 <delete dir="${project.build.directory}/image"/>
                                 <copy file="${project.basedir}/src/main/docker/Dockerfile" todir="${project.build.directory}/image"/>
                                 <copy file="${project.build.directory}/${project.build.finalName}-runner.jar"
-                                      tofile="${project.build.directory}/image/switchyard-proxy.jar"/>
+                                      tofile="${project.build.directory}/image/switchyard.jar"/>
                                 <copy file="${project.build.directory}/licenses/THIRD-PARTY.txt" todir="${project.build.directory}/image"/>
                                 <copy file="${project.basedir}/../LICENSE.txt" todir="${project.build.directory}/image"/>
                                 <copy file="${project.build.directory}/generated-notice/META-INF/switchyard/NOTICE" todir="${project.build.directory}/image"/>

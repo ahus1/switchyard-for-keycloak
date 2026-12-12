@@ -59,8 +59,8 @@ class CaptureMonitorTest {
     private static FakeCluster blue;
     private static FakeCluster green;
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     StateStore states;
@@ -159,9 +159,10 @@ class CaptureMonitorTest {
         green.stop();
         await(() -> !monitor.observed(ClusterName.GREEN).reachable());
         var response = capture("SLEEPING");
-        assertEquals(200, response.statusCode());
+        assertEquals(202, response.statusCode(), "the stop waits for the cluster that does not answer");
         JsonNode body = mapper.readTree(response.body());
-        assertEquals("SLEEPING", body.get("capture").asText());
+        assertEquals("SLEEPING", body.get("pending").get("target").asText());
+        assertEquals("GREEN", body.get("pending").get("blockers").get(0).asText());
         assertEquals("SLEEPING", body.get("targets").get("BLUE").get("state").asText());
         assertTrue(body.get("targets").get("BLUE").get("reachable").asBoolean());
         assertFalse(body.get("targets").get("GREEN").get("reachable").asBoolean());
@@ -181,7 +182,7 @@ class CaptureMonitorTest {
     @Order(5)
     void rejectsABadRequest() throws Exception {
         assertEquals(400, capture("AWAKE").statusCode());
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/capture"))
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"RECORDING\"}"));
         assertEquals(401, http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
         assertEquals(CaptureState.SLEEPING, states.current().capture());
@@ -237,7 +238,7 @@ class CaptureMonitorTest {
     }
 
     private HttpResponse<String> capture(String state) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/capture"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/capture"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());

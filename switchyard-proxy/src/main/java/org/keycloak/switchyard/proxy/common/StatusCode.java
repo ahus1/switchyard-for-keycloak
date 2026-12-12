@@ -127,6 +127,8 @@ public enum StatusCode {
     USER_MANAGED_ACCESS(Kind.CHECK),
     /** The proxy counted writes that no rule matches, which it refuses while Switchyard records. */
     UNKNOWN_WRITES(Kind.CHECK),
+    /** An active proxy has not reported its counts or lost contact, so the unknown writes may be incomplete. */
+    PROXY_COUNTS_INCOMPLETE(Kind.CHECK),
     /** A node loads a resource provider that Keycloak does not ship and no rule names. */
     CUSTOM_ENDPOINT(Kind.CHECK),
     /** A realm has an SSF stream that delivers by poll. */

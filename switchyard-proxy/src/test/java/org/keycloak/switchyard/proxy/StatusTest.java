@@ -49,8 +49,8 @@ import org.keycloak.switchyard.proxy.state.StateStore;
 @QuarkusTest
 class StatusTest {
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     SwitchyardEventStore store;
@@ -85,7 +85,7 @@ class StatusTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> get(String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status"));
         if (authorization != null) {
             request.header("Authorization", authorization);
         }
@@ -231,7 +231,7 @@ class StatusTest {
     }
 
     private String page() throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
     }
 
     private static String pageRow(String body, String cluster) {
@@ -346,7 +346,7 @@ class StatusTest {
         try {
             assertTrue(modes.compareAndSet(previousMode, Mode.GREEN, "test"));
             JsonNode root = status();
-            assertEquals(1, root.get("schemaVersion").asInt());
+            assertEquals(2, root.get("schemaVersion").asInt());
             JsonNode green = root.get("targets").get("GREEN");
             assertEquals("PROBLEM", green.get("verdict").asText());
             assertEquals(List.of("NOT_READY"), strings(green.get("codes")));
@@ -375,9 +375,8 @@ class StatusTest {
     @Test
     void showsTheWritesWithoutRulesWhenNoRulesFileIsSet() throws Exception {
         JsonNode writes = status().get("writes");
-        assertTrue(writes.get("refused").isObject());
-        assertTrue(writes.get("unknown").isObject());
-        assertTrue(writes.has("since"));
+        assertFalse(writes.has("refused"), "refusals are per proxy in schema 2");
+        assertFalse(writes.has("since"));
         assertFalse(writes.has("rules"));
     }
 

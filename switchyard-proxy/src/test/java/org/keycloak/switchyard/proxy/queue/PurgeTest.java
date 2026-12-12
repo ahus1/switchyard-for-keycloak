@@ -82,8 +82,8 @@ class PurgeTest {
                 .until(() -> readiness.isReady(ClusterName.GREEN) == expected);
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     SwitchyardEventStore store;
@@ -97,7 +97,7 @@ class PurgeTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> purge(String body, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/queue/purge"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/queue/purge"))
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (authorization != null) {
             request.header("Authorization", authorization);

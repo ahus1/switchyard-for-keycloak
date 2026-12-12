@@ -45,8 +45,8 @@ class StatusOutboxStaleTest {
         }
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     StateStore modes;
@@ -57,13 +57,13 @@ class StatusOutboxStaleTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     private JsonNode green() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").build();
         return mapper.readTree(http.send(request, HttpResponse.BodyHandlers.ofString()).body()).get("targets").get("GREEN");
     }
 
     private String page() throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
     }
 
     private static List<String> strings(JsonNode array) {
