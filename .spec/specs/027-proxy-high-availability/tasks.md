@@ -32,7 +32,8 @@ T-338 prepares status and metrics for both roles.
 T-339 activates both roles, their listeners and counter reporting; the migrated `FreezeIT` runs with the split environment in T-340.
 T-340 points the extension and the shared test environment at the controller.
 T-347 bounds the closing wait and closes the direct-route handover gap.
-Next: T-341 updates the distribution and deployment examples for both roles.
+T-341 updates the distribution and deployment examples for both roles.
+Next: T-342 exercises multiple proxies with real Keycloak.
 
 ## Phase A: complete the specification
 
@@ -138,7 +139,7 @@ The phase ends with the existing default verify still green.
   `IngestionTest` and `RouteHandoverTest` deterministically cover concurrent ingestion at the transition, continuous synchronous forwarding and its timeout through direct-route handover, and configuration tests cover the controller's option.
   Prerequisites: T-340 and approval of this task revision.
 
-- [ ] **T-341 The examples deploy both roles.**
+- [x] **T-341 The examples deploy both roles.**
   Update the distribution, Docker image context, Compose and Kubernetes examples, smoke scripts and CI for separate proxies and one controller.
   Kubernetes supplies Pod UID, uses a `Recreate` controller with `ReadWriteOnce` state storage, and exposes the whole controller port only through an internal Service and protected internal ingress; document port-forwarding and fencing.
   Done when: the image and ZIP contain the renamed JAR, and `dev/ci.sh compose kubernetes` and the role listener tests pass.

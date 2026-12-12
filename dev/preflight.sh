@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Runs the preflight check through the proxy of the running sandbox and shows each check (R-SBX-10).
+# Runs the preflight check through the controller of the running sandbox and shows each check (R-SBX-10).
 set -euo pipefail
 if [ $# -ne 0 ]; then
   echo "Usage: $0 (no arguments)" >&2

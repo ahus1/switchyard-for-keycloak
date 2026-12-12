@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Purges the queued batches for one cluster through the proxy of the running sandbox (R-SBX-10), for example: dev/purge.sh GREEN
+# Purges the queued batches for one cluster through the controller of the running sandbox (R-SBX-10), for example: dev/purge.sh GREEN
 set -euo pipefail
 if [ $# -ne 1 ] || { [ "$1" != BLUE ] && [ "$1" != GREEN ]; }; then
   echo "Usage: $0 BLUE|GREEN" >&2

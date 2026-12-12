@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shows the proxy status of the running sandbox (R-SBX-5).
+# Shows the controller status of the running sandbox (R-SBX-5).
 set -euo pipefail
 if [ $# -ne 0 ]; then
   echo "Usage: $0 (no arguments; to change the mode, use cutover.sh)" >&2

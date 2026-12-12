@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# The operators' way to the controller from outside the cluster: an internal Ingress for the controller's whole regular port 8443.
+# The port serves the operator endpoints, the status page and the calls of the extension and the proxies, and the Ingress does not filter paths,
+# so protect all of it with network access controls or the Ingress controller's authentication, and never expose it to the internet (R-SBX-31).
+# The class, host and annotations are those of an ingress-nginx controller on an internal network: replace them with your Ingress controller's,
+# and its restriction to your operators' network: 10.0.0.0/8 is a placeholder, and the class must be one that has no route from the internet.
+# The operators' secret and the extension's credentials can cross this Ingress: use HTTPS from the first request, and create the Secret controller-ingress-tls
+# for the host with a certificate that your operators' machines trust, before you apply this file, for example
+#   kubectl create secret tls controller-ingress-tls --cert=<certificate with the host as a name> --key=<its key> -n <namespace>
+# or let cert-manager issue it. The repository holds no such certificate or key. Without the Secret, the Ingress controller serves its default certificate.
+# Without an Ingress controller, delete this file from kustomization.yaml and reach the controller with kubectl port-forward service/controller 9443:8443.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: controller
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/whitelist-source-range: 10.0.0.0/8
+spec:
+  ingressClassName: internal
+  tls:
+    - hosts:
+        - switchyard-controller.internal.example
+      secretName: controller-ingress-tls
+  rules:
+    - host: switchyard-controller.internal.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: controller
+                port:
+                  name: https

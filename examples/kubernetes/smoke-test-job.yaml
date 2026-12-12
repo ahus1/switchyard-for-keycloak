@@ -18,7 +18,7 @@ spec:
             - name: PUBLIC_URL
               value: https://proxy.switchyard.svc.cluster.local:8443
             - name: MANAGEMENT_URL
-              value: https://proxy.switchyard.svc.cluster.local:9000
+              value: https://controller:8443
             - name: SANDBOX_CACERT
               value: /ca/ca.pem
             - name: CLIENT_ID
@@ -35,7 +35,7 @@ spec:
             - name: SWITCHYARD_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: switchyard-proxy
+                  name: switchyard-controller
                   key: secret
           volumeMounts:
             - name: script

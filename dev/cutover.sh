@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Requests a cutover mode from the proxy of the running sandbox, with a JSON body (R-SBX-5, R-SBX-27), for example: dev/cutover.sh GREEN [DRAIN], where DRAIN is a drain time such as 0s or 5m
+# Requests a cutover mode from the controller of the running sandbox, with a JSON body (R-SBX-5, R-SBX-27), for example: dev/cutover.sh GREEN [DRAIN], where DRAIN is a drain time such as 0s or 5m
 set -euo pipefail
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
   echo "Usage: $0 BLUE|GREEN [DRAIN]" >&2

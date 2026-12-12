@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Deploys the Kubernetes example on a minikube cluster with the images of the
-# current build, runs the smoke test as a Job (R-K8S-2), and replaces the sleeping proxy with a rolling update while requests
-# keep coming (R-K8S-3); the CI job and a developer run the same script.
+# current build, runs the smoke test as a Job (R-K8S-2), replaces the proxies with a rolling update while requests keep coming
+# and the controller with Recreate (R-K8S-3); the CI job and a developer run the same script.
 # Usage: ci.sh [collect DIRECTORY]
 # Builds the modules it needs. Needs the Java of the build, Docker or Podman, kubectl, python3 and minikube on the PATH.
 # It starts the minikube profile named by MINIKUBE_PROFILE (default switchyard) unless it runs, so a developer's cluster is reused,
@@ -85,8 +85,11 @@ kc create secret generic switchyard-keycloak --from-literal=secret="$(value SWIT
   --from-literal=encryption-key="$(value KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY)" \
   --from-literal=client-secret="$(value CLIENT_SECRET)" --dry-run=client -o yaml | apply
 kc create secret generic switchyard-proxy --from-literal=secret="$(value SWITCHYARD_SECRET)" --dry-run=client -o yaml | apply
+kc create secret generic switchyard-controller --from-literal=secret="$(value SWITCHYARD_SECRET)" --dry-run=client -o yaml | apply
 kc create secret generic ca --from-file=ca.pem="$generated/certs/ca.pem" --dry-run=client -o yaml | apply
 kc create secret generic proxy-tls --from-file="$generated/certs/proxy.pem" --from-file="$generated/certs/proxy-key.pem" \
+  --from-file="$generated/certs/truststore.p12" --dry-run=client -o yaml | apply
+kc create secret generic controller-tls --from-file="$generated/certs/controller.pem" --from-file="$generated/certs/controller-key.pem" \
   --from-file="$generated/certs/truststore.p12" --dry-run=client -o yaml | apply
 for cluster in blue green; do
   kc create secret tls "kc-$cluster-tls" --cert="$generated/certs/kc-$cluster.pem" --key="$generated/certs/kc-$cluster-key.pem" --dry-run=client -o yaml | apply
@@ -97,10 +100,10 @@ kubectl apply --server-side -k "$here/operator"
 kubectl wait --for=condition=Established crd/keycloaks.k8s.keycloak.org crd/keycloakrealmimports.k8s.keycloak.org crd/keycloakoidcclients.k8s.keycloak.org crd/keycloaksamlclients.k8s.keycloak.org --timeout=60s
 kubectl apply -k "$here"
 kc wait --for=condition=Available deployment/keycloak-operator --timeout=300s
-kc wait --for=condition=Available deployment/proxy --timeout=300s
+kc wait --for=condition=Available deployment/controller deployment/proxy --timeout=300s
 kc rollout status statefulset/postgres --timeout=300s
 
-# the management port stays inside the cluster, so the script reaches it through a port forward; the certificate names localhost
+# the controller's port stays inside the cluster, so the script reaches it through a port forward; the certificate names localhost
 forward=
 start_forward() {
   if [ -n "$forward" ]; then
@@ -109,7 +112,7 @@ start_forward() {
     wait "$forward" 2>/dev/null || true
   fi
   # kubectl itself, not a function, so that $! is the process that holds the port
-  command kubectl --context "$profile" -n "$ns" port-forward service/proxy 9000:9000 > /dev/null &
+  command kubectl --context "$profile" -n "$ns" port-forward service/controller 9443:8443 > /dev/null &
   forward=$!
   sleep 2
 }
@@ -121,7 +124,7 @@ manage() {
 }
 ready() {
   for _ in $(seq 240); do
-    if manage "https://localhost:9000/q/switchyard/status" 2>/dev/null | tr -d '\n ' | grep -q "\"$1\":{[^}]*\"ready\":true"; then
+    if manage "https://localhost:9443/q/switchyard/status" 2>/dev/null | tr -d '\n ' | grep -q "\"$1\":{[^}]*\"ready\":true"; then
       return 0
     fi
     sleep 5
@@ -136,7 +139,7 @@ ready BLUE
 
 # one node per cluster, which records once the capture state is stored
 echo "Waking Switchyard …"
-manage --fail-with-body -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9000/q/switchyard/capture
+manage --fail-with-body -X POST -H 'Content-Type: application/json' -d '{"state":"RECORDING"}' https://localhost:9443/q/switchyard/capture
 echo
 
 echo "Cloning the database and starting GREEN …"
@@ -160,9 +163,8 @@ done
 kc logs job/smoke-test
 [ "$(kc get job smoke-test -o jsonpath='{.status.succeeded}')" = 1 ]
 
-# two proxies run during a rolling update, so it is safe only while Switchyard sleeps (D-130)
-echo "Putting Switchyard to sleep and replacing the proxy with a rolling update …"
-manage -X POST -H 'Content-Type: application/json' -d '{"state":"SLEEPING"}' https://localhost:9000/q/switchyard/capture
+echo "Putting Switchyard to sleep, replacing the proxies with a rolling update and the controller with Recreate …"
+manage -X POST -H 'Content-Type: application/json' -d '{"state":"SLEEPING"}' https://localhost:9443/q/switchyard/capture
 echo
 kc delete job rollout-requests --ignore-not-found
 kc apply -f - <<'YAML'
@@ -172,7 +174,7 @@ metadata:
   name: rollout-requests
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 300
+  activeDeadlineSeconds: 600
   template:
     spec:
       restartPolicy: Never
@@ -180,14 +182,14 @@ spec:
         - name: requests
           image: registry.access.redhat.com/ubi9/ubi-minimal
           imagePullPolicy: IfNotPresent
-          # a request every 200 ms for 90 seconds, each on a new connection; any failure fails the Job
+          # a request every 200 ms for 180 seconds, each on a new connection; any failure fails the Job, so the proxies serve while they and the controller restart
           command:
             - /bin/bash
             - -c
             - |
               set -u
               failed=0
-              for _ in $(seq 450); do
+              for _ in $(seq 900); do
                 status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /ca/ca.pem \
                   https://proxy.switchyard.svc.cluster.local:8443/realms/demo/.well-known/openid-configuration) || status=error
                 if [ "$status" != 200 ]; then
@@ -215,7 +217,10 @@ kc wait --for=condition=Ready pod -l job-name=rollout-requests --timeout=120s
 sleep 5
 kc rollout restart deployment/proxy
 kc rollout status deployment/proxy --timeout=300s
-for _ in $(seq 60); do
+# a Recreate stops the controller before it starts the new one; the proxies keep serving meanwhile, and the new controller reads the state file
+kc rollout restart deployment/controller
+kc rollout status deployment/controller --timeout=300s
+for _ in $(seq 120); do
   if [ -n "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" ] || [ -n "$(kc get job rollout-requests -o jsonpath='{.status.failed}')" ]; then
     break
   fi
@@ -224,11 +229,21 @@ done
 kc logs job/rollout-requests | tail -n 5
 [ "$(kc get job rollout-requests -o jsonpath='{.status.succeeded}')" = 1 ]
 
-# the new pod read the state file that the old one wrote
+# the new controller read the state file that the old one wrote, and each running proxy is known by its Pod's UID
 start_forward
-status="$(manage https://localhost:9000/q/switchyard/status | tr -d '\n ')"
-if ! grep -q '"mode":"BLUE"' <<< "$status" || ! grep -q '"capture":"SLEEPING"' <<< "$status"; then
-  echo "the new proxy did not keep the mode and capture state: $status" >&2
+expected="$(kc get pods -l app=proxy -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}')"
+for _ in $(seq 60); do
+  status="$(manage https://localhost:9443/q/switchyard/status | tr -d '\n ')" || status=
+  complete=true
+  for uid in $expected; do
+    grep -q "\"instanceId\":\"$uid\"[^}]*\"state\":\"ACTIVE\"" <<< "$status" || complete=false
+  done
+  [ "$complete" = true ] && break
+  sleep 5
+done
+if ! grep -q '"mode":"BLUE"' <<< "$status" || ! grep -q '"capture":"SLEEPING"' <<< "$status" || [ "$complete" != true ] \
+  || [ "$(grep -o '"state":"ACTIVE"' <<< "$status" | wc -l)" != "$(wc -w <<< "$expected")" ]; then
+  echo "the controller did not keep the mode and capture state, or not every running proxy is registered by its Pod UID $expected: $status" >&2
   exit 1
 fi
-echo "PASS: rolling update of the proxy without a failed request"
+echo "PASS: rolling update of the proxies and Recreate of the controller without a failed request"
