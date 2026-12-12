@@ -53,8 +53,9 @@ Neither module duplicates its contracts.
 
 - During `onEvent`, the SPI only records which entities to capture.
 - The SPI reads all model data (`UserModel`, credentials, role mappings, `UserSessionModel`, client sessions) only after the Keycloak transaction that triggered the capture has committed, from the `commit()` of a transaction registered with `enlistAfterCompletion` (`CA-8`).
-- It reads them in a new transaction that writes nothing, so it never ships uncommitted data.
-  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots, sends the batch to the destination of the route, the proxy or, with the direct route, the other cluster (`C-4`), and ends only after the dispatch has completed, failed or timed out.
+- It reads them in a new transaction after the original commit, so it never ships uncommitted data.
+  That transaction first locks the stored rows of the batch's users in ID order and then those of its sessions, reads the snapshots and sends the batch to the destination of the route, the proxy or, with the direct route, the other cluster (`C-4`), unless it writes outbox entries instead (`CA-26`).
+  When it sends, the transaction ends only after the dispatch has completed, failed or timed out.
   So for one user or session, on any node of a cluster, snapshot order and send order are the same: a capture that waits for the lock reads its snapshot only after the earlier batch's dispatch has ended.
 - On Keycloak 26.7 and later, that transaction writes an outbox entry for each entity of the batch, instead of sending it, when its send fails, times out or is rejected, when its lock is not taken, or when an entity of the batch, or the user of a session of it, has a pending entry; the entry is committed before the lock is released, and the outbox relay sends the entity's current state later under the same lock (`CA-26`).
   The Keycloak transaction that changed the entity stays untouched.
