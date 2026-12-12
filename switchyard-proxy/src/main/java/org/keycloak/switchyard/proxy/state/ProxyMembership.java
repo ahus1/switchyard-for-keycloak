@@ -57,10 +57,19 @@ public final class ProxyMembership {
     private record Issue(long counter, long observed) {
     }
 
+    /** The latest accepted status sample of a member: the version it applied when it sampled, or {@code null} when it had applied none, and its in-flight request count per target. */
+    public record Sample(long counter, Long appliedVersion, Map<String, Long> inFlight) {
+
+        public Sample {
+            inFlight = inFlight == null ? Map.of() : Map.copyOf(inFlight);
+        }
+    }
+
     private static final class Live {
         final long session;
         long lastSample;
         long applied = -1;
+        Sample latest;
 
         Live(long session, long lastSample) {
             this.session = session;
@@ -71,7 +80,11 @@ public final class ProxyMembership {
     private record Plan(Result result, ControllerState next, Runnable after) {
 
         static Plan reject(Outcome outcome) {
-            return new Plan(new Result(outcome, 0), null, null);
+            return reject(outcome, 0);
+        }
+
+        static Plan reject(Outcome outcome, long value) {
+            return new Plan(new Result(outcome, value), null, null);
         }
     }
 
@@ -103,7 +116,7 @@ public final class ProxyMembership {
                 }
             }
             if (observedRegistration != current) {
-                return Plan.reject(Outcome.STALE);
+                return Plan.reject(Outcome.STALE, current);
             }
             Issue existing = issued.get(key(instanceId, incarnationId));
             if (existing != null && existing.observed() == observedRegistration) {
@@ -263,6 +276,22 @@ public final class ProxyMembership {
      * A sample of an old session or with a counter that is not above the last one changes nothing.
      */
     public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, long appliedVersion) {
+        return report(instanceId, incarnationId, session, sampleCounter, Long.valueOf(appliedVersion), Map.of());
+    }
+
+    public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, long appliedVersion,
+            Map<String, Long> inFlight) {
+        return report(instanceId, incarnationId, session, sampleCounter, Long.valueOf(appliedVersion), inFlight);
+    }
+
+    /**
+     * As above, with the in-flight request count per target that the proxy read together with {@code appliedVersion}.
+     * The counts count as fresh only through {@link #latestSample}, which pairs them with that version.
+     * A {@code null} version says the proxy has applied no state: the sample is recorded, but it acknowledges no version, not even 0, and keeps an earlier
+     * acknowledgement of the same session.
+     */
+    public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, Long appliedVersion,
+            Map<String, Long> inFlight) {
         Objects.requireNonNull(instanceId);
         Objects.requireNonNull(incarnationId);
         ControllerState state = store.current().controller();
@@ -277,12 +306,21 @@ public final class ProxyMembership {
         if (sampleCounter <= current.lastSample) {
             return new Result(Outcome.STALE, current.lastSample);
         }
-        if (appliedVersion < 0 || appliedVersion > state.desiredVersion()) {
+        if (appliedVersion != null && (appliedVersion < 0 || appliedVersion > state.desiredVersion())) {
             return new Result(Outcome.INVALID_VERSION, 0);
         }
         current.lastSample = sampleCounter;
-        current.applied = Math.max(current.applied, appliedVersion);
+        if (appliedVersion != null) {
+            current.applied = Math.max(current.applied, appliedVersion);
+        }
+        current.latest = new Sample(sampleCounter, appliedVersion, inFlight);
         return new Result(Outcome.OK, current.applied);
+    }
+
+    /** The latest sample of the member's current polling session, or {@code null} while it has reported none since the session or controller process started. */
+    public synchronized Sample latestSample(String instanceId) {
+        Live l = live.get(instanceId);
+        return l == null ? null : l.latest;
     }
 
     /** The active members that have not reported, in a current session, that they applied {@code version}; empty when a barrier on it is complete. */

@@ -1,0 +1,1077 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy.state;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.state.ControllerClient.Phase;
+import org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome;
+import org.keycloak.switchyard.proxy.state.ProxyMembership.Result;
+
+// R-PRX-116 to R-PRX-123, R-PRX-131, plan "Desired state, rules and long polling"
+class ControllerClientTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC);
+    private static final String VERSION = "1.2.3";
+
+    /** A call that the proxy sent and that the test answers when it chooses. */
+    private final class Pending implements ControllerClient.Operation {
+        boolean cancelled;
+        boolean slowCancel = slowCancels;
+        CompletionStage<ControllerClient.Reply> stage;
+        final String path;
+        final JsonNode body;
+        final CompletableFuture<ControllerClient.Reply> future = new CompletableFuture<>();
+        final Duration responseTimeout;
+        final Duration connectTimeout;
+
+        @Override
+        public CompletionStage<ControllerClient.Reply> result() {
+            return stage;
+        }
+
+        @Override
+        public void cancel() {
+            cancelled = true;
+            if (!slowCancel) {
+                future.completeExceptionally(new java.util.concurrent.CancellationException());
+            }
+        }
+
+        Pending(String path, String body, Duration connectTimeout, Duration responseTimeout) {
+            this.path = path;
+            this.connectTimeout = connectTimeout;
+            this.responseTimeout = responseTimeout;
+            try {
+                this.body = MAPPER.readTree(body);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private final List<Pending> calls = new ArrayList<>();
+    private final List<Pending> open = new ArrayList<>();
+    private final List<Long> snapshotVersionAtSend = new ArrayList<>();
+    private int maxPolls;
+    private boolean slowCancels;
+    private long nanos = 1_000;
+    private double jitter = 0.5;
+    private ControllerClient client;
+
+    private record Task(long due, Runnable run, boolean[] cancelled) {
+    }
+
+    private final List<Task> tasks = new ArrayList<>();
+
+    private final InMemoryStateStore store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+    private ProxyMembership membership = new ProxyMembership(store);
+    private DesiredStateJson desired = new DesiredStateJson();
+
+    /** The desired state that the stubbed controller answers. */
+    private final class DesiredStateJson {
+        long version = 1;
+        String controllerVersion = VERSION;
+        String mode = "BLUE";
+        boolean closing;
+        boolean frozen;
+        Long drainMs;
+        String hash;
+        String rules;
+
+        String capture = "SLEEPING";
+
+        String json() {
+            ObjectNode n = MAPPER.createObjectNode().put("version", version).put("controllerVersion", controllerVersion).put("mode", mode)
+                    .put("closing", closing).put("frozen", frozen);
+            if (capture != null) {
+                n.put("captureState", capture);
+            }
+            if (drainMs != null) {
+                n.put("remainingDrainMs", drainMs);
+            }
+            if (hash != null) {
+                n.put("rulesHash", hash).put("rules", rules);
+            }
+            return n.toString();
+        }
+    }
+
+    private ControllerClient newClient(String instance, String incarnation, Map<String, Long> counts) {
+        ControllerClient.Transport transport = (path, body, connect, response) -> {
+            Pending p = new Pending(path, body, connect, response);
+            calls.add(p);
+            open.add(p);
+            if (path.equals(ControllerProtocol.POLL_PATH)) {
+                snapshotVersionAtSend.add(client.snapshot() == null ? 0L : client.snapshot().version());
+            }
+            maxPolls = Math.max(maxPolls, (int) open.stream().filter(o -> o.path.equals(ControllerProtocol.POLL_PATH)).count());
+            p.stage = p.future.whenComplete((r, e) -> open.remove(p));
+            return p;
+        };
+        ControllerClient.Scheduler scheduler = (delay, run) -> {
+            boolean[] cancelled = new boolean[1];
+            tasks.add(new Task(nanos + delay.toNanos(), run, cancelled));
+            return () -> cancelled[0] = true;
+        };
+        return new ControllerClient(instance, incarnation, VERSION, transport, scheduler, () -> nanos, () -> jitter, ControllerClient.Timing.DEFAULT,
+                snapshot -> counts);
+    }
+
+    private void advance(Duration d) {
+        long until = nanos + d.toNanos();
+        while (true) {
+            Task next = tasks.stream().filter(t -> !t.cancelled()[0] && t.due() <= until).min((a, b) -> Long.compare(a.due(), b.due())).orElse(null);
+            if (next == null) {
+                break;
+            }
+            nanos = Math.max(nanos, next.due());
+            tasks.remove(next);
+            next.run().run();
+        }
+        nanos = until;
+    }
+
+    /** Advances in small steps until the client has a call open again. */
+    private void untilCallOpen() {
+        for (int i = 0; i < 400 && open.isEmpty(); i++) {
+            advance(Duration.ofMillis(100));
+        }
+        assertFalse(open.isEmpty(), "the client did not retry");
+    }
+
+    private Pending last() {
+        return calls.get(calls.size() - 1);
+    }
+
+    private Pending lastOpen(String path) {
+        for (int i = open.size() - 1; i >= 0; i--) {
+            if (open.get(i).path.equals(path)) {
+                return open.get(i);
+            }
+        }
+        throw new AssertionError("no open call to " + path + " among " + open.stream().map(o -> o.path).toList());
+    }
+
+    private void reply(Pending p, int status, String body) {
+        p.future.complete(new ControllerClient.Reply(status, body));
+    }
+
+    /** Answers like the controller would, using the real membership. */
+    private void serve(Pending p) {
+        String instance = p.body.path("instanceId").asText();
+        String incarnation = p.body.path("incarnationId").asText();
+        Result r;
+        switch (p.path) {
+            case ControllerProtocol.COUNTER_PATH -> r = membership.issueCounter(instance, incarnation, p.body.path("observedRegistration").asLong());
+            case ControllerProtocol.REGISTER_PATH -> r = membership.register(instance, incarnation, p.body.path("counter").asLong());
+            case ControllerProtocol.SESSION_PATH -> r = membership.openSession(instance, incarnation);
+            case ControllerProtocol.DEPART_PATH -> r = membership.depart(instance, incarnation, p.body.path("registrationCounter").asLong());
+            case ControllerProtocol.POLL_PATH -> {
+                Map<String, Long> counts = new java.util.HashMap<>();
+                p.body.path("inFlight").fields().forEachRemaining(e -> counts.put(e.getKey(), e.getValue().asLong()));
+                r = membership.report(instance, incarnation, p.body.path("session").asLong(), p.body.path("sampleCounter").asLong(),
+                        p.body.path("appliedVersion").isNull() ? null : Long.valueOf(p.body.path("appliedVersion").asLong()), counts);
+                if (r.ok()) {
+                    reply(p, 200, desired.json());
+                    return;
+                }
+            }
+            default -> throw new AssertionError(p.path);
+        }
+        reply(p, ControllerProtocol.status(r), ControllerProtocol.body(r));
+    }
+
+    private void publish(long version) {
+        desired.version = version;
+        var c = store.current().controller();
+        store.compareAndSetController(c, new ControllerState(version, null, null, c.counterHighWater(), c.sessionHighWater(), c.members()));
+    }
+
+    /** Runs the registration steps and answers the first poll, leaving the next poll open. */
+    private void joinAndFirstPoll() {
+        client.start();
+        for (String path : List.of(ControllerProtocol.COUNTER_PATH, ControllerProtocol.REGISTER_PATH, ControllerProtocol.SESSION_PATH,
+                ControllerProtocol.POLL_PATH)) {
+            assertEquals(path, last().path);
+            serve(last());
+        }
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+    }
+
+    @Test
+    void aProxyIsReadyOnlyAfterItsFirstConfigurationAndThenAcknowledgesIt() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of("BLUE", 2L));
+        client.start();
+        assertFalse(client.ready());
+        serve(last());
+        assertEquals(Phase.REGISTER, client.phase());
+        serve(last());
+        serve(last());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertFalse(client.ready());
+        assertTrue(last().body.path("appliedVersion").isNull());
+        assertFalse(membership.acknowledged(1));
+
+        serve(last());
+        assertTrue(client.ready());
+        assertTrue(client.connected());
+        assertEquals(1, client.snapshot().version());
+        assertEquals(1, last().body.path("appliedVersion").asLong());
+        assertEquals(2, last().body.path("inFlight").path("BLUE").asLong());
+        serve(last());
+        assertTrue(membership.acknowledged(1));
+        assertEquals(new ProxyMembership.Sample(2, 1L, Map.of("BLUE", 2L)), membership.latestSample("pod-1"));
+        assertEquals(1, maxPolls);
+    }
+
+    @Test
+    void aVersionIsAcknowledgedOnlyAfterItsSnapshotIsInstalled() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        publish(2);
+        Pending poll = last();
+        serve(poll);
+
+        assertEquals(2, client.snapshot().version());
+        assertEquals(List.of(0L, 1L, 2L), snapshotVersionAtSend);
+        assertFalse(membership.acknowledged(2));
+        serve(last());
+        assertTrue(membership.acknowledged(2));
+    }
+
+    @Test
+    void aConfigurationThatBecameStaleBeforeReadinessIsNotCountedAsTheNewerOne() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        serve(last());
+        serve(last());
+        serve(last());
+        serve(last());
+        publish(2);
+
+        assertEquals(1, client.snapshot().version());
+        assertEquals(1, last().body.path("appliedVersion").asLong());
+        serve(last());
+        assertFalse(membership.acknowledged(2));
+        assertEquals(List.of("pod-1"), membership.unacknowledged(2));
+        assertEquals(2, client.snapshot().version());
+        serve(last());
+        assertTrue(membership.acknowledged(2));
+    }
+
+    @Test
+    void anIdlePollWithoutANewVersionIsNoFailureAndRefreshesTheDrainTime() {
+        publish(1);
+        desired.mode = "DRAINING_TO_GREEN";
+        desired.drainMs = 30_000L;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertEquals(Duration.ofSeconds(30), client.snapshot().remainingDrain(nanos));
+        Pending poll = last();
+        assertEquals(Duration.ofSeconds(15), poll.responseTimeout);
+        assertEquals(Duration.ofSeconds(1), poll.connectTimeout);
+
+        advance(Duration.ofSeconds(10));
+        assertEquals(Duration.ofSeconds(20), client.snapshot().remainingDrain(nanos));
+        desired.drainMs = 20_000L;
+        serve(poll);
+
+        assertTrue(client.connected());
+        assertEquals(1, client.snapshot().version());
+        assertEquals(Duration.ofSeconds(20), client.snapshot().remainingDrain(nanos));
+        advance(Duration.ofSeconds(5));
+        assertEquals(Duration.ofSeconds(15), client.snapshot().remainingDrain(nanos));
+        assertEquals(3, calls.stream().filter(c -> c.path.equals(ControllerProtocol.POLL_PATH)).count());
+    }
+
+    @Test
+    void anExpiredCountdownIsExtendedByALaterUpdateAndKeepsExpiringWhileIsolated() {
+        publish(1);
+        desired.mode = "DRAINING_TO_GREEN";
+        desired.drainMs = 5_000L;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        Pending poll = last();
+
+        advance(Duration.ofSeconds(6));
+        assertTrue(client.snapshot().drainExpired(nanos));
+        assertEquals(Duration.ZERO, client.snapshot().remainingDrain(nanos));
+
+        desired.drainMs = 8_000L;
+        serve(poll);
+        assertFalse(client.snapshot().drainExpired(nanos));
+        assertEquals(Duration.ofSeconds(8), client.snapshot().remainingDrain(nanos));
+    }
+
+    @Test
+    void aPollTimeoutIsAFailureAndItsLateReplyIsIgnored() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        Pending slow = last();
+        int before = calls.size();
+
+        advance(Duration.ofSeconds(14));
+        assertEquals(before, calls.size());
+        assertTrue(client.connected());
+        advance(Duration.ofSeconds(1));
+        assertFalse(client.connected());
+        assertTrue(client.isolated());
+
+        publish(7);
+        serve(slow);
+        assertEquals(1, client.snapshot().version());
+        assertEquals(before, calls.size());
+
+        advance(Duration.ofSeconds(1));
+        assertEquals(before + 1, calls.size());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        serve(last());
+        assertEquals(7, client.snapshot().version());
+        assertTrue(client.connected());
+    }
+
+    @Test
+    void anEstablishedProxyKeepsItsSnapshotAndRulesWhileIsolatedAndAppliesTheCurrentStateOnReconnect() {
+        publish(1);
+        desired.hash = "h1";
+        desired.rules = "rules-1";
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        ProxySnapshot established = client.snapshot();
+        assertEquals("rules-1", established.rules());
+
+        last().future.completeExceptionally(new java.net.ConnectException("down"));
+        assertTrue(client.isolated());
+        for (int i = 0; i < 6; i++) {
+            advance(Duration.ofSeconds(10));
+            lastOpen(ControllerProtocol.POLL_PATH).future.completeExceptionally(new java.io.IOException("down"));
+        }
+        assertSame(established, client.snapshot());
+        assertTrue(client.ready());
+
+        publish(4);
+        desired.hash = "h4";
+        desired.rules = "rules-4";
+        advance(Duration.ofSeconds(10));
+        serve(lastOpen(ControllerProtocol.POLL_PATH));
+        assertFalse(client.isolated());
+        assertEquals(4, client.snapshot().version());
+        assertEquals("rules-4", client.snapshot().rules());
+        assertEquals("h4", client.snapshot().rulesHash());
+        serve(last());
+        assertTrue(membership.acknowledged(4));
+    }
+
+    @Test
+    void retriesBackOffToTenSecondsOutsideADrainWithJitterAndNeverBeyond() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        jitter = 0.5;
+        List<Long> delays = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            delays.add(failPollAndMeasure());
+        }
+        assertEquals(List.of(1000L, 2000L, 4000L, 8000L, 10000L, 10000L, 10000L), delays);
+
+        jitter = 0;
+        assertEquals(8000L, failPollAndMeasure());
+        jitter = 0.999999;
+        assertEquals(10000L, failPollAndMeasure());
+        jitter = 0.5;
+        serve(lastOpen(ControllerProtocol.POLL_PATH));
+        assertEquals(1000L, failPollAndMeasure());
+    }
+
+    @Test
+    void retriesRunAboutEverySecondDuringADrainAndItsClosingStep() {
+        publish(1);
+        desired.mode = "DRAINING_TO_GREEN";
+        desired.drainMs = 60_000L;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        for (int i = 0; i < 4; i++) {
+            assertEquals(1000L, failPollAndMeasure());
+        }
+        jitter = 0;
+        assertEquals(800L, failPollAndMeasure());
+        jitter = 0.999999;
+        assertEquals(1200L, failPollAndMeasure());
+        jitter = 0.5;
+
+        desired.mode = "GREEN";
+        desired.closing = true;
+        publish(2);
+        serve(lastOpen(ControllerProtocol.POLL_PATH));
+        assertTrue(client.snapshot().closing());
+        assertEquals(1000L, failPollAndMeasure());
+        assertEquals(1000L, failPollAndMeasure());
+    }
+
+    private long failPollAndMeasure() {
+        Pending poll = lastOpen(ControllerProtocol.POLL_PATH);
+        int before = calls.size();
+        poll.future.completeExceptionally(new TimeoutException("down"));
+        assertEquals(before, calls.size());
+        long millis = 0;
+        while (calls.size() == before) {
+            advance(Duration.ofMillis(100));
+            millis += 100;
+            assertTrue(millis <= 20_000, "no retry");
+        }
+        // The delay is the first tick at which the retry ran, so round to the 100 ms grid used above.
+        return Math.round(millis / 100.0) * 100;
+    }
+
+    @Test
+    void aReplacedSessionIsReopenedAtOnceAndTheReplyOfTheOldPollIsIgnored() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        Pending old = last();
+        long sample = old.body.path("sampleCounter").asLong();
+        long oldSession = old.body.path("session").asLong();
+
+        membership.openSession("pod-1", "inc-1");
+        publish(2);
+        serve(old);
+        assertEquals(ControllerProtocol.SESSION_PATH, last().path);
+        assertEquals(1, client.snapshot().version());
+        serve(last());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertTrue(last().body.path("session").asLong() > oldSession);
+        assertTrue(last().body.path("sampleCounter").asLong() > sample);
+        serve(last());
+        assertEquals(2, client.snapshot().version());
+        assertEquals(1, maxPolls);
+    }
+
+    @Test
+    void aRestartedControllerThatKeptTheMembershipIssuesANewSessionAndAFreshReportIsNeeded() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        serve(last());
+        assertTrue(membership.acknowledged(1));
+        Pending pending = last();
+
+        membership = new ProxyMembership(store);
+        assertFalse(membership.acknowledged(1));
+        serve(pending);
+        assertEquals(ControllerProtocol.SESSION_PATH, last().path);
+        serve(last());
+        serve(last());
+        assertTrue(membership.acknowledged(1));
+    }
+
+    @Test
+    void aControllerThatForgotTheIssuedCounterIsAskedAgain() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        serve(last());
+        membership = new ProxyMembership(store);
+        serve(last());
+        assertEquals(ControllerProtocol.COUNTER_PATH, last().path);
+        serve(last());
+        serve(last());
+        serve(last());
+        serve(last());
+        assertTrue(client.ready());
+        serve(last());
+        assertTrue(membership.acknowledged(1));
+    }
+
+    @Test
+    void aRestartedProcessAdoptsTheCurrentRegistrationAndFencesItsPredecessor() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        Pending oldPoll = last();
+        ControllerClient first = client;
+
+        client = newClient("pod-1", "inc-2", Map.of());
+        client.start();
+        serve(last());
+        assertEquals(ControllerProtocol.COUNTER_PATH, last().path);
+        serve(last());
+        serve(last());
+        serve(last());
+        serve(last());
+        assertTrue(client.ready());
+        assertEquals("inc-2", store.current().controller().members().get("pod-1").incarnationId());
+
+        serve(oldPoll);
+        assertEquals(Phase.REJECTED, first.phase());
+        long sent = this.calls.stream().filter(c -> c.body.path("incarnationId").asText().equals("inc-1")).count();
+        advance(Duration.ofMinutes(1));
+        assertEquals(sent, this.calls.stream().filter(c -> c.body.path("incarnationId").asText().equals("inc-1")).count());
+        assertEquals(1, first.snapshot().version());
+    }
+
+    @Test
+    void aFencedProxyStopsPollingButKeepsItsSnapshot() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        var m = store.current().controller().members().get("pod-1");
+        assertEquals(Outcome.OK, membership.fence("pod-1", "inc-1", m.registrationCounter(), "ops", true).outcome());
+        serve(last());
+        assertEquals(Phase.REJECTED, client.phase());
+        assertEquals(1, client.snapshot().version());
+        int before = calls.size();
+        advance(Duration.ofMinutes(5));
+        assertEquals(before, calls.size());
+    }
+
+    @Test
+    void aControllerOfAnotherVersionMakesTheProxyAssumeSleepingWithoutAFreeze() {
+        publish(3);
+        desired.controllerVersion = "9.9.9";
+        desired.mode = "GREEN";
+        desired.frozen = true;
+        desired.hash = "h";
+        desired.rules = "rules";
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+
+        ProxySnapshot s = client.snapshot();
+        assertTrue(s.versionMismatch());
+        assertFalse(s.frozen());
+        assertFalse(s.closing());
+        assertEquals(org.keycloak.switchyard.common.CaptureState.SLEEPING, s.captureState());
+        assertNull(s.rules());
+        assertEquals(Mode.GREEN, s.mode());
+        assertEquals(3, s.version());
+        serve(last());
+        assertTrue(membership.acknowledged(3));
+    }
+
+    @Test
+    void aMismatchedControllerThatSendsAnUnknownShapeStillYieldsASleepingSnapshot() {
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        serve(last());
+        serve(last());
+        serve(last());
+        reply(last(), 200, "{\"version\":5,\"controllerVersion\":\"2.0.0\",\"mode\":\"CANARY\",\"extra\":[1]}");
+        assertTrue(client.snapshot().versionMismatch());
+        assertEquals(Mode.BLUE, client.snapshot().mode());
+        assertEquals(5, client.snapshot().version());
+    }
+
+    @Test
+    void badAnswersAreFailuresThatKeepTheLastSnapshot() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        ProxySnapshot kept = client.snapshot();
+
+        for (var answer : List.of(new ControllerClient.Reply(401, ""), new ControllerClient.Reply(503, "x"), new ControllerClient.Reply(200, "not json"),
+                new ControllerClient.Reply(200, "{\"version\":2,\"controllerVersion\":\"" + VERSION + "\",\"mode\":\"NOPE\"}"),
+                new ControllerClient.Reply(409, "{}"))) {
+            reply(lastOpen(ControllerProtocol.POLL_PATH), answer.status(), answer.body());
+            assertFalse(client.connected());
+            assertSame(kept, client.snapshot());
+            assertTrue(open.isEmpty());
+            advance(Duration.ofSeconds(10));
+            assertEquals(1, open.size());
+        }
+        serve(last());
+        assertTrue(client.connected());
+    }
+
+    @Test
+    void aThrowingTransportIsAFailureNotACrash() {
+        ControllerClient.Scheduler scheduler = (delay, run) -> {
+            tasks.add(new Task(nanos + delay.toNanos(), run, new boolean[1]));
+            return () -> {
+            };
+        };
+        int[] sent = new int[1];
+        client = new ControllerClient("pod-1", "inc-1", VERSION, (p, b, c, r) -> {
+            sent[0]++;
+            throw new IllegalStateException("boom");
+        }, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> Map.of());
+        client.start();
+        assertEquals(1, sent[0]);
+        advance(Duration.ofSeconds(1));
+        assertEquals(2, sent[0]);
+        assertEquals(Phase.COUNTER, client.phase());
+    }
+
+    @Test
+    void aDepartureClosesTheRegistrationAndIsRetriedAFewTimes() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        Pending poll = last();
+
+        CompletableFuture<Boolean> left = client.depart();
+        assertSame(left, client.depart());
+        assertEquals(ControllerProtocol.DEPART_PATH, last().path);
+        serve(poll);
+        assertEquals(1, client.snapshot().version());
+        serve(last());
+        assertTrue(left.join());
+        assertEquals(Phase.STOPPED, client.phase());
+        assertEquals(ControllerState.MemberState.CLOSED, store.current().controller().members().get("pod-1").state());
+        assertEquals(Outcome.CLOSED, membership.issueCounter("pod-1", "inc-1", 0).outcome());
+    }
+
+    @Test
+    void aDepartureThatFailsIsRetriedBoundedlyAndThenGivenUp() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        CompletableFuture<Boolean> left = client.depart();
+        int before = calls.size();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            last().future.completeExceptionally(new java.io.IOException("down"));
+            assertFalse(left.isDone());
+            advance(Duration.ofSeconds(1L << attempt));
+            assertEquals(before + attempt + 1, calls.size());
+        }
+        last().future.completeExceptionally(new java.io.IOException("down"));
+        assertFalse(left.join());
+        advance(Duration.ofMinutes(1));
+        assertEquals(before + 2, calls.size());
+        assertEquals(ControllerState.MemberState.ACTIVE, store.current().controller().members().get("pod-1").state());
+    }
+
+    @Test
+    void closingStopsPollingWithoutADeparture() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        int before = calls.size();
+        client.close();
+        serve(last());
+        advance(Duration.ofMinutes(1));
+        assertEquals(before, calls.size());
+        assertEquals(Phase.STOPPED, client.phase());
+        assertNotNull(client.snapshot());
+        assertEquals(ControllerState.MemberState.ACTIVE, store.current().controller().members().get("pod-1").state());
+    }
+
+    @Test
+    void theClientRefusesAPollTimeoutThatCouldCutAnIdleLongPoll() {
+        assertThrows(IllegalArgumentException.class, () -> new ControllerClient.Timing(Duration.ofSeconds(1), Duration.ofSeconds(5), Duration.ofSeconds(10),
+                Duration.ofSeconds(1), Duration.ofSeconds(10)));
+    }
+
+    @Test
+    void aTimedOutPollIsCancelledAndTheNextOneWaitsUntilTheTransportSettledIt() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        slowCancels = true;
+        serve(last());
+        Pending slow = last();
+        int before = calls.size();
+
+        advance(Duration.ofSeconds(15));
+        assertTrue(slow.cancelled);
+        assertFalse(client.connected());
+        advance(Duration.ofMinutes(5));
+        assertEquals(before, calls.size());
+        assertEquals(List.of(slow), open);
+
+        publish(9);
+        slow.future.complete(new ControllerClient.Reply(200, desired.json()));
+        assertEquals(1, client.snapshot().version());
+        assertEquals(before + 1, calls.size());
+        assertEquals(List.of(last()), open);
+        assertEquals(1, maxPolls);
+        serve(last());
+        assertEquals(9, client.snapshot().version());
+    }
+
+    @Test
+    void closingCancelsThePollAndIgnoresItsLateCompletion() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        slowCancels = true;
+        serve(last());
+        Pending poll = last();
+        int before = calls.size();
+
+        client.close();
+        assertTrue(poll.cancelled);
+        publish(5);
+        serve(poll);
+        advance(Duration.ofMinutes(1));
+        assertEquals(before, calls.size());
+        assertEquals(1, client.snapshot().version());
+        assertEquals(Phase.STOPPED, client.phase());
+    }
+
+    @Test
+    void aDepartureCancelsThePollAndIsSentOnlyAfterItSettled() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        slowCancels = true;
+        serve(last());
+        Pending poll = last();
+        int before = calls.size();
+
+        CompletableFuture<Boolean> left = client.depart();
+        assertTrue(poll.cancelled);
+        assertEquals(before, calls.size());
+        assertFalse(left.isDone());
+
+        poll.future.completeExceptionally(new java.io.IOException("reset"));
+        assertEquals(before + 1, calls.size());
+        assertEquals(ControllerProtocol.DEPART_PATH, last().path);
+        assertEquals(List.of(last()), open);
+        serve(last());
+        assertTrue(left.join());
+        assertEquals(1, maxPolls);
+    }
+
+    @Test
+    void aCapturedStateThatIsStillUnknownIsAppliedAndKeepsItsFreezeAndIsNotSleeping() {
+        publish(1);
+        desired.capture = null;
+        desired.frozen = true;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+
+        ProxySnapshot s = client.snapshot();
+        assertTrue(client.ready());
+        assertFalse(s.captureKnown());
+        assertNull(s.captureState());
+        assertTrue(s.frozen());
+        assertFalse(s.versionMismatch());
+
+        desired.capture = "RECORDING";
+        desired.frozen = false;
+        publish(2);
+        serve(last());
+        assertEquals(org.keycloak.switchyard.common.CaptureState.RECORDING, client.snapshot().captureState());
+        desired.capture = null;
+        publish(3);
+        reply(last(), 200, desired.json().replace("}", ",\"captureState\":null}"));
+        assertFalse(client.snapshot().captureKnown());
+        assertEquals(3, client.snapshot().version());
+    }
+
+    @Test
+    void anUnrecognizedCaptureStateIsABadReplyNotAnUnknownOne() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        reply(last(), 200, desired.json().replace("SLEEPING", "NAPPING"));
+        assertFalse(client.connected());
+        assertEquals(1, client.snapshot().version());
+    }
+
+    @Test
+    void invalidCounterSessionAndRegistrationAnswersAreFailuresThatRetryTheSameStep() {
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        for (String bad : List.of("{\"outcome\":\"OK\",\"value\":0}", "{\"outcome\":\"OK\"}", "{\"value\":-4}", "{\"value\":\"7\"}",
+                "{\"value\":1.5}", "{\"value\":99999999999999999999999}")) {
+            reply(last(), 200, bad);
+            assertEquals(Phase.COUNTER, client.phase(), bad);
+            untilCallOpen();
+            assertEquals(ControllerProtocol.COUNTER_PATH, last().path);
+            assertEquals(1, open.size());
+        }
+        reply(last(), 200, "{\"value\":4}");
+        assertEquals(Phase.REGISTER, client.phase());
+        reply(last(), 200, "{\"value\":5}");
+        assertEquals(Phase.REGISTER, client.phase());
+        untilCallOpen();
+        reply(last(), 200, "{\"value\":4}");
+        assertEquals(Phase.SESSION, client.phase());
+        reply(last(), 200, "{\"value\":0}");
+        assertEquals(Phase.SESSION, client.phase());
+        untilCallOpen();
+        reply(last(), 200, "{\"value\":1}");
+        assertEquals(Phase.POLL, client.phase());
+        assertFalse(client.ready());
+    }
+
+    @Test
+    void invalidStateVersionsAndDrainTimesAreRejectedAndHugeOnesDoNotOverflow() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        ProxySnapshot kept = client.snapshot();
+        String ok = desired.json();
+        for (String bad : List.of(ok.replace("\"version\":1", "\"version\":-1"), ok.replace("\"version\":1", "\"version\":1.5"),
+                ok.replace("\"version\":1", "\"version\":\"1\""), ok.replace("\"version\":1", "\"version\":99999999999999999999999"),
+                ok.replace("\"version\":1", "\"version\":null"), ok.replace("}", ",\"remainingDrainMs\":-5}"),
+                ok.replace("}", ",\"remainingDrainMs\":2.5}"), ok.replace("}", ",\"remainingDrainMs\":\"9\"}"),
+                ok.replace("}", ",\"remainingDrainMs\":-99999999999999999999999}"), ok.replace("\"closing\":false", "\"closing\":\"no\""))) {
+            reply(lastOpen(ControllerProtocol.POLL_PATH), 200, bad);
+            assertFalse(client.connected(), bad);
+            assertSame(kept, client.snapshot());
+            untilCallOpen();
+        }
+        nanos = Long.MAX_VALUE - 1_000;
+        for (String huge : List.of("9223372036854775807", "99999999999999999999999")) {
+            reply(lastOpen(ControllerProtocol.POLL_PATH), 200, ok.replace("}", ",\"remainingDrainMs\":" + huge + "}"));
+            assertTrue(client.connected());
+            Duration left = client.snapshot().remainingDrain(nanos);
+            assertTrue(left.compareTo(Duration.ofDays(365 * 10)) > 0, "left " + left);
+            assertFalse(client.snapshot().drainExpired(nanos));
+        }
+    }
+
+    @Test
+    void aTransportThatThrowsOrReturnsNothingIsAFailureAndTheStateMachineKeepsRetrying() {
+        List<ControllerClient.Operation> script = new ArrayList<>();
+        script.add(null);
+        int[] sent = new int[1];
+        ControllerClient.Scheduler scheduler = (delay, run) -> {
+            tasks.add(new Task(nanos + delay.toNanos(), run, new boolean[1]));
+            return () -> {
+            };
+        };
+        client = new ControllerClient("pod-1", "inc-1", VERSION, (p, b, c, r) -> {
+            sent[0]++;
+            return switch (sent[0]) {
+                case 1 -> null;
+                case 2 -> new ControllerClient.Operation() {
+                    @Override
+                    public CompletionStage<ControllerClient.Reply> result() {
+                        throw new IllegalStateException("no stage");
+                    }
+
+                    @Override
+                    public void cancel() {
+                    }
+                };
+                default -> new ControllerClient.Operation() {
+                    @Override
+                    public CompletionStage<ControllerClient.Reply> result() {
+                        return new CompletableFuture<>();
+                    }
+
+                    @Override
+                    public void cancel() {
+                    }
+                };
+            };
+        }, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> {
+            throw new IllegalStateException("counts");
+        });
+        client.start();
+        advance(Duration.ofSeconds(1));
+        advance(Duration.ofSeconds(2));
+        assertEquals(3, sent[0]);
+        assertEquals(Phase.COUNTER, client.phase());
+    }
+
+    @Test
+    void aThrowingCountSourceIsAFailedPollNotAStrandedClient() {
+        publish(1);
+        boolean[] fail = {false};
+        ControllerClient.Scheduler scheduler = (delay, run) -> {
+            tasks.add(new Task(nanos + delay.toNanos(), run, new boolean[1]));
+            return () -> {
+            };
+        };
+        ControllerClient.Transport transport = (path, body, connect, response) -> {
+            Pending p = new Pending(path, body, connect, response);
+            calls.add(p);
+            open.add(p);
+            p.stage = p.future.whenComplete((r, e) -> open.remove(p));
+            return p;
+        };
+        client = new ControllerClient("pod-1", "inc-1", VERSION, transport, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> {
+            if (fail[0]) {
+                throw new IllegalStateException("counts");
+            }
+            return Map.of();
+        });
+        joinAndFirstPoll();
+        fail[0] = true;
+        int before = calls.size();
+        serve(last());
+        assertEquals(before, calls.size());
+        fail[0] = false;
+        advance(Duration.ofSeconds(1));
+        assertEquals(before + 1, calls.size());
+    }
+
+    @Test
+    void aTransportThatAnswersAtOnceDoesNotRecurseWithoutLimit() {
+        int[] sent = new int[1];
+        int limit = 20_000;
+        ControllerClient.Scheduler scheduler = (delay, run) -> () -> {
+        };
+        client = new ControllerClient("pod-1", "inc-1", VERSION, (path, body, connect, response) -> {
+            sent[0]++;
+            CompletableFuture<ControllerClient.Reply> future = new CompletableFuture<>();
+            if (sent[0] <= limit) {
+                try {
+                    JsonNode b = MAPPER.readTree(body);
+                    Result r = switch (path) {
+                        case ControllerProtocol.COUNTER_PATH -> new Result(Outcome.OK, 1);
+                        case ControllerProtocol.REGISTER_PATH -> new Result(Outcome.OK, 1);
+                        default -> new Result(Outcome.OK, 1);
+                    };
+                    future.complete(path.equals(ControllerProtocol.POLL_PATH) ? new ControllerClient.Reply(200, desired.json())
+                            : new ControllerClient.Reply(ControllerProtocol.status(r), ControllerProtocol.body(r)));
+                    assertNotNull(b);
+                } catch (Exception e) {
+                    future.completeExceptionally(e);
+                }
+            }
+            return new ControllerClient.Operation() {
+                @Override
+                public CompletionStage<ControllerClient.Reply> result() {
+                    return future;
+                }
+
+                @Override
+                public void cancel() {
+                }
+            };
+        }, scheduler, () -> nanos, () -> 0.5, ControllerClient.Timing.DEFAULT, s -> Map.of());
+        client.start();
+        assertEquals(limit + 1, sent[0]);
+        assertTrue(client.ready());
+    }
+
+    @Test
+    void aVersionBelowWhatTheProxyAppliedMakesItReportNothingAndApplyTheControllersCurrentState() {
+        publish(5);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertEquals(5, client.snapshot().version());
+        var c = store.current().controller();
+        store.compareAndSetController(c, new ControllerState(2, null, null, c.counterHighWater(), c.sessionHighWater(), c.members()));
+        desired.version = 2;
+        desired.mode = "GREEN";
+
+        serve(last());
+        assertEquals(5, client.snapshot().version());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertTrue(last().body.path("appliedVersion").isNull());
+        assertFalse(membership.acknowledged(2));
+        serve(last());
+        assertEquals(2, client.snapshot().version());
+        assertEquals(Mode.GREEN, client.snapshot().mode());
+        assertEquals(2, last().body.path("appliedVersion").asLong());
+        serve(last());
+        assertTrue(membership.acknowledged(2));
+        assertEquals(1, maxPolls);
+    }
+
+    @Test
+    void aProxyThatAppliedNothingDoesNotClearAVersionZeroBarrierAndOnlyApplyingDoes() {
+        desired.version = 0;
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        serve(last());
+        serve(last());
+        serve(last());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertTrue(last().body.path("appliedVersion").isNull());
+        assertFalse(membership.acknowledged(0));
+
+        serve(last());
+        assertFalse(membership.acknowledged(0));
+        assertNull(membership.latestSample("pod-1").appliedVersion());
+        assertTrue(client.ready());
+        assertEquals(0L, last().body.path("appliedVersion").asLong());
+        serve(last());
+        assertTrue(membership.acknowledged(0));
+        assertEquals(0L, membership.latestSample("pod-1").appliedVersion());
+    }
+
+    @Test
+    void aReconnectingProxyReportsNothingUntilItAppliesTheStateOfItsNewSession() {
+        publish(3);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertEquals(3, client.snapshot().version());
+        serve(last());
+        assertTrue(membership.acknowledged(3));
+        var kept = client.snapshot();
+
+        var gone = new Result(ProxyMembership.Outcome.NO_SESSION, 0);
+        reply(last(), ControllerProtocol.status(gone), ControllerProtocol.body(gone));
+        assertEquals(ControllerProtocol.SESSION_PATH, last().path);
+        serve(last());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertEquals(3L, last().body.path("appliedVersion").asLong());
+        assertSame(kept, client.snapshot());
+    }
+
+    @Test
+    void aProxyThatAppliedVersionThreeAcknowledgesNothingOnARestartedControllerAtVersionZeroUntilItAppliedThatState() {
+        publish(3);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        serve(last());
+        assertTrue(membership.acknowledged(3));
+        var old = client.snapshot();
+        assertEquals(3, old.version());
+        assertEquals(Mode.BLUE, old.mode());
+
+        membership = new ProxyMembership(store);
+        publish(0);
+        desired.mode = "GREEN";
+        assertFalse(membership.acknowledged(0));
+
+        serve(last());
+        assertEquals(ControllerProtocol.SESSION_PATH, last().path);
+        serve(last());
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertEquals(3L, last().body.path("appliedVersion").asLong());
+        assertSame(old, client.snapshot());
+
+        serve(last());
+        untilCallOpen();
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertTrue(last().body.path("appliedVersion").isNull());
+        assertSame(old, client.snapshot());
+        assertFalse(membership.acknowledged(0));
+
+        serve(last());
+        assertEquals(0, client.snapshot().version());
+        assertEquals(Mode.GREEN, client.snapshot().mode());
+        assertNull(membership.latestSample("pod-1").appliedVersion());
+        assertFalse(membership.acknowledged(0));
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertEquals(0L, last().body.path("appliedVersion").asLong());
+
+        serve(last());
+        assertTrue(membership.acknowledged(0));
+        assertEquals(0L, membership.latestSample("pod-1").appliedVersion());
+    }
+}

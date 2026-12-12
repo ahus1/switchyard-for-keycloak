@@ -21,7 +21,8 @@ The spec, plan, task list and T-329 requirement revision are accepted.
 The earlier decisions in `CA-28` are folded into the constitution.
 T-330 persists controller coordination state in format 3 and reads earlier formats.
 T-331 orders membership and confirmed fencing behind the state seam.
-Next: T-332, versioned controller state and proxy polling.
+T-332 prepares versioned state and proxy polling without making them the live routing source.
+Next: T-333, controller distribution of write rules.
 
 ## Phase A: complete the specification
 
@@ -50,7 +51,7 @@ The phase ends with the existing default verify still green.
   Done when: `ProxyMembershipTest` covers retries, conditional issuance, same-Pod restart, reordered messages, registration racing departure, write failure, new sessions after controller restart and external-fence confirmation.
   Prerequisites: T-330.
 
-- [ ] **T-332 A proxy applies versioned controller state.**
+- [x] **T-332 A proxy applies versioned controller state.**
   Add the authenticated long-poll contract and proxy client with one poll in flight, ordered status samples, an atomic local snapshot, first-configuration readiness, isolation and reconnect.
   Cover mode-dependent retry, jitter, connection and long-poll timeouts, version mismatch, and fresh remaining drain time without making the client the live source of routing yet.
   Done when: `ControllerClientTest` and `ProxyMembershipTest` cover applied-before-acknowledged snapshots, joins, delayed replies, session replacement, reconnect and bounded retry without sleeps.
