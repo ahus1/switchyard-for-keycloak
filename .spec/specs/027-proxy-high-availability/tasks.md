@@ -28,7 +28,8 @@ T-335 prepares the controller hold and proxy caller without activating split rol
 T-336 prepares the distributed capture freeze and pending capture orchestration.
 T-337 prepares controller cutover and return coordination; T-339 activates its closing and return seams and the capture orchestration.
 T-338 prepares status and metrics for both roles.
-Next: T-339, activate the roles and their prepared services.
+T-339 activates both roles, their listeners and counter reporting; the migrated `FreezeIT` runs with the split environment in T-340.
+Next: T-340, point the extension and the shared test environment at the controller.
 
 ## Phase A: complete the specification
 
@@ -103,7 +104,7 @@ The phase ends with the existing default verify still green.
 
 ## Phase C: activate and verify the split roles
 
-- [ ] **T-339 Each process starts in exactly one role.**
+- [x] **T-339 Each process starts in exactly one role.**
   Activate the prepared services as a single Quarkus application with mandatory `switchyard.role=proxy|controller`; register only the role's routes, workers, storage and readiness.
   Extract the propagated hold trace context at the controller route and verify propagation through the live route.
   Move control and ingestion to the controller's internal regular listener, retain role metrics and health on management listeners, and ensure the proxy's public listener cannot expose control functions.

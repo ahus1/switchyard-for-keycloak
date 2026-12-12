@@ -11,6 +11,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -125,6 +126,7 @@ public final class ControllerClient {
     private volatile boolean connected;
     private volatile Phase phase = Phase.IDLE;
     private volatile boolean holdBypass;
+    private volatile Supplier<ProxyCounters> counters = () -> null;
     private long recoveries;
     private volatile CompletableFuture<Boolean> departed;
 
@@ -159,6 +161,11 @@ public final class ControllerClient {
             return snapshot;
         }, (old, next) -> {
         });
+    }
+
+    /** Sets what each poll reports of the proxy's own counts; the default reports none. */
+    public void counters(Supplier<ProxyCounters> sampler) {
+        this.counters = Objects.requireNonNull(sampler);
     }
 
     /** The preparer validates and attaches the parsed rules; the publication hook resets warning throttles for a reload. */
@@ -370,6 +377,10 @@ public final class ControllerClient {
                     ObjectNode counts = node.putObject("inFlight");
                     for (Map.Entry<String, Long> e : reading.inFlight().entrySet()) {
                         counts.put(e.getKey(), e.getValue());
+                    }
+                    ProxyCounters sampled = counters.get();
+                    if (sampled != null) {
+                        node.set("counters", sampled.toJson(MAPPER));
                     }
                 }
                 case LEAVING -> {

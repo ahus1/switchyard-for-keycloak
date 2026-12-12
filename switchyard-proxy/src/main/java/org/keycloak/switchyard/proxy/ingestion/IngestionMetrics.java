@@ -5,7 +5,6 @@ import java.util.function.Function;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.keycloak.switchyard.common.CaptureState;
@@ -14,7 +13,6 @@ import org.keycloak.switchyard.proxy.common.ObservedCapture;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 
 /** The gauges of each cluster's readiness and the capture state it reports, which the capture monitor learns; registered at start (R-MET-14, D-293). */
-@Startup
 @ApplicationScoped
 public class IngestionMetrics {
 

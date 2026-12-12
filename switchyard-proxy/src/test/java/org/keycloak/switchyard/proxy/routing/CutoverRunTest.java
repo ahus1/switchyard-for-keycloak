@@ -100,8 +100,8 @@ class CutoverRunTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
@@ -140,7 +140,7 @@ class CutoverRunTest {
     }
 
     private HttpRequest.Builder request(String path, String body) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/" + path))
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/" + path))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body));
     }
@@ -281,10 +281,12 @@ class CutoverRunTest {
 
     @Test
     void aRequestIsCountedUnderTheStateItWasRoutedUnderAndReleasedOnce() throws Exception {
-        var held = cutoverRun.admit((state, closing) -> ClusterName.BLUE);
+        var admission = new LocalAdmission(() -> 0);
+        admission.publish(applied(0, Mode.BLUE), (previous, next) -> {
+        });
+        var held = admission.admit((state, closing) -> ClusterName.BLUE);
         assertEquals(Mode.BLUE, held.state().mode());
-        assertEquals(1, cutoverRun.inFlight(ClusterName.BLUE));
-        assertEquals(1, cutoverRun.localAdmission().inFlight(ClusterName.BLUE));
+        assertEquals(1, admission.inFlight(ClusterName.BLUE));
 
         ExecutorService pool = Executors.newFixedThreadPool(8);
         try {
@@ -305,18 +307,21 @@ class CutoverRunTest {
         } finally {
             pool.shutdownNow();
         }
-        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(0, admission.inFlight(ClusterName.BLUE));
         held.release();
-        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(0, admission.inFlight(ClusterName.BLUE));
     }
 
     @Test
     void aFailedRoutingCountsNothing() {
-        assertThrows(IllegalStateException.class, () -> cutoverRun.admit((state, closing) -> {
+        var admission = new LocalAdmission(() -> 0);
+        admission.publish(applied(0, Mode.BLUE), (previous, next) -> {
+        });
+        assertThrows(IllegalStateException.class, () -> admission.admit((state, closing) -> {
             throw new IllegalStateException("no route");
         }));
-        assertThrows(NullPointerException.class, () -> cutoverRun.admit((state, closing) -> null));
-        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE) + cutoverRun.inFlight(ClusterName.GREEN));
+        assertThrows(NullPointerException.class, () -> admission.admit((state, closing) -> null));
+        assertEquals(0, admission.inFlight(ClusterName.BLUE) + admission.inFlight(ClusterName.GREEN));
     }
 
     @Test
@@ -838,6 +843,7 @@ class CutoverRunTest {
         run.modes = r.store();
         run.membership = r.membership();
         run.store = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+        run.controllerHold = ControllerHoldTest.controllerHold(vertx, org.keycloak.switchyard.proxy.common.ConfigTest.map(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED), run.store);
         assertSame(r.membership(), run.coordination().membership());
 
         long a = join(r, "a");

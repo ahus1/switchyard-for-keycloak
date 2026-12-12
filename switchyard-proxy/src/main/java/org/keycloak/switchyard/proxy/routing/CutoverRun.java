@@ -17,10 +17,8 @@ import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.quarkus.runtime.StartupEvent;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.BatchSummary;
@@ -36,7 +34,6 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
-import org.keycloak.switchyard.proxy.state.LocalAdmission;
 import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
@@ -67,12 +64,6 @@ public class CutoverRun {
         OFF, EMPTYING, CONFIRMING, DIRECT, LEAVING
     }
 
-    /** Decides the cluster of a request from the state at the moment it is counted. */
-    @FunctionalInterface
-    interface Router {
-        ClusterName route(StateStore.State state, boolean closing);
-    }
-
     @Inject
     StateStore modes;
 
@@ -92,11 +83,13 @@ public class CutoverRun {
     ControllerHold controllerHold;
 
     @Inject
+    DesiredStates desiredStates;
+
+    @Inject
     Clock clock;
 
     /** Serializes the changes of state, so a disk write never blocks the event loop and two changes never interleave. */
     private final Object stateChange = new Object();
-    private final LocalAdmission local = new LocalAdmission(System::nanoTime);
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
     private volatile ForcedCutover forcedCutover;
     private volatile ClusterName entering;
@@ -111,7 +104,8 @@ public class CutoverRun {
     private volatile boolean routeChangeWaiting;
     private ScheduledExecutorService ticker;
 
-    void start(@Observes StartupEvent event) {
+    /** Starts the controller's ticker; {@link RoleStartup} calls it in the controller role only. */
+    public void start() {
         synchronized (stateChange) {
             resume();
         }
@@ -138,15 +132,10 @@ public class CutoverRun {
 
     private CutoverCoordination coordination;
 
-    /** The controller's side of the cutover, which the controller role will own once the roles split (T-339); no proxy is a member before then. */
+    /** The controller's side of the cutover, which every known proxy takes part in through the shared membership. */
     public synchronized CutoverCoordination coordination() {
         if (coordination == null) {
-            coordination = new CutoverCoordination(modes, membership != null ? membership : new ProxyMembership(modes), cluster -> store.stats(cluster), cluster -> readiness.isReady(cluster),
-                    () -> {
-                        if (controllerHold != null) {
-                            controllerHold.releaseAll();
-                        }
-                    });
+            coordination = new CutoverCoordination(modes, membership, cluster -> store.stats(cluster), cluster -> readiness.isReady(cluster), controllerHold::releaseAll);
         }
         return coordination;
     }
@@ -176,21 +165,9 @@ public class CutoverRun {
         }
     }
 
-    /**
-     * Routes a public request and counts it as in flight to the chosen cluster in one step, so the closing step never switches
-     * while a request that it did not count is on its way to the drained-from cluster.
-     */
-    LocalAdmission.Admission<StateStore.State> admit(Router router) {
-        return local.admit(modes::current, state -> router.route(state, state.closing(clock.instant())));
-    }
-
-    /** The local admission, which the proxy role's snapshot will share once the roles split (T-339). */
-    public LocalAdmission localAdmission() {
-        return local;
-    }
-
+    /** The requests in flight toward the cluster that the known proxies report in their latest samples, which the status shows. */
     public long inFlight(ClusterName cluster) {
-        return local.inFlight(cluster);
+        return coordination().reportedInFlight(cluster);
     }
 
     /** The deadline of a drain that begins or is moved now. */
@@ -414,7 +391,7 @@ public class CutoverRun {
 
     /** What the closing step waits for now, empty when it can switch (R-PRX-45). */
     List<StatusCode> waitingFor(StateStore.State state) {
-        return coordination().waitingFor(state, inFlight(Routing.defaultCluster(state.mode()).peer()), false);
+        return coordination().waitingFor(state, 0, true);
     }
 
     /** The cutover in progress for the status, or {@code null} while the mode is {@code BLUE} or {@code GREEN}. */
@@ -441,6 +418,11 @@ public class CutoverRun {
     private void tick() {
         try {
             advanceRouteSwitch();
+            // a change of the mode, the capture state or the drain deadline reaches the proxies as a new version
+            desiredStates.publishChange();
+            synchronized (stateChange) {
+                coordination().settleReturn();
+            }
             if (!modes.current().closing(clock.instant())) {
                 return;
             }
@@ -455,8 +437,11 @@ public class CutoverRun {
                     LOG.infof("The drain %s ended: the closing step sends nothing to %s and waits for its requests in flight and the queue of %s",
                             drain, target.peer(), target);
                 }
-                if (waitingFor(modes.current()).isEmpty()
-                        && modes.compareAndSet(drain, Mode.valueOf(target.name()), "cutover", "drain", counters())) {
+                CutoverCoordination coordination = coordination();
+                StateStore.State closing = modes.current();
+                coordination.beginClosing(closing, clock.instant());
+                if (coordination.finishIfReady(closing, 0, true,
+                        () -> modes.compareAndSet(drain, Mode.valueOf(target.name()), "cutover", "drain", counters()))) {
                     LOG.infof("Cutover finished: %s -> %s", drain, target);
                 }
             }

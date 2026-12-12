@@ -6,27 +6,32 @@ import java.time.Clock;
 import java.util.List;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.proxy.common.Sequencer;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.freeze.RulesDistribution;
+import org.keycloak.switchyard.proxy.freeze.RulesFile;
+import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
+import org.keycloak.switchyard.proxy.routing.DesiredStates;
 import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.FileStateStore;
 import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
-/** Wires the single-instance state seams and the clock as CDI beans (C-12). */
+/** Wires the controller's single-instance state seams, its distribution of the desired state and the clock as CDI beans (C-12). */
 @ApplicationScoped
 class StateBeans {
 
@@ -54,10 +59,9 @@ class StateBeans {
         store.close();
     }
 
-    /** Created at startup, so a state directory or file the proxy cannot use stops it (R-PRX-30, R-PRX-34). */
+    /** Created at the start of the controller by {@link RoleStartup}, so a state directory or file the proxy cannot use stops it (R-PRX-30, R-PRX-34). */
     @Produces
     @ApplicationScoped
-    @Startup
     StateStore stateStore(SwitchyardConfig config, Clock clock) {
         if (!config.state().enabled()) {
             return new InMemoryStateStore(config.initialMode(), clock);
@@ -79,11 +83,34 @@ class StateBeans {
         return new ProxyMembership(store);
     }
 
-    /** The status of the known proxies; no rules distribution or capture barrier runs before the roles split (T-339), so it names none of their blockers. */
+    /** The rules the controller publishes with the shared desired-state version; it advances the version once at each controller start (R-CFG-12, D-313). */
     @Produces
     @Singleton
-    ControllerStatus controllerStatus(StateStore store, ProxyMembership membership, CutoverRun cutover, Clock clock) {
-        return new ControllerStatus(store, membership, () -> null, List::of, List::of,
-                state -> state.closing(clock.instant()) ? cutover.coordination().proxiesWaiting(Routing.defaultCluster(state.mode()).peer()) : List.of());
+    RulesDistribution rulesDistribution(RulesFile file, StateStore store) {
+        return new RulesDistribution(file, store);
+    }
+
+    /** The desired state that the proxies poll, with a version for each change (R-PRX-117). */
+    @Produces
+    @Singleton
+    DesiredStates desiredStates(StateStore store, ProxyMembership membership, RulesDistribution rules, Clock clock,
+            @ConfigProperty(name = "quarkus.application.version") String version) {
+        return new DesiredStates(store, membership, rules, version, clock);
+    }
+
+    /** The barrier that makes every known proxy apply the freeze before a cluster records (R-CAP-23). */
+    @Produces
+    @Singleton
+    CaptureBarrier captureBarrier(StateStore store, ProxyMembership membership, RulesDistribution rules, RulesFile file, CaptureMonitor captures, Clock clock) {
+        return new CaptureBarrier(store, membership, rules::rulesRevision, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null),
+                () -> captures.pushAllConfirmed().toCompletionStage(), clock);
+    }
+
+    /** The status of the known proxies, with what the capture barrier, the return barrier and the closing step wait for (R-STA-38). */
+    @Produces
+    @Singleton
+    ControllerStatus controllerStatus(StateStore store, ProxyMembership membership, CutoverRun cutover, CaptureBarrier barrier, RulesFile file, Clock clock) {
+        return new ControllerStatus(store, membership, () -> file.current().map(RulesFile.Loaded::sha256).orElse(null), barrier::blockers, barrier::releaseWarnings,
+                state -> state.closing(clock.instant()) ? cutover.coordination().proxiesWaiting(Routing.defaultCluster(state.mode()).peer()) : List.of(), true);
     }
 }

@@ -86,8 +86,8 @@ class RouteRoutesTest {
                 .until(() -> !readiness.isReady(ClusterName.BLUE) && !readiness.isReady(ClusterName.GREEN));
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
@@ -129,7 +129,7 @@ class RouteRoutesTest {
     }
 
     private HttpResponse<String> choose(String body, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/route"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/route"))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         if (authorization != null) {
             request.header("Authorization", authorization);
@@ -142,7 +142,7 @@ class RouteRoutesTest {
     }
 
     private JsonNode status() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/status"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/status"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").GET().build();
         return mapper.readTree(http.send(request, HttpResponse.BodyHandlers.ofString()).body());
     }
@@ -255,7 +255,7 @@ class RouteRoutesTest {
     }
 
     private CompletableFuture<HttpResponse<String>> chooseAsync(String route) {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/route"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/route"))
                 .header("Content-Type", "application/json").header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"route\":\"" + route + "\"}")).build();
         return http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
@@ -264,7 +264,7 @@ class RouteRoutesTest {
     private String ingest() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "master", 1L,
                 List.of("u1"), List.of("s1"), null, List.of(SwitchyardItem.of(new SessionLogout("s1", "u1"), TestBodies.NONCE, TestBodies.BODY)), null, null);
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
                 .header("Content-Type", "application/json").header("Authorization", "Bearer test-secret-at-least-32-bytes-long")
                 .POST(HttpRequest.BodyPublishers.ofString(batchMapper.writeValueAsString(batch))).build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());

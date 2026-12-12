@@ -53,9 +53,9 @@ class ManagementMetricsTest {
     }
 
     @Test
-    void theMonolithServesNoRoleMetricsAndTheControllerGaugeCountsOnlyActiveProxiesWithoutContactAndNoIdentity() throws Exception {
+    void theControllerServesItsRoleMetricsAndNoProxyOnesAndItsGaugeCountsOnlyActiveProxiesWithoutContactAndNoIdentity() throws Exception {
         String body = get(managementPort, "/q/metrics").body();
-        assertFalse(body.contains("switchyard_controller_proxies_disconnected"), body);
+        assertTrue(body.contains("switchyard_controller_proxies_disconnected"), body);
         assertFalse(body.contains("switchyard_proxy_applied"), body);
 
         var registry = new SimpleMeterRegistry();

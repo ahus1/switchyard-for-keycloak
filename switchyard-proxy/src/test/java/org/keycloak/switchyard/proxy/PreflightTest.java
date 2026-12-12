@@ -57,6 +57,8 @@ import org.keycloak.switchyard.proxy.freeze.WriteRules;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.state.ControllerState;
+import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
@@ -592,8 +594,8 @@ class PreflightTest {
     private static final Map<ClusterName, Stub> STUBS = new EnumMap<>(ClusterName.class);
     private static final AtomicLong SENT_AT = new AtomicLong(System.currentTimeMillis());
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
@@ -634,14 +636,14 @@ class PreflightTest {
     }
 
     private HttpResponse<String> post(String path, String body) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + path))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> get(String path, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + path));
         if (authorization != null) {
             request.header("Authorization", authorization);
         }
@@ -674,7 +676,7 @@ class PreflightTest {
     }
 
     private HttpResponse<String> ingest(String switchyardVersion) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
                 .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch())));
         if (switchyardVersion != null) {
@@ -781,7 +783,7 @@ class PreflightTest {
         awaitReady();
         reset();
         assertEquals(401, get("/q/switchyard/status", null).statusCode());
-        var unauthorized = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/preflight"))
+        var unauthorized = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/preflight"))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(401, unauthorized.statusCode());
 
@@ -813,5 +815,49 @@ class PreflightTest {
         assertEquals(result.get("at").asText(), mapper.readTree(get("/q/switchyard/status", "Bearer test-secret-at-least-32-bytes-long").body()).get("preflight").get("at").asText(),
                 "the page ran no check");
         reset();
+    }
+
+    private static ControllerStatus.Proxy proxyWithCounts(String id, ControllerState.MemberState state, ControllerStatus.Connection connection,
+            ControllerStatus.Counters counters) {
+        return new ControllerStatus.Proxy(id, "i", 1, state, connection, null, null, List.of(), counters);
+    }
+
+    private static ControllerStatus.View viewOf(ControllerStatus.Proxy... proxies) {
+        return new ControllerStatus.View(1, null, null, null, null, 0, List.of(), List.of(), new ControllerStatus.Sampling(0, 0, 0), List.of(proxies));
+    }
+
+    // R-PRE-12, D-319
+    @Test
+    void warnsOfEveryActiveProxyWithoutCountsOrWithoutContactButNotOfOnesThatAreGoneAndKeepsTheirAge() {
+        var available = new ControllerStatus.Counters(ControllerStatus.Availability.STALE, 42_000L, Instant.EPOCH, Map.of(), Map.of(), null, Map.of("POST /a", 1L));
+        var current = new ControllerStatus.Counters(ControllerStatus.Availability.CURRENT, 1_000L, Instant.EPOCH, Map.of(), Map.of(), null, Map.of());
+        var unavailable = new ControllerStatus.Counters(ControllerStatus.Availability.UNAVAILABLE, null, null, null, null, null, null);
+        var active = ControllerState.MemberState.ACTIVE;
+        var checks = Preflight.proxyCounts(viewOf(
+                proxyWithCounts("never", active, ControllerStatus.Connection.CONNECTED, unavailable),
+                proxyWithCounts("lost", active, ControllerStatus.Connection.LOST_CONTACT, available),
+                proxyWithCounts("fine", active, ControllerStatus.Connection.CONNECTED, current),
+                proxyWithCounts("closed", ControllerState.MemberState.CLOSED, null, unavailable),
+                proxyWithCounts("fenced", ControllerState.MemberState.FENCED, null, available)));
+        assertEquals(2, checks.size(), checks.toString());
+        assertTrue(checks.stream().allMatch(c -> c.code() == StatusCode.PROXY_COUNTS_INCOMPLETE && c.status() == Status.WARN), checks.toString());
+        assertTrue(checks.get(0).detail().contains("never") && checks.get(0).detail().contains("has not reported"), checks.get(0).detail());
+        assertTrue(checks.get(1).detail().contains("lost") && checks.get(1).detail().contains("42 s"), checks.get(1).detail());
+        assertOk(Preflight.proxyCounts(viewOf(proxyWithCounts("fine", active, ControllerStatus.Connection.CONNECTED, current))), StatusCode.PROXY_COUNTS_INCOMPLETE);
+        assertOk(Preflight.proxyCounts(null), StatusCode.PROXY_COUNTS_INCOMPLETE);
+    }
+
+    // R-PRE-12
+    @Test
+    void unknownKeysOfAnyReportedProxyAreAllKept() {
+        var many = new java.util.TreeMap<String, Long>();
+        for (int i = 0; i < 1_001; i++) {
+            many.put("POST /k" + i, 1L);
+        }
+        var counters = new ControllerStatus.Counters(ControllerStatus.Availability.STALE, 0L, Instant.EPOCH, Map.of(), Map.of(), null, many);
+        var view = viewOf(proxyWithCounts("a", ControllerState.MemberState.CLOSED, null, counters),
+                proxyWithCounts("b", ControllerState.MemberState.ACTIVE, ControllerStatus.Connection.CONNECTED, counters));
+        assertEquals(1_001, ControllerStatus.unknownWrites(view).size());
+        assertEquals(2L, ControllerStatus.unknownWrites(view).get("POST /k0"));
     }
 }

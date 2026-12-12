@@ -17,7 +17,6 @@ import java.util.concurrent.TimeUnit;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
@@ -25,15 +24,16 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.proxy.ProxyRoleProfile;
 
 /** {@link RoutingTest}'s trusted proxy cases for {@code switchyard.proxy-headers=xforwarded} (R-PRX-17, R-PRX-18). */
 @QuarkusTest
 @TestProfile(XForwardedRoutingTest.Profile.class)
 class XForwardedRoutingTest {
 
-    public static class Profile implements QuarkusTestProfile {
+    public static class Profile extends ProxyRoleProfile {
         @Override
-        public Map<String, String> getConfigOverrides() {
+        protected Map<String, String> options() {
             return Map.of("switchyard.proxy-headers", "xforwarded");
         }
     }

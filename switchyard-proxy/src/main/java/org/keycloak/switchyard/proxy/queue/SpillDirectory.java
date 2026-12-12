@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -24,7 +23,6 @@ import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
  * The directory of the queue's spill files, prepared at start: created owner-only, checked writable, emptied of the files of a previous run, and checked for free space
  * (R-PRX-73, R-PRX-74, R-PRX-81); empty when the spill is off (R-PRX-75).
  */
-@Startup
 @ApplicationScoped
 public class SpillDirectory {
 

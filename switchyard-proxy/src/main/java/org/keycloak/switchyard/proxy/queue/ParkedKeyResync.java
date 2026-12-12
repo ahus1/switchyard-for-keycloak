@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.quarkus.runtime.Startup;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.PoolOptions;
@@ -46,7 +45,6 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore.ParkedKey;
  * It also asks the source cluster of a dropped batch to write the batch's users and sessions to its outbox (R-DLV-20).
  * Those requests wait in memory, so a restart of the proxy loses them; the log line of the dropped batch names the request to send by hand.
  */
-@Startup
 @ApplicationScoped
 public class ParkedKeyResync {
 

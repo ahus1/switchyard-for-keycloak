@@ -28,13 +28,13 @@ class StatusPageSecretTest {
         }
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> get(String path, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + path));
         if (authorization != null) {
             request.header("Authorization", authorization);
         }

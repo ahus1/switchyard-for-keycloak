@@ -76,7 +76,7 @@ check_notice() {
   done
 }
 check_notice "$release/switchyard-spi-*.jar" META-INF/LICENSE.txt META-INF/NOTICE
-check_notice "$release/switchyard-proxy-*-runner.jar" META-INF/switchyard/LICENSE META-INF/switchyard/NOTICE
+check_notice "$release/switchyard-[0-9]*.jar" META-INF/switchyard/LICENSE META-INF/switchyard/NOTICE
 check_notice "$release/switchyard-[0-9]*.zip" '[^/]+/LICENSE.txt' '[^/]+/NOTICE'
 
 [ "$failed" = 0 ] || exit 1

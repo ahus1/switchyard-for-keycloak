@@ -181,7 +181,7 @@ Before you install anything, check that your deployment keeps these during the m
   Switchyard captures only these changes; [resync](#failed-dispatches-and-resync) a user whom you changed in another way.
 - Don't start a node with a realm import (`--import-realm` or `kc.sh import`) during the window; an import changes only the cluster that runs it, and a switch runs none.
 - Give each cluster one URL for the proxy, a load balancer that routes only to ready nodes, see [A load balancer in front of each cluster](#a-load-balancer-in-front-of-each-cluster).
-- Keep the proxy's management port and the Keycloak instances on the internal network.
+- Keep the controller's regular port, the management ports and the Keycloak instances on the internal network.
 - Use TLS between the components, see [TLS](#tls).
 - Keep `BLUE` and `GREEN` in separate Keycloak clusters: block the cluster traffic between them with network policies, and clean the clone as step 2 of the cutover describes.
   For the [direct route](#the-route-of-replication), allow each cluster's nodes to reach the other cluster's URL over HTTPS.
@@ -268,7 +268,7 @@ When a cluster runs far from the proxy, as in a switchover between regions, set 
 - In modes `BLUE` and `GREEN`, the proxy answers once it has queued a batch, so the dispatch timeout has to exceed the round trip between a node and the proxy and the wait for the [race guard](#the-race-guard)'s lock.
 - While a switch drains, in its closing step and in its entry step, the proxy delivers each batch to the other cluster before it answers, for up to `switchyard.forward-timeout`, so the dispatch timeout also has to exceed the forward timeout, for each cluster.
 
-Measure the round trip from a node of each cluster to the proxy's management port, for example with `curl -w '%{time_total}'`, and add a margin.
+Measure the round trip from a node of each cluster to the controller's regular port, for example with `curl -w '%{time_total}'`, and add a margin.
 Each Keycloak request that changes users or sessions waits up to the dispatch timeout after its commit, and a dispatch that runs out of time logs `Dispatch failed for batch …` and needs a resync, so neither a short nor a long timeout comes for free.
 
 ### Refresh token rotation
@@ -287,7 +287,7 @@ A sleeping extension captures nothing, sends nothing and takes no lock, so it ad
 Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds:
 
 - the Switchyard extension, `switchyard-spi-<version>.jar`, for Keycloak's `providers` directory;
-- the proxy as a single file, `switchyard-proxy-<version>-runner.jar`, which you start with Java 21 or later;
+- the proxy as a single file, `switchyard-<version>.jar`, which you start with Java 21 or later;
 - `switchyard-<version>.zip` with both JARs, the user docs, the examples, the helper scripts, the licence and the licences of the libraries the JARs bundle;
 - a CycloneDX SBOM, `.cdx.json`, for each JAR and the ZIP, and a SHA-256 checksum, `.sha256`, for each file.
 
@@ -354,7 +354,7 @@ bin/kc.sh start --optimized \
   If your nodes run with `--proxy-headers=xforwarded` behind a load balancer today, set `switchyard.proxy-headers=xforwarded` too, and they need no restart for the proxy.
   Keycloak trusts these headers from whoever reaches it, so when you install the extension, keep your current `--proxy-headers` setting, and change it only when you [put the proxy in the traffic path](#put-the-proxy-in-the-traffic-path), unless the load balancer in front of Keycloak already sets or overwrites the headers of the new type.
 - `--https-certificate-file` and `--https-certificate-key-file` set the certificate that the proxy checks on the cluster's URL, see [TLS](#tls).
-- `--truststore-paths` adds the authority of the proxy's management port and of the other cluster's URL, which the extension calls.
+- `--truststore-paths` adds the authority of the controller's regular port and of the other cluster's URL, which the extension calls.
 - `--spi-events-listener--switchyard--peer-url` is the other cluster's URL, here `GREEN`'s on a node of `BLUE`, and `BLUE`'s on a node of `GREEN`: a load balancer in front of the other cluster's ready nodes, as the proxy uses it, never the proxy.
   The nodes check that they reach it, and send their changes to it once you choose the [direct route](#the-route-of-replication); without it, the proxy refuses the direct route, and everything else works as before.
 - `--health-enabled=true`, a build option in the image above, serves `/health/ready` on Keycloak's management port for the cluster's load balancer and Keycloak's own probes; the proxy does not use it.
@@ -413,14 +413,18 @@ To change the key, see [Rotate the encryption key](#rotate-the-encryption-key).
 
 ### Start the proxy
 
-The proxy is a Quarkus application; each option is a property or an environment variable.
-Set at least the shared secret and the URLs of both clusters; the reference lists [all options of the proxy](reference.md#options-of-the-proxy) with their defaults.
-With the container image, mount a persistent volume, writable by the user `65532`, at the [state directory](#the-state-file) `/home/build/data`, and pass the options as environment variables:
+Switchyard's proxy is one Quarkus application that starts in one of two roles, which you set with `SWITCHYARD_ROLE`; there is no default, and a process without it, or with another value, does not start.
+The `controller` keeps the mode, the capture state, the queue and the [state file](#the-state-file), receives the extension's batches, and serves the status, cutover, capture and purge endpoints for you, all on its regular port.
+The `proxy` serves the public traffic to Keycloak, keeps no state file, spill or queue on disk, and takes its mode, capture state and rules from the controller, so it needs `SWITCHYARD_CONTROLLER_URL`, the controller's URL on the internal network, and `SWITCHYARD_INSTANCE_ID`, a name that is unique among the proxies and the same after a restart.
+Both roles need the shared secret and the URLs of both clusters.
+Each option is a property or an environment variable; the reference lists [all options of the proxy](reference.md#options-of-the-proxy) with their defaults.
+With the container image, mount a persistent volume, writable by the user `65532`, at the [state directory](#the-state-file) `/home/build/data` of the controller, and pass the options as environment variables.
+This example starts the controller; start a proxy with `-e SWITCHYARD_ROLE=proxy -e SWITCHYARD_CONTROLLER_URL=… -e SWITCHYARD_INSTANCE_ID=…` instead, without the volume:
 
 ```shell
 docker run -d --name switchyard-proxy -p 8443:8443 -p 9000:9000 \
   -v switchyard-state:/home/build/data -v /etc/switchyard/certs:/certs:ro \
-  --env-file /etc/switchyard/proxy.env \
+  --env-file /etc/switchyard/proxy.env -e SWITCHYARD_ROLE=controller \
   -e SWITCHYARD_CLUSTERS_BLUE_URL=https://keycloak-blue.internal:8443 \
   -e SWITCHYARD_CLUSTERS_GREEN_URL=https://keycloak-green.internal:8443 \
   -e QUARKUS_HTTP_SSL_CERTIFICATE_FILES=/certs/proxy.pem -e QUARKUS_HTTP_SSL_CERTIFICATE_KEY_FILES=/certs/proxy-key.pem \
@@ -433,11 +437,12 @@ docker run -d --name switchyard-proxy -p 8443:8443 -p 9000:9000 \
 `/etc/switchyard/proxy.env` holds the line `SWITCHYARD_SECRET=…`, readable only by the user who starts the container, so the secret appears neither in the command line nor in your shell's history.
 A named volume takes the owner of the image's directory; a directory on the host must belong to the user `65532`.
 
-Without the image, start the JAR with the same variables, for example `java -jar switchyard-proxy-<version>-runner.jar` with `SWITCHYARD_SECRET` exported from your secret store.
+Without the image, start the JAR with the same variables, for example `java -jar switchyard-<version>.jar` with `SWITCHYARD_SECRET` exported from your secret store.
 
-The public port serves all traffic to Keycloak, except the extension's own paths, for which it answers `404`: `8080` for HTTP, and `8443` for HTTPS once you set a certificate.
-The management port, `9000`, serves the ingestion endpoint for the extension, the status, cutover, capture and purge endpoints for you, each with the shared secret as a bearer token, and the [status page](#the-status-page); the reference lists [the endpoints](reference.md#endpoints-of-the-proxy) with their answers.
-Expose the management port and the Keycloak instances only on the internal network.
+The regular port of the proxy role is its public port: it serves all traffic to Keycloak, except the extension's own paths, for which it answers `404`: `8080` for HTTP, and `8443` for HTTPS once you set a certificate.
+The regular port of the controller role serves the ingestion endpoint for the extension, the endpoints for the proxies, and the status, cutover, capture and purge endpoints for you, each with the shared secret as a bearer token, and the [status page](#the-status-page); the reference lists [the endpoints](reference.md#endpoints-of-the-proxy) with their answers.
+The management port, `9000`, of either role serves only its health endpoints and its metrics.
+Expose the controller's regular port, the management ports and the Keycloak instances only on the internal network.
 
 ### Put the proxy in the traffic path
 
@@ -461,21 +466,23 @@ Don't block these paths on the cluster's URL that the proxy uses on the internal
 
 ### The status page
 
-The management port serves a status page at `/` for a browser, which refreshes itself and follows the browser's light or dark mode.
+The controller's regular port serves a status page at `/` for a browser, which refreshes itself and follows the browser's light or dark mode.
 It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
 `OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.
 A second table counts, for each cluster, the batches delivered, in flight, failed and rejected, the items dropped because a logout supersedes them, the requests held and the holds that timed out, and shows how long ago the proxy accepted the oldest pending batch.
+The holds are the sum of the proxies' last reports, and show `unavailable` while no proxy has reported.
+A table of the proxies, numbered without their names, shows for each its counts' availability and age, its refused and unknown writes in total, and its held requests, hold timeouts and hold overflows for each cluster; it shows no key, path or realm, which only the status JSON has.
 An advice section lists the next steps for the current state, what blocks each and the command to copy; the status JSON lists the same steps in `advice`.
 The page names no causes, IDs, realms or versions; the [status JSON](#cutover) and the proxy's log do.
 
-By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the management port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-and-the-metrics-without-credentials) in the threat model.
+By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the controller's port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-and-the-metrics-without-credentials) in the threat model.
 Set `switchyard.status.require-secret` to `true` to show the page in full only to a request with the shared secret as a bearer token; any other request sees only the name Switchyard, the logo and that the proxy runs.
-A browser cannot send the header by itself, so use it with a tool that adds the header, such as `curl`, or a proxy in front of the management port.
+A browser cannot send the header by itself, so use it with a tool that adds the header, such as `curl`, or a proxy in front of the controller's regular port.
 
 ### Health and shutdown
 
 The management port serves `/q/health/ready`, `/q/health/live` and `/q/health/started` without the shared secret, for a load balancer's health check or Kubernetes' probes.
-The readiness says whether the proxy has read its state file and serves public traffic; it does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
+The readiness of the controller says whether it has read its state file and serves its endpoints; the readiness of the proxy says whether it applied the controller's first state and serves public traffic, so a proxy that cannot reach the controller stays not ready; it does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
 
 When the proxy is asked to stop, for example with `SIGTERM`, it reports not ready and keeps serving for 5 seconds, so the load balancer or the Kubernetes Service stops sending it traffic.
 It then stops accepting connections and lets the requests in flight finish, for at most 20 seconds, before it stops.
@@ -507,7 +514,7 @@ List only proxies that overwrite or append these headers, because a client can s
 
 ### The state file
 
-The proxy keeps its mode and the desired capture state in `switchyard-state.json` in `switchyard.state.directory`, `data` relative to its working directory by default, and `/home/build/data` in the image.
+The controller keeps its mode and the desired capture state in `switchyard-state.json` in `switchyard.state.directory`, `data` relative to its working directory by default, and `/home/build/data` in the image.
 A restarted proxy routes to the cluster you last chose.
 The file holds a format version, the mode, the capture state, and the time and source of the last change; it holds no queue, no `seqId` and no secret.
 The directory holds only this file and its temporary file, so mount it from a persistent volume, writable by the proxy's user only.
@@ -683,7 +690,13 @@ INFO  [org.keycloak.switchyard.proxy.freeze.WriteGate] (vert.x-eventloop-thread-
 
 The proxy logs one line per rule and minute with the count, and the caller of one refusal from the token's unverified claims.
 To see each refused request with its method and path, raise the category `org.keycloak.switchyard.proxy.freeze.WriteGate` to `DEBUG`.
-The status JSON counts the refused writes per code since Switchyard last woke under `writes.refused`, and the status page shows the counts.
+The status JSON counts the refused writes per code since Switchyard last woke under `controller.proxies[].counters.refused`, one count set per proxy as of its last report, and the status page shows the totals of unknown writes and how many proxies reported.
+
+The proxies own these counts and report them to the controller in their periodic poll, so they are samples, not live values.
+A sample is `CURRENT` while its proxy is connected, but can still lag behind it by up to a poll; it is `STALE` once the proxy lost contact, left or was fenced, and shows the age of the last report; it is `UNAVAILABLE` before the proxy's first report, after a restart of the proxy or of the controller, and shows no count, which is not zero.
+The proxy's own metrics on its management port stay live and are the proxy's alone; read the controller's samples for the whole fleet, and a proxy's metrics for the latest value of one.
+The [preflight check](#the-preflight-check) warns with `PROXY_COUNTS_INCOMPLETE` for each active proxy that has not reported or lost contact, so the unknown writes it lists may lack that proxy's writes; it names the proxy and the age of its last report, and blocks nothing.
+A closed or fenced proxy does not warn.
 
 ### Find unknown writes while Switchyard sleeps
 
@@ -723,7 +736,7 @@ The release ZIP holds the built-in rules as `builtin-rules.yaml`, in the same fo
 A frozen rule can set its own status, message, or body and media type, for clients that expect an error in their own format; the [reference](reference.md#the-rules-file) describes the format and its checks.
 The proxy logs the file's path and SHA-256 hash at start, and does not start with an invalid file, naming the rule and the error.
 
-After you edit the file, reload it on the management port:
+After you edit the file, reload it on the controller's regular port:
 
 ```shell
 curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" "$MANAGEMENT_URL/q/switchyard/rules/reload"
@@ -1055,8 +1068,8 @@ The proxy and the extension log a `WARN` line at startup for each of their URLs 
 |---|---|---|---|
 | Browsers and applications to the proxy's public port | The proxy's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files`, and `quarkus.http.insecure-requests=disabled` for HTTPS only | The clients' usual trust in public authorities | Its name is the host of `--hostname`, which both clusters share, so the token issuer and the cookies are the same on both, and a client checks the proxy's certificate against it. |
 | The proxy to each cluster's URL | Keycloak's `--https-certificate-file` and `--https-certificate-key-file`, or the certificate of the cluster's load balancer | The proxy's trust store, through `JAVA_TOOL_OPTIONS` | The certificate names the host of `switchyard.clusters.<cluster>.url`, and the proxy's trust store holds its authority. |
-| The extension to the proxy's ingestion endpoint | The proxy's management certificate, `quarkus.management.ssl.certificate.files` and `quarkus.management.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--proxy-url`, an `https` URL, and Keycloak's trust store holds its authority. |
-| You to the proxy's management port | The same management certificate | `curl --cacert` for a private authority | Your status, cutover and capture requests use `https` as well. |
+| The extension to the controller's ingestion endpoint | The controller's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--proxy-url`, an `https` URL, and Keycloak's trust store holds its authority. |
+| You to the controller's regular port | The same certificate as the regular port | `curl --cacert` for a private authority | Your status, cutover and capture requests use `https` as well. |
 | The extension to the other cluster's URL, for the direct route | The other cluster's Keycloak certificate, or the certificate of its load balancer | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--peer-url`, an `https` URL, and Keycloak's trust store holds its authority. |
 
 The proxy's trust store is JVM-wide: give the JVM a PKCS12 trust store with `-Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=…` in `JAVA_TOOL_OPTIONS`.
@@ -1248,7 +1261,7 @@ Most symptoms are a delay that heals itself; a change is lost only when the prox
 | Page `Attention`; a cluster's capture `state` differs from `capture` | A node has not followed the capture state yet. | Wait one capture refresh interval; if it stays, check that the cluster is reachable. |
 | Page `Problem`; `switchyardVersion` differs from `proxyVersion` | The cluster runs an extension of another release. | Install the same release on the cluster and the proxy, see [Upgrade Switchyard](#upgrade-switchyard). |
 | Cutover, capture or route answers `409` | The proxy refused the change; nothing changed. | Follow the fix in [Refusals](reference.md#refusals). |
-| A user or an administrator reports an error with a reference, such as `(reference 3f9a2c1d)`; `writes.refused` above `0` | The proxy refused a write while Switchyard records, see [The freeze](#the-freeze). | Search the proxy's log for the reference to find the rule; make the edit after Switchyard sleeps, or [on both clusters](#an-urgent-edit-while-switchyard-records) if it is urgent. |
+| A user or an administrator reports an error with a reference, such as `(reference 3f9a2c1d)`; `counters.refused` of a proxy above `0` | The proxy refused a write while Switchyard records, see [The freeze](#the-freeze). | Search the proxy's log for the reference to find the rule; make the edit after Switchyard sleeps, or [on both clusters](#an-urgent-edit-while-switchyard-records) if it is urgent. |
 | Proxy log `Refused an unknown write …` or `Forwarded an unknown write …`; `writes.unknown` not empty | A write to an endpoint that no rule classifies, such as one of your extensions. | Add a rule for it to the [rules file](#the-rules-file) and reload it. |
 | Cutover or capture answers `503`; proxy log `Cutover to … failed` | The proxy cannot write its state file. | See [A full state volume](#a-full-state-volume). |
 | The status shows a mode that names a cluster your users have not been working on | The proxy lost its state file, or started in the wrong initial mode. | See [A proxy that points at the wrong cluster](#a-proxy-that-points-at-the-wrong-cluster). |

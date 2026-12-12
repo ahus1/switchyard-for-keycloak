@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -21,18 +20,15 @@ import java.util.logging.LogRecord;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.proxy.ManagementRoutes;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
@@ -81,20 +77,14 @@ class RulesReloadTest {
         }
     };
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
-
-    @TestHTTPResource
-    URL publicUrl;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     StateStore modes;
 
     @Inject
     RulesFile controllerRules;
-
-    @Inject
-    OperatorRules operatorRules;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final ObjectMapper mapper = new ObjectMapper();
@@ -110,13 +100,11 @@ class RulesReloadTest {
 
     @BeforeAll
     static void listen() {
-        java.util.logging.Logger.getLogger(WriteGate.class.getName()).addHandler(HANDLER);
         java.util.logging.Logger.getLogger(ManagementRoutes.class.getName()).addHandler(HANDLER);
     }
 
     @AfterAll
     static void stopListening() {
-        java.util.logging.Logger.getLogger(WriteGate.class.getName()).removeHandler(HANDLER);
         java.util.logging.Logger.getLogger(ManagementRoutes.class.getName()).removeHandler(HANDLER);
     }
 
@@ -125,26 +113,15 @@ class RulesReloadTest {
         write(BASE);
         assertEquals(200, reload(SECRET).statusCode());
         logged.clear();
-        modes.setCapture(CaptureState.RECORDING, "test");
-    }
-
-    @AfterEach
-    void sleeping() {
-        modes.setCapture(CaptureState.SLEEPING, "test");
     }
 
     private HttpResponse<String> reload(String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/rules/reload"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/rules/reload"))
                 .POST(HttpRequest.BodyPublishers.noBody());
         if (authorization != null) {
             request.header("Authorization", authorization);
         }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private HttpResponse<String> publicWrite(String path) throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + publicUrl.getPort() + path))
-                .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private List<String> lines(Level level) {
@@ -177,9 +154,7 @@ class RulesReloadTest {
         assertTrue(info.get(0).startsWith("Rules file " + RULES.toAbsolutePath() + " reloaded by "), info.get(0));
         assertTrue(info.get(0).contains(", SHA-256 " + body.path("sha256").asText() + ": added [\"" + ALL + "/realms/{realm}/added/{thing}\"], removed [\""
                 + ALL + "/admin/realms/{realm}/groups/{group}/open-here\"], changed [\"" + ALL + "/realms/{realm}/custom/{thing}\"]"), info.get(0));
-
-        assertTrue(publicWrite("/realms/r/added/x").body().contains("added rule"));
-        assertTrue(publicWrite("/realms/r/custom/x").body().contains("custom frozen again"));
+        assertEquals(body.path("sha256").asText(), controllerRules.current().orElseThrow().sha256(), "the controller offers the new rules to the proxies");
     }
 
     // R-STA-21
@@ -226,9 +201,7 @@ class RulesReloadTest {
         assertTrue(body.path("reason").asText().contains("custom/{thing}"), "the reason names the rule: " + response.body());
         assertTrue(!body.path("next").asText().isBlank());
 
-        var refused = publicWrite("/realms/r/custom/x");
-        assertEquals(409, refused.statusCode());
-        assertTrue(refused.body().contains("custom frozen"), refused.body());
+        assertEquals(WriteRules.parse(BASE.getBytes(java.nio.charset.StandardCharsets.UTF_8), false).sha256(), controllerRules.current().orElseThrow().sha256());
         assertEquals(List.of(), lines(Level.INFO).stream().filter(l -> l.startsWith("Rules file")).toList());
     }
 
@@ -254,16 +227,6 @@ class RulesReloadTest {
     }
 
     @Test
-    void aReloadLetsTheNextRefusalLogAtOnce() throws Exception {
-        publicWrite("/realms/r/custom/a");
-        publicWrite("/realms/r/custom/b");
-        assertEquals(1, refusalLines());
-        assertEquals(200, reload(SECRET).statusCode());
-        publicWrite("/realms/r/custom/c");
-        assertEquals(2, refusalLines());
-    }
-
-    @Test
     void theControllerOffersTheValidatedRulesAndAHashThatMatches() throws Exception {
         var before = controllerRules.current().orElseThrow();
         write(BASE.replace("custom frozen", "custom frozen again"));
@@ -272,7 +235,6 @@ class RulesReloadTest {
         assertEquals(before.generation() + 1, after.generation());
         assertEquals(WriteRules.read(RULES).sha256(), after.sha256());
         assertEquals(after.sha256(), WriteRules.parse(after.text().getBytes(java.nio.charset.StandardCharsets.UTF_8), false).sha256());
-        assertEquals(after.generation(), operatorRules.installed().version());
 
         assertEquals(200, reload(SECRET).statusCode());
         assertEquals(after.generation(), controllerRules.current().orElseThrow().generation(), "an unchanged file is not a new version");
@@ -286,11 +248,5 @@ class RulesReloadTest {
         var after = controllerRules.current().orElseThrow();
         assertEquals(before.generation(), after.generation());
         assertEquals(before.sha256(), after.sha256());
-        assertEquals(before.sha256(), operatorRules.hash().orElseThrow());
-    }
-
-    private long refusalLines() {
-        return lines(Level.INFO).stream().filter(l -> l.startsWith("Refused a write")).count()
-                + lines(Level.WARNING).stream().filter(l -> l.startsWith("Refused a write")).count();
     }
 }

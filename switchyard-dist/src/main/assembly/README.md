@@ -13,7 +13,7 @@ Its guide has the quick start, a walkthrough of an upgrade and a rollback, the s
 | Path | Content |
 |---|---|
 | `switchyard-spi-${project.version}.jar` | The Switchyard extension: copy it to the `providers` directory of every Keycloak node in both clusters, and run `kc.sh build` if your nodes start with `--optimized`. |
-| `switchyard-proxy-${project.version}-runner.jar` | The proxy: start it with Java 21 or later, with its options as environment variables, for example `SWITCHYARD_SECRET=… java -jar switchyard-proxy-${project.version}-runner.jar`. The proxy is also available as the container image `quay.io/ahus1/switchyard:${project.version}`. |
+| `switchyard-proxy-${project.version}-runner.jar` | Switchyard: start it with Java 21 or later and its role-specific options as environment variables. It is also available as the container image `quay.io/ahus1/switchyard:${project.version}`. |
 | `builtin-rules.yaml` | The proxy's built-in rules, which classify writes as open or frozen while Switchyard records, as a reference for your own rules file; the proxy holds them and does not read this file. |
 | `examples/compose/` | The [Compose example](examples/compose/README.md), which takes the extension from this ZIP and the published proxy image, and its helper scripts in `bin/`, which call the proxy's management API. |
 | `examples/kubernetes/` | The [Kubernetes example](examples/kubernetes/README.md). Both examples use `examples/smoke-test.sh` to log in and switch to `GREEN` and back. |

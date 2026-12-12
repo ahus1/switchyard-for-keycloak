@@ -69,8 +69,13 @@ public class RequestHold {
     @Inject
     Tracing tracing;
 
-    /** Set only for a proxy that is not the controller; nothing sets it before T-339, so the hold stays in-process. */
+    /** Set only in the proxy role, where the hold runs on the controller; without it the hold runs in-process. */
     ControllerHoldCaller remote;
+
+    /** Makes the hold call the controller; the proxy role does it at its start. */
+    public void remote(ControllerHoldCaller caller) {
+        remote = caller;
+    }
 
     private static final Logger LOG = Logger.getLogger(RequestHold.class);
 
@@ -126,7 +131,7 @@ public class RequestHold {
         return remote != null ? awaitRemote(target, keys, gone, request) : awaitLocal(target, keys.keySet(), gone);
     }
 
-    /** The hold of the one process that runs both roles: the controller's wait runs in-process and its limit is the limit. */
+    /** The hold of a process that runs the controller's wait in-process, as the unit tests of the hold do; its limit is the limit. */
     private Future<Void> awaitLocal(ClusterName target, Set<String> keys, Future<Void> gone) {
         Counters c = counters.get(target);
         Context context = vertx.getOrCreateContext();

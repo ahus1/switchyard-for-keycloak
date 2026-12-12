@@ -4,8 +4,6 @@ package org.keycloak.switchyard.proxy.routing;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.keycloak.switchyard.proxy.TestBodies.BODY;
-import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
 
 import java.net.URI;
 import java.net.URL;
@@ -28,7 +26,6 @@ import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServer;
@@ -43,13 +40,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.switchyard.common.ClusterName;
-import org.keycloak.switchyard.common.DeliveryOutcome;
-import org.keycloak.switchyard.common.SessionLogout;
-import org.keycloak.switchyard.common.SwitchyardBatch;
-import org.keycloak.switchyard.common.SwitchyardItem;
+import org.keycloak.switchyard.proxy.ProxyRoleProfile;
+import org.keycloak.switchyard.proxy.StubController;
 import org.keycloak.switchyard.proxy.common.Mode;
-import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
-import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** The per-request hold while a queued batch names the request's user or session (R-PRX-19 … R-PRX-22). */
 @QuarkusTest
@@ -61,9 +54,9 @@ public class HoldTest {
     private static final AttributeKey<String> HOLD_OUTCOME = AttributeKey.stringKey("switchyard.outcome");
     private static final Duration HOLD_TIMEOUT = Duration.ofSeconds(1);
 
-    public static class Profile implements QuarkusTestProfile {
+    public static class Profile extends ProxyRoleProfile {
         @Override
-        public Map<String, String> getConfigOverrides() {
+        protected Map<String, String> options() {
             return Map.of(
                     "switchyard.clusters.blue.url", "http://localhost:" + BLUE_PORT,
                     "switchyard.clusters.green.url", "http://localhost:" + GREEN_PORT,
@@ -84,11 +77,10 @@ public class HoldTest {
     @TestHTTPResource
     URL publicUrl;
 
-    @Inject
-    StateStore modes;
+    private final StubController.States modes = StubController.states();
 
-    @Inject
-    SwitchyardEventStore store;
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "switchyard.instance-id")
+    String instanceId;
 
     @Inject
     RequestHold hold;
@@ -141,7 +133,7 @@ public class HoldTest {
     }
 
     private void setMode(Mode mode) {
-        assertTrue(modes.compareAndSet(modes.current().mode(), mode, "test"));
+        assertTrue(modes.compareAndSet(modes.mode(), mode, "test"));
     }
 
     private static String jwt(String payload) {
@@ -155,13 +147,11 @@ public class HoldTest {
     }
 
     private long queue(String batchUser, String batchSession) {
-        return store.store(new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "hold-realm", 1L,
-                List.of(batchUser), List.of(batchSession), null, List.of(SwitchyardItem.of(new SessionLogout(batchSession, batchUser), NONCE, BODY)), null, null));
+        return StubController.queue(batchUser, batchSession);
     }
 
     private void deliver(long seqId) {
-        assertTrue(store.claim(ClusterName.GREEN, seqId).isPresent());
-        store.complete(seqId, DeliveryOutcome.APPLIED, null);
+        StubController.deliver(seqId);
     }
 
     private CompletableFuture<HttpResponse<String>> get(String cookie) {
@@ -184,7 +174,7 @@ public class HoldTest {
     }
 
     private void assertHeldUntilDelivered(CompletableFuture<HttpResponse<String>> response, long seqId) throws Exception {
-        awaitHeld(() -> hold.held(ClusterName.GREEN) == heldBefore + 1);
+        awaitHeld(() -> hold.current(ClusterName.GREEN) == 1);
         Thread.sleep(150);
         assertFalse(response.isDone());
         assertEquals(0, FORWARDED.get());
@@ -199,7 +189,7 @@ public class HoldTest {
         spans.reset();
         long seqId = queue(user, "other-" + UUID.randomUUID());
         var response = get("KEYCLOAK_IDENTITY=" + jwt("{\"sub\":\"" + user + "\"}"));
-        awaitHeld(() -> hold.held(ClusterName.GREEN) == heldBefore + 1);
+        awaitHeld(() -> hold.current(ClusterName.GREEN) == 1);
         Thread.sleep(100);
         deliver(seqId);
         assertEquals(204, response.get(5, TimeUnit.SECONDS).statusCode());
@@ -272,7 +262,7 @@ public class HoldTest {
         long seqId = queue("other-" + UUID.randomUUID(), session);
         var response = postWithoutLength(http2, "grant_type=authorization_code&code=abc~sy-green&refresh_token="
                 + URLEncoder.encode(token(), StandardCharsets.UTF_8));
-        awaitHeld(() -> hold.held(ClusterName.GREEN) == heldBefore + 1);
+        awaitHeld(() -> hold.current(ClusterName.GREEN) == 1);
         Thread.sleep(150);
         assertFalse(response.isDone());
         assertEquals(0, FORWARDED.get());
@@ -342,6 +332,7 @@ public class HoldTest {
         assertTrue(System.nanoTime() - start >= HOLD_TIMEOUT.toNanos());
         assertEquals(heldBefore + 1, hold.held(ClusterName.GREEN));
         assertEquals(timeoutsBefore + 1, hold.timeouts(ClusterName.GREEN));
+        assertReported();
         deliver(seqId);
     }
 
@@ -350,7 +341,7 @@ public class HoldTest {
         long seqId = queue(user, session);
         var first = get("KEYCLOAK_IDENTITY=" + token());
         var second = get("KEYCLOAK_IDENTITY=" + token());
-        awaitHeld(() -> hold.held(ClusterName.GREEN) == heldBefore + 2);
+        awaitHeld(() -> hold.current(ClusterName.GREEN) == 2);
         assertEquals(204, get("KEYCLOAK_IDENTITY=" + token()).get(5, TimeUnit.SECONDS).statusCode());
         assertEquals(overflowsBefore + 1, hold.overflows(ClusterName.GREEN));
         assertFalse(first.isDone());
@@ -358,6 +349,17 @@ public class HoldTest {
         assertEquals(204, first.get(5, TimeUnit.SECONDS).statusCode());
         assertEquals(204, second.get(5, TimeUnit.SECONDS).statusCode());
         assertEquals(heldBefore + 2, hold.held(ClusterName.GREEN));
+        assertReported();
+    }
+
+    /** The proxy's hold counts reach the controller in its next poll, which a poll in flight delays by at most the long poll. */
+    private void assertReported() {
+        Awaitility.await("the controller has the proxy's hold counts").atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            var green = StubController.counters(instanceId).path("targets").path("GREEN");
+            assertEquals(hold.held(ClusterName.GREEN), green.path("held").asLong());
+            assertEquals(hold.timeouts(ClusterName.GREEN), green.path("holdTimeouts").asLong());
+            assertEquals(hold.overflows(ClusterName.GREEN), green.path("holdOverflows").asLong());
+        });
     }
 
     @Test

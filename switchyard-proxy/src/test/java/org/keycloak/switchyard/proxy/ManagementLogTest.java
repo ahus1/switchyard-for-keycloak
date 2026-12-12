@@ -90,8 +90,8 @@ class ManagementLogTest {
         vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     ReadinessMonitor readiness;
@@ -138,7 +138,7 @@ class ManagementLogTest {
     }
 
     private HttpResponse<String> post(String path, String body, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + path)).POST(HttpRequest.BodyPublishers.ofString(body));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + path)).POST(HttpRequest.BodyPublishers.ofString(body));
         if (authorization != null) {
             request.header("Authorization", authorization);
         }
@@ -199,7 +199,7 @@ class ManagementLogTest {
     @Test
     void logsSleepAndWake() throws Exception {
         assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
-        assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"SLEEPING\"}", SECRET).statusCode());
+        assertEquals(202, post("/q/switchyard/capture", "{\"state\":\"SLEEPING\"}", SECRET).statusCode(), "no cluster runs to confirm the stop");
         assertEquals(200, post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}", SECRET).statusCode());
         var changes = matching("Capture change by");
         assertEquals(2, changes.size(), lines.toString());
@@ -250,7 +250,7 @@ class ManagementLogTest {
     void quotesTheVersionOfARefusedBatch() throws Exception {
         var batch = new SwitchyardBatch(SwitchyardBatch.SCHEMA_VERSION, UUID.randomUUID(), ClusterName.BLUE, "26.6.4", "0123456789abcdef", "log-realm", 1L,
                 List.of("log-user"), List.of("log-session"), null, List.of(SwitchyardItem.of(new SessionLogout("log-session", "log-user"), NONCE, BODY)), null, null);
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/events"))
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/events"))
                 .header("Authorization", SECRET).header("Content-Type", "application/json").header("Switchyard-Version", "0.0.1\" FORGED\tTAB")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(batch)));
         try {

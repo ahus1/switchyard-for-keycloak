@@ -523,8 +523,8 @@ class NodeReportsTest {
         assertEquals(List.of(NodeReports.Incomplete.SILENT_NODES), unit.directTotals(ClusterName.BLUE).incomplete());
     }
 
-    @ConfigProperty(name = "quarkus.management.port")
-    int managementPort;
+    @ConfigProperty(name = "quarkus.http.test-port")
+    int controllerPort;
 
     @Inject
     NodeReports reports;
@@ -535,7 +535,7 @@ class NodeReportsTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> post(String body, String authorization) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/nodes")).POST(HttpRequest.BodyPublishers.ofString(body));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/nodes")).POST(HttpRequest.BodyPublishers.ofString(body));
         if (authorization != null) {
             request.header("Authorization", authorization);
         }

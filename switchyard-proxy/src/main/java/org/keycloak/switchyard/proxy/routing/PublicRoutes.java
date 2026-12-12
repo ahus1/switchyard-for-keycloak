@@ -35,17 +35,15 @@ import io.vertx.httpproxy.ProxyRequest;
 import io.vertx.httpproxy.ProxyResponse;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.HttpClients;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
-import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
 import org.keycloak.switchyard.proxy.state.LocalAdmission;
-import org.keycloak.switchyard.proxy.state.StateStore;
+import org.keycloak.switchyard.proxy.state.ProxySnapshot;
 
 /**
  * The public reverse proxy on the main HTTP server (R-PRX-1, R-PRX-2, R-PRX-8, R-PRX-39, R-PRX-40, R-PRX-9, R-PRX-14, R-PRX-16, R-PRX-17, R-PRX-18).
@@ -55,6 +53,8 @@ import org.keycloak.switchyard.proxy.state.StateStore;
 public class PublicRoutes {
 
     private static final String CLUSTER_KEY = "switchyard.cluster";
+    private static final String SNAPSHOT_KEY = "switchyard.snapshot";
+    private static final String FORM_KEY = "switchyard.form";
     private static final int MAX_POOL_SIZE = 256;
     private static final java.time.Duration LIFETIME_GRACE = java.time.Duration.ofMinutes(5);
     private static final String FORM = "application/x-www-form-urlencoded";
@@ -71,13 +71,10 @@ public class PublicRoutes {
     SwitchyardConfig config;
 
     @Inject
-    StateStore modes;
+    LocalAdmission admission;
 
     @Inject
     RequestHold hold;
-
-    @Inject
-    CutoverRun cutover;
 
     @Inject
     WriteGate gate;
@@ -85,10 +82,11 @@ public class PublicRoutes {
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
     private volatile boolean registered;
-    private final Map<HttpServerRequest, LocalAdmission.Admission<StateStore.State>> admitted = new ConcurrentHashMap<>();
+    private final Map<HttpServerRequest, LocalAdmission.Admission<ProxySnapshot>> admitted = new ConcurrentHashMap<>();
     private final Map<HttpServerRequest, Promise<Void>> closed = new ConcurrentHashMap<>();
 
-    void register(@Observes Router router) {
+    /** Registers the public routes; {@link RoleRoutes} calls it in the proxy role only. */
+    public void register(Router router) {
         trustedProxies = TrustedProxies.parse(config.trustedProxies().orElse(List.of()));
         client = HttpClients.create(vertx, new HttpClientOptions(), new PoolOptions().setHttp1MaxSize(MAX_POOL_SIZE),
                 config.connection().maxLifetime(), LIFETIME_GRACE);
@@ -97,9 +95,10 @@ public class PublicRoutes {
         proxy.addInterceptor(new ProxyInterceptor() {
             @Override
             public Future<ProxyResponse> handleProxyRequest(ProxyContext context) {
-                return gate.check(context).compose(refusal -> refusal != null
+                // the freeze and the route come from the one snapshot that counts the request, so a freeze that a proxy acknowledged covers every request it counted before
+                return route(context).compose(admitted -> gate.check(context, admitted.state()).compose(refusal -> refusal != null
                         ? Future.succeededFuture(gate.respond(context, refusal))
-                        : prepare(context).compose(v -> context.sendRequest()));
+                        : hold(context, admitted).compose(v -> context.sendRequest())));
             }
 
             @Override
@@ -117,6 +116,13 @@ public class PublicRoutes {
                 }
             } catch (KeycloakPath.MalformedPathException e) {
                 ctx.response().setStatusCode(400).end();
+                return;
+            }
+            ctx.next();
+        });
+        router.route().handler(ctx -> {
+            if (admission.snapshot() == null) {
+                ctx.response().setStatusCode(503).putHeader("Retry-After", "1").end();
                 return;
             }
             ctx.next();
@@ -141,9 +147,9 @@ public class PublicRoutes {
     }
 
     private void release(HttpServerRequest incoming) {
-        LocalAdmission.Admission<StateStore.State> admission = admitted.remove(incoming);
-        if (admission != null) {
-            admission.release();
+        LocalAdmission.Admission<ProxySnapshot> counted = admitted.remove(incoming);
+        if (counted != null) {
+            counted.release();
         }
     }
 
@@ -154,41 +160,53 @@ public class PublicRoutes {
         }
     }
 
-    private Future<Void> prepare(ProxyContext context) {
+    /** Reads the small form that the route may depend on, then routes the request under the applied snapshot and counts it in one step. */
+    private Future<LocalAdmission.Admission<ProxySnapshot>> route(ProxyContext context) {
         ProxyRequest request = context.request();
         streamBodyWithoutLength(request);
         ClusterName cookieMarker = stripCookieMarkers(request);
-        List<String> cookies = request.headers().getAll("Cookie");
-        return readForm(request, modes.current().mode().draining()).compose(form -> {
+        ProxySnapshot seen = admission.snapshot();
+        return readForm(request, seen != null && seen.mode().draining()).compose(form -> {
             String path = pathOf(request.getURI());
             boolean samlResponse = Routing.isSamlEndpoint(path)
                     && (hasParameter(queryOf(request.getURI()), SAML_RESPONSE) || hasParameter(form.body(), SAML_RESPONSE));
-            LocalAdmission.Admission<StateStore.State> admission = cutover.admit(
-                    (state, closing) -> Routing.route(state.mode(), closing, path, samlResponse, cookieMarker, form.marker()));
+            context.set(FORM_KEY, form);
+            LocalAdmission.Admission<ProxySnapshot> counted = admission.admit(
+                    (snapshot, closing) -> Routing.route(snapshot.mode(), closing, path, samlResponse, cookieMarker, form.marker()));
             HttpServerRequest incoming = request.proxiedRequest();
-            admitted.put(incoming, admission);
+            admitted.put(incoming, counted);
             if (incoming.response().ended() || incoming.response().closed()) {
                 release(incoming);
             }
-            ClusterName target = admission.cluster();
-            Mode mode = admission.state().mode();
-            context.set(CLUSTER_KEY, target);
-            forwardHeaders(request);
-            if (!mode.draining()) {
-                return Future.succeededFuture();
-            }
-            Map<String, String> keys = new LinkedHashMap<>();
-            RequestHold.addKeys(keys, "cookie", RequestHold.cookieKeys(cookies));
-            RequestHold.addFormKeys(keys, form.body(), RequestHold.realmOf(path));
-            RequestHold.addKeys(keys, "path", RequestHold.adminKeys(path));
-            RequestHold.addKeys(keys, "bearer token", RequestHold.bearerKeys(request.headers().get("Authorization")));
-            if (LOGOUT_PATH.matcher(path).matches()) {
-                RequestHold.addKeys(keys, "token parameter", RequestHold.parameterKeys(queryOf(request.getURI())));
-            }
-            Promise<Void> gone = closed.get(incoming);
-            // the request ended before its form was read, so its hold ends at once
-            return hold.await(target, keys, gone == null ? Future.succeededFuture() : gone.future(), HoldContext.of(incoming.method().name(), request.getURI()));
+            context.set(CLUSTER_KEY, counted.cluster());
+            context.set(SNAPSHOT_KEY, counted.state());
+            return Future.succeededFuture(counted);
         });
+    }
+
+    /** Holds the request while the drain protects the keys it names, and prepares its headers (R-PRX-20). */
+    private Future<Void> hold(ProxyContext context, LocalAdmission.Admission<ProxySnapshot> counted) {
+        ProxyRequest request = context.request();
+        Form form = context.get(FORM_KEY, Form.class);
+        String path = pathOf(request.getURI());
+        List<String> cookies = request.headers().getAll("Cookie");
+        HttpServerRequest incoming = request.proxiedRequest();
+        ClusterName target = counted.cluster();
+        forwardHeaders(request);
+        if (!counted.state().mode().draining()) {
+            return Future.succeededFuture();
+        }
+        Map<String, String> keys = new LinkedHashMap<>();
+        RequestHold.addKeys(keys, "cookie", RequestHold.cookieKeys(cookies));
+        RequestHold.addFormKeys(keys, form.body(), RequestHold.realmOf(path));
+        RequestHold.addKeys(keys, "path", RequestHold.adminKeys(path));
+        RequestHold.addKeys(keys, "bearer token", RequestHold.bearerKeys(request.headers().get("Authorization")));
+        if (LOGOUT_PATH.matcher(path).matches()) {
+            RequestHold.addKeys(keys, "token parameter", RequestHold.parameterKeys(queryOf(request.getURI())));
+        }
+        Promise<Void> gone = closed.get(incoming);
+        // the request ended before its form was read, so its hold ends at once
+        return hold.await(target, keys, gone == null ? Future.succeededFuture() : gone.future(), HoldContext.of(incoming.method().name(), request.getURI()));
     }
 
     /**
@@ -371,7 +389,8 @@ public class PublicRoutes {
     }
 
     private void markResponse(ProxyContext context) {
-        if (modes.current().capture() == CaptureState.SLEEPING) {
+        ProxySnapshot snapshot = context.get(SNAPSHOT_KEY, ProxySnapshot.class);
+        if (snapshot != null && snapshot.captureState() == CaptureState.SLEEPING) {
             return;
         }
         ProxyResponse response = context.response();

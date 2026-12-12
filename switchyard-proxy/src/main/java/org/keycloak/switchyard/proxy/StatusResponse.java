@@ -32,7 +32,7 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * {@code forcedCutover} is the latest forced cutover with the resync body of its pending batches, kept until the next cutover that is not forced or a restart (R-PRX-46).
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
- * {@code writes} counts the writes that the proxy refused or did not know, and shows the operator's rules (R-STA-18).
+ * {@code writes} counts the writes that the proxies did not know, and shows the operator's rules (R-STA-18).
  * {@code controller} shows the known proxies, the pending capture operation, the freeze and the return barrier; it is absent while no proxy was ever known and nothing is pending (R-STA-35, R-STA-38).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
@@ -42,15 +42,16 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
         List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes,
         @JsonInclude(JsonInclude.Include.NON_NULL) ControllerStatus.View controller) {
 
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
 
     /**
-     * {@code refused} counts the refused writes per code since {@code since}, the time Switchyard last woke, {@code null} while it has not since the proxy started;
-     * {@code unknown} counts the unknown writes per key since the proxy started, the keys beyond the bound under {@code other}.
+     * {@code unknown} counts the unknown writes per key, summed over the proxies that reported, each count since its proxy started (R-STA-18), the keys beyond a proxy's bound under {@code other};
+     * it is absent while no proxy reported, so that no report is not shown as no unknown write.
+     * The refused writes are in each proxy's {@code counters} under {@code controller.proxies}, as they count from the wake of that proxy and wake periods do not add up.
      * {@code rules} is absent when the option of the rules file is not set.
+     * Schema version 2 removed {@code refused} and {@code since}, which the controller cannot count itself, and made the hold counts of a target absent-as-null while no proxy reported.
      */
-    public record Writes(Map<StatusCode, Long> refused, @JsonInclude(JsonInclude.Include.ALWAYS) Instant since, Map<String, Long> unknown,
-            @JsonInclude(JsonInclude.Include.NON_NULL) Rules rules) {
+    public record Writes(@JsonInclude(JsonInclude.Include.NON_NULL) Map<String, Long> unknown, @JsonInclude(JsonInclude.Include.NON_NULL) Rules rules) {
     }
 
     /** The operator's rules file in use: its path, SHA-256 hash, when it was loaded, at start or by the last valid reload, and its rules (R-STA-18). */
@@ -104,9 +105,9 @@ public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, 
             long rejected,
             long droppedItems,
             long echoedLogouts,
-            long held,
-            long holdTimeouts,
-            long holdOverflows,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Long held,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Long holdTimeouts,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Long holdOverflows,
             @JsonInclude(JsonInclude.Include.ALWAYS) Long oldestPendingSeqId,
             @JsonInclude(JsonInclude.Include.ALWAYS) Instant oldestPendingAcceptedAt,
             long inFlight,

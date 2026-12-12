@@ -20,20 +20,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.configuration.DurationConverter;
-import io.quarkus.vertx.http.ManagementInterface;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
+import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
@@ -60,7 +60,6 @@ import org.keycloak.switchyard.proxy.common.Tracing;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
 import org.keycloak.switchyard.proxy.freeze.RulesFile;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
-import org.keycloak.switchyard.proxy.freeze.WriteStats;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.Ingestion;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
@@ -71,14 +70,16 @@ import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.CutoverCheck;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
-import org.keycloak.switchyard.proxy.routing.RequestHold;
 import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.state.CaptureBarrier;
+import org.keycloak.switchyard.proxy.state.CaptureChange;
 import org.keycloak.switchyard.proxy.state.ControllerState;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
+import org.keycloak.switchyard.proxy.state.ProxyCounters;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
-/** Registers the routes under {@code /q/switchyard/} on the management interface only (C-11). */
+/** The routes under {@code /q/switchyard/} that operators and the extension call, and the status page, on the controller's regular listener (C-11, R-CFG-18). */
 @ApplicationScoped
 public class ManagementRoutes {
 
@@ -119,9 +120,6 @@ public class ManagementRoutes {
     CaptureMonitor captures;
 
     @Inject
-    RequestHold hold;
-
-    @Inject
     NodeReports nodeReports;
 
     @Inject
@@ -146,13 +144,13 @@ public class ManagementRoutes {
     OperatorRules operatorRules;
 
     @Inject
-    WriteStats writeStats;
-
-    @Inject
     WriteGate writeGate;
 
     @Inject
     ParkedKeyResync parkedKeyResync;
+
+    @Inject
+    CaptureOperations captureOperations;
 
     private final RateLimitedLog authFailures = new RateLimitedLog(LOG);
     private final RateLimitedLog versionRefusals = new RateLimitedLog(LOG);
@@ -160,8 +158,8 @@ public class ManagementRoutes {
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
 
-    void register(@Observes ManagementInterface management) {
-        var router = management.router();
+    /** Registers the routes; {@link RoleRoutes} calls it in the controller role only. */
+    public void register(Router router) {
         router.route("/q/switchyard/*").handler(this::authenticate);
         router.post("/q/switchyard/events")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_BODY_BYTES))
@@ -307,10 +305,11 @@ public class ManagementRoutes {
                     .map(f -> new StatusResponse.Failure(f.seqId(), f.batchId(), f.realm(), f.sourceCluster(), f.reason(), f.resync()))
                     .toList();
             Verdict verdict = verdict(cluster);
+            var holds = ControllerStatus.holds(controller, cluster.name());
             targets.put(cluster, new StatusResponse.Target(versions.keycloak(cluster), versions.switchyard(cluster), readiness.isReady(cluster),
                     verdict.verdictName(), verdict.codes(), stats.pending(), stats.delivered(),
                     stats.failed(), stats.rejected(), stats.droppedItems(), stats.echoedLogouts(),
-                    hold.held(cluster), hold.timeouts(cluster), hold.overflows(cluster),
+                    holds == null ? null : holds.held(), holds == null ? null : holds.holdTimeouts(), holds == null ? null : holds.holdOverflows(),
                     stats.oldestPendingSeqId().isPresent() ? stats.oldestPendingSeqId().getAsLong() : null,
                     stats.oldestPendingAcceptedAt().orElse(null), stats.inFlight(), stats.lastError(), failures, stats.failedOmitted(), captureStatus(cluster),
                     nodeReports.reports(cluster).stream()
@@ -345,7 +344,7 @@ public class ManagementRoutes {
                         rule.response() == null || rule.response().isEmpty() ? null
                                 : new StatusResponse.ResponseView(rule.response().status(), rule.response().message(), rule.response().mediaType(), rule.response().body())))
                         .toList())).orElse(null);
-        return new StatusResponse.Writes(writeStats.refused(), writeStats.since(), writeStats.unknown(), rules);
+        return new StatusResponse.Writes(ControllerStatus.unknownWrites(controllerStatus.view()), rules);
     }
 
     private List<Advice.Step> advice(StateStore.State state, Instant now) {
@@ -400,6 +399,7 @@ public class ManagementRoutes {
         }
         page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
                 .append("</strong></p>\n");
+        var counted = controllerStatus.view();
         var rows = new StringBuilder();
         var counters = new StringBuilder();
         var spillRows = new StringBuilder();
@@ -421,8 +421,8 @@ public class ManagementRoutes {
                     .append("</td><td>").append(stats.failed())
                     .append("</td><td>").append(stats.rejected())
                     .append("</td><td>").append(stats.droppedItems())
-                    .append("</td><td>").append(hold.held(cluster))
-                    .append("</td><td>").append(hold.timeouts(cluster))
+                    .append("</td><td>").append(holdCell(ControllerStatus.holds(counted, cluster.name()), false))
+                    .append("</td><td>").append(holdCell(ControllerStatus.holds(counted, cluster.name()), true))
                     .append("</td><td>").append(stats.oldestPendingAcceptedAt()
                             .map(at -> Math.max(0, Duration.between(at, Instant.now()).toSeconds()) + " s").orElse("none"))
                     .append("</td></tr>\n");
@@ -482,13 +482,54 @@ public class ManagementRoutes {
         page.append(spillRows);
         page.append("</table>\n");
         page.append(spillNotes);
-        long refusedWrites = writeStats.refused().values().stream().mapToLong(Long::longValue).sum();
-        long unknownWrites = writeStats.unknown().values().stream().mapToLong(Long::longValue).sum();
-        page.append("<p>Writes to the admin API and the realm endpoints: ").append(refusedWrites).append(" refused since Switchyard last woke, ")
-                .append(unknownWrites).append(" unknown since the proxy started; the paths and the rules are in the status JSON.</p>\n");
+        page.append(writesNote(counted));
         page.append("<p>Details are in the authenticated status JSON at <code>/q/switchyard/status</code>.</p>\n");
         page.append("<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
         sendPage(ctx, page.toString());
+    }
+
+    private static String holdCell(ProxyCounters.Target holds, boolean timeouts) {
+        return holds == null ? "unavailable" : Long.toString(timeouts ? holds.holdTimeouts() : holds.held());
+    }
+
+    /**
+     * What each proxy last reported of its holds and writes, as numbers only: never a key, a path, a realm or the identity of a proxy, which are numbered in the order of the status JSON;
+     * a proxy without a report or without contact shows as such, so the totals are not read as complete and a missing report is not a zero (R-STA-19).
+     */
+    private static String writesNote(ControllerStatus.View view) {
+        var unknown = ControllerStatus.unknownWrites(view);
+        if (view == null || view.proxies().isEmpty()) {
+            return "<p>Writes to the admin API and the realm endpoints: no proxy has reported its counts yet.</p>\n";
+        }
+        var sampling = view.sampling();
+        var html = new StringBuilder("<p>Writes to the admin API and the realm endpoints, as each proxy last reported them, which can lag behind the proxy: ")
+                .append(sampling.current()).append(" proxies report currently, ").append(sampling.stale()).append(" have lost contact or left, ")
+                .append(sampling.unavailable()).append(" have not reported")
+                .append(unknown == null ? "" : "; " + unknown.values().stream().mapToLong(Long::longValue).sum() + " unknown writes in all")
+                .append(". The paths, the keys and the rules are in the status JSON.</p>\n");
+        html.append("<table><tr><th>Proxy</th><th>Counts</th><th>Age</th><th>Refused writes</th><th>Unknown writes</th>");
+        for (ClusterName cluster : ClusterName.values()) {
+            String name = escape(cluster.name());
+            html.append("<th>Held for ").append(name).append("</th><th>Hold timeouts for ").append(name).append("</th><th>Hold overflows for ").append(name).append("</th>");
+        }
+        html.append("</tr>\n");
+        int n = 0;
+        for (ControllerStatus.Proxy proxy : view.proxies()) {
+            var c = proxy.counters();
+            boolean available = c.availability() != ControllerStatus.Availability.UNAVAILABLE;
+            html.append("<tr><td>").append(++n).append("</td><td>").append(c.availability().name().toLowerCase(java.util.Locale.ROOT)).append("</td><td>")
+                    .append(available ? c.ageMillis() / 1000 + " s" : "none").append("</td><td>")
+                    .append(available ? Long.toString(c.refused().values().stream().mapToLong(Long::longValue).sum()) : "unavailable").append("</td><td>")
+                    .append(available ? Long.toString(c.unknown().values().stream().mapToLong(Long::longValue).sum()) : "unavailable").append("</td>");
+            for (ClusterName cluster : ClusterName.values()) {
+                var held = available ? c.targets().get(cluster.name()) : null;
+                html.append("<td>").append(held == null ? "unavailable" : Long.toString(held.held())).append("</td><td>")
+                        .append(held == null ? "unavailable" : Long.toString(held.holdTimeouts())).append("</td><td>")
+                        .append(held == null ? "unavailable" : Long.toString(held.holdOverflows())).append("</td>");
+            }
+            html.append("</tr>\n");
+        }
+        return html.append("</table>\n").toString();
     }
 
     /** The result of the last preflight check with its next steps, never a node, realm, workflow or version (R-STA-11, R-STA-13); the page runs no check. */
@@ -899,7 +940,7 @@ public class ManagementRoutes {
                 done = modes.moveDrainDeadline(current, deadline, "cutover", caller, forcedPending);
             } else {
                 result = next;
-                done = modes.compareAndSet(current, next, "cutover", caller, cutoverRun.counters());
+                done = cutoverRun.coordination().returnFromDrain(current, next, caller, cutoverRun.counters());
             }
             if (!done) {
                 refusal.conflict(StatusCode.MODE_CHANGED_CONCURRENTLY, "the mode changed concurrently, now " + modes.current().mode(), "read the status and request again");
@@ -1040,14 +1081,9 @@ public class ManagementRoutes {
 
     /** Refuses a wake or the start of a cutover while an extension runs another Switchyard version than the proxy (R-STA-10) or a node's clock differs from the proxy's (R-PRE-17); the other checks block nothing (DV-2, D-276). */
     private static boolean refuseBlockingChecks(Refusal refusal, Preflight.Result result) {
-        for (StatusCode code : List.of(StatusCode.VERSION_MISMATCH, StatusCode.CLOCK_DIFFERS)) {
-            var errors = result.errors(code);
-            if (!errors.isEmpty()) {
-                refusal.conflict(code, errors.stream().map(Preflight.Check::detail).collect(Collectors.joining("; ")), errors.get(0).next());
-                return true;
-            }
-        }
-        return false;
+        var blocking = CaptureOperations.blocking(result);
+        blocking.ifPresent(b -> refusal.conflict(b.code(), b.reason(), b.next()));
+        return blocking.isPresent();
     }
 
     private void runPreflight(RoutingContext ctx) {
@@ -1087,50 +1123,63 @@ public class ManagementRoutes {
             reject(ctx, "missing or unknown state");
             return;
         }
-        Mode mode = modes.current().mode();
         CaptureState previous = modes.current().capture();
         Refusal refusal = new Refusal(ctx, "Capture change", caller, previous + " -> " + next);
-        if (mode == Mode.DRAINING_TO_GREEN || mode == Mode.DRAINING_TO_BLUE) {
-            refusal.conflict(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, "the capture state cannot be changed while the mode is " + mode,
-                    "wait until draining ends, then request again");
-            return;
-        }
-        if (next == CaptureState.RECORDING && refuseBlockingChecks(refusal, preflight.run())) {
-            return;
-        }
+        CaptureChange.Outcome<CaptureOperations.Refused> outcome;
         try {
-            modes.setCapture(next, "capture", caller, operatorRules.hash().orElse(null));
+            outcome = captureOperations.change(next, caller);
         } catch (StateStore.StateWriteException e) {
             LOG.warnf("Capture change by %s refused: %s -> %s: %s; the previous state stays", caller, previous, next, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
-        LOG.infof("Capture change by %s: %s -> %s", caller, previous, next);
-        if (next == CaptureState.SLEEPING) {
-            for (ClusterName cluster : ClusterName.values()) {
-                store.clearLostSpill(cluster);
-            }
+        if (outcome.refused()) {
+            refusal.conflict(outcome.refusal().code(), outcome.refusal().reason(), outcome.refusal().next());
+            return;
         }
-        try {
-            captures.pushAll().toCompletionStage().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
+        CaptureBarrier.Result result = outcome.result();
+        if (result.kind() == CaptureBarrier.Kind.RETURN_PENDING) {
+            refusal.conflict(StatusCode.PROXY_NOT_APPLIED, "known proxies have not applied the return from the drain: " + String.join(", ", result.blockers()),
+                    "wait until they apply it or are removed, then request again");
+            return;
+        }
+        LOG.infof("Capture change by %s: %s -> %s", caller, previous, next);
+        // the push is awaited outside the state-change boundary; the release of a stop is persisted by the evaluation that follows
+        if (result.push() != null) {
+            try {
+                result.push().toCompletableFuture().get(config.readiness().timeout().toMillis() + 1000, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException | TimeoutException e) {
+                LOG.debugf("Waiting for the capture endpoints failed: %s", e.toString());
+            }
+            try {
+                result = captureOperations.resume().result();
+            } catch (StateStore.StateWriteException e) {
+                LOG.warnf("The freeze release after the capture change by %s is not persisted yet: %s; it is tried again", caller, e.getMessage());
+            }
         }
         var targets = new EnumMap<ClusterName, StatusResponse.Capture>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
             targets.put(cluster, captureStatus(cluster));
         }
+        boolean pending = result.kind() == CaptureBarrier.Kind.PENDING || result.kind() == CaptureBarrier.Kind.STOPPING;
+        CapturePending waiting = pending ? new CapturePending(result.kind() == CaptureBarrier.Kind.PENDING ? CaptureState.RECORDING : CaptureState.SLEEPING,
+                result.blockers()) : null;
         try {
-            ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .end(mapper.writeValueAsString(new CaptureResponse(next, targets)));
+            ctx.response().setStatusCode(pending ? 202 : 200).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .end(mapper.writeValueAsString(new CaptureResponse(modes.current().capture(), waiting, targets)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
     }
 
-    record CaptureResponse(CaptureState capture, Map<ClusterName, StatusResponse.Capture> targets) {
+    /** The proxies a pending start waits for, or the clusters a pending stop waits for. */
+    record CapturePending(CaptureState target, List<String> blockers) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record CaptureResponse(CaptureState capture, CapturePending pending, Map<ClusterName, StatusResponse.Capture> targets) {
     }
 
     private void route(RoutingContext ctx) {

@@ -556,6 +556,29 @@ class ControllerClientTest {
         return Math.round(millis / 100.0) * 100;
     }
 
+    // D-319
+    @Test
+    void everyPollSamplesTheProxysCountsAnew() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        var held = new java.util.concurrent.atomic.AtomicLong();
+        client.counters(() -> ProxyCounters.of(Map.of("BLUE", new ProxyCounters.Target(held.incrementAndGet(), 0, 0)), Map.of(), null, Map.of("POST /a", 3L)));
+        joinAndFirstPoll();
+        var first = ProxyCounters.fromJson(last().body.path("counters"));
+        serve(last());
+        var second = ProxyCounters.fromJson(last().body.path("counters"));
+        assertTrue(second.targets().get("BLUE").held() > first.targets().get("BLUE").held(), "each poll carries a new sample");
+        assertEquals(3L, second.unknown().get("POST /a"));
+    }
+
+    @Test
+    void aPollWithoutASamplerReportsNoCountsSoNoneAreTakenForZero() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertTrue(last().body.path("counters").isMissingNode());
+    }
+
     @Test
     void aReplacedSessionIsReopenedAtOnceAndTheReplyOfTheOldPollIsIgnored() {
         publish(1);

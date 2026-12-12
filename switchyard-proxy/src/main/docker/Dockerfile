@@ -15,11 +15,11 @@ LABEL name="switchyard-for-keycloak-proxy" \
       org.opencontainers.image.url="https://github.com/ahus1/switchyard-for-keycloak"
 
 COPY LICENSE.txt NOTICE THIRD-PARTY.txt /licenses/
-COPY switchyard-proxy.jar /opt/switchyard/switchyard-proxy.jar
+COPY switchyard.jar /opt/switchyard/switchyard.jar
 # The base image has no shell, so the state and spill directories come from the build context, owned by the image's user
 COPY --chown=65532:0 data/ /home/build/data/
 COPY --chown=65532:0 spill/ /home/build/spill/
 ENV SWITCHYARD_STATE_DIRECTORY=/home/build/data \
     SWITCHYARD_QUEUE_SPILL_DIRECTORY=/home/build/spill
 
-ENTRYPOINT ["java", "-jar", "/opt/switchyard/switchyard-proxy.jar"]
+ENTRYPOINT ["java", "-jar", "/opt/switchyard/switchyard.jar"]

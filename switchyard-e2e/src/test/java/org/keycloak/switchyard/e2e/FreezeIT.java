@@ -133,7 +133,7 @@ class FreezeIT {
         String token = token();
         String initialAccess = initialAccessToken();
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        JsonNode refusedBefore = refused();
+        Map<String, Long> refusedBefore = refused();
 
         HttpResponse<String> role = adminViaProxy.send("POST", REALM_PATH + "/roles", json(Map.of("name", "freeze-role-" + suffix)));
         String roleReference = assertRefused(role, 409, DEFAULT_MESSAGE);
@@ -166,10 +166,13 @@ class FreezeIT {
         }
         assertEquals("[]", resources(blue, token, "freeze-uma-" + suffix).toString(), "no UMA resource on BLUE");
 
-        JsonNode refusedAfter = refused();
-        assertEquals(4, count(refusedAfter, "STRUCTURAL_FREEZE") - count(refusedBefore, "STRUCTURAL_FREEZE"), refusedAfter.toString());
-        assertEquals(1, count(refusedAfter, "UMA_FREEZE") - count(refusedBefore, "UMA_FREEZE"), refusedAfter.toString());
-        assertEquals(1, count(refusedAfter, "UNKNOWN_WRITE") - count(refusedBefore, "UNKNOWN_WRITE"), refusedAfter.toString());
+        // the proxy reports its counts in its next poll, so the status shows them a moment later
+        Await.until(TIMEOUT, "the proxy's refused writes in the status", () -> {
+            Map<String, Long> after = refused();
+            return count(after, "STRUCTURAL_FREEZE") - count(refusedBefore, "STRUCTURAL_FREEZE") == 4
+                    && count(after, "UMA_FREEZE") - count(refusedBefore, "UMA_FREEZE") == 1
+                    && count(after, "UNKNOWN_WRITE") - count(refusedBefore, "UNKNOWN_WRITE") == 1;
+        });
     }
 
     @Test
@@ -263,11 +266,11 @@ class FreezeIT {
             assertEquals(200, credential.statusCode(), credential.body());
             assertEquals(200, proxy.replaceRules(ProxyNode.EMPTY_RULES).statusCode());
 
-            long unknownBefore = proxy.status().get("writes").get("unknown").path(UNKNOWN_KEY).asLong();
+            long unknownBefore = unknown();
             HttpResponse<String> unknown = adminViaProxy.send("PUT", REALM_PATH + "/switchyard-test/users/" + user.id() + "/attributes/lastName", "Asleep");
             assertEquals(204, unknown.statusCode(), unknown.body());
             assertEquals("Asleep", blue.admin().get(REALM_PATH + "/users/" + user.id()).get("lastName").asText());
-            assertEquals(unknownBefore + 1, proxy.status().get("writes").get("unknown").path(UNKNOWN_KEY).asLong(), "the unknown write is counted");
+            Await.until(TIMEOUT, "the unknown write in the status", () -> unknown() == unknownBefore + 1);
 
             JsonNode warning = null;
             for (JsonNode check : proxy.preflight().get("checks")) {
@@ -324,12 +327,21 @@ class FreezeIT {
         return names;
     }
 
-    private static JsonNode refused() {
-        return proxy.status().get("writes").get("refused");
+    /** The refused writes per code, summed over the proxies' latest samples; they count from each proxy's wake, so the sum is only used as a difference. */
+    private static Map<String, Long> refused() {
+        Map<String, Long> sum = new java.util.HashMap<>();
+        for (JsonNode member : proxy.status().path("controller").path("proxies")) {
+            member.path("counters").path("refused").fields().forEachRemaining(e -> sum.merge(e.getKey(), e.getValue().asLong(), Long::sum));
+        }
+        return sum;
     }
 
-    private static long count(JsonNode refused, String code) {
-        return refused.path(code).asLong();
+    private static long count(Map<String, Long> refused, String code) {
+        return refused.getOrDefault(code, 0L);
+    }
+
+    private static long unknown() {
+        return proxy.status().path("writes").path("unknown").path(UNKNOWN_KEY).asLong();
     }
 
     private static HttpResponse<String> updateFirstName(String userId, String firstName) {

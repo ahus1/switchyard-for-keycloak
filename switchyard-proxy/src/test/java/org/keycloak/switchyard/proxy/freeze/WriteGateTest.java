@@ -29,7 +29,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -46,10 +45,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.proxy.ProxyRoleProfile;
+import org.keycloak.switchyard.proxy.StubController;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.routing.RequestHold;
+import org.keycloak.switchyard.proxy.state.LocalAdmission;
 import org.keycloak.switchyard.proxy.state.ProxySnapshot;
-import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** Runs the write gate on the public listener against Vert.x stubs that count every request that reaches an upstream (R-PRX-53, R-PRX-56 to R-PRX-60). */
 @QuarkusTest
@@ -62,9 +65,9 @@ class WriteGateTest {
     private static final java.util.regex.Pattern REFERENCE = java.util.regex.Pattern.compile(" \\(reference ([0-9a-f]{8})\\)$");
 
     /** Gives this class its own application, because it sets the desired capture state and an operator's rules file. */
-    public static class Own implements QuarkusTestProfile {
+    public static class Own extends ProxyRoleProfile {
         @Override
-        public Map<String, String> getConfigOverrides() {
+        protected Path rules() {
             try {
                 Files.createDirectories(RULES.getParent());
                 Files.writeString(RULES, """
@@ -91,8 +94,12 @@ class WriteGateTest {
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
-            return Map.of("switchyard.rules-file", RULES.toAbsolutePath().toString(),
-                    "quarkus.log.category.\"org.keycloak.switchyard.proxy.freeze.WriteGate\".level", "DEBUG");
+            return RULES;
+        }
+
+        @Override
+        protected Map<String, String> options() {
+            return Map.of("quarkus.log.category.\"org.keycloak.switchyard.proxy.freeze.WriteGate\".level", "DEBUG");
         }
     }
 
@@ -109,8 +116,10 @@ class WriteGateTest {
     private static HttpServer blueStub;
     private static HttpServer greenStub;
 
-    @Inject
-    StateStore modes;
+    private final StubController.States modes = StubController.states();
+
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "switchyard.instance-id")
+    String instanceId;
 
     @Inject
     WriteGate gate;
@@ -119,10 +128,13 @@ class WriteGateTest {
     OperatorRules operatorRules;
 
     @Inject
-    RulesFile controllerRules;
+    WriteStats stats;
 
     @Inject
-    WriteStats stats;
+    LocalAdmission admission;
+
+    @Inject
+    RequestHold hold;
 
     @Inject
     io.micrometer.core.instrument.MeterRegistry registry;
@@ -387,6 +399,43 @@ class WriteGateTest {
     }
 
     @Test
+    void aRefusedWriteKeepsItsAdmissionSnapshotWhileTheGateReadsItsBody() throws Exception {
+        assertTrue(modes.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test"));
+        String user = "admission-user";
+        long queued = StubController.queue(user, "admission-session");
+        long heldBefore = hold.held(ClusterName.GREEN);
+        HttpClient client = vertx.createHttpClient();
+        try {
+            var request = await(client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort())
+                    .setMethod(HttpMethod.PATCH).setURI("/realms/r/scim/v2/Groups/g1")).toCompletionStage().toCompletableFuture());
+            request.setChunked(true);
+            request.putHeader("Content-Type", "application/json");
+            request.putHeader("Cookie", "KEYCLOAK_IDENTITY=" + jwt("{\"sub\":\"" + user + "\"}"));
+            var response = request.response().toCompletionStage().toCompletableFuture();
+            await(request.write(Buffer.buffer(RENAME.substring(0, 10))).toCompletionStage().toCompletableFuture());
+            org.awaitility.Awaitility.await("the incomplete write is counted for GREEN")
+                    .until(() -> admission.inFlight(ClusterName.GREEN) == 1);
+
+            modes.setCapture(CaptureState.SLEEPING, "test");
+            assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.BLUE, "test"));
+            assertEquals(1, admission.inFlight(ClusterName.GREEN));
+            await(request.end(Buffer.buffer(RENAME.substring(10))).toCompletionStage().toCompletableFuture());
+            assertEquals(409, await(response).statusCode(), "the admitted frozen snapshot still decides");
+            org.awaitility.Awaitility.await("the refusal releases its admission")
+                    .until(() -> admission.inFlight(ClusterName.GREEN) == 0);
+            assertEquals(0, admission.inFlight(ClusterName.BLUE));
+            assertEquals(heldBefore, hold.held(ClusterName.GREEN), "a refusal never reaches the hold");
+            assertTrue(seen.isEmpty(), "a refusal never reaches either upstream");
+        } finally {
+            client.close();
+            StubController.deliver(queued);
+            if (modes.mode() == Mode.DRAINING_TO_GREEN) {
+                modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.BLUE, "test");
+            }
+        }
+    }
+
+    @Test
     void connectionSurvivesARefusedBody() throws Exception {
         HttpClient client = vertx.createHttpClient(new io.vertx.core.http.HttpClientOptions().setKeepAlive(true), new PoolOptions().setHttp1MaxSize(1));
         try {
@@ -442,22 +491,20 @@ class WriteGateTest {
     // D-313
     @Test
     void rulesInstalledFromTheControllerClassifyFromTheNextRequestAndRestartTheWarnings() throws Exception {
-        var original = controllerRules.current().orElseThrow();
-        var installed = operatorRules.installed();
-        long version = installed.version();
-        String pushed = "rules:\n  - path: /realms/{realm}/pushed/{thing}\n    category: frozen\n    message: pushed by the controller\n";
+        var pushedFile = Path.of("target", "write-gate-test-pushed-rules.yaml").toAbsolutePath();
+        Files.writeString(pushedFile, "rules:\n  - path: /realms/{realm}/pushed/{thing}\n    category: frozen\n    message: pushed by the controller\n");
         try {
             send("POST", "/admin/realms/r/groups/g1", "{}");
             send("POST", "/admin/realms/r/groups/g2", "{}");
             long before = lines(Level.INFO).size();
             assertEquals(1, before);
-            assertEquals(ProxyRules.Outcome.REPLACED, installed.install(version + 1, WriteRules.parse(pushed.getBytes(StandardCharsets.UTF_8), false).sha256(), pushed));
+            StubController.useRules(pushedFile);
             assertTrue(send("POST", "/realms/r/pushed/x", "{}").body().contains("pushed by the controller"));
             send("POST", "/admin/realms/r/groups/g3", "{}");
             assertEquals(3, lines(Level.INFO).size(), "the installation restarted the warnings");
             assertFalse(send("POST", "/realms/r/custom/x", "{}").body().contains("custom things are frozen"), "the old operator rules are gone");
         } finally {
-            installed.install(version + 2, original.sha256(), original.text());
+            StubController.useRules(RULES.toAbsolutePath());
         }
     }
 
@@ -563,6 +610,23 @@ class WriteGateTest {
         modes.setCapture(CaptureState.RECORDING, "test");
         assertEquals(java.util.Map.of(), stats.refused());
         assertEquals(1L, stats.unknown().get("POST /admin/realms/{realm}/counted-ext/…"), "unknown writes count since the proxy started");
+    }
+
+    @Test
+    void theProxyReportsItsOwnCountsToTheControllerInItsPoll() throws Exception {
+        send("POST", "/admin/realms/r/clients", "{}");
+        send("POST", "/admin/realms/r/reported-ext/a", "{}");
+        send("POST", "/admin/realms/r/reported-ext/b", "{}");
+        String key = "POST /admin/realms/{realm}/reported-ext/…";
+        // the next poll carries the counts; a poll in flight ends within the long poll
+        org.awaitility.Awaitility.await("the controller has the proxy's counts").atMost(java.time.Duration.ofSeconds(30)).untilAsserted(() -> {
+            JsonNode reported = StubController.counters(instanceId);
+            assertEquals(stats.refused().get(StatusCode.STRUCTURAL_FREEZE), reported.path("refused").path("STRUCTURAL_FREEZE").asLong());
+            assertEquals(2L, reported.path("refused").path("UNKNOWN_WRITE").asLong());
+            assertEquals(stats.unknown().get(key), reported.path("unknown").path(key).asLong());
+            assertEquals(stats.since().toString(), reported.path("refusedSince").asText(), "the wake that the refusals count from");
+            assertTrue(reported.path("targets").path("BLUE").has("held"));
+        });
     }
 
     @Test

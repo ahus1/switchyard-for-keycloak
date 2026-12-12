@@ -18,22 +18,21 @@ import java.util.concurrent.TimeUnit;
 
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpServer;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.RequestOptions;
-import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.proxy.ProxyRoleProfile;
+import org.keycloak.switchyard.proxy.StubController;
 import org.keycloak.switchyard.proxy.common.Mode;
-import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** R-PRX-3 … R-PRX-7 and the token body limit of R-PRX-16, against in-process Vert.x stubs. */
 @QuarkusTest
@@ -41,7 +40,7 @@ import org.keycloak.switchyard.proxy.state.StateStore;
 class MarkerTest {
 
     /** Gives this class its own application, because a test sets the desired capture state, which others expect to be unknown. */
-    public static class Own implements QuarkusTestProfile {
+    public static class Own extends ProxyRoleProfile {
     }
 
     private static final String TOKEN = "/realms/master/protocol/openid-connect/token";
@@ -67,8 +66,7 @@ class MarkerTest {
     private static HttpServer greenStub;
     private static HttpClient vertxClient;
 
-    @Inject
-    StateStore modes;
+    private final StubController.States modes = StubController.states();
 
     @TestHTTPResource
     URL publicUrl;

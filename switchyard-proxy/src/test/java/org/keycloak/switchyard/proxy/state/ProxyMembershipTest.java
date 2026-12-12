@@ -488,6 +488,32 @@ class ProxyMembershipTest {
         assertEquals(java.util.Map.of(), membership.latestSample("pod").inFlight());
     }
 
+    private static ProxyCounters counts(long held, String key, long unknown) {
+        return ProxyCounters.of(java.util.Map.of("BLUE", new ProxyCounters.Target(held, 0, 0)), java.util.Map.of(), null, java.util.Map.of(key, unknown));
+    }
+
+    @Test
+    void anIncarnationsLatestCountsReplaceEarlierOnesIgnoreDelayedOnesAndSurviveLeavingButNotARestart() {
+        long registration = join(membership, "pod", "a", 0);
+        assertNull(membership.latestCounters("pod"), "missing, not zero");
+        long s = membership.openSession("pod", "a").value();
+
+        assertEquals(OK, membership.report("pod", "a", s, 1, 0L, null, java.util.Map.of(), counts(2, "k", 1)).outcome());
+        assertEquals(OK, membership.report("pod", "a", s, 3, 0L, null, java.util.Map.of(), counts(5, "k", 4)).outcome());
+        assertEquals(STALE, membership.report("pod", "a", s, 2, 0L, null, java.util.Map.of(), counts(9, "k", 9)).outcome());
+        assertEquals(5, membership.latestCounters("pod").counters().targets().get("BLUE").held(), "a delayed sample does not replace a newer one");
+        assertEquals(OK, membership.report("pod", "a", s, 4, 0L, null, java.util.Map.of()).outcome());
+        assertEquals(4L, membership.latestCounters("pod").counters().unknown().get("k"), "a report without counts keeps the earlier counts and is not zero");
+
+        var departed = membership.depart("pod", "a", registration);
+        assertTrue(departed.ok());
+        assertEquals(5, membership.latestCounters("pod").counters().targets().get("BLUE").held(), "a closed member keeps its last counts");
+
+        join(membership, "pod", "b", departed.value());
+        assertNull(membership.latestCounters("pod"), "a new incarnation has no counts of the earlier one");
+        assertNull(new ProxyMembership(store).latestCounters("pod"), "a controller restart starts without counts");
+    }
+
     @Test
     void aSampleWithoutAVersionAcknowledgesNothingNotEvenVersionZeroAndKeepsAnEarlierAcknowledgement() {
         join(membership, "pod", "a", 0);

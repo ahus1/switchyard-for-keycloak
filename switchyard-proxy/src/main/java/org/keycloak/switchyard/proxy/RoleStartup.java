@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.keycloak.switchyard.proxy;
+
+import java.net.URI;
+import java.util.concurrent.TimeUnit;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.arc.ClientProxy;
+import io.quarkus.runtime.ShutdownEvent;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.annotation.Priority;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
+import org.jboss.logging.Logger;
+import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.freeze.RulesDistribution;
+import org.keycloak.switchyard.proxy.freeze.RulesFile;
+import org.keycloak.switchyard.proxy.freeze.WriteGate;
+import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.IngestionMetrics;
+import org.keycloak.switchyard.proxy.queue.DeliveryWorker;
+import org.keycloak.switchyard.proxy.queue.ParkedKeyResync;
+import org.keycloak.switchyard.proxy.queue.QueueMetrics;
+import org.keycloak.switchyard.proxy.queue.ShutdownReport;
+import org.keycloak.switchyard.proxy.queue.SpillDirectory;
+import org.keycloak.switchyard.proxy.routing.ControllerHoldCaller;
+import org.keycloak.switchyard.proxy.routing.CutoverRun;
+import org.keycloak.switchyard.proxy.routing.DesiredStates;
+import org.keycloak.switchyard.proxy.routing.RequestHold;
+import org.keycloak.switchyard.proxy.routing.RoutingMetrics;
+import org.keycloak.switchyard.proxy.state.ControllerClient;
+import org.keycloak.switchyard.proxy.state.ControllerMetrics;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
+import org.keycloak.switchyard.proxy.state.ProxyRoleMetrics;
+import org.keycloak.switchyard.proxy.state.StateMetrics;
+import org.keycloak.switchyard.proxy.state.StateStore;
+
+/**
+ * Starts the services of the process's one role and none of the other's (R-CFG-18, R-CFG-19).
+ * The controller creates the state file, the spill directory, the queue, the rules distribution and the cutover; the proxy creates only its client of the controller.
+ * A missing or invalid role never reaches this class, as the configuration cannot be read without it.
+ */
+@ApplicationScoped
+class RoleStartup {
+
+    private static final Logger LOG = Logger.getLogger(RoleStartup.class);
+    private static final long DEPARTURE_WAIT_SECONDS = 3;
+
+    @Inject
+    SwitchyardConfig config;
+
+    @Inject
+    MeterRegistry registry;
+
+    @Inject
+    Instance<SpillDirectory> spill;
+    @Inject
+    Instance<StateStore> state;
+    @Inject
+    Instance<RulesFile> rulesFile;
+    @Inject
+    Instance<OperatorRules> operatorRules;
+    @Inject
+    Instance<RulesDistribution> distribution;
+    @Inject
+    Instance<DesiredStates> desiredStates;
+    @Inject
+    Instance<ProxyMembership> membership;
+    @Inject
+    Instance<DeliveryWorker> delivery;
+    @Inject
+    Instance<CaptureMonitor> captureMonitor;
+    @Inject
+    Instance<IngestionMetrics> ingestionMetrics;
+    @Inject
+    Instance<QueueMetrics> queueMetrics;
+    @Inject
+    Instance<ParkedKeyResync> parkedKeyResync;
+    @Inject
+    Instance<StateMetrics> stateMetrics;
+    @Inject
+    Instance<CutoverRun> cutover;
+    @Inject
+    Instance<CaptureOperations> captureOperations;
+    @Inject
+    Instance<LifecycleRecorder> lifecycle;
+    @Inject
+    Instance<ShutdownReport> shutdownReport;
+    @Inject
+    Instance<WriteGate> gate;
+    @Inject
+    Instance<RequestHold> hold;
+    @Inject
+    Instance<RoutingMetrics> routingMetrics;
+    @Inject
+    Instance<ControllerClient> client;
+    @Inject
+    Instance<ControllerHoldCaller> holdCaller;
+
+    /** The URL of the controller's regular listener, which the proxy role needs (R-CFG-1). */
+    static URI controllerUrl(SwitchyardConfig config) {
+        URI url = config.controller().url().orElseThrow(() -> new IllegalStateException("switchyard.controller.url is required for switchyard.role=proxy"));
+        String scheme = url.getScheme();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) || url.getHost() == null) {
+            throw new IllegalStateException("switchyard.controller.url must be an http or https URL with a host, not " + url);
+        }
+        return url;
+    }
+
+    /** The identity of this proxy instance, which the proxy role needs (R-PRX-127). */
+    static String instanceId(SwitchyardConfig config) {
+        return config.instanceId().filter(id -> !id.isBlank())
+                .orElseThrow(() -> new IllegalStateException("switchyard.instance-id is required for switchyard.role=proxy"));
+    }
+
+    void onStart(@Observes StartupEvent event) {
+        switch (config.role()) {
+            case CONTROLLER -> startController();
+            case PROXY -> startProxy();
+        }
+    }
+
+    // Runs before the services' own shutdown, so the report of discarded batches comes after the stop record
+    void onStop(@Observes @Priority(2000) ShutdownEvent event) {
+        switch (config.role()) {
+            case CONTROLLER -> {
+                create(lifecycle).onStop();
+                create(shutdownReport).onShutdown();
+            }
+            case PROXY -> depart();
+        }
+    }
+
+    private void startController() {
+        LOG.info("Starting in the controller role");
+        create(spill);
+        create(state).current();
+        create(rulesFile);
+        create(operatorRules);
+        create(distribution);
+        create(desiredStates);
+        create(delivery);
+        create(captureMonitor);
+        create(ingestionMetrics);
+        create(queueMetrics);
+        create(parkedKeyResync);
+        create(stateMetrics);
+        ControllerMetrics.register(registry, create(membership));
+        create(cutover).start();
+        create(captureOperations).start();
+        create(lifecycle).onStart();
+        create(gate).validate();
+    }
+
+    private void startProxy() {
+        controllerUrl(config);
+        instanceId(config);
+        LOG.infof("Starting in the proxy role against the controller at %s", controllerUrl(config));
+        create(gate).validate();
+        create(hold).remote(create(holdCaller));
+        create(routingMetrics);
+        ControllerClient controllerClient = create(client);
+        ProxyRoleMetrics.register(registry, controllerClient::snapshot, controllerClient::connected, controllerClient::isolated);
+        controllerClient.start();
+    }
+
+    /** Gets the bean and creates it now: a normal-scoped bean is otherwise created at its first call. */
+    private static <T> T create(Instance<T> instance) {
+        T bean = instance.get();
+        if (bean instanceof ClientProxy proxy) {
+            proxy.arc_contextualInstance();
+        }
+        return bean;
+    }
+
+    private void depart() {
+        try {
+            create(client).depart().get(DEPARTURE_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            LOG.debugf("The controller did not record the departure: %s", e.toString());
+        }
+    }
+}

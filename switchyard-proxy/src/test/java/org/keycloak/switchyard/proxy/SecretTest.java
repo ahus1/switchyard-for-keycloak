@@ -8,8 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.HashMap;
 
 import io.quarkus.test.junit.QuarkusTest;
-import io.vertx.ext.web.Route;
-import io.vertx.ext.web.Router;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.proxy.common.BearerAuth;
@@ -20,9 +18,6 @@ class SecretTest {
 
     @Inject
     BearerAuth auth;
-
-    @Inject
-    Router router;
 
     @Test
     void startupFailsWithoutSecret() {
@@ -58,13 +53,5 @@ class SecretTest {
         assertFalse(auth.matches("Bearer test-secret-at-least-32-bytes-lon"));
         assertFalse(auth.matches("Bearer test-secret-at-least-32-bytes-long "));
         assertFalse(auth.matches("Basic test-secret-at-least-32-bytes-long"));
-    }
-
-    @Test
-    void mainRouterHasNoSwitchyardRoute() {
-        for (Route route : router.getRoutes()) {
-            String path = route.getPath();
-            assertFalse(path != null && path.contains("switchyard"), path);
-        }
     }
 }
