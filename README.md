@@ -14,7 +14,7 @@ Switchyard turns an upgrade into a traffic switch with an undo button:
 
 - **Two clusters, side by side.** Keep BLUE on your current version and start GREEN on the next one, on a clone of the database.
 - **Kept in sync, both ways.** A small Keycloak extension reports logins, token refreshes, logouts and user changes.
-  The Switchyard proxy replays them on the other cluster.
+  The Switchyard controller replays them on the other cluster.
 - **One call to switch.** The proxy moves public traffic from BLUE to GREEN.
   Users can log in and log out, sessions and refresh tokens keep working, and applications need no changes.
 - **One call to roll back.** Sessions created on the new version still work on the old one, so going back is as safe as going forward.
@@ -36,15 +36,15 @@ To try or show Switchyard from a checkout, or to change it, the sandbox needs JD
 dev/sandbox.sh
 ```
 
-The sandbox starts the proxy and BLUE on Keycloak 26.6, and GREEN on Keycloak 26.8 on a clone of BLUE's database when you ask for it.
+The sandbox starts the controller, a proxy and BLUE on Keycloak 26.6, and GREEN on Keycloak 26.8 on a clone of BLUE's database when you ask for it.
 Log in to the account console through the proxy, switch to GREEN, and reload: you are still logged in.
 Switch back, and you still are.
 The [sandbox guide](docs/sandbox.md) walks you through it step by step, including the status page and the traces of each change.
 
 ## Download
 
-Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds the Switchyard extension for Keycloak's `providers` directory, the proxy as a single JAR, a ZIP with both, and their checksums and SBOMs.
-The proxy is also the public container image `quay.io/ahus1/switchyard`.
+Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds the Switchyard extension for Keycloak's `providers` directory, the controller and proxy as one JAR with a role setting, a ZIP with both JARs, and their checksums and SBOMs.
+The controller and proxy also use the public container image `quay.io/ahus1/switchyard`.
 The [operations guide](docs/operations.md#download) says how to verify the files and run the image, and which Keycloak versions each release supports.
 
 ## Status
@@ -73,14 +73,11 @@ These five matter most when you judge whether Switchyard fits your deployment; t
   During an upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers, authentication flows and keys must not change, because Switchyard does not synchronize them.
   Memberships in groups and organizations are user data and can change.
   The proxy refuses such edits through it while Switchyard records; keep the freeze yourself for traffic that bypasses it.
-- **One proxy instance while Switchyard records.** <!-- L-4 -->
-  A single proxy orders the changes and switches the traffic, and users get no answer while it restarts.
-  Until the other cluster runs, the proxy queues that cluster's changes, so a restart then loses them, and you start the other cluster again from a fresh clone, as in the [procedure](docs/operations.md#cutover).
-  Once both clusters run, the [direct route](docs/operations.md#the-route-of-replication) has them send their changes to each other, so a restart loses none.
-  During a switch, the changes pass through the proxy again, which may queue some of them; a restart in that moment loses those, and you [resync](docs/operations.md#after-a-proxy-restart) the users who changed since then.
+- **Queued changes can be lost when the controller fails during a switchover.** <!-- L-4 -->
+  A controller restart during a switch or while using the proxy route can lose queued changes, requiring [manual recovery](docs/operations.md#after-a-controller-restart).
 - **No user-managed access.** <!-- L-26 -->
   The resources of user-managed access (UMA) that users own and the permissions they share are not synchronized, so the proxy refuses changes to them while Switchyard records.
-- **No workflows.** <!-- L-28 -->
+- **Scheduled workflow steps can be missed or run twice.** <!-- L-28 -->
   Switchyard does not replicate the state of Keycloak's workflows, and their scheduled steps run on both clusters.
 - **Only changes through Keycloak's user API.** <!-- D-214 -->
   Changes to users made directly in the database reach the other cluster only with a resync, and the tables of custom extensions not at all.

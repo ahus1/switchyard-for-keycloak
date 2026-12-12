@@ -1,14 +1,14 @@
-<!-- The proxy's queue of ProxyQueue, grown beyond memory: the lowest numbers stay in memory, the newest batch and all later ones go to encrypted files,
-     which the proxy reads back before the switch (D-250). -->
+<!-- The controller's queue of ProxyQueue, grown beyond memory: the lowest numbers stay in memory, the newest batch and all later ones go to encrypted files,
+     which the controller reads back before the switch (D-250). -->
 <template>
-  <svg class="sy-spill" viewBox="-6 -4 1212 432" role="img" aria-label="The proxy's queue for GREEN: memory holds batches 46 to 48, the lowest numbers; once memory is full, batch 51 and all later ones go to encrypted files with 49 and 50; files are read back before the switch; memory delivers in order to GREEN once ready">
+  <svg class="sy-spill" viewBox="-6 -4 1212 432" role="img" aria-label="The controller's queue for GREEN: memory holds batches 46 to 48, the lowest numbers; once memory is full, batch 51 and all later ones go to encrypted files with 49 and 50; files are read back before the switch; memory delivers in order to GREEN once ready">
     <defs>
       <marker id="sy-spill-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" class="head" />
       </marker>
     </defs>
     <g class="blue"><rect x="0" y="175" width="170" height="120" rx="14" /><text class="name" x="85" y="228">BLUE</text><text x="85" y="268">all day</text></g>
-    <rect class="box" x="330" y="40" width="540" height="380" rx="14" /><text class="name" x="600" y="90">Proxy</text>
+    <rect class="box" x="330" y="40" width="540" height="380" rx="14" /><text class="name" x="600" y="90">Controller</text>
     <rect class="frame file" x="350" y="180" width="240" height="112" rx="12" /><text class="small" x="470" y="162">encrypted files</text>
     <rect class="frame" x="610" y="180" width="240" height="112" rx="12" /><text class="small" x="730" y="162">memory</text>
     <rect class="slot new" x="362" y="200" width="64" height="72" rx="8" /><text class="name" x="394" y="247">51</text>

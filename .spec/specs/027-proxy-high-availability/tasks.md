@@ -35,7 +35,8 @@ T-347 bounds the closing wait and closes the direct-route handover gap.
 T-341 updates the distribution and deployment examples for both roles.
 T-342 exercises multiple proxies and controller recovery with real Keycloak.
 T-343 updates metrics and traces for both roles.
-Next: T-344 updates the operator and architecture guidance and verifies the feature.
+T-344 updates the operator and architecture guidance and verifies the feature.
+Next: T-345 is maintainer acceptance.
 
 ## Phase A: complete the specification
 
@@ -160,7 +161,7 @@ The phase ends with the existing default verify still green.
   Done when: `MetricsIT`, `TracingIT` and `dev/promtool.sh` pass with both roles, and the dashboard handles absent controller and proxy series.
   Prerequisites: T-342.
 
-- [ ] **T-344 Operators can install and recover the split deployment.**
+- [x] **T-344 Operators can install and recover the split deployment.**
   Update the operations and architecture guides, reference, sandbox guide, release notes, README, PRFAQ, threat model and slides for the shipped behavior.
   Explain startup and controller-loss effects, stale rules and routing, bypassed holds, lost queue and state recovery, fencing before forced replacement, secrets, TLS, ports, image and JAR names.
   Review `L-4` and `L-33`, feedback and personas against the result.

@@ -128,7 +128,7 @@ When a review finds a gap the questions miss, add its question here.
 - **Presenter**:
   - Does the last time mark in the speaker notes match the deck's length in the table above, which the title and the footer repeat, and does it stay within the capability's target length for the deck?
   - Can a presenter who has not followed the history give the deck from the notes alone?
-  - Do the notes answer the objections a premortem predicts, such as Keycloak's rolling updates, the proxy as a single point of failure, and whether a rollback is a downgrade?
+  - Do the notes answer the objections a premortem predicts, such as Keycloak's rolling updates, controller and proxy availability, and whether a rollback is a downgrade?
   - Does each step the demo slide promises have its fallback screenshot, such as the change on GREEN that the rollback keeps?
 - **Source**:
   - Is the Markdown free of theme settings, with the look in `docs/slides/brand/`, and do the docs job's lint and link check pass?

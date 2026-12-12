@@ -9,9 +9,9 @@ Each entry links to the [known limitation](../.spec/known-limitations.md) or the
 Tell us which Keycloak versions you upgraded from and to, on which database and platform, and whether you rolled back.
 Switchyard's CI tests the [supported upgrade paths](operations.md#supported-versions) every night, and the paths you use tell us which ones to add or keep.
 
-## Is a lost queue on a proxy restart acceptable?
+## Is a lost queue on a controller restart acceptable?
 
-Today a restart of the proxy loses the changes queued for the other cluster until you resync them, and you [size the queue](operations.md#size-the-queue) for the time the clone and the start of the new cluster take (see the [known limitations](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-4 -->
+Today a restart of the controller loses the changes queued for the other cluster until you resync them, and you [size the queue](operations.md#size-the-queue) for the time the clone and the start of the new cluster take (see the [known limitations](../.spec/known-limitations.md#operators-and-administrators)). <!-- L-4 -->
 The queue spills to local files beyond its memory, so a long build of the new cluster costs disk instead of memory, but the files do not survive a restart.
 Tell us whether a queue that survives a restart matters for you, how long your clone and the start of the new cluster take, and whether the defaults, `64M` in memory and `2G` in all, fit that time.
 A graceful stop logs how many batches each cluster loses and the time the oldest was queued, but not which users they changed. <!-- R-DLV-9, D-286 -->
@@ -40,7 +40,7 @@ Tell us whether you see these warnings, whether the requests were still running,
 
 ## Does the clock check refuse on clocks you keep in sync?
 
-The proxy refuses to wake Switchyard or start a cutover while a Keycloak node's clock differs from its own by more than 2 seconds, as a cluster then refuses batches that it would apply too late (see the [preconditions](operations.md#preconditions)). <!-- D-276 -->
+The controller refuses to wake Switchyard or start a cutover while a Keycloak node's clock differs from its own by more than 2 seconds, as a cluster then refuses batches that it would apply too late (see the [preconditions](operations.md#preconditions)). <!-- D-276 -->
 Tell us whether the check refused while your clocks were in sync with NTP, for example on virtual machines that pause, and by how much they differed.
 
 ## Do the dashboard and the alerts fit how you run an upgrade?

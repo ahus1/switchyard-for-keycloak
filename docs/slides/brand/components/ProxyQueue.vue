@@ -1,14 +1,14 @@
-<!-- One batch through the proxy: BLUE sends it, the proxy numbers and queues it, and delivers it in order to GREEN once ready (D-250).
+<!-- One batch through the controller: BLUE sends it, the controller numbers and queues it, and delivers it in order to GREEN once ready (D-250).
      The numbered slots show the order that a sequence diagram leaves out. -->
 <template>
-  <svg class="sy-queue" viewBox="-6 -4 1212 468" role="img" aria-label="BLUE sends one batch per transaction to the proxy, which numbers it 43 behind 42 and 41 and accepts it; the proxy delivers in order to GREEN once ready, which applies it and does not send it back">
+  <svg class="sy-queue" viewBox="-6 -4 1212 468" role="img" aria-label="BLUE sends one batch per transaction to the controller, which numbers it 43 behind 42 and 41 and accepts it; the controller delivers in order to GREEN once ready, which applies it and does not send it back">
     <defs>
       <marker id="sy-queue-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" class="head" />
       </marker>
     </defs>
     <g class="blue"><rect x="10" y="150" width="200" height="130" rx="14" /><text class="name" x="110" y="208">BLUE</text><text x="110" y="248">login commits</text></g>
-    <rect class="box" x="470" y="60" width="360" height="330" rx="14" /><text class="name" x="650" y="110">Proxy</text>
+    <rect class="box" x="470" y="60" width="360" height="330" rx="14" /><text class="name" x="650" y="110">Controller</text>
     <rect class="slot new" x="500" y="170" width="90" height="90" rx="8" /><text class="name" x="545" y="226">43</text>
     <rect class="slot" x="605" y="170" width="90" height="90" rx="8" /><text class="name" x="650" y="226">42</text>
     <rect class="slot" x="710" y="170" width="90" height="90" rx="8" /><text class="name" x="755" y="226">41</text>
