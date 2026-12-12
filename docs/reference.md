@@ -485,12 +485,19 @@ Keycloak's own metrics, such as `http_server_requests_seconds` with `--http-metr
 
 ### The proxy
 
-The proxy serves its metrics on its management port, `:9000/q/metrics`, and the port serves them to anyone who reaches it, as it serves the status page.
+The controller and each public proxy serve their own metrics on their management port, `:9000/q/metrics`, to anyone who reaches it.
+Queue, delivery and cluster metrics come from the controller; hold and write metrics come from each public proxy.
 The `target` tag is `BLUE` or `GREEN`, the cluster that a queue or a delivery is for; the `source` tag is the cluster that is behind its spill and wrote the items or keys; the `cluster` tag is the cluster itself.
 
 | Metric | Type | Unit | Tags | Meaning |
 |---|---|---|---|---|
 | `switchyard_build_info` | gauge | | `version` | Always `1`; `version` is the version of the proxy. |
+| `switchyard_controller_proxies_disconnected` | gauge | proxies | | Known proxies that have lost contact with the controller. |
+| `switchyard_proxy_applied_mode` | gauge | | `state` | `1` for the public proxy's applied mode, `0` for each other mode. |
+| `switchyard_proxy_applied_frozen` | gauge | | | `1` while the public proxy applies the write freeze, `0` otherwise. |
+| `switchyard_proxy_applied_version` | gauge | | | The version of the controller state that the public proxy last applied, or `0` before it applies one. |
+| `switchyard_proxy_controller_connected` | gauge | | | `1` when the public proxy's latest controller poll succeeded, `0` otherwise. |
+| `switchyard_proxy_isolated` | gauge | | | `1` when an established public proxy has lost contact with the controller, `0` otherwise. |
 | `switchyard_mode` | gauge | | `state` | `1` for the proxy's current mode, `0` for each other mode. |
 | `switchyard_capture_desired` | gauge | | `state` | `1` for the capture state the proxy wants, `RECORDING` or `SLEEPING`; both are `0` while it is unknown. |
 | `switchyard_cluster_ready` | gauge | | `cluster`, `state` | `1` for the readiness of the cluster, `ready` or `not_ready`, and `0` for the other. |

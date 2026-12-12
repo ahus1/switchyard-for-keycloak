@@ -99,7 +99,8 @@ class MetricsIT {
         Map<String, String> extension = new TreeMap<>(types(scrape(blue.managementUrl() + "/metrics"), "switchyard_"));
         Map<String, String> greenExtension = types(scrape(environment.greenNode().managementUrl() + "/metrics"), "switchyard_");
         assertEquals(extension, greenExtension, "both clusters' nodes expose the same metrics");
-        Map<String, String> proxyMetrics = types(scrape(proxy.managementUrl() + "/q/metrics"), "switchyard_");
+        Map<String, String> proxyMetrics = types(scrape(proxy.controllerMetricsUrl() + "/q/metrics"), "switchyard_");
+        proxyMetrics.putAll(types(scrape(proxy.proxyMetricsUrl() + "/q/metrics"), "switchyard_"));
 
         List<String> lines = Files.readAllLines(REFERENCE);
         assertEquals(documented(lines, "### The extension"), extension, "the extension's metrics on the reference page and in a scrape");
@@ -110,7 +111,7 @@ class MetricsIT {
     void dashboardAndRulesUseOnlyNamesOfAScrape() throws IOException {
         Set<String> known = new TreeSet<>();
         for (String body : List.of(scrape(blue.managementUrl() + "/metrics"), scrape(environment.greenNode().managementUrl() + "/metrics"),
-                scrape(proxy.managementUrl() + "/q/metrics"))) {
+                scrape(proxy.controllerMetricsUrl() + "/q/metrics"), scrape(proxy.proxyMetricsUrl() + "/q/metrics"))) {
             known.addAll(types(body, "").keySet());
         }
         known.addAll(LATER);
@@ -198,7 +199,7 @@ class MetricsIT {
     /** The replication lag carries the trace of a delivery as its exemplar, which OpenMetrics, the format of a scrape without an Accept header, shows (D-230). */
     @Test
     void replicationLagHasTheExemplarOfADelivery() {
-        assertTrue(scrape(proxy.managementUrl() + "/q/metrics").lines()
+        assertTrue(scrape(proxy.controllerMetricsUrl() + "/q/metrics").lines()
                         .anyMatch(line -> line.startsWith("switchyard_replication_lag_seconds_bucket{") && line.contains(" # {span_id=\"")),
                 "a bucket of the replication lag with an exemplar");
     }
@@ -209,7 +210,8 @@ class MetricsIT {
         List<String> secretValues = List.of(secrets.switchyardSecret(), secrets.adminPassword(), secrets.clientSecret(), secrets.adminClientSecret());
         List<String> problems = new ArrayList<>();
         Pattern tag = Pattern.compile("(\\w+)=\"((?:[^\"\\\\]|\\\\.)*)\"");
-        scrape(proxy.managementUrl() + "/q/metrics").lines().filter(line -> line.startsWith("switchyard_")).forEach(line -> {
+        (scrape(proxy.controllerMetricsUrl() + "/q/metrics") + "\n" + scrape(proxy.proxyMetricsUrl() + "/q/metrics"))
+                .lines().filter(line -> line.startsWith("switchyard_")).forEach(line -> {
             Matcher matcher = tag.matcher(line);
             while (matcher.find()) {
                 String value = matcher.group(2);
