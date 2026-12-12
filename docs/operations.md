@@ -511,6 +511,7 @@ The proxy keeps its mode and the desired capture state in `switchyard-state.json
 A restarted proxy routes to the cluster you last chose.
 The file holds a format version, the mode, the capture state, and the time and source of the last change; it holds no queue, no `seqId` and no secret.
 The directory holds only this file and its temporary file, so mount it from a persistent volume, writable by the proxy's user only.
+This version reads earlier state files and writes the new format, which earlier Switchyard versions cannot read.
 
 - The proxy writes the file before it acts on a cutover or a capture change; if it cannot, it logs a `WARN`, keeps its state, and answers the request with `503` and the cause, see [A full state volume](#a-full-state-volume).
 - At startup, the proxy creates the directory if needed, and refuses to start with an `ERROR` if it cannot write there, or if the file cannot be read or has an unknown format version.
@@ -1017,7 +1018,8 @@ Read the section Upgrading in the release notes of each release you skip first.
 1. Check that the status shows both the desired capture state and every running cluster as `SLEEPING`, with no pending or in-flight batches.
 2. Replace the extension JAR in the `providers` directory of every node of the running cluster, and restart its nodes one at a time, as when you [installed it](#install-asleep); Keycloak loads providers only at startup.
    A sleeping node captures and sends nothing, so nodes with the old and the new version can run side by side during the restart.
-3. Replace the proxy with the new version on the same state volume, as [Replace the proxy](#replace-the-proxy) describes.
+3. Stop the old proxy instances before starting the new version on the same state volume, as [Replace the proxy](#replace-the-proxy) describes.
+   The new version writes a state file that the old version cannot read.
 
 The next Keycloak upgrade then installs the new extension version on the new cluster too.
 
@@ -1031,6 +1033,10 @@ Don't change the mode or the capture state while the old and the new instance bo
 While Switchyard sleeps, you can run several proxy instances, for example one per site or behind a load balancer, because a sleeping proxy holds no queue and only routes to the active cluster.
 Give all instances the same mode and capture state, for example from a copy of the same state file.
 Before you wake Switchyard, scale down to one instance, and keep one until both clusters sleep again with no pending batches: each instance tells the clusters its own capture state, so a second, sleeping instance would put a woken cluster back to sleep. <!-- D-60 -->
+
+To return to an earlier Switchyard version after this version has written its state file, first put Switchyard to sleep and wait for empty queues.
+Stop this version, start the earlier proxy with an empty state directory and `switchyard.initial-mode` set to the cluster serving users, and select the direct route again if needed.
+The earlier proxy cannot read this version's state file, so save its timeline separately if you need it.
 
 ### Rotate the encryption key
 

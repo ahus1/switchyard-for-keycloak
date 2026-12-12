@@ -19,7 +19,8 @@ Operator-visible changes update the next release notes in the same commit, and t
 
 The spec, plan, task list and T-329 requirement revision are accepted.
 The earlier decisions in `CA-28` are folded into the constitution.
-Next: T-330, controller state persistence.
+T-330 persists controller coordination state in format 3 and reads earlier formats.
+Next: T-331, membership ordering and fencing.
 
 ## Phase A: complete the specification
 
@@ -36,7 +37,7 @@ Next: T-330, controller state persistence.
 The new pieces in this phase are exercised through focused tests but are not yet the live deployment protocol.
 The phase ends with the existing default verify still green.
 
-- [ ] **T-330 Controller state survives restart.**
+- [x] **T-330 Controller state survives restart.**
   Extend `StateStore`, `FileStateStore` and the in-memory implementation for desired-state versions, membership, counters and pending barrier intent; read the existing state-file formats and atomically persist the new format before acting.
   Keep the existing mode, capture, route and timeline semantics while the new fields are unused.
   Done when: `FileStateStoreTest` and `StateFileTest` cover old-file migration, round trips, restart and failed writes without exposing uncommitted state.

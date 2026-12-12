@@ -100,6 +100,16 @@ public final class InMemoryStateStore implements StateStore {
     }
 
     @Override
+    public synchronized boolean compareAndSetController(ControllerState expected, ControllerState next) {
+        State before = state.get();
+        if (!before.controller().equals(Objects.requireNonNull(expected))) {
+            return false;
+        }
+        state.set(before.withController(Objects.requireNonNull(next)));
+        return true;
+    }
+
+    @Override
     public synchronized void clearTimeline(String by) {
         state.set(state.get().cleared(clock.instant(), by));
     }

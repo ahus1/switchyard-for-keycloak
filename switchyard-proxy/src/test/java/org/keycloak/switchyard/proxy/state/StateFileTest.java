@@ -37,7 +37,7 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 
 /**
  * Starts the Quarkus application with the state file enabled in a directory that an earlier start left behind (R-PRX-28, R-PRX-31, R-PRX-32).
- * The profile seeds the directory through a {@link FileStateStore}, as an earlier run of the proxy does, so the new application must keep that mode
+ * The profile seeds the directory with a format 2 file, as an earlier release leaves it, so the new application must migrate it and keep that mode
  * and not take {@code switchyard.initial-mode}; the test then shows that a cutover is persisted and a failed write answers {@code 503}.
  */
 @QuarkusTest
@@ -53,8 +53,11 @@ class StateFileTest {
         public Map<String, String> getConfigOverrides() {
             try {
                 deleteDirectory();
-                var earlier = FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC());
-                earlier.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "cutover");
+                // A format 2 file, as the release before this one left it: the application must migrate it
+                Files.createDirectories(DIRECTORY);
+                Files.writeString(DIRECTORY.resolve("switchyard-state.json"),
+                        "{\"formatVersion\":2,\"mode\":\"DRAINING_TO_GREEN\",\"capture\":null,\"changedAt\":\"2026-01-02T03:04:05Z\",\"changedBy\":\"cutover\","
+                                + "\"running\":false,\"route\":\"proxy\",\"timeline\":{\"entries\":[],\"dropped\":0}}");
             } catch (java.io.IOException e) {
                 throw new IllegalStateException(e);
             }
@@ -114,10 +117,12 @@ class StateFileTest {
         return Mode.valueOf(new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).get("mode").asText());
     }
 
-    // D-199
+    // D-199, D-312
     @Test
     void keepsRunningTrueInTheStateFileWhileTheProxyRuns() throws Exception {
-        assertTrue(new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).path("running").asBoolean());
+        var json = new ObjectMapper().readTree(DIRECTORY.resolve("switchyard-state.json").toFile());
+        assertTrue(json.path("running").asBoolean());
+        assertEquals(3, json.path("formatVersion").asInt(), "the format 2 file is migrated at the start");
     }
 
     @Test
@@ -140,6 +145,20 @@ class StateFileTest {
         await("the closing step to switch").pollInterval(Duration.ofMillis(5)).until(() -> state.current().mode() == Mode.GREEN);
         assertEquals(Mode.GREEN, modeInFile());
         assertEquals("cutover", state.current().changedBy());
+    }
+
+    // D-312
+    @Test
+    void startsWithEmptyControllerStateAndPersistsChangesToItBeforeItActs() throws Exception {
+        var mapper = new ObjectMapper();
+        assertEquals(ControllerState.EMPTY, state.current().controller());
+
+        var member = new ControllerState.Member("pod-1", "incarnation-1", 1, ControllerState.MemberState.ACTIVE, java.util.List.of());
+        var next = new ControllerState(1, null, null, 1, 0, Map.of("pod-1", member));
+        assertTrue(state.compareAndSetController(ControllerState.EMPTY, next));
+        assertEquals(next, state.current().controller());
+        assertEquals(3, mapper.readTree(DIRECTORY.resolve("switchyard-state.json").toFile()).get("formatVersion").asInt());
+        assertEquals(next, FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC()).current().controller());
     }
 
     // R-STA-17
