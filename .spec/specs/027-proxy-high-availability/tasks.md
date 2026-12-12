@@ -18,6 +18,7 @@ Operator-visible changes update the next release notes in the same commit, and t
 ## Handover
 
 The spec, plan, task list, T-329 requirement revision and hold revision are accepted.
+The closing-wait spec, plan and task revisions are accepted.
 The earlier decisions in `CA-28` are folded into the constitution.
 T-330 persists controller coordination state in format 3 and reads earlier formats.
 T-331 orders membership and confirmed fencing behind the state seam.
@@ -29,7 +30,8 @@ T-336 prepares the distributed capture freeze and pending capture orchestration.
 T-337 prepares controller cutover and return coordination; T-339 activates its closing and return seams and the capture orchestration.
 T-338 prepares status and metrics for both roles.
 T-339 activates both roles, their listeners and counter reporting; the migrated `FreezeIT` runs with the split environment in T-340.
-Next: T-340, point the extension and the shared test environment at the controller.
+Next: finish T-340, pointing the extension and the shared test environment at the controller.
+T-347 then bounds the closing wait and closes the direct-route handover gap before the examples and multi-proxy tests.
 
 ## Phase A: complete the specification
 
@@ -126,15 +128,25 @@ The phase ends with the existing default verify still green.
   Done when: extension `ConfigTest`, `NodeDepartureIT`, the existing capture and direct-route tests, the migrated `FreezeIT`, and `SandboxIT` pass with real Keycloak; the old option is diagnosed.
   Prerequisites: T-339.
 
+- [ ] **T-347 Closing waits are bounded and direct handover stays protected.**
+  Use the controller's existing `switchyard.hold.timeout` to bound the wait for reported nonzero in-flight counts from the persisted drain deadline, without treating a missing closing acknowledgement or sample as zero.
+  Keep the readiness, queue and membership barriers, including for a forced switch, and log the last reported nonzero counts and late-write risk when the bound is used.
+  Carry delivery-before-answer across the mode change into direct-route handover without a gap, also under concurrent ingestion, and retain the existing forward timeout and failed-state-write behavior.
+  Update the operator-visible option, cutover guidance, architecture, reference, release notes and limitations for the bounded wait, its warning, independent proxy and controller settings, and possible late writes; leave capability folding to T-346.
+  Done when: `CutoverRunTest` covers early zero, the timeout boundary, a non-default timeout, missing and stale samples, a fenced or joining member, deadline moves, restart, forced and ordinary switches, readiness, queue checks, warning context and failed state writes.
+  `IngestionTest` and `RouteHandoverTest` deterministically cover concurrent ingestion at the transition, continuous synchronous forwarding and its timeout through direct-route handover, and configuration tests cover the controller's option.
+  Prerequisites: T-340 and approval of this task revision.
+
 - [ ] **T-341 The examples deploy both roles.**
   Update the distribution, Docker image context, Compose and Kubernetes examples, smoke scripts and CI for separate proxies and one controller.
   Kubernetes supplies Pod UID, uses a `Recreate` controller with `ReadWriteOnce` state storage, and exposes the whole controller port only through an internal Service and protected internal ingress; document port-forwarding and fencing.
   Done when: the image and ZIP contain the renamed JAR, and `dev/ci.sh compose kubernetes` and the role listener tests pass.
-  Prerequisites: T-340.
+  Prerequisites: T-347.
 
 - [ ] **T-342 Multiple proxies survive and recover.**
   Add `ProxyHaIT` with real `BLUE` and `GREEN`, one controller and two independently addressable public proxies.
   Exercise freeze and rule propagation, switch and rollback, an isolated proxy, its return barrier and fence, controller outage and restart, local drain expiry, hold bypass and recovery, lost queue and absent state.
+  Exercise the bounded closing wait with a live proxy reporting an in-flight request, and the missing-proxy acknowledgement barrier.
   Keep the environment-owning test in the `extended` profile and out of the default run.
   Done when: `ProxyHaIT` passes in `./mvnw -B verify -Pextended`, using bounded observable waits and cleanup; the normal shared environment remains green.
   Prerequisites: T-341.
