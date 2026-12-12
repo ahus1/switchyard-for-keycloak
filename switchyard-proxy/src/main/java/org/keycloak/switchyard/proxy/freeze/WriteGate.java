@@ -30,6 +30,7 @@ import org.keycloak.switchyard.proxy.common.KeycloakPath;
 import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
+import org.keycloak.switchyard.proxy.state.ProxySnapshot;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
@@ -70,6 +71,7 @@ public class WriteGate {
     /** Fails the start when the refusal message is blank (R-CFG-14). */
     void validate(@Observes StartupEvent event) {
         validateMessage(config.freeze().message());
+        operatorRules.installed().onReplaced(this::resetLogs);
     }
 
     static void validateMessage(String message) {
@@ -121,6 +123,21 @@ public class WriteGate {
      * The capture state is read once (D-193).
      */
     public Future<Refusal> check(ProxyContext context) {
+        StateStore.State state = modes.current();
+        boolean recording = state.capture() == CaptureState.RECORDING || !state.captureDecided();
+        return check(context, recording, operatorRules.rules().orElse(null));
+    }
+
+    /** Checks with the freeze and rules of one controller snapshot; the split role wires this in T-339. */
+    public Future<Refusal> check(ProxyContext context, ProxySnapshot snapshot) {
+        if (snapshot.rules() != null && snapshot.installedRules() == null) {
+            throw new IllegalArgumentException("snapshot rules have not been validated");
+        }
+        WriteRules rules = snapshot.installedRules() == null ? null : (WriteRules) snapshot.installedRules();
+        return check(context, snapshot.frozen(), rules);
+    }
+
+    private Future<Refusal> check(ProxyContext context, boolean recording, WriteRules rules) {
         ProxyRequest request = context.request();
         String method = request.getMethod().name();
         if (!WriteRules.WRITE_METHODS.contains(method)) {
@@ -138,14 +155,11 @@ public class WriteGate {
         if (forms.isEmpty()) {
             return Future.succeededFuture();
         }
-        StateStore.State state = modes.current();
-        // without a state file, the freeze holds until the first round of reports has told whether a cluster records (R-PRX-100)
-        boolean recording = state.capture() == CaptureState.RECORDING || !state.captureDecided();
         WriteRules.Rule frozen = null;
         WriteRules.Rule membersCandidate = null;
         String unknown = null;
         for (List<String> form : forms) {
-            Optional<WriteRules.Rule> match = match(method, form);
+            Optional<WriteRules.Rule> match = match(method, form, rules);
             if (match.isEmpty()) {
                 unknown = unknown == null ? key(method, form) : unknown;
             } else if (match.get().category() == WriteRules.Category.FROZEN) {
@@ -267,8 +281,8 @@ public class WriteGate {
         return unknown != null ? new Classification(Classification.Kind.UNKNOWN, null, unknown) : Classification.OPEN;
     }
 
-    private Optional<WriteRules.Rule> match(String method, List<String> form) {
-        Optional<WriteRules.Rule> operator = operatorRules.rules().flatMap(rules -> rules.match(method, form));
+    private static Optional<WriteRules.Rule> match(String method, List<String> form, WriteRules rules) {
+        Optional<WriteRules.Rule> operator = rules == null ? Optional.empty() : rules.match(method, form);
         return operator.isPresent() ? operator : WriteRules.builtin().match(method, form);
     }
 

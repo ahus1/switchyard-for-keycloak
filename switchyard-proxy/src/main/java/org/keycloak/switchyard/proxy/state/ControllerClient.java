@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -111,6 +112,8 @@ public final class ControllerClient {
     private final DoubleSupplier jitter;
     private final Timing timing;
     private final Function<ProxySnapshot, Map<String, Long>> inFlight;
+    private final Function<ProxySnapshot, ProxySnapshot> prepareSnapshot;
+    private final BiConsumer<ProxySnapshot, ProxySnapshot> afterPublish;
 
     private final ArrayDeque<Runnable> queue = new ArrayDeque<>();
     private boolean running;
@@ -141,6 +144,19 @@ public final class ControllerClient {
      */
     public ControllerClient(String instanceId, String incarnationId, String ownVersion, Transport transport, Scheduler scheduler, LongSupplier nanoTime,
             DoubleSupplier jitter, Timing timing, Function<ProxySnapshot, Map<String, Long>> inFlight) {
+        this(instanceId, incarnationId, ownVersion, transport, scheduler, nanoTime, jitter, timing, inFlight, snapshot -> {
+            if (snapshot.rules() != null || snapshot.rulesHash() != null) {
+                throw new IllegalStateException("no rules validator");
+            }
+            return snapshot;
+        }, (old, next) -> {
+        });
+    }
+
+    /** The preparer validates and attaches the parsed rules; the publication hook resets warning throttles for a reload. */
+    public ControllerClient(String instanceId, String incarnationId, String ownVersion, Transport transport, Scheduler scheduler, LongSupplier nanoTime,
+            DoubleSupplier jitter, Timing timing, Function<ProxySnapshot, Map<String, Long>> inFlight,
+            Function<ProxySnapshot, ProxySnapshot> prepareSnapshot, BiConsumer<ProxySnapshot, ProxySnapshot> afterPublish) {
         this.instanceId = Objects.requireNonNull(instanceId);
         this.incarnationId = Objects.requireNonNull(incarnationId);
         this.ownVersion = Objects.requireNonNull(ownVersion);
@@ -150,6 +166,8 @@ public final class ControllerClient {
         this.jitter = Objects.requireNonNull(jitter);
         this.timing = Objects.requireNonNull(timing);
         this.inFlight = Objects.requireNonNull(inFlight);
+        this.prepareSnapshot = Objects.requireNonNull(prepareSnapshot);
+        this.afterPublish = Objects.requireNonNull(afterPublish);
     }
 
     /** The latest applied snapshot, or {@code null} until the first configuration has been applied. */
@@ -554,7 +572,14 @@ public final class ControllerClient {
         if (next == null) {
             return failed(Phase.POLL);
         }
+        next = Objects.requireNonNull(prepareSnapshot.apply(next));
+        if ((next.rules() == null) != (next.rulesHash() == null)
+                || (next.rules() != null && next.installedRules() == null)) {
+            return failed(Phase.POLL);
+        }
+        ProxySnapshot previous = snapshot;
         snapshot = next;
+        afterPublish.accept(previous, next);
         connected = true;
         failures = 0;
         resets = 0;
@@ -593,8 +618,16 @@ public final class ControllerClient {
         } else if (!drain.isMissingNode() && !drain.isNull()) {
             return null;
         }
+        JsonNode hash = body.path("rulesHash");
+        JsonNode rules = body.path("rules");
+        JsonNode revision = body.path("rulesRevision");
+        if ((!hash.isMissingNode() && !hash.isNull() && !hash.isTextual())
+                || (!rules.isMissingNode() && !rules.isNull() && !rules.isTextual())
+                || (!revision.isMissingNode() && (!revision.isIntegralNumber() || !revision.canConvertToLong() || revision.asLong() < 0))) {
+            return null;
+        }
         return new ProxySnapshot(version, controllerVersion, mode, body.get("closing").asBoolean(), capture, body.get("frozen").asBoolean(),
-                text(body.path("rulesHash")), text(body.path("rules")), false, deadline);
+                text(hash), text(rules), false, deadline, null, revision.isMissingNode() ? 0 : revision.asLong());
     }
 
     private static String text(JsonNode node) {

@@ -58,6 +58,7 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.common.Tracing;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
+import org.keycloak.switchyard.proxy.freeze.RulesFile;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
 import org.keycloak.switchyard.proxy.freeze.WriteStats;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
@@ -1315,10 +1316,10 @@ public class ManagementRoutes {
 
     private void reloadRules(RoutingContext ctx) {
         String caller = caller(ctx);
-        OperatorRules.Reload reload;
+        RulesFile.Reload reload;
         try {
             reload = operatorRules.reload();
-        } catch (OperatorRules.NotSetException e) {
+        } catch (RulesFile.NotSetException e) {
             LOG.warnf("Rules reload by %s refused: %s", caller, e.getMessage());
             refuse(ctx, 409, StatusCode.RULES_FILE_NOT_SET, "the option switchyard.rules-file is not set, so the proxy has no rules file to read",
                     "set the option to the rules file and restart the proxy once, then reload after each edit of the file");
