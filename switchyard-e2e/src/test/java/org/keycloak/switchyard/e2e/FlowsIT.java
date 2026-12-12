@@ -225,25 +225,29 @@ class FlowsIT {
         Thread.sleep(1100); // the session's last refresh is in seconds, so the apply must change it
 
         proxy.cutover("GREEN", Duration.ofMinutes(10));
-        JsonNode before = proxy.status().get("targets").get("GREEN");
-        CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
-                "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
         try {
-            String refreshToken = browser(blue).refresh(tokens.get("refresh_token").asText(), clientSecret).get("refresh_token").asText();
-            JsonNode refreshed = new Browser(environment.publicUrl(), environment.publicUrl()).refresh(refreshToken, clientSecret);
-            assertNotNull(refreshed.get("access_token"));
+            proxy.awaitMode("DRAINING_TO_GREEN");
+            JsonNode before = proxy.status().get("targets").get("GREEN");
+            CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
+                    "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
+            try {
+                String refreshToken = browser(blue).refresh(tokens.get("refresh_token").asText(), clientSecret).get("refresh_token").asText();
+                JsonNode refreshed = new Browser(environment.publicUrl(), environment.publicUrl()).refresh(refreshToken, clientSecret);
+                assertNotNull(refreshed.get("access_token"));
+            } finally {
+                lock.join();
+                awaitDelivered();
+            }
+            Await.until(Duration.ofSeconds(15), "the proxy reports the held request",
+                    () -> proxy.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
+            JsonNode after = proxy.status().get("targets").get("GREEN");
+            assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
+            assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");
+            assertEquals(before.get("holdOverflows").asLong(), after.get("holdOverflows").asLong(), "overflowed holds");
+            assertEquals(before.get("failed").asLong(), after.get("failed").asLong(), "failed batches");
         } finally {
-            lock.join();
-            awaitDelivered();
             proxy.cutover("BLUE");
         }
-        Await.until(Duration.ofSeconds(15), "the proxy reports the held request",
-                () -> proxy.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
-        JsonNode after = proxy.status().get("targets").get("GREEN");
-        assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
-        assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");
-        assertEquals(before.get("holdOverflows").asLong(), after.get("holdOverflows").asLong(), "overflowed holds");
-        assertEquals(before.get("failed").asLong(), after.get("failed").asLong(), "failed batches");
     }
 
     /** Step 6: a logout on {@code BLUE} that races a refresh of the same session on {@code GREEN} while draining (R-PRX-24 … R-PRX-27). */
