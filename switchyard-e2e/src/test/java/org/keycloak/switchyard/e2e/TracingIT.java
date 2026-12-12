@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.e2e.Jaeger.tag;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.TIMEOUT;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.awaitDelivered;
 import static org.keycloak.switchyard.e2e.SharedEnvironment.createUser;
+import static org.keycloak.switchyard.e2e.SharedEnvironment.holdInDatabase;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -62,8 +66,8 @@ class TracingIT {
         assertTrue(trace.isAncestor(dispatch, hops.get("switchyard ingest")), "dispatch → ingest");
         assertTrue(trace.isAncestor(hops.get("switchyard ingest"), hops.get("switchyard deliver")), "ingest → deliver");
         assertTrue(trace.isAncestor(hops.get("switchyard deliver"), hops.get("switchyard apply")), "deliver → apply");
-        assertEquals("switchyard-proxy", trace.service(hops.get("switchyard ingest")));
-        assertEquals("switchyard-proxy", trace.service(hops.get("switchyard deliver")));
+        assertEquals("switchyard-controller", trace.service(hops.get("switchyard ingest")));
+        assertEquals("switchyard-controller", trace.service(hops.get("switchyard deliver")));
         assertEquals("keycloak-green", trace.service(hops.get("switchyard apply")));
 
         String batchId = tag(dispatch, "switchyard.batch.id");
@@ -97,6 +101,56 @@ class TracingIT {
                 assertFalse(value.contains(user.id()) || value.contains(sid), span.get("operationName").asText() + " " + tag);
             }
         }
+    }
+
+    /** A public proxy holds a refresh while a queued batch names its session, and records the hold as a child of the request's span (R-TRC-8). */
+    @Test
+    void heldRequestIsTracedAsAChildOfThePublicRequest() {
+        ProxyNode proxy = environment.proxy();
+        KeycloakNode blue = environment.blueNode();
+        String clientSecret = environment.secrets().clientSecret();
+        TestUser user = createUser(blue);
+        JsonNode tokens = new Browser(environment.publicUrl(), blue.baseUrl()).login(user.username(), user.password(), clientSecret);
+        long loginSecond = System.currentTimeMillis() / 1000;
+        String sid = Browser.claims(tokens.get("refresh_token").asText()).get("sid").asText();
+        awaitDelivered();
+        Await.until(TIMEOUT, "the second after login", () -> System.currentTimeMillis() / 1000 > loginSecond);
+
+        proxy.cutover("GREEN", Duration.ofMinutes(10));
+        long startMicros = System.currentTimeMillis() * 1000;
+        CompletableFuture<String> lock = holdInDatabase(environment::queryGreenDatabase,
+                "SELECT 1 FROM offline_user_session WHERE user_session_id = '" + sid + "' FOR UPDATE", "1.5");
+        try {
+            String refreshToken = new Browser(environment.publicUrl(), blue.baseUrl())
+                    .refresh(tokens.get("refresh_token").asText(), clientSecret).get("refresh_token").asText();
+            assertNotNull(new Browser(environment.publicUrl(), environment.publicUrl()).refresh(refreshToken, clientSecret).get("access_token"));
+        } finally {
+            lock.join();
+            awaitDelivered();
+            proxy.cutover("BLUE");
+        }
+
+        Jaeger jaeger = new Jaeger(environment);
+        AtomicReference<Trace> found = new AtomicReference<>();
+        Await.until(TIMEOUT, "the hold's trace in Jaeger", () -> {
+            for (Trace candidate : jaeger.traces("switchyard-proxy", "switchyard hold", startMicros)) {
+                Trace trace = jaeger.trace(candidate.id());
+                if (trace.first("switchyard hold") != null) {
+                    found.set(trace);
+                    return true;
+                }
+            }
+            return false;
+        });
+        Trace trace = found.get();
+        JsonNode hold = trace.single("switchyard hold");
+        assertEquals("switchyard-proxy", trace.service(hold));
+        JsonNode request = trace.parent(hold);
+        assertNotNull(request, "the hold is a child of the public request's span");
+        assertEquals("switchyard-proxy", trace.service(request));
+        assertEquals("GREEN", tag(hold, "switchyard.target"));
+        assertEquals("released", tag(hold, "switchyard.outcome"));
+        assertNotNull(tag(hold, "switchyard.hold.keys"));
     }
 
     /** Waits until Jaeger has the login's trace with all its hops, as the services export in batches. */

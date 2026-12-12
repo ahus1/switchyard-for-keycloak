@@ -34,7 +34,8 @@ T-340 points the extension and the shared test environment at the controller.
 T-347 bounds the closing wait and closes the direct-route handover gap.
 T-341 updates the distribution and deployment examples for both roles.
 T-342 exercises multiple proxies and controller recovery with real Keycloak.
-Next: T-343 updates metrics and traces for both roles.
+T-343 updates metrics and traces for both roles.
+Next: T-344 updates the operator and architecture guidance and verifies the feature.
 
 ## Phase A: complete the specification
 
@@ -154,7 +155,7 @@ The phase ends with the existing default verify still green.
   Done when: `ProxyHaIT` passes in `./mvnw -B verify -Pextended`, using bounded observable waits and cleanup; the normal shared environment remains green.
   Prerequisites: T-341.
 
-- [ ] **T-343 Metrics and traces follow the roles.**
+- [x] **T-343 Metrics and traces follow the roles.**
   Update the role-specific metric and span names, Grafana dashboard, example alerts and Prometheus fixtures; keep extension capture and outbox metrics available on Keycloak.
   Done when: `MetricsIT`, `TracingIT` and `dev/promtool.sh` pass with both roles, and the dashboard handles absent controller and proxy series.
   Prerequisites: T-342.

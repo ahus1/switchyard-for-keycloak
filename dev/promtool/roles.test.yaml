@@ -1,0 +1,105 @@
+# Fixtures for the role alerts and the role panels of the example rules and dashboard (R-MET-33 to R-MET-35).
+# dev/promtool.sh runs them with the Prometheus image of the end-to-end environment.
+rule_files:
+  - ../../examples/metrics/prometheus/switchyard-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Two public proxies, one isolated, and a controller that counts one proxy without contact.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_proxy_isolated{job="switchyard-proxy", instance="proxy-1:9000"}'
+        values: "0x10"
+      - series: 'switchyard_proxy_isolated{job="switchyard-proxy", instance="proxy-2:9000"}'
+        values: "0x2 1x8"
+      - series: 'switchyard_controller_proxies_disconnected{job="switchyard-controller", instance="controller:9000"}'
+        values: "0x2 1x8"
+      - series: 'process_uptime_seconds{job="switchyard-controller", instance="controller:9000"}'
+        values: "10 70 130 190 250 310 370 430 490 550 610"
+      - series: 'process_uptime_seconds{job="switchyard-proxy", instance="proxy-1:9000"}'
+        values: "100000x10"
+      - series: 'process_uptime_seconds{job="switchyard-proxy", instance="proxy-2:9000"}'
+        values: "10 70 130 190 250 310 370 430 490 550 610"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SwitchyardProxyIsolated
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: SwitchyardProxyIsolated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: proxy-2:9000
+            exp_annotations:
+              summary: "The public proxy proxy-2:9000 has lost the controller"
+              description: "The proxy keeps serving with its last applied state, so it may route to the wrong cluster after a switch. Check the controller and the network between them; the controller's status shows whether it still sees the proxy."
+      - eval_time: 6m
+        alertname: SwitchyardProxiesWithoutContact
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SwitchyardProxiesWithoutContact
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: switchyard-controller
+              instance: controller:9000
+            exp_annotations:
+              summary: "The controller has lost contact with 1 public proxies"
+              description: "Losing contact does not mean that a proxy is gone, and a switch waits for it, also with force. Restore its connection, or first make sure it cannot serve or resume serving, for example by powering off or isolating its node, and only then use its identity from the controller's status to report it as fenced."
+      - eval_time: 1m
+        alertname: SwitchyardControllerRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              job: switchyard-controller
+              instance: controller:9000
+            exp_annotations:
+              summary: "The controller restarted 1m 10s ago"
+              description: "A restart loses the queue. Check that the clusters still match, and resync if batches were queued."
+      - eval_time: 1m
+        alertname: SwitchyardProxyRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              job: switchyard-proxy
+              instance: proxy-2:9000
+            exp_annotations:
+              summary: "The public proxy proxy-2:9000 restarted 1m 10s ago"
+              description: "A public proxy has no replication queue to lose, but requests in flight at the restart may have failed. It serves again once it has applied the controller's state."
+      - eval_time: 9m
+        alertname: SwitchyardControllerRestarted
+        exp_alerts: []
+
+  # Absent controller or proxy series: no alert fires, and the dashboard's expressions return no sample, not zero.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_proxy_applied_mode{job="switchyard-proxy", instance="proxy-1:9000", state="BLUE"}'
+        values: "1x10"
+      - series: 'switchyard_proxy_applied_mode{job="switchyard-proxy", instance="proxy-1:9000", state="GREEN"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SwitchyardProxyIsolated
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: SwitchyardProxiesWithoutContact
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: SwitchyardDrainingTooLong
+        exp_alerts: []
+    promql_expr_test:
+      - expr: switchyard_proxy_applied_mode == 1
+        eval_time: 5m
+        exp_samples:
+          - labels: 'switchyard_proxy_applied_mode{job="switchyard-proxy", instance="proxy-1:9000", state="BLUE"}'
+            value: 1
+      - expr: switchyard_mode == 1
+        eval_time: 5m
+        exp_samples: []
+      - expr: switchyard_controller_proxies_disconnected
+        eval_time: 5m
+        exp_samples: []
+      - expr: sum(switchyard_proxy_isolated)
+        eval_time: 5m
+        exp_samples: []

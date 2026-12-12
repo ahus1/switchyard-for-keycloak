@@ -10,5 +10,7 @@ image=$(sed -n 's|.*<prometheus.image>\(.*\)</prometheus.image>.*|\1|p' pom.xml)
 engine=${CONTAINER_ENGINE:-docker}
 
 "$engine" run --rm --user "$(id -u)" --security-opt label=disable --entrypoint promtool -v "$PWD:/work:ro" -w /work "$image" check rules examples/metrics/prometheus/switchyard-rules.yaml
-"$engine" run --rm --user "$(id -u)" --security-opt label=disable --entrypoint promtool -v "$PWD:/work:ro" -w /work "$image" test rules dev/promtool/outbox.test.yaml
+for fixture in dev/promtool/*.test.yaml; do
+  "$engine" run --rm --user "$(id -u)" --security-opt label=disable --entrypoint promtool -v "$PWD:/work:ro" -w /work "$image" test rules "$fixture"
+done
 node -e 'JSON.parse(require("fs").readFileSync("examples/metrics/grafana/switchyard.json", "utf8"))'
