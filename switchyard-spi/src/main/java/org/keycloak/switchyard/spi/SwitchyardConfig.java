@@ -22,7 +22,7 @@ import org.keycloak.switchyard.common.ClusterName;
 /**
  * The SPI options {@code --spi-events-listener--switchyard--*} (R-CFG-3).
  */
-public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
+public record SwitchyardConfig(ClusterName cluster, URI controllerUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
         Duration captureRefreshInterval, SecretKey encryptionKey, Duration outboxSendTimeout, Duration outboxMaxRetryTime, URI peerUrl,
         Duration directApplyWindow) {
 
@@ -37,6 +37,7 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
     static final int MIN_SECRET_BYTES = 32;
     private static final String OPT_CLUSTER = "cluster";
     private static final String OPT_PROXY_URL = "proxy-url";
+    private static final String OPT_CONTROLLER_URL = "controller-url";
     private static final String OPT_SECRET = "secret";
     private static final String OPT_ENCRYPTION_KEY = "encryption-key";
     private static final String OPT_DISPATCH_TIMEOUT = "dispatch-timeout";
@@ -47,22 +48,23 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
     private static final String OPT_PEER_URL = "peer-url";
     private static final String OPT_DIRECT_APPLY_WINDOW = "direct-apply-window";
     /** The option names without the prefix, as the reference page lists them. */
-    static final List<String> OPTIONS = List.of(OPT_CLUSTER, OPT_PROXY_URL, OPT_SECRET, OPT_ENCRYPTION_KEY, OPT_DISPATCH_TIMEOUT, OPT_RESYNC_MAX_ENTRIES, OPT_CAPTURE_REFRESH_INTERVAL,
+    static final List<String> OPTIONS = List.of(OPT_CLUSTER, OPT_CONTROLLER_URL, OPT_SECRET, OPT_ENCRYPTION_KEY, OPT_DISPATCH_TIMEOUT, OPT_RESYNC_MAX_ENTRIES, OPT_CAPTURE_REFRESH_INTERVAL,
             OPT_OUTBOX_SEND_TIMEOUT, OPT_OUTBOX_MAX_RETRY_TIME, OPT_PEER_URL, OPT_DIRECT_APPLY_WINDOW);
     /** Options that a release removed, with what replaces them (R-CFG-10). */
     static final Map<String, String> REMOVED = Map.of(
-            "ingestion-url", "use " + OPTION_PREFIX + OPT_PROXY_URL + " with the base URL of the proxy's management interface, such as https://proxy:9000",
+            "ingestion-url", "use " + OPTION_PREFIX + OPT_CONTROLLER_URL + " with the base URL of the controller's regular interface, such as https://controller:8080",
+            OPT_PROXY_URL, "use " + OPTION_PREFIX + OPT_CONTROLLER_URL + " instead",
             "default-capture-state", "a new installation sleeps, and the proxy sets the capture state");
     private static final String PROPERTY_PREFIX = "kc.spi-events-listener--switchyard--";
     private static final String LEGACY_PROPERTY_PREFIX = "kc.spi-events-listener-switchyard-";
-    /** The path of the proxy's ingestion endpoint, below {@code proxy-url}. */
+    /** The path of the controller's ingestion endpoint, below {@code controller-url}. */
     static final String EVENTS_PATH = "/q/switchyard/events";
 
     private static final Logger LOG = Logger.getLogger(SwitchyardConfig.class);
 
-    public SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
+    public SwitchyardConfig(ClusterName cluster, URI controllerUrl, String secret, Duration dispatchTimeout, int resyncMaxEntries,
             Duration captureRefreshInterval, SecretKey encryptionKey, Duration outboxSendTimeout, Duration outboxMaxRetryTime) {
-        this(cluster, proxyUrl, secret, dispatchTimeout, resyncMaxEntries, captureRefreshInterval, encryptionKey, outboxSendTimeout,
+        this(cluster, controllerUrl, secret, dispatchTimeout, resyncMaxEntries, captureRefreshInterval, encryptionKey, outboxSendTimeout,
                 outboxMaxRetryTime, null, DEFAULT_DIRECT_APPLY_WINDOW);
     }
 
@@ -83,7 +85,9 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
             if (name == null || OPTIONS.contains(name)) {
                 return;
             }
-            if (REMOVED.containsKey(name)) {
+            if (OPT_PROXY_URL.equals(name)) {
+                warnings.add("The option " + OPTION_PREFIX + name + " was removed; " + REMOVED.get(name));
+            } else if (REMOVED.containsKey(name)) {
                 warnings.add("The option " + OPTION_PREFIX + name + " was removed and Switchyard ignores it; " + REMOVED.get(name));
             } else {
                 warnings.add("Switchyard ignores the unknown option " + OPTION_PREFIX + name + "; did you mean " + OPTION_PREFIX + closest(name) + "?");
@@ -116,9 +120,9 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
         return previous[b.length()];
     }
 
-    /** The proxy's ingestion endpoint. */
+    /** The controller's ingestion endpoint. */
     public URI eventsUrl() {
-        return URI.create(proxyUrl.toString().replaceAll("/+$", "") + EVENTS_PATH);
+        return URI.create(controllerUrl.toString().replaceAll("/+$", "") + EVENTS_PATH);
     }
 
     /**
@@ -126,15 +130,20 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
      * or one {@code ERROR} if the encryption key is missing or is not a base64-encoded 256-bit key (R-CFG-8).
      */
     static Optional<SwitchyardConfig> read(UnaryOperator<String> options) {
+        if (options.apply(OPT_PROXY_URL) != null) {
+            LOG.errorf("Switchyard is not configured, so it captures nothing and rejects every apply request. The option %s was removed; use %s instead",
+                    OPTION_PREFIX + OPT_PROXY_URL, OPTION_PREFIX + OPT_CONTROLLER_URL);
+            return Optional.empty();
+        }
         String cluster = blankToNull(options.apply(OPT_CLUSTER));
-        String proxyUrl = blankToNull(options.apply(OPT_PROXY_URL));
+        String controllerUrl = blankToNull(options.apply(OPT_CONTROLLER_URL));
         String secret = blankToNull(options.apply(OPT_SECRET));
         List<String> missing = new ArrayList<>();
         if (cluster == null) {
             missing.add(OPTION_PREFIX + OPT_CLUSTER);
         }
-        if (proxyUrl == null) {
-            missing.add(OPTION_PREFIX + OPT_PROXY_URL);
+        if (controllerUrl == null) {
+            missing.add(OPTION_PREFIX + OPT_CONTROLLER_URL);
         }
         if (secret == null) {
             missing.add(OPTION_PREFIX + OPT_SECRET);
@@ -151,14 +160,14 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
         if (secret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
             throw new IllegalArgumentException(OPTION_PREFIX + OPT_SECRET + " must be at least " + MIN_SECRET_BYTES + " bytes in UTF-8");
         }
-        URI proxy = URI.create(proxyUrl);
-        if (proxy.getHost() == null || (proxy.getPath() != null && !proxy.getPath().matches("/*")) || proxy.getQuery() != null) {
-            throw new IllegalArgumentException(OPTION_PREFIX + OPT_PROXY_URL
-                    + " must be the base URL of the proxy's management interface without a path, such as https://proxy:9000: " + proxyUrl);
+        URI controller = URI.create(controllerUrl);
+        if (controller.getHost() == null || (controller.getPath() != null && !controller.getPath().matches("/*")) || controller.getQuery() != null) {
+            throw new IllegalArgumentException(OPTION_PREFIX + OPT_CONTROLLER_URL
+                    + " must be the base URL of the controller's regular interface without a path, such as https://controller:8080: " + controllerUrl);
         }
-        if ("http".equalsIgnoreCase(proxy.getScheme())) {
+        if ("http".equalsIgnoreCase(controller.getScheme())) {
             LOG.warnf("The option %s uses http, so the shared secret crosses the network in clear text; use https outside a test environment",
-                    OPTION_PREFIX + OPT_PROXY_URL);
+                    OPTION_PREFIX + OPT_CONTROLLER_URL);
         }
         String timeout = blankToNull(options.apply(OPT_DISPATCH_TIMEOUT));
         String maxEntries = blankToNull(options.apply(OPT_RESYNC_MAX_ENTRIES));
@@ -167,7 +176,7 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
         String maxRetryTime = blankToNull(options.apply(OPT_OUTBOX_MAX_RETRY_TIME));
         String peer = blankToNull(options.apply(OPT_PEER_URL));
         String applyWindow = blankToNull(options.apply(OPT_DIRECT_APPLY_WINDOW));
-        return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), proxy, secret,
+        return Optional.of(new SwitchyardConfig(ClusterName.valueOf(cluster.toUpperCase(Locale.ROOT)), controller, secret,
                 timeout == null ? DEFAULT_DISPATCH_TIMEOUT : parseDuration(timeout),
                 maxEntries == null ? DEFAULT_RESYNC_MAX_ENTRIES : positive(OPT_RESYNC_MAX_ENTRIES, maxEntries),
                 refresh == null ? DEFAULT_CAPTURE_REFRESH_INTERVAL : positive(OPT_CAPTURE_REFRESH_INTERVAL, parseDuration(refresh)), encryptionKey,
@@ -247,7 +256,7 @@ public record SwitchyardConfig(ClusterName cluster, URI proxyUrl, String secret,
 
     @Override
     public String toString() {
-        return "SwitchyardConfig[cluster=" + cluster + ", proxyUrl=" + proxyUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries
+        return "SwitchyardConfig[cluster=" + cluster + ", controllerUrl=" + controllerUrl + ", dispatchTimeout=" + dispatchTimeout + ", resyncMaxEntries=" + resyncMaxEntries
                 + ", captureRefreshInterval=" + captureRefreshInterval + ", outboxSendTimeout=" + outboxSendTimeout + ", outboxMaxRetryTime=" + outboxMaxRetryTime
                 + ", peerUrl=" + peerUrl + ", directApplyWindow=" + directApplyWindow + ", keyId="
                 + (encryptionKey == null ? null : ItemCipher.keyId(encryptionKey)) + "]";

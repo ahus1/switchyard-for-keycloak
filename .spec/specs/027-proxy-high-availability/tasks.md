@@ -30,8 +30,8 @@ T-336 prepares the distributed capture freeze and pending capture orchestration.
 T-337 prepares controller cutover and return coordination; T-339 activates its closing and return seams and the capture orchestration.
 T-338 prepares status and metrics for both roles.
 T-339 activates both roles, their listeners and counter reporting; the migrated `FreezeIT` runs with the split environment in T-340.
-Next: finish T-340, pointing the extension and the shared test environment at the controller.
-T-347 then bounds the closing wait and closes the direct-route handover gap before the examples and multi-proxy tests.
+T-340 points the extension and the shared test environment at the controller.
+Next: T-347 bounds the closing wait and closes the direct-route handover gap before the examples and multi-proxy tests.
 
 ## Phase A: complete the specification
 
@@ -121,7 +121,7 @@ The phase ends with the existing default verify still green.
   `ProxyCountersTest`, `ProxyMembershipTest`, `ControllerClientTest`, `RoleRoutesTest`, `StatusTest`, `StatusWritesTest`, `StatusPageTest`, `StatusPageSecretTest` and `PreflightTest` cover maximum-sized escaped polls, the full bounded key set, sample ordering and replacement, restart, distinct recording-start times, availability and age, missing versus zero counts, schema-2 fields, per-proxy page totals and hold counts, privacy, and preflight warnings for active but not safely gone proxies.
   Prerequisites: T-338.
 
-- [ ] **T-340 The extension sends to the controller.**
+- [x] **T-340 The extension sends to the controller.**
   Replace `proxy-url` with `controller-url` in the extension's options, metadata, dispatch and node reports.
   An explicitly set old option, alone or with the new one, leaves the extension inactive without stopping Keycloak.
   Update the default test environment, sandbox and CI launchers to run one proxy and one controller with the required settings, so the existing end-to-end suite exercises the split.

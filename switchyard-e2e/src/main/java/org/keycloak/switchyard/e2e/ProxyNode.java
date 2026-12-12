@@ -28,16 +28,18 @@ public final class ProxyNode {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final GenericContainer<?> container;
+    private final GenericContainer<?> controller;
     private final String secret;
     private final String publicUrl;
     private final String managementUrl;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-    ProxyNode(GenericContainer<?> container, String secret) {
+    ProxyNode(GenericContainer<?> container, GenericContainer<?> controller, String secret) {
         this.container = container;
+        this.controller = controller;
         this.secret = secret;
         this.publicUrl = "http://" + container.getHost() + ":" + container.getMappedPort(8080);
-        this.managementUrl = "http://" + container.getHost() + ":" + container.getMappedPort(9000);
+        this.managementUrl = "http://" + controller.getHost() + ":" + controller.getMappedPort(8080);
     }
 
     /** The public listener as mapped to the test JVM; it is also the {@code --hostname} of both clusters. */
@@ -64,10 +66,17 @@ public final class ProxyNode {
         HttpResponse<String> response = send(authorized("/q/switchyard/capture")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}")));
-        if (response.statusCode() != 200) {
+        if (response.statusCode() != 200 && response.statusCode() != 202) {
             throw new IllegalStateException("Capture " + state + " returned " + response.statusCode() + ": " + response.body());
         }
-        return read(response.body());
+        Await.until(Duration.ofSeconds(60), "the proxies apply capture " + state, () -> {
+            JsonNode current = status();
+            boolean frozen = "RECORDING".equals(state);
+            return state.equals(current.path("capture").asText()) && activeProxies(current)
+                    && current.path("controller").path("proxies").valueStream().filter(p -> "ACTIVE".equals(p.path("state").asText()))
+                            .allMatch(p -> p.path("applied").path("frozen").asBoolean(!frozen) == frozen);
+        });
+        return response.statusCode() == 202 ? status() : read(response.body());
     }
 
     /** Sets the desired capture state and returns the response, also when the proxy refuses. */
@@ -143,25 +152,46 @@ public final class ProxyNode {
 
     /** Replaces the rules file in the container with {@code yaml} and reloads it through {@code POST /q/switchyard/rules/reload}; returns the answer. */
     public HttpResponse<String> replaceRules(String yaml) {
-        container.copyFileToContainer(Transferable.of(yaml.getBytes(StandardCharsets.UTF_8), 0666), RULES_FILE);
-        return send(authorized("/q/switchyard/rules/reload").POST(HttpRequest.BodyPublishers.noBody()));
+        controller.copyFileToContainer(Transferable.of(yaml.getBytes(StandardCharsets.UTF_8), 0666), RULES_FILE);
+        HttpResponse<String> response = send(authorized("/q/switchyard/rules/reload").POST(HttpRequest.BodyPublishers.noBody()));
+        if (response.statusCode() == 200) {
+            String hash = status().path("writes").path("rules").path("sha256").asText();
+            Await.until(Duration.ofSeconds(30), "the proxies apply the reloaded rules", () -> {
+                JsonNode current = status();
+                return activeProxies(current) && current.path("controller").path("proxies").valueStream().filter(p -> "ACTIVE".equals(p.path("state").asText()))
+                        .allMatch(p -> hash.equals(p.path("applied").path("rulesHash").asText()));
+            });
+        }
+        return response;
     }
 
-    /** Freezes the proxy with {@code docker pause}, so its ports accept connections but nothing answers. */
+    private static boolean activeProxies(JsonNode status) {
+        return status.path("controller").path("proxies").valueStream().anyMatch(p -> "ACTIVE".equals(p.path("state").asText()));
+    }
+
+    /** Pauses the controller, so its ports accept connections but nothing answers. */
     public void pause() {
-        DockerClientFactory.instance().client().pauseContainerCmd(container.getContainerId()).exec();
+        DockerClientFactory.instance().client().pauseContainerCmd(controller.getContainerId()).exec();
     }
 
     public void unpause() {
-        DockerClientFactory.instance().client().unpauseContainerCmd(container.getContainerId()).exec();
+        DockerClientFactory.instance().client().unpauseContainerCmd(controller.getContainerId()).exec();
     }
 
     GenericContainer<?> container() {
         return container;
     }
 
+    GenericContainer<?> controller() {
+        return controller;
+    }
+
     public String logs() {
-        return container.getLogs();
+        return container.getLogs() + controller.getLogs();
+    }
+
+    String controllerLogs() {
+        return controller.getLogs();
     }
 
     private HttpRequest.Builder authorized(String path) {
