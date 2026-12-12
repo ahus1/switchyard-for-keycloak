@@ -175,6 +175,36 @@ class StateFileTest {
         });
     }
 
+    // R-PRX-126
+    @Test
+    void aFenceThatCannotBePersistedAnswers503AndLeavesTheMemberActive() throws Exception {
+        long counter = membership.issueCounter("fence-pod", "a", 0).value();
+        assertTrue(membership.register("fence-pod", "a", counter).ok());
+        String body = "{\"instanceId\":\"fence-pod\",\"incarnationId\":\"a\",\"registrationCounter\":" + counter + ",\"externallyFenced\":true}";
+        java.util.function.Supplier<HttpResponse<String>> fence = () -> {
+            try {
+                return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/q/switchyard/proxies/fence"))
+                        .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                        HttpResponse.BodyHandlers.ofString());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        assumeTrue(DIRECTORY.toFile().setWritable(false) && !Files.isWritable(DIRECTORY));
+        try {
+            Refusals.assertRefusal(fence.get(), 503, StatusCode.STATE_FILE_NOT_WRITABLE, "switchyard-state.json", "make the state directory writable");
+        } finally {
+            DIRECTORY.toFile().setWritable(true);
+        }
+        assertEquals(ControllerState.MemberState.ACTIVE, state.current().controller().members().get("fence-pod").state());
+
+        assertEquals(200, fence.get().statusCode());
+        assertEquals(ControllerState.MemberState.FENCED, state.current().controller().members().get("fence-pod").state());
+        assertEquals(ControllerState.MemberState.FENCED,
+                FileStateStore.open(DIRECTORY, Mode.BLUE, Clock.systemUTC()).current().controller().members().get("fence-pod").state());
+    }
+
     // R-STA-17
     @Test
     void clearingTheTimelineStartsANewOneWithTheCallerAndSurvivesARestart() throws Exception {

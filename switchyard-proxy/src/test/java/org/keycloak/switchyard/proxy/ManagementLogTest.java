@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.TestBodies.BODY;
 import static org.keycloak.switchyard.proxy.TestBodies.NONCE;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SessionLogout;
 import org.keycloak.switchyard.common.SwitchyardBatch;
@@ -41,6 +43,7 @@ import org.keycloak.switchyard.common.SwitchyardItem;
 import org.keycloak.switchyard.proxy.common.ClusterVersions;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
@@ -104,6 +107,9 @@ class ManagementLogTest {
 
     @Inject
     ClusterVersions versions;
+
+    @Inject
+    ProxyMembership membership;
 
     @ConfigProperty(name = "quarkus.application.version")
     String proxyVersion;
@@ -215,6 +221,26 @@ class ManagementLogTest {
         } finally {
             assertTrue(modes.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.BLUE, "test"));
         }
+    }
+
+    // R-PRX-119, R-PRX-126
+    @Test
+    void aFenceThroughTheEndpointLetsAStartBlockedByASilentProxyFinish() throws Exception {
+        assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
+        modes.setCapture(CaptureState.SLEEPING, "test");
+        assertNull(modes.current().controller().pendingCapture());
+
+        long counter = membership.issueCounter("silent-pod", "a", 0).value();
+        assertTrue(membership.register("silent-pod", "a", counter).ok());
+        assertEquals(202, post("/q/switchyard/capture", "{\"state\":\"RECORDING\"}", SECRET).statusCode(), "the silent proxy blocks the start");
+        await("the start remains pending").during(Duration.ofMillis(1200)).atMost(Duration.ofSeconds(3))
+                .until(() -> modes.current().controller().pendingCapture() != null);
+
+        var fence = post("/q/switchyard/proxies/fence", "{\"instanceId\":\"silent-pod\",\"incarnationId\":\"a\",\"registrationCounter\":" + counter
+                + ",\"externallyFenced\":true}", SECRET);
+        assertEquals(200, fence.statusCode(), fence.body());
+        await("the start completes after fencing").atMost(Duration.ofSeconds(10))
+                .until(() -> modes.current().controller().pendingCapture() == null && modes.current().capture() == CaptureState.RECORDING);
     }
 
     @Test

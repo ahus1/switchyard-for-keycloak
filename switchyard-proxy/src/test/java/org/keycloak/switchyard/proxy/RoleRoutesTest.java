@@ -30,6 +30,7 @@ import org.keycloak.switchyard.common.SwitchyardBatch;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.state.ControllerProtocol;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** The controller role on its regular listener: the private protocol's authentication and bounds, the hold's trace context, and the absence of the proxy's routes (R-PRX-142, R-PRX-143, R-PRX-132). */
@@ -62,6 +63,9 @@ class RoleRoutesTest {
 
     @Inject
     InMemorySpanExporter spans;
+
+    @Inject
+    ProxyMembership membership;
 
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 
@@ -199,5 +203,137 @@ class RoleRoutesTest {
         var reply = post(controllerPort, ControllerProtocol.HOLD_PATH, SECRET, text("{\"target\":\"GREEN\",\"keys\":[\"nobody\"]}"));
         assertEquals(200, reply.statusCode(), reply.body());
         assertTrue(reply.body().contains("NONE"), reply.body());
+    }
+
+    private static final String FENCE = "/q/switchyard/proxies/fence";
+
+    private long join(String instance, String incarnation, long observed) {
+        long counter = membership.issueCounter(instance, incarnation, observed).value();
+        assertTrue(membership.register(instance, incarnation, counter).ok());
+        return counter;
+    }
+
+    private static String fenceBody(String instance, String incarnation, long counter, String confirmation) {
+        return "{\"instanceId\":\"" + instance + "\",\"incarnationId\":\"" + incarnation + "\",\"registrationCounter\":" + counter + confirmation + "}";
+    }
+
+    @Test
+    void anOperatorFencesAMissingProxyOnceAndARepeatIsAccepted() throws Exception {
+        String pod = "fence-" + UUID.randomUUID();
+        long counter = join(pod, "a", 0);
+        var reply = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "a", counter, ",\"externallyFenced\":true")));
+        assertEquals(200, reply.statusCode(), reply.body());
+        assertTrue(reply.body().contains("\"OK\""), reply.body());
+        assertEquals(ProxyMembership.Outcome.FENCED, membership.openSession(pod, "a").outcome());
+        assertEquals(ProxyMembership.Outcome.FENCED, membership.register(pod, "a", counter).outcome(), "a delayed registration cannot revive it");
+
+        var repeated = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "a", counter, ",\"externallyFenced\":true")));
+        assertEquals(200, repeated.statusCode(), repeated.body());
+    }
+
+    @Test
+    void aFenceNeedsTheSecretAndTheManagementListenerDoesNotServeIt() throws Exception {
+        String pod = "fence-" + UUID.randomUUID();
+        long counter = join(pod, "a", 0);
+        String body = fenceBody(pod, "a", counter, ",\"externallyFenced\":true");
+        assertEquals(401, post(controllerPort, FENCE, null, text(body)).statusCode());
+        assertEquals(401, post(controllerPort, FENCE, "Bearer wrong-secret-wrong-secret-wrong-secret", text(body)).statusCode());
+        assertEquals(404, post(managementPort, FENCE, SECRET, text(body)).statusCode());
+        assertTrue(membership.openSession(pod, "a").ok(), "nothing is fenced");
+    }
+
+    @Test
+    void aFenceWithoutTheConfirmationOrWithAMalformedBodyExcludesNobody() throws Exception {
+        String pod = "fence-" + UUID.randomUUID();
+        long counter = join(pod, "a", 0);
+        for (String confirmation : List.of("", ",\"externallyFenced\":false")) {
+            var reply = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "a", counter, confirmation)));
+            assertEquals(409, reply.statusCode(), reply.body());
+            assertTrue(reply.body().contains("NOT_CONFIRMED"), reply.body());
+        }
+        for (String body : List.of("{}", "not json", fenceBody(pod, "a", -1, ",\"externallyFenced\":true"), fenceBody(pod, "a", counter, ",\"externallyFenced\":\"yes\""),
+                "{\"incarnationId\":\"a\",\"registrationCounter\":1,\"externallyFenced\":true}")) {
+            assertEquals(400, post(controllerPort, FENCE, SECRET, text(body)).statusCode(), body);
+        }
+        assertTrue(membership.openSession(pod, "a").ok(), "the member stays active");
+    }
+
+    @Test
+    void aDelayedFenceForAnEarlierIncarnationOrCounterExcludesNobody() throws Exception {
+        String pod = "fence-" + UUID.randomUUID();
+        long first = join(pod, "a", 0);
+        long second = join(pod, "b", first);
+        String confirmed = ",\"externallyFenced\":true";
+
+        var prior = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "a", first, confirmed)));
+        assertEquals(409, prior.statusCode(), prior.body());
+        assertTrue(prior.body().contains("PRIOR_INCARNATION"), prior.body());
+        var counter = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "b", first, confirmed)));
+        assertEquals(409, counter.statusCode(), counter.body());
+        assertTrue(counter.body().contains("STALE"), counter.body());
+        var unknownIncarnation = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "c", second, confirmed)));
+        assertEquals(409, unknownIncarnation.statusCode(), unknownIncarnation.body());
+        var unknownMember = post(controllerPort, FENCE, SECRET, text(fenceBody("nobody-" + pod, "a", 1, confirmed)));
+        assertEquals(409, unknownMember.statusCode(), unknownMember.body());
+        assertTrue(unknownMember.body().contains("UNKNOWN_MEMBER"), unknownMember.body());
+        assertTrue(membership.openSession(pod, "b").ok(), "the replacement stays active");
+    }
+
+    @Test
+    void aClosedMemberCannotBeFenced() throws Exception {
+        String pod = "fence-" + UUID.randomUUID();
+        long counter = join(pod, "a", 0);
+        assertTrue(membership.depart(pod, "a", counter).ok());
+        var reply = post(controllerPort, FENCE, SECRET, text(fenceBody(pod, "a", counter, ",\"externallyFenced\":true")));
+        assertEquals(409, reply.statusCode(), reply.body());
+        assertTrue(reply.body().contains("CLOSED"), reply.body());
+    }
+
+    @Test
+    void aFenceAcceptsTheLongestEscapedNamesAndRefusesABodyOverItsLimit() throws Exception {
+        String instance = "\u0001".repeat(256);
+        String incarnation = "\"".repeat(256);
+        long counter = join(instance, incarnation, 0);
+        String escaped = "{\"instanceId\":\"" + "\\u0001".repeat(256) + "\",\"incarnationId\":\"" + "\\\"".repeat(256) + "\",\"registrationCounter\":" + counter
+                + ",\"externallyFenced\":true}";
+        assertTrue(escaped.length() > 1024);
+        assertEquals(200, post(controllerPort, FENCE, SECRET, text(escaped)).statusCode());
+        assertEquals(ProxyMembership.Outcome.FENCED, membership.openSession(instance, incarnation).outcome());
+
+        assertEquals(413, post(controllerPort, FENCE, SECRET, bytes(16 * 1024 + 1)).statusCode());
+        assertEquals(400, post(controllerPort, FENCE, SECRET, text(fenceBody("n".repeat(257), "a", 1, ",\"externallyFenced\":true"))).statusCode());
+    }
+
+    @Test
+    void aFenceLogsTheNamesQuotedSoTheyCannotForgeALogLine() throws Exception {
+        var logger = java.util.logging.Logger.getLogger(ManagementRoutes.class.getName());
+        var lines = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                lines.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            String instance = "pod\nWARN forged\r\u001b[31m-" + UUID.randomUUID();
+            long counter = join(instance, "a", 0);
+            String body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("instanceId", instance, "incarnationId", "a", "registrationCounter", counter,
+                    "externallyFenced", true));
+            assertEquals(200, post(controllerPort, FENCE, SECRET, text(body)).statusCode());
+            String line = lines.stream().filter(l -> l.contains("safely gone")).findFirst().orElseThrow();
+            assertTrue(line.contains("pod\\u000aWARN forged\\u000d\\u001b[31m-"), line);
+            assertTrue(line.chars().noneMatch(c -> c < 0x20), line);
+        } finally {
+            logger.removeHandler(handler);
+        }
     }
 }

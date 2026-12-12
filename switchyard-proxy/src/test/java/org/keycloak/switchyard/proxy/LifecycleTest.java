@@ -100,6 +100,9 @@ class LifecycleTest {
             assertFalse(response.body().contains("test-secret"), response.body());
         }
         assertEquals(404, management("/q/switchyard/status").statusCode(), "the proxy role serves no control function");
+        var fence = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/q/switchyard/proxies/fence"))
+                .header("Authorization", "Bearer test-secret-at-least-32-bytes-long").POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, fence.statusCode(), "the proxy role does not serve the operator's fence");
     }
 
     @Test

@@ -1253,6 +1253,26 @@ The Secret `switchyard-proxy` holds only the shared secret, and `switchyard-keyc
 The on-call SRE reads the status page, the [status JSON](reference.md#the-status-json) and the logs, and decides whether to wait, roll back, purge or resync.
 Most symptoms are a delay that heals itself; a change is lost only when the proxy or the other cluster refused it, or on Keycloak 26.6 when a node could not send it, and then a resync from the active cluster heals it.
 
+### A proxy that lost contact
+
+A proxy that lost contact with the controller may still serve with old routing or write rules.
+The controller keeps waiting for it during operations that need every proxy to apply a state; a timeout alone does not remove it.
+Restore its connection if you can.
+
+Otherwise, first make sure it cannot serve or resume serving, for example by powering off or isolating its node.
+Only after that, use the proxy's `instanceId`, `incarnationId` and `registrationCounter` from `controller.proxies` in the status to report it as fenced.
+Set `CONTROLLER_URL` to the controller's regular base URL, then send the request:
+
+```shell
+curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" -H 'Content-Type: application/json' \
+  --data '{"instanceId":"<instance>","incarnationId":"<incarnation>","registrationCounter":123,"externallyFenced":true}' \
+  "$CONTROLLER_URL/q/switchyard/proxies/fence"
+```
+
+The controller checks that the report names the same registration, so a delayed report cannot fence a replacement.
+The Compose example provides `bin/fence.sh` for this request.
+See the [endpoint reference](reference.md#for-operators) for its answers.
+
 ### Symptoms and actions
 
 | Symptom | Meaning | Action |
