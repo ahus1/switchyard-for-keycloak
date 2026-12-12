@@ -20,6 +20,7 @@ import org.keycloak.switchyard.proxy.freeze.WriteRules;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.routing.Cutover;
 import org.keycloak.switchyard.proxy.routing.ForcedCutover;
+import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
 /**
@@ -32,12 +33,14 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  * {@code advice} lists the next steps with what blocks each and its command (R-STA-11, D-174).
  * {@code preflight} is the result of the last preflight check with its time, absent until one ran (R-PRE-1).
  * {@code writes} counts the writes that the proxy refused or did not know, and shows the operator's rules (R-STA-18).
+ * {@code controller} shows the known proxies, the pending capture operation, the freeze and the return barrier; it is absent while no proxy was ever known and nothing is pending (R-STA-35, R-STA-38).
  * {@code schemaVersion} is the version of this body (R-STA-15): added fields and codes keep it, a removed field or a changed meaning raises it.
  */
 public record StatusResponse(int schemaVersion, String proxyVersion, Mode mode, CaptureRoute route, @JsonInclude(JsonInclude.Include.NON_NULL) CaptureState capture,
         @JsonInclude(JsonInclude.Include.NON_NULL) Instant captureSince, @JsonInclude(JsonInclude.Include.NON_NULL) Cutover cutover,
         @JsonInclude(JsonInclude.Include.NON_NULL) ForcedCutover forcedCutover, Timeline timeline, Map<ClusterName, Target> targets,
-        List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes) {
+        List<Advice.Step> advice, @JsonInclude(JsonInclude.Include.NON_NULL) Preflight.Result preflight, Writes writes,
+        @JsonInclude(JsonInclude.Include.NON_NULL) ControllerStatus.View controller) {
 
     public static final int SCHEMA_VERSION = 1;
 

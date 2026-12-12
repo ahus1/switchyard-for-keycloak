@@ -24,7 +24,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.proxy.common.Mode;
@@ -508,5 +510,36 @@ class ProxyMembershipTest {
         long next = membership.openSession("pod", "a").value();
         assertEquals(OK, membership.report("pod", "a", next, 5, (Long) null, java.util.Map.of()).outcome());
         assertFalse(membership.acknowledged(0));
+    }
+
+    // R-STA-38, R-MET-33
+    @Test
+    void aProxyWithoutContactIsCountedUntilItReportsDepartsOrIsFencedAndNeverFencedByTheTimeout() {
+        var nanos = new AtomicLong();
+        var m = new ProxyMembership(store, nanos::get);
+        var registry = new SimpleMeterRegistry();
+        ControllerMetrics.register(registry, m);
+        var gauge = registry.get("switchyard.controller.proxies.disconnected").gauge();
+        long counterA = join(m, "a", "a-i", 0);
+        long sessionA = m.openSession("a", "a-i").value();
+        long counterB = join(m, "b", "b-i", 0);
+        m.openSession("b", "b-i");
+        assertEquals(0, gauge.value());
+        assertTrue(gauge.getId().getTags().isEmpty());
+
+        nanos.addAndGet(ProxyMembership.CONTACT_TIMEOUT.toNanos() - 1);
+        assertEquals(0, gauge.value(), "within the timeout");
+        nanos.addAndGet(2);
+        assertEquals(List.of("a", "b"), m.disconnected());
+        assertEquals(MemberState.ACTIVE, member("a").state(), "a timeout does not fence");
+
+        assertEquals(OK, m.report("a", "a-i", sessionA, 1, 0L, java.util.Map.of()).outcome());
+        assertEquals(List.of("b"), m.disconnected());
+        assertEquals(OK, m.depart("b", "b-i", counterB).outcome());
+        assertEquals(0, gauge.value(), "a departed proxy is safely gone");
+        nanos.addAndGet(ProxyMembership.CONTACT_TIMEOUT.toNanos() + 1);
+        assertEquals(1, gauge.value());
+        assertEquals(OK, m.fence("a", "a-i", counterA, "op", true).outcome());
+        assertEquals(0, gauge.value(), "a fenced proxy is not counted");
     }
 }

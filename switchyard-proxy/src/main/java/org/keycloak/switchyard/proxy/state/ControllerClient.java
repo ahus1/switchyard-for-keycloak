@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy.state;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Map;
@@ -141,6 +142,9 @@ public final class ControllerClient {
     private int resets;
     private int departAttempts;
     private boolean reportNothingApplied;
+    // the hash of the rules whose text the controller has from this session, and the one the poll in flight carries; the text is sent only while the controller lacks it
+    private String rulesAcknowledged;
+    private String rulesSent;
 
     /**
      * @param admission holds the applied snapshot and the in-flight counts under one lock, and the monotonic clock that stamps a received countdown
@@ -354,6 +358,14 @@ public final class ControllerClient {
                     } else {
                         node.put("appliedVersion", reading.appliedVersion());
                     }
+                    AppliedState state = reading.applied();
+                    if (state == null) {
+                        node.putNull("applied");
+                        rulesSent = null;
+                    } else {
+                        node.set("applied", appliedNode(state, rulesAcknowledged));
+                        rulesSent = state.rulesHash();
+                    }
                     reportNothingApplied = false;
                     ObjectNode counts = node.putObject("inFlight");
                     for (Map.Entry<String, Long> e : reading.inFlight().entrySet()) {
@@ -382,6 +394,19 @@ public final class ControllerClient {
         } catch (RuntimeException e) {
             submit(() -> settled(a, null, e));
         }
+    }
+
+    /** The {@code applied} member of a poll; the rules' text goes along only while the controller lacks it and only up to the protocol's limit. */
+    static ObjectNode appliedNode(AppliedState state, String rulesAcknowledged) {
+        ObjectNode applied = MAPPER.createObjectNode().put("mode", state.mode().name()).put("frozen", state.frozen());
+        if (state.rulesHash() != null) {
+            applied.put("rulesHash", state.rulesHash());
+            if (state.rules() != null && !state.rulesHash().equals(rulesAcknowledged)
+                    && state.rules().getBytes(StandardCharsets.UTF_8).length <= ControllerProtocol.MAX_RULES_BYTES) {
+                applied.put("rules", state.rules());
+            }
+        }
+        return applied;
     }
 
     private void timedOut(Active a) {
@@ -461,6 +486,7 @@ public final class ControllerClient {
             }
             default -> {
                 session = value.asLong();
+                rulesAcknowledged = null;
                 phase = Phase.POLL;
             }
         }
@@ -599,6 +625,7 @@ public final class ControllerClient {
                 || (next.rules() != null && next.installedRules() == null)) {
             return failed(Phase.POLL);
         }
+        rulesAcknowledged = rulesSent;
         admission.publish(next, afterPublish);
         synchronized (this) {
             recoveries++;

@@ -102,7 +102,7 @@ public final class CaptureBarrier {
     }
 
     /** Whether the start has begun: the capture state {@code RECORDING} is persisted, so the monitor may already push it. */
-    private static boolean begun(StateStore.State state) {
+    static boolean begun(StateStore.State state) {
         PendingCapture pending = state.controller().pendingCapture();
         return pending != null && pending.target() == CaptureState.RECORDING && state.capture() == CaptureState.RECORDING;
     }

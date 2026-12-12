@@ -20,6 +20,7 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
 import org.keycloak.switchyard.proxy.routing.CutoverCheck;
 import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
@@ -78,7 +79,38 @@ public final class Advice {
     private Advice() {
     }
 
+    /**
+     * What the controller knows of the known proxies, as counts only: the page shows no ID (R-STA-13).
+     * {@code waitingForFreeze} is the number of proxies a pending recording start waits for, {@code waitingForReturn} those that have not applied the return from a drain,
+     * and {@code lostContactDelaying} those that lost contact and hold something back; none of them is proven stopped.
+     */
+    record ControllerInput(boolean pendingStart, long waitingForFreeze, long waitingForReturn, long lostContactDelaying) {
+
+        static ControllerInput of(ControllerStatus.View view) {
+            if (view == null) {
+                return null;
+            }
+            boolean start = view.pendingCapture() != null && view.pendingCapture().target() == CaptureState.RECORDING;
+            long lost = view.proxies().stream().filter(p -> p.connection() == ControllerStatus.Connection.LOST_CONTACT
+                    && p.delays().stream().anyMatch(d -> d != ControllerStatus.Delay.RULES)).count();
+            return new ControllerInput(start, start ? view.pendingCapture().waitingFor().size() : 0,
+                    view.returnBarrier() == null ? 0 : view.returnBarrier().waitingFor().size(), lost);
+        }
+    }
+
     static List<Step> of(StateStore.State state, Map<ClusterName, ClusterInput> clusters, Instant now) {
+        return of(state, clusters, now, null);
+    }
+
+    static List<Step> of(StateStore.State state, Map<ClusterName, ClusterInput> clusters, Instant now, ControllerInput controller) {
+        var steps = new ArrayList<>(base(state, clusters, now, controller));
+        if (controller != null && controller.lostContactDelaying() > 0) {
+            steps.add(new Step(StatusCode.CHECK_PROXY, null, null, List.of(), null));
+        }
+        return steps;
+    }
+
+    private static List<Step> base(StateStore.State state, Map<ClusterName, ClusterInput> clusters, Instant now, ControllerInput controller) {
         var steps = new ArrayList<Step>();
         Mode mode = state.mode();
         boolean draining = mode.draining();
@@ -103,6 +135,12 @@ public final class Advice {
                 wakeBlockers.add(new Blocker(StatusCode.CAPTURE_CHANGE_WHILE_DRAINING, null));
             }
             wakeBlockers.addAll(versionBlockers(clusters));
+            if (controller != null && controller.pendingStart()) {
+                steps.add(new Step(StatusCode.CANCEL_WAKE, null, capture(CaptureState.SLEEPING), List.of(), null));
+                if (controller.waitingForFreeze() > 0) {
+                    wakeBlockers.add(new Blocker(StatusCode.PROXY_NOT_APPLIED, null));
+                }
+            }
             steps.add(new Step(StatusCode.WAKE, null, capture(CaptureState.RECORDING), List.copyOf(wakeBlockers), null));
             if (!draining && !otherInput.ready() && otherInput.stats().pending() > 0) {
                 steps.add(new Step(StatusCode.PURGE_QUEUE, other, purge(other), List.of(), null));
@@ -167,7 +205,8 @@ public final class Advice {
         }
         steps.add(new Step(StatusCode.SWITCH, other, cutover(switchTo, null), List.copyOf(blockedBy), null));
         if (switchedSince(state, changedAt)) {
-            steps.add(new Step(StatusCode.SLEEP, null, capture(CaptureState.SLEEPING), List.of(), null));
+            steps.add(new Step(StatusCode.SLEEP, null, capture(CaptureState.SLEEPING),
+                    controller != null && controller.waitingForReturn() > 0 ? List.of(new Blocker(StatusCode.PROXY_NOT_APPLIED, null)) : List.of(), null));
         }
         return steps;
     }
@@ -222,6 +261,8 @@ public final class Advice {
                     ? "The drain ended and the switch to " + cluster + " finishes by itself once the requests in flight and the queued batches are done."
                     : "The drain ends by itself; to finish the switch to " + cluster + " now, request " + cluster + " with \"drain\": \"0s\".";
             case RETURN -> "Or return to " + cluster + ".";
+            case CANCEL_WAKE -> "Recording has not begun: it waits for the known proxies to apply the freeze. To give up, put Switchyard to sleep, which cancels the start.";
+            case CHECK_PROXY -> "A known proxy lost contact with the controller and holds back a step. It may still serve: check it, and fence it outside Switchyard before you report it as gone; a timeout does not show that it stopped.";
             default -> throw new IllegalArgumentException(step.code() + " is not an advice code");
         };
         var waits = new ArrayList<String>();
@@ -242,6 +283,7 @@ public final class Advice {
                 case REQUESTS_IN_FLIGHT -> "requests are in flight to " + name;
                 case TRANSITION_NOT_ALLOWED -> "the transition is not allowed";
                 case VERSION_MISMATCH -> "the extension of " + name + " runs another Switchyard version than the proxy";
+                case PROXY_NOT_APPLIED -> "known proxies have not applied the latest state";
                 case CLOCK_DIFFERS -> "the clock of a node of " + name + " differs from the proxy's";
                 default -> "the proxy refuses it";
             });

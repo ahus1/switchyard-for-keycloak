@@ -352,4 +352,55 @@ class AdviceTest {
         assertEquals(List.of(), CutoverCheck.refusals(Mode.DRAINING_TO_GREEN, Mode.BLUE, c -> true, c -> healthy().observed(),
                 c -> List.of(nodes(true, 1, List.of("n2"), false))));
     }
+
+    @Test
+    void aPendingStartOffersCancellingAndBlocksAnotherWakeUntilTheProxiesApplied() {
+        var controller = new Advice.ControllerInput(true, 2, 0, 0);
+        var steps = Advice.of(state(Mode.BLUE, CaptureState.SLEEPING, null), clusters(healthy(), healthy()), NOW, controller);
+
+        assertEquals(List.of(StatusCode.CANCEL_WAKE, StatusCode.WAKE), codes(steps));
+        var cancel = step(steps, StatusCode.CANCEL_WAKE);
+        assertTrue(cancel.blockedBy().isEmpty());
+        assertTrue(cancel.command().contains("{\"state\":\"SLEEPING\"}"), cancel.command());
+        assertEquals(List.of(new Blocker(StatusCode.PROXY_NOT_APPLIED, null)), step(steps, StatusCode.WAKE).blockedBy());
+        assertTrue(Advice.sentence(step(steps, StatusCode.WAKE), c -> 0, NOW).contains("Not yet: known proxies have not applied the latest state."));
+        assertFalse(Advice.sentence(cancel, c -> 0, NOW).contains("Not yet"));
+    }
+
+    @Test
+    void aReturnNotAppliedByEveryProxyBlocksSleepAndAnUnrelatedProxyChangesNothing() {
+        Instant woke = NOW.minus(Duration.ofHours(2));
+        var switched = new Timeline.Entry(NOW.minus(Duration.ofHours(1)), Timeline.Kind.MODE, "DRAINING_TO_GREEN", "GREEN", "test", null, null);
+        var state = state(Mode.GREEN, CaptureState.RECORDING, woke, new Timeline(List.of(switched), 0));
+
+        var waiting = step(Advice.of(state, clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 1, 0)), StatusCode.SLEEP);
+        assertEquals(List.of(new Blocker(StatusCode.PROXY_NOT_APPLIED, null)), waiting.blockedBy());
+        assertTrue(waiting.command().contains("{\"state\":\"SLEEPING\"}"), "the controller still refuses it, the blocker says why");
+
+        var quiet = Advice.of(state, clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0));
+        assertEquals(codes(advice(state, healthy(), healthy())), codes(quiet));
+        assertTrue(step(quiet, StatusCode.SLEEP).blockedBy().isEmpty());
+    }
+
+    @Test
+    void aProxyThatLostContactAndDelaysAStepIsToBeCheckedAndFencedFirstNeverAssumedStopped() {
+        var steps = Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 1, 1));
+
+        var check = step(steps, StatusCode.CHECK_PROXY);
+        assertEquals(StatusCode.CHECK_PROXY, steps.get(steps.size() - 1).code());
+        assertNull(check.command());
+        assertTrue(check.blockedBy().isEmpty());
+        String sentence = Advice.sentence(check, c -> 0, NOW);
+        assertTrue(sentence.contains("fence it outside Switchyard"), sentence);
+        assertTrue(sentence.contains("a timeout does not show that it stopped"), sentence);
+        assertNull(step(Advice.of(state(Mode.BLUE, CaptureState.RECORDING, null), clusters(healthy(), healthy()), NOW, new Advice.ControllerInput(false, 0, 0, 0)),
+                StatusCode.CHECK_PROXY));
+    }
+
+    private static EnumMap<ClusterName, Advice.ClusterInput> clusters(Advice.ClusterInput blue, Advice.ClusterInput green) {
+        var clusters = new EnumMap<ClusterName, Advice.ClusterInput>(ClusterName.class);
+        clusters.put(ClusterName.BLUE, blue);
+        clusters.put(ClusterName.GREEN, green);
+        return clusters;
+    }
 }
