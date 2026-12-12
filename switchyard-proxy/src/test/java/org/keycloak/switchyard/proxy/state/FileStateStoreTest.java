@@ -98,7 +98,8 @@ class FileStateStoreTest {
             logger.removeHandler(handler);
         }
         assertEquals(1, lines.size(), lines.toString());
-        assertTrue(lines.get(0).startsWith("WARN ") && lines.get(0).contains("expected only after a restart of the single proxy instance"), lines.get(0));
+        assertTrue(lines.get(0).startsWith("WARN ") && lines.get(0).contains("expected only after a restart of the single controller")
+                && lines.get(0).contains("check that no other controller runs on the same clusters"), lines.get(0));
     }
 
     private JsonNode fileJson() throws IOException {
