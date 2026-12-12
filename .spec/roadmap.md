@@ -66,6 +66,9 @@ Enhancements:
 
 Ideas:
 
+- Proxy quorum and self-fencing after [027](specs/027-proxy-high-availability/spec.md): proxies could agree on membership and let a majority keep serving while an isolated minority stops itself, reducing the need for an operator to fence a lost proxy (user input).
+  Explore membership epochs, safe membership changes and serving leases; a proxy that cannot renew its authority must stop serving, and a deployment that loses its quorum may lose public traffic.
+  This is a future alternative to 027's established proxies serving indefinitely with their last configuration, not part of 027.
 - Replication of authentication sessions and authorization codes, so a switch needs no draining; a spike decides first (`D-133`).
   Only one cluster serves at any time, so this would retire the drain's routing by markers, the protocol steps, signed markers (`D-132`), echoed sign-outs (`R-PRX-27`) and the holds of [013](specs/013-completeness/spec.md), and with them `L-16`, `L-34` and `L-37`.
   At the switch the proxy holds a new request only if it names a user, a session or an authentication session that a request in flight to the old cluster names, until that request has finished and its batches are applied, as the hold of [017](specs/017-in-flight-hold/spec.md) does, within the hold's timeout; other requests go on at once, so a long-running request delays only those for the same user or session, and neither cluster changes a user or session the other has just changed.
