@@ -46,7 +46,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.common.CaptureState;
+import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
+import org.keycloak.switchyard.proxy.state.ProxySnapshot;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** Runs the write gate on the public listener against Vert.x stubs that count every request that reaches an upstream (R-PRX-53, R-PRX-56 to R-PRX-60). */
@@ -112,6 +114,12 @@ class WriteGateTest {
 
     @Inject
     WriteGate gate;
+
+    @Inject
+    OperatorRules operatorRules;
+
+    @Inject
+    RulesFile controllerRules;
 
     @Inject
     WriteStats stats;
@@ -429,6 +437,52 @@ class WriteGateTest {
         assertFalse(lines.get(0).contains("secret-user"));
         assertFalse(lines.get(1).contains("caller"), lines.get(1));
         assertEquals(List.of(), lines(Level.WARNING));
+    }
+
+    // D-313
+    @Test
+    void rulesInstalledFromTheControllerClassifyFromTheNextRequestAndRestartTheWarnings() throws Exception {
+        var original = controllerRules.current().orElseThrow();
+        var installed = operatorRules.installed();
+        long version = installed.version();
+        String pushed = "rules:\n  - path: /realms/{realm}/pushed/{thing}\n    category: frozen\n    message: pushed by the controller\n";
+        try {
+            send("POST", "/admin/realms/r/groups/g1", "{}");
+            send("POST", "/admin/realms/r/groups/g2", "{}");
+            long before = lines(Level.INFO).size();
+            assertEquals(1, before);
+            assertEquals(ProxyRules.Outcome.REPLACED, installed.install(version + 1, WriteRules.parse(pushed.getBytes(StandardCharsets.UTF_8), false).sha256(), pushed));
+            assertTrue(send("POST", "/realms/r/pushed/x", "{}").body().contains("pushed by the controller"));
+            send("POST", "/admin/realms/r/groups/g3", "{}");
+            assertEquals(3, lines(Level.INFO).size(), "the installation restarted the warnings");
+            assertFalse(send("POST", "/realms/r/custom/x", "{}").body().contains("custom things are frozen"), "the old operator rules are gone");
+        } finally {
+            installed.install(version + 2, original.sha256(), original.text());
+        }
+    }
+
+    @Test
+    void theSplitGateUsesFreezeAndRulesFromTheSameSnapshot() {
+            String text = "rules:\n  - path: /realms/{realm}/snapshot/{thing}\n    category: frozen\n    message: snapshot rule\n";
+            String hash = WriteRules.parse(text.getBytes(StandardCharsets.UTF_8), false).sha256();
+            var snapshot = ProxyRules.prepare(new ProxySnapshot(1, "1", Mode.BLUE, false, CaptureState.RECORDING, true, hash, text, false, null));
+            var sleeping = ProxyRules.prepare(new ProxySnapshot(2, "1", Mode.GREEN, false, CaptureState.SLEEPING, false, hash, text, false, null));
+            var request = (io.vertx.httpproxy.ProxyRequest) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] { io.vertx.httpproxy.ProxyRequest.class }, (p, method, args) -> switch (method.getName()) {
+                        case "getMethod" -> HttpMethod.POST;
+                        case "getURI" -> "/realms/r/snapshot/item";
+                        case "headers" -> io.vertx.core.MultiMap.caseInsensitiveMultiMap();
+                        default -> throw new UnsupportedOperationException(method.getName());
+                    });
+            var context = (io.vertx.httpproxy.ProxyContext) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] { io.vertx.httpproxy.ProxyContext.class }, (p, method, args) -> {
+                        if (method.getName().equals("request")) {
+                            return request;
+                        }
+                        throw new UnsupportedOperationException(method.getName());
+                    });
+            assertTrue(gate.check(context, snapshot).toCompletionStage().toCompletableFuture().join().message().contains("snapshot rule"));
+            assertNull(gate.check(context, sleeping).toCompletionStage().toCompletableFuture().join());
     }
 
     @Test

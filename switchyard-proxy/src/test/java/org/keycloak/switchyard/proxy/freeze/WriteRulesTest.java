@@ -225,13 +225,13 @@ class WriteRulesTest {
 
     @Test
     void theOperatorFileOfTheStartIsLoadedOrRefused(@TempDir Path dir) throws IOException {
-        assertTrue(OperatorRules.load(Optional.empty()).isEmpty());
+        assertTrue(RulesFile.load(Optional.empty()) == null);
         Path file = Files.writeString(dir.resolve("rules.yaml"), EXAMPLE);
-        assertEquals(2, OperatorRules.load(Optional.of(file.toString())).orElseThrow().rules().size());
+        assertEquals(2, RulesFile.load(Optional.of(file.toString())).rules().rules().size());
         Files.writeString(file, "rules: [");
-        var e = assertThrows(IllegalStateException.class, () -> OperatorRules.load(Optional.of(file.toString())));
+        var e = assertThrows(IllegalStateException.class, () -> RulesFile.load(Optional.of(file.toString())));
         assertTrue(e.getMessage().contains(file.toString()) && e.getMessage().contains("not valid YAML"), e.getMessage());
-        assertThrows(IllegalStateException.class, () -> OperatorRules.load(Optional.of(dir.resolve("missing.yaml").toString())));
+        assertThrows(IllegalStateException.class, () -> RulesFile.load(Optional.of(dir.resolve("missing.yaml").toString())));
     }
 
     private static WriteRules.Rule match(WriteRules rules, String method, String... segments) {

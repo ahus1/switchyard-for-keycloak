@@ -22,7 +22,8 @@ The earlier decisions in `CA-28` are folded into the constitution.
 T-330 persists controller coordination state in format 3 and reads earlier formats.
 T-331 orders membership and confirmed fencing behind the state seam.
 T-332 prepares versioned state and proxy polling without making them the live routing source.
-Next: T-333, controller distribution of write rules.
+T-333 prepares controller rules distribution and atomic proxy snapshots without activating split roles.
+Next: T-334, proxy-local routing and request counts under one snapshot.
 
 ## Phase A: complete the specification
 
@@ -57,7 +58,7 @@ The phase ends with the existing default verify still green.
   Done when: `ControllerClientTest` and `ProxyMembershipTest` cover applied-before-acknowledged snapshots, joins, delayed replies, session replacement, reconnect and bounded retry without sleeps.
   Prerequisites: T-331.
 
-- [ ] **T-333 The controller distributes write rules.**
+- [x] **T-333 The controller distributes write rules.**
   Separate controller file loading and reload from the proxy's installed rules, and include validated rules and their hash in desired state.
   An invalid reload keeps the old rules; an isolated proxy retains its installed rules.
   Done when: `RulesReloadTest`, `WriteGateTest` and `ProxyRulesTest` cover propagation, a delayed acknowledgement, invalid reload, versioned atomic replacement and the existing warning reset.

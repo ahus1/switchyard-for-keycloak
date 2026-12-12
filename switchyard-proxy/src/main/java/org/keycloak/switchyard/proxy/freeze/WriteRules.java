@@ -34,7 +34,7 @@ import org.keycloak.switchyard.common.LogValues;
  * Rules match the segments of one form of a path in order, {@code {name}} any one segment and a trailing {@code **} any rest, including none; the
  * first matching rule decides (D-195). Instances are immutable.
  */
-public final class WriteRules {
+public final class WriteRules implements org.keycloak.switchyard.proxy.state.ProxySnapshot.InstalledRules {
 
     /** The largest file the parser reads (D-194). */
     public static final int MAX_BYTES = 1024 * 1024;
@@ -140,11 +140,16 @@ public final class WriteRules {
 
     /** Reads and parses the operator's file; {@code builtin} is false. */
     public static WriteRules read(Path file) {
+        return parse(readContent(file), false);
+    }
+
+    /** Reads the bytes of the operator's file, refusing one above {@link #MAX_BYTES} before it is read. */
+    public static byte[] readContent(Path file) {
         try {
             if (Files.size(file) > MAX_BYTES) {
                 throw tooLarge();
             }
-            return parse(Files.readAllBytes(file), false);
+            return Files.readAllBytes(file);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read the rules file " + file + ": " + e.getMessage(), e);
         }

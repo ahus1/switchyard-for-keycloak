@@ -90,6 +90,12 @@ class RulesReloadTest {
     @Inject
     StateStore modes;
 
+    @Inject
+    RulesFile controllerRules;
+
+    @Inject
+    OperatorRules operatorRules;
+
     private final HttpClient http = HttpClient.newHttpClient();
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -255,6 +261,32 @@ class RulesReloadTest {
         assertEquals(200, reload(SECRET).statusCode());
         publicWrite("/realms/r/custom/c");
         assertEquals(2, refusalLines());
+    }
+
+    @Test
+    void theControllerOffersTheValidatedRulesAndAHashThatMatches() throws Exception {
+        var before = controllerRules.current().orElseThrow();
+        write(BASE.replace("custom frozen", "custom frozen again"));
+        assertEquals(200, reload(SECRET).statusCode());
+        var after = controllerRules.current().orElseThrow();
+        assertEquals(before.generation() + 1, after.generation());
+        assertEquals(WriteRules.read(RULES).sha256(), after.sha256());
+        assertEquals(after.sha256(), WriteRules.parse(after.text().getBytes(java.nio.charset.StandardCharsets.UTF_8), false).sha256());
+        assertEquals(after.generation(), operatorRules.installed().version());
+
+        assertEquals(200, reload(SECRET).statusCode());
+        assertEquals(after.generation(), controllerRules.current().orElseThrow().generation(), "an unchanged file is not a new version");
+    }
+
+    @Test
+    void anInvalidReloadKeepsTheControllersAndTheInstalledRules() throws Exception {
+        var before = controllerRules.current().orElseThrow();
+        write("rules: [");
+        assertEquals(400, reload(SECRET).statusCode());
+        var after = controllerRules.current().orElseThrow();
+        assertEquals(before.generation(), after.generation());
+        assertEquals(before.sha256(), after.sha256());
+        assertEquals(before.sha256(), operatorRules.hash().orElseThrow());
     }
 
     private long refusalLines() {

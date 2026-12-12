@@ -18,11 +18,25 @@ import org.keycloak.switchyard.proxy.common.Mode;
  * @param drainDeadline   the monotonic nanosecond time at which the drain time ends, or {@code null} without a countdown
  */
 public record ProxySnapshot(long version, String controllerVersion, Mode mode, boolean closing, CaptureState captureState, boolean frozen,
-        String rulesHash, String rules, boolean versionMismatch, Long drainDeadline) {
+        String rulesHash, String rules, boolean versionMismatch, Long drainDeadline, InstalledRules installedRules, long rulesRevision) {
+
+    /** Parsed rules stored with the state they belong to. */
+    public interface InstalledRules {
+    }
+
+    public ProxySnapshot(long version, String controllerVersion, Mode mode, boolean closing, CaptureState captureState, boolean frozen,
+            String rulesHash, String rules, boolean versionMismatch, Long drainDeadline) {
+        this(version, controllerVersion, mode, closing, captureState, frozen, rulesHash, rules, versionMismatch, drainDeadline, null, 0);
+    }
 
     public ProxySnapshot {
         Objects.requireNonNull(controllerVersion);
         Objects.requireNonNull(mode);
+    }
+
+    public ProxySnapshot withInstalledRules(InstalledRules parsed) {
+        return new ProxySnapshot(version, controllerVersion, mode, closing, captureState, frozen, rulesHash, rules, versionMismatch, drainDeadline, parsed,
+                rulesRevision);
     }
 
     public boolean captureKnown() {

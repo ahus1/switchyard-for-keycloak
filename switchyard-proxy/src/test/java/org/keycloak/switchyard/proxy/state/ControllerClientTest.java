@@ -25,6 +25,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.freeze.ProxyRules;
+import org.keycloak.switchyard.proxy.freeze.WriteRules;
 import org.keycloak.switchyard.proxy.state.ControllerClient.Phase;
 import org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome;
 import org.keycloak.switchyard.proxy.state.ProxyMembership.Result;
@@ -35,6 +37,12 @@ class ControllerClientTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC);
     private static final String VERSION = "1.2.3";
+    private static final String RULES_ONE = "rules:\n  - path: /realms/{realm}/one\n    category: frozen\n";
+    private static final String RULES_FOUR = "rules:\n  - path: /realms/{realm}/four\n    category: frozen\n";
+
+    private static String hash(String rules) {
+        return WriteRules.parse(rules.getBytes(java.nio.charset.StandardCharsets.UTF_8), false).sha256();
+    }
 
     /** A call that the proxy sent and that the test answers when it chooses. */
     private final class Pending implements ControllerClient.Operation {
@@ -77,6 +85,7 @@ class ControllerClientTest {
     private final List<Long> snapshotVersionAtSend = new ArrayList<>();
     private int maxPolls;
     private boolean slowCancels;
+    private int warningResets;
     private long nanos = 1_000;
     private double jitter = 0.5;
     private ControllerClient client;
@@ -100,12 +109,13 @@ class ControllerClientTest {
         Long drainMs;
         String hash;
         String rules;
+        long rulesRevision;
 
         String capture = "SLEEPING";
 
         String json() {
             ObjectNode n = MAPPER.createObjectNode().put("version", version).put("controllerVersion", controllerVersion).put("mode", mode)
-                    .put("closing", closing).put("frozen", frozen);
+                    .put("closing", closing).put("frozen", frozen).put("rulesRevision", rulesRevision);
             if (capture != null) {
                 n.put("captureState", capture);
             }
@@ -137,7 +147,7 @@ class ControllerClientTest {
             return () -> cancelled[0] = true;
         };
         return new ControllerClient(instance, incarnation, VERSION, transport, scheduler, () -> nanos, () -> jitter, ControllerClient.Timing.DEFAULT,
-                snapshot -> counts);
+                snapshot -> counts, ProxyRules::prepare, (old, next) -> ProxyRules.resetForReload(old, next, () -> warningResets++));
     }
 
     private void advance(Duration d) {
@@ -360,12 +370,12 @@ class ControllerClientTest {
     @Test
     void anEstablishedProxyKeepsItsSnapshotAndRulesWhileIsolatedAndAppliesTheCurrentStateOnReconnect() {
         publish(1);
-        desired.hash = "h1";
-        desired.rules = "rules-1";
+        desired.hash = hash(RULES_ONE);
+        desired.rules = RULES_ONE;
         client = newClient("pod-1", "inc-1", Map.of());
         joinAndFirstPoll();
         ProxySnapshot established = client.snapshot();
-        assertEquals("rules-1", established.rules());
+        assertEquals(RULES_ONE, established.rules());
 
         last().future.completeExceptionally(new java.net.ConnectException("down"));
         assertTrue(client.isolated());
@@ -377,14 +387,14 @@ class ControllerClientTest {
         assertTrue(client.ready());
 
         publish(4);
-        desired.hash = "h4";
-        desired.rules = "rules-4";
+        desired.hash = hash(RULES_FOUR);
+        desired.rules = RULES_FOUR;
         advance(Duration.ofSeconds(10));
         serve(lastOpen(ControllerProtocol.POLL_PATH));
         assertFalse(client.isolated());
         assertEquals(4, client.snapshot().version());
-        assertEquals("rules-4", client.snapshot().rules());
-        assertEquals("h4", client.snapshot().rulesHash());
+        assertEquals(RULES_FOUR, client.snapshot().rules());
+        assertEquals(hash(RULES_FOUR), client.snapshot().rulesHash());
         serve(last());
         assertTrue(membership.acknowledged(4));
     }
@@ -1035,6 +1045,8 @@ class ControllerClientTest {
     @Test
     void aProxyThatAppliedVersionThreeAcknowledgesNothingOnARestartedControllerAtVersionZeroUntilItAppliedThatState() {
         publish(3);
+        desired.rules = RULES_ONE;
+        desired.hash = hash(RULES_ONE);
         client = newClient("pod-1", "inc-1", Map.of());
         joinAndFirstPoll();
         serve(last());
@@ -1046,6 +1058,8 @@ class ControllerClientTest {
         membership = new ProxyMembership(store);
         publish(0);
         desired.mode = "GREEN";
+        desired.rules = RULES_FOUR;
+        desired.hash = hash(RULES_FOUR);
         assertFalse(membership.acknowledged(0));
 
         serve(last());
@@ -1065,6 +1079,7 @@ class ControllerClientTest {
         serve(last());
         assertEquals(0, client.snapshot().version());
         assertEquals(Mode.GREEN, client.snapshot().mode());
+        assertEquals(hash(RULES_FOUR), ((WriteRules) client.snapshot().installedRules()).sha256());
         assertNull(membership.latestSample("pod-1").appliedVersion());
         assertFalse(membership.acknowledged(0));
         assertEquals(ControllerProtocol.POLL_PATH, last().path);
@@ -1073,5 +1088,58 @@ class ControllerClientTest {
         serve(last());
         assertTrue(membership.acknowledged(0));
         assertEquals(0L, membership.latestSample("pod-1").appliedVersion());
+    }
+
+    @Test
+    void invalidRulesNeverReplaceOrAcknowledgeTheLastAppliedSnapshot() {
+        publish(1);
+        desired.rules = RULES_ONE;
+        desired.hash = hash(RULES_ONE);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        ProxySnapshot old = client.snapshot();
+        assertEquals(hash(RULES_ONE), ((WriteRules) old.installedRules()).sha256());
+
+        publish(2);
+        desired.mode = "GREEN";
+        desired.rules = RULES_FOUR;
+        desired.hash = hash(RULES_ONE);
+        serve(last());
+        assertSame(old, client.snapshot());
+        assertFalse(membership.acknowledged(2));
+
+        desired.hash = hash(RULES_FOUR);
+        untilCallOpen();
+        assertEquals(1L, last().body.path("appliedVersion").asLong());
+        serve(last());
+        ProxySnapshot current = client.snapshot();
+        assertEquals(2, current.version());
+        assertEquals(Mode.GREEN, current.mode());
+        assertEquals(hash(RULES_FOUR), ((WriteRules) current.installedRules()).sha256());
+        assertFalse(membership.acknowledged(2));
+        serve(last());
+        assertTrue(membership.acknowledged(2));
+    }
+
+    @Test
+    void aReloadResetsWarningsEvenWhenItsRulesAreUnchanged() {
+        publish(1);
+        desired.rules = RULES_ONE;
+        desired.hash = hash(RULES_ONE);
+        desired.rulesRevision = 1;
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertEquals(0, warningResets);
+
+        publish(2);
+        desired.mode = "GREEN";
+        serve(last());
+        assertEquals(0, warningResets, "a mode update is not a rules reload");
+
+        publish(3);
+        desired.rulesRevision = 3;
+        serve(last());
+        assertEquals(1, warningResets);
+        assertEquals(3L, last().body.path("appliedVersion").asLong());
     }
 }
