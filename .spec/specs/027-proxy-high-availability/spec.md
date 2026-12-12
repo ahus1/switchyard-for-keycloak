@@ -1,101 +1,171 @@
 # 027 Proxy high availability
 
-Status: idea, a conversation starter; not reviewed.
+Status: draft; not reviewed.
 
 ## Goal
 
-An operator can run several proxy instances for the public traffic, so that the loss or the restart of one instance does not stop the users.
-While Switchyard sleeps, and while it records without a queue, the instances are interchangeable.
-In the critical phases, the drain and the recording with a queue, the instances act as one: a single sequencer, a single queue and a single hold.
-Losing the sequencer still loses the changes it had queued, as a restart of the proxy does today, but the users keep being served.
+An operator can run several Switchyard proxies for public traffic while Switchyard sleeps or records, so the loss or restart of one proxy does not stop users.
+One Switchyard controller coordinates the proxies and runs the sequencer; losing it during a drain can still lose queued changes, but an established proxy continues serving with its last configuration.
+This is the first stage of proxy high availability, prompted by a concern raised in the community chat and built on the direct route of [026](../026-durable-replication/spec.md).
 
-The single proxy has been raised as a concern in the community's chat (user input).
-This narrows `L-4` and lifts the rule that the proxy runs as one instance while Switchyard records (`D-60`, `D-130`, `CA-25`) for the public traffic.
-The idea is a step beyond [026](../026-durable-replication/spec.md), whose direct route leaves the proxy with no replication in the steady state.
+Personas: the administrator needs a deployment and upgrade procedure that works the first time; the on-call SRE needs to see which instances and changes need attention; the security reviewer needs the new connections and failure behaviour explained; the application owner needs to know what users may notice.
 
-## The idea to discuss
+## Scope
 
-Split the proxy into roles, run from the same binary and chosen by an option, so operators still get one artifact (`D-128`):
+In scope:
 
-- The data plane routes the public traffic by the mode, the login markers and the freeze rules.
-  It holds no queue, so any number of instances run behind a load balancer, and operators scale and restart them like any web tier.
-- The control plane serves the management API and the status, runs the drain's state machine, and pushes the desired state, such as the mode, the freeze, the canary rules and the route, to every data-plane instance, which confirms the version it applies.
-  A command that needs every instance, such as a cutover, waits for every confirmation, as the switch of the route waits for every node (`R-PRX-114`).
-- The sequencer takes the replication batches, numbers, queues and delivers them, and tells the data plane which users and sessions still wait for a change, for the hold.
-  It is needed only while replication passes through the proxy: during a drain, on the proxy route, and on Keycloak 26.6.
+- Multiple public proxies and one controller, shipped in one image and run as separate instances.
+- Desired state, proxy membership, the freeze and hold, cutover, controller loss and recovery.
+- The extension's controller address, the management endpoints, status, metrics and tracing, examples and user documentation.
 
-The control plane and the sequencer run as one instance, outside the public traffic path.
-Both are singletons, and the drain's state machine decides on the queue's state, so in one process these are calls, not a protocol between instances.
-A restart of that instance pauses the commands, while the data plane keeps serving users with the desired state it last received.
-With the direct route in a steady mode, nothing passes through the sequencer, so its restart loses no change ([026](../026-durable-replication/spec.md)).
+Out of scope:
 
-This needs no leader election, and the data-plane instances need no shared volume; only the control plane keeps the state file.
+- A combined proxy and controller instance, rejected because two combined instances cannot update without sharing the state file and testing one process would not exercise the communication between roles.
+- A surviving queue, controller leader election and controller high availability, the later stage on the [roadmap](../../roadmap.md#not-scheduled).
+- Scaling sequencer throughput; this feature scales availability of public traffic.
+- Canary routing ([012](../012-canary/spec.md)), a third-party data plane, and the request-in-flight hold ([017](../017-in-flight-hold/spec.md)).
+- Defined behaviour beyond the sleeping, not-frozen assumption while Switchyard versions differ; version overlap is permitted only while Switchyard sleeps.
 
-## Names
+## Terms
 
-The data plane keeps the name **Switchyard proxy**, and the instance that runs the control plane and the sequencer is the **Switchyard controller** (user decision).
-The proxy does what operators expect of a proxy, and keeps the name of today's artifact, image and docs.
-Operators know a controller, as in Kubernetes, as the place that holds the desired state that others fetch and confirm, and they send it their commands, such as a cutover.
-It also orders and delivers the changes, which the architecture guide explains once.
-Rejected: coordinator and manager, which say less; sequencer, which names only an internal part; and the railway's yardmaster or signal box, which readers would need to learn (`D-239`).
+- **Proxy**: an instance serving public traffic, enforcing the freeze and asking the controller about the hold.
+- **Controller**: the single instance serving the management API and running the sequencer and the cutover state machine.
+- **Desired state**: the mode and freeze state the controller distributes to proxies, with a version to acknowledge.
+- **Safely gone**: a proxy that the controller can exclude from acknowledgements because it can no longer serve public requests.
+- **Freeze status**: not frozen, freezing or frozen; frozen means every serving proxy has applied the freeze, not that requests admitted earlier have finished.
 
-Questions of the names:
+## Requirements
 
-- Every deployment runs the proxy and the controller as separate instances of one image, and the option `role=proxy|controller` has no default, so a deployment always names the role of each instance (user decision).
-  Every test and every deployment then uses the same calls between the roles, so a bug in the long poll, the hold or failing open shows in the tests, not first in production; the proxies always update one by one, and the controller always with `Recreate`.
-  It costs a small deployment, such as Compose or a single virtual machine, a second container, about one more JVM, which is small next to two Keycloak clusters; the docs for a small deployment change once.
-  Rejected: one instance that runs both roles, as the default or as an option, which cannot update without downtime, as two such instances would write the state file at once (`L-33`), which would make operators and the docs handle two topologies and a migration between them, and whose method calls between the roles would leave the calls between instances untested in most tests.
-- The nodes send their batches to the controller, so the extension's option becomes `controller-url`, and `proxy-url` is removed in the same release, as Switchyard is in preview (user decision).
-  A node that still sets `proxy-url` logs an error at startup that the option is no longer read and names `controller-url`, as for a missing option or a bad encryption key, where the extension stays inactive and Keycloak starts (`R-SPI-16`, `R-CFG-8`); the release notes say so.
-  Rejected: refusing to start Keycloak, which the extension does for no other configuration error.
-- The controller serves no public traffic, so its regular HTTP port serves the ingestion endpoint for the nodes, the management API for operators, such as `/q/switchyard/cutover`, the status page and the calls of the proxies, each but the status page with the shared secret (user decision).
-  Its management port keeps the health checks and the metrics, as each proxy's does, so the probes and the scrape configuration are the same for both roles.
-  A proxy's management port then serves only its health checks and metrics, and nothing that needs the shared secret; the operations guide says which port is which, and the internal network still protects the controller's ports, as it protects the management port today.
-- The metrics and the spans are renamed where their names no longer fit the role that reports them (user decision).
-  Today's names say what they measure, such as `switchyard_queue_*`, `switchyard_delivery_*` and `switchyard_hold_requests_total`, not where they run, so most keep their names and move to the role that measures them: the queue, the spill and the delivery to the controller, the hold and the refused writes to each proxy.
-  A metric that both roles report, such as `switchyard_mode`, needs a name for each meaning, for example the mode the controller decided and the version of the desired state each proxy applies; the dashboard and the alerts follow the renames in the same release.
+The new requirements are intentionally unnumbered for this draft.
+Existing IDs identify the requirements that this feature proposes to restate; numbering new requirements is deferred.
 
-## When the sequencer is lost during a drain
+### Roles and configuration
 
-The data plane fails open: it ends the drain early and routes every user to the drained-to cluster, as the operator asked for.
-Operators most likely want this, as users keep signing in and the upgrade or the rollback goes on.
-What it costs:
+Capabilities: [Configuration](../../capabilities/configuration.md), [CI and release](../../capabilities/ci-and-release.md), [Ingestion and nodes](../../capabilities/ingestion-and-nodes.md).
 
-- The batches that the sequencer had queued but not delivered are lost in both directions, as on a restart today (`L-4`), and the users and sessions they touched need a resync; a sign-out among them does not hold on the drained-to cluster until then.
-- Logins in progress on the drained-from cluster start over.
-- Without the hold, a user may reach the drained-to cluster before a change still on its way.
-- Nodes that cannot reach the sequencer write outbox entries on Keycloak 26.7 and later (`R-SPI-72`), which the relay sends once a destination answers, and log the resync body on 26.6.
+- THE deployment SHALL run the proxy and controller as separate instances of one container image, with an explicit `role=proxy|controller` and no default.
+  Why: separate instances exercise the same inter-role protocol in every deployment and let public proxies roll independently of the controller.
+- THE proxy SHALL route public traffic to `BLUE` and `GREEN`, enforce the freeze and call the controller for the hold; THE controller SHALL run the sequencer, queue, spill, state file and cutover state machine.
+- THE proxy SHALL read its own `BLUE`, `GREEN` and controller targets from configuration and SHALL NOT need the queue, sequence IDs, spill or a state volume.
+- WHEN a Keycloak node sends a batch to Switchyard, THE extension SHALL send it to the controller using `controller-url` instead of `proxy-url`.
+- IF the removed `proxy-url` option is set, THEN THE extension SHALL log an error naming `controller-url`, stay inactive and allow Keycloak to start, as for other extension configuration errors.
+- EACH proxy SHALL read and validate its custom rules from local configuration, such as a mounted ConfigMap, and SHALL report the hash of the ruleset it has installed (user decision).
+- WHEN a proxy receives state from a controller of a different Switchyard version, THE proxy SHALL assume Switchyard is sleeping and not enforce the freeze.
+  Different versions may overlap only while Switchyard sleeps; other behaviour during a mismatch is undefined.
 
-## Questions
+### State, membership and freeze
 
-- Where is the state that all instances must agree on?
-  The mode, the freeze, the canary rules and the readiness of each cluster are small and rarely change; the queue, the `seqId` and the spill are large and change with every batch.
-- How does the data plane tell a lost sequencer from a slow one, and how long does it wait before it fails open?
-- How does the control plane's desired state reach every data-plane instance, and what does an instance do that starts while the control plane is down?
-  The leading idea is a long poll, as in Kubernetes watches or Consul's blocking queries: each instance asks for the desired state with its instance ID and the version it applies, and the control plane answers at once with a newer version, or holds the request until the version changes or a timeout passes.
-  The next request acknowledges what the instance applied, so the control plane knows the instances it saw within the timeout and the version of each, which a switch waits for.
-  A failed request is retried with a backoff, which is plain polling, so there is no second path to test; it is plain HTTP through an ordinary Service, needs no permissions on the Kubernetes API, and works the same on Compose and virtual machines.
-  It is rejected to push to the instances found through a headless Service, whose DNS answers lag and miss a pod that starts between two lookups, or through EndpointSlices, which need permissions and Kubernetes.
-  An instance's readiness depends only on having received a desired state, not on reaching the control plane, so that its loss does not take every instance out of the traffic.
-  An instance that cannot reach the control plane during a drain acts on its stale state for a bounded time and then fails open to the drained-to cluster.
-- The hold asks the controller (user input).
-  The proxy first checks the freeze, then routes, then extracts the users' and sessions' IDs from the request, as the single proxy does today; with IDs, it asks the controller whether a batch for these keys is still on its way to the target cluster, and the controller answers at once, or when the batch is delivered.
-  The freeze, the mode and the markers come from the desired state, so only the hold needs the controller, and only while it is active: the desired state carries that flag, set during a drain and on the proxy route, so the steady state makes no call.
-  During a drain almost every request carries an ID, so each pays one round trip within the cluster, about a millisecond over a connection kept open; the controller holds the answer, not a thread.
-  Each call has a timeout, after which the proxy forwards the request, as when the sequencer is lost.
-  The batches go from the nodes to the controller, never through a proxy, so the controller sees a batch that arrived before the proxy asks, as the single proxy does today.
-  The call holds no lock: it takes the keys and the target cluster and returns an answer, so [017](../017-in-flight-hold/spec.md) can make that answer a lease on the keys, which the proxy releases when the response returns and which expires when a proxy dies, as several proxies can send requests for the same user to both clusters during a drain.
-- A new configuration rolls out by restarts.
-  The proxies restart one by one, as they hold no queue.
-  The controller restarts in a steady mode, where the direct route leaves its queue empty ([026](../026-durable-replication/spec.md)), so it loses nothing and the proxies keep serving with the desired state they last received; a restart during a drain fails open, so the operations guide advises against it.
-  Which options a proxy reads itself and which reach it with the desired state, such as the freeze rules, decides which role an operator restarts for a change.
-- The controller is replaced with `Recreate`, so the old instance stops before the new one starts, and no two instances write the state file at once, which lifts `L-33` (user input).
-  The Kubernetes example replaces the single proxy with a rolling update today, so users are served during the update (`R-K8S-3`); the proxies keep the rolling update and write no state file, and the controller can stop first, as the proxies keep serving with the desired state they last received.
-  The controller's state volume then needs only `ReadWriteOnce` instead of today's `ReadWriteMany`, as one pod mounts it at a time, and the proxies need no volume; a highly available controller on the [roadmap](../../roadmap.md#not-scheduled) would need a shared volume again for its election (user input).
+Capabilities: [State and status](../../capabilities/state-and-status.md), [Write freeze](../../capabilities/write-freeze.md), [Routing and cutover](../../capabilities/routing-and-cutover.md).
 
-## Out of scope
+- THE controller SHALL distribute desired state to proxies by long polling, using an instance ID and the version each proxy has applied.
+  EACH poll SHALL also report the proxy's in-flight request count per target; IF no state change is available, THE controller SHALL respond within 10 seconds so the proxy can report again (user decision).
+- WHEN a proxy receives desired state, THE proxy SHALL apply it before its next poll, which acknowledges the applied version.
+- WHEN a desired-state change requires all proxies to apply it, THE controller SHALL wait for acknowledgements from every known proxy, including one that has just joined, or until an unresponsive proxy is safely gone (user input).
+  A proxy's first configuration can become stale before it becomes ready; the controller considers the newer state applied only when that proxy reports it.
+- BEFORE sending a proxy its first configuration, THE controller SHALL record that proxy's membership so it survives a controller restart.
+- WHEN a proxy starts without desired state, THE proxy SHALL remain unready and receive no public traffic until it has received and applied its first configuration from the controller (user decision).
+- WHEN an established proxy loses contact with the controller, THE proxy SHALL continue serving with its last applied state without a time limit (user decision).
+  It SHALL NOT derive a new desired state from Keycloak capture reports while the controller is unreachable.
+- WHEN an isolated proxy reconnects, THE proxy SHALL apply and acknowledge the controller's current state.
+- WHEN a proxy shuts down gracefully, THE proxy SHALL become unready, stop accepting new public requests, continue receiving and applying controller configuration while waiting for in-flight requests to finish, and then tell the controller it is leaving (user decision).
+- THE controller SHALL remember each known proxy across controller restarts and SHALL NOT exclude it from acknowledgements merely because it has not been heard from (user decision).
+  A proxy is safely gone after a graceful departure or verified external fencing; the means of fencing remain open.
+  Why: an isolated proxy may still serve with stale mode or freeze rules.
+- WHEN an operator has verified that a missing proxy is externally fenced, THE controller SHALL provide an authenticated REST endpoint for the operator to report that proxy as safely gone (user decision).
+  THE operator SHALL ensure that the fenced proxy cannot resume serving stale state (user decision).
+- IN Kubernetes, THE proxy SHALL use its Pod UID as its identity and a new random incarnation ID for each process start.
+  WHEN a proxy restarts in the same Pod, THE controller SHALL recognize the new incarnation and count its state as applied only after it reports that state (user input).
+  A replacement Pod has a different identity and SHALL NOT automatically retire the old Pod.
+- THE controller SHALL remember the current incarnation across its own restarts and SHALL reject acknowledgements and departures from recognized earlier incarnations of the same Pod.
+- THE controller SHALL assign monotonically increasing counters per proxy and keep them across controller restarts (user decision).
+  A process SHALL first obtain a counter bound to its incarnation from the controller and then register with that counter; issuing the counter SHALL NOT itself replace the current incarnation.
+  THE controller SHALL accept a different incarnation only with a counter greater than the last accepted registration, while allowing an identical registration to be retried.
+  THE controller SHALL also assign a counter to each state update and require the proxy to echo it after applying the update.
+  A delayed acknowledgement SHALL NOT move the controller's acknowledged counter backwards.
+- THE controller SHALL keep a small history of earlier incarnations for each Pod and SHALL reject their delayed registrations (user decision).
+- THE proxy SHALL poll periodically, with a polling interval capped at 10 seconds including after backoff (user decision).
+- THE status SHALL show the freeze as not frozen, freezing or frozen; WHEN every serving proxy has applied the freeze, THE controller SHALL report frozen without waiting for requests admitted under the previous rules (user decision).
+  Why: the proxy cannot always tell whether a disconnected request has finished its work in Keycloak.
+- BEFORE making a Keycloak cluster record, THE controller SHALL wait for every known proxy to apply the freeze or be safely gone.
+  BEFORE releasing the freeze, THE controller SHALL establish that recording has stopped (user decision).
 
-- Instances of different Switchyard versions (`C-2`).
-- A third-party data plane, such as Envoy, as an alternative to Switchyard's own proxy: its xDS can push the desired state, and its external processing can run the markers and the hold; a later version may offer it once the roles are split.
-- A queue that survives the loss of the sequencer, and a highly available control plane with an election among several instances; the [roadmap](../../roadmap.md#not-scheduled) keeps them for when an operator cannot accept losing the queue during a drain.
-- Scaling the sequencer's throughput; the data plane scales with its instances, but the goal is availability.
+### Routing, hold and controller loss
+
+Capabilities: [Routing and cutover](../../capabilities/routing-and-cutover.md), [Queue and delivery](../../capabilities/queue-and-delivery.md).
+
+- WHILE a drain or its closing step is active, WHEN a public request names keys covered by the hold, THE proxy SHALL ask the controller whether a batch for those keys is still on its way to the request's target, and SHALL wait for the answer within the hold timeout.
+- WHILE the mode is steady, THE proxy SHALL NOT call the controller for the hold, whether replication uses the proxy or direct route.
+  Why: the current hold applies during the drain and closing step, not during steady routing.
+- WHEN a hold call times out, THE proxy SHALL forward the request, as the existing hold does.
+- WHILE draining, THE controller SHALL send the remaining drain time with its state updates, and EACH proxy SHALL keep a local countdown from the last update (user decision).
+- WHEN the drain time changes, THE controller SHALL publish the updated time as a new configuration (user decision).
+- WHEN the countdown expires, THE proxy SHALL stop routing new requests to the drained-from cluster, even if the controller is unreachable, and SHALL continue the hold as in the closing step.
+  The controller remains responsible for completing the cutover.
+  Regular requests already go to the drained-to cluster from the start of the drain; the countdown mainly bounds authentication flow continuations routed back to the drained-from cluster.
+- DURING the closing step, THE controller SHALL wait until each known proxy has applied the closing state and reports zero in-flight requests to the drained-from cluster, or is safely gone, before completing the cutover (user input).
+  As today, work may still run in Keycloak after a request is no longer visible to its proxy.
+- WHILE not draining, loss of controller contact SHALL NOT by itself change the proxy's mode.
+- WHEN the controller loses its queue, THE status and operator guidance SHALL identify that queued changes may need a resync; a failed node send follows the existing outbox or logging behaviour of `R-SPI-72`.
+  Why: the queue is not durable, and a slow or unreachable controller is not necessarily a lost one.
+  Recovery follows the existing procedure for a proxy restart: a crash may leave no record of the affected users or sessions (`L-4`).
+
+### Endpoints, observability and deployment
+
+Capabilities: [State and status](../../capabilities/state-and-status.md), [Observability](../../capabilities/observability.md), [Sandbox and tests](../../capabilities/sandbox-and-tests.md), [Documentation](../../capabilities/docs.md).
+
+- THE controller's regular HTTP port SHALL serve ingestion, the management API, the status page and proxy-to-controller calls, without serving public Keycloak traffic.
+- THE controller SHALL authenticate machine-to-machine and management calls with the shared secret; the status page retains its existing access policy.
+- EACH role's management port SHALL serve its health checks and metrics; the proxy's management port SHALL NOT serve the controller's API.
+- THE status SHALL show the state and acknowledgement of each known proxy and the hash of its installed custom rules, and SHALL identify a proxy that delays a switch or is isolated.
+- THE controller SHALL expose a gauge counting known proxies that have lost contact, without a proxy identity label (user input).
+  Losing contact does not mean the proxy is safely gone; the status identifies individual proxies.
+- WHILE the controller is unreachable, THE proxy and extension metrics SHALL remain available from their own management ports and show the proxy's last applied mode and freeze, and the extension's current capture state, send failures and outbox where supported (user input).
+  They do not reveal the controller's queue while it is unreachable.
+- THE metrics and spans SHALL be named for what each role measures; the dashboard and alerts SHALL follow any renames in the same release.
+- THE Kubernetes example SHALL roll public proxies without a state volume and replace the single controller with `Recreate`, using a `ReadWriteOnce` state volume.
+  Why: only the controller writes the state file, so overlapping controller instances would risk losing timeline entries (`L-33`).
+- THE Kubernetes example SHALL provide an internal Service for proxy and extension calls and an internal ingress for operator access to the controller's whole regular HTTP port, protected by network access controls or ingress authentication (user decision).
+  Operators can also use port-forwarding.
+- THE examples, operations guide, architecture guide, reference, threat model, PRFAQ and release notes SHALL describe the split roles, their configuration, rollout, failure behaviour and operator actions.
+- THE tests SHALL exercise multiple proxies and a controller, their desired-state acknowledgements and in-flight counts, joining and departure, freeze and hold, a switch and rollback, drain countdown expiry during controller loss, controller recovery, and the configuration and authentication changes.
+
+## Restated and withdrawn from earlier specs
+
+The exact replacement text is to be completed during review, before approval.
+No frozen feature or capability is changed by this draft.
+
+- `R-SPI-16` and `R-CFG-3` (proposed restatement): the extension uses `controller-url`, and the removed `proxy-url` is diagnosed.
+- `R-PRX-19` (proposed restatement): each proxy consults the controller for the hold while draining.
+- `R-PRX-42` and `R-PRX-44` (proposed restatement): each proxy keeps a drain countdown and stops routing to the drained-from cluster when it expires; the controller coordinates the closing step.
+- `R-PRX-28` and related state-file requirements (proposed restatement): the controller owns the state file and proxies receive desired state from it.
+- `R-PRX-50` (proposed restatement): a gracefully departing proxy waits for its in-flight requests before notifying the controller.
+- `R-K8S-3` (proposed restatement): proxies roll without a state volume; the controller uses `Recreate` and `ReadWriteOnce`.
+- Other affected status, endpoints, configuration and observability requirements need identification in review.
+
+## Constitution and limitations that this changes
+
+- `C-12` and `CA-25` currently permit multiple proxies only while sleeping; this draft proposes an amendment for multiple public proxies while recording, with a single controller and sequencer.
+- `C-11` currently places ingestion, status and cutover on the proxy's management interface; this draft proposes an amendment for the controller's regular port while keeping control functions off the public proxy.
+- Refusal of public requests when safe routing cannot be established must be reviewed against the request-path safety rule `C-5`; no constitution amendment is made by this draft.
+- `L-4` narrows: a public proxy restart no longer loses the controller's queue, but losing the controller still can.
+- `L-33` is lifted for the Kubernetes example by avoiding overlapping controller instances.
+
+## Assumptions
+
+- Two to five proxies per controller is a typical deployment size, not a limit; still open for validation.
+- An operator keeps Switchyard asleep throughout a version overlap; behaviour beyond the stated mismatch rule is undefined.
+- A proxy can reach the controller over an internal network.
+  An operator can access the controller's status page and management API through a protected internal ingress or port-forward (user input).
+- A normal container restart in the same Kubernetes Pod terminates the previous container incarnation before the new one serves.
+
+## Ideas for the plan
+
+- The image may contain one JAR or separate JARs for the two roles; choose the simpler packaging and launch mechanism.
+- Persist proxy membership and use a departure or fencing protocol that does not exclude a proxy while it can still serve.
+- The central hold call takes keys and a target without a lock; leave a seam for [017](../017-in-flight-hold/spec.md) to coordinate requests in flight later.
+- Streaming keys to every proxy with acknowledgements was considered and rejected for this stage: it puts proxies on the batch path and still needs ordering of competing requests for 017.
+- Exact metric names, port options, retry schedule, remaining option ownership and the verification mapping belong in the plan.
+
+## Open questions
+
+None.
