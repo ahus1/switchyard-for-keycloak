@@ -5,10 +5,9 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -178,16 +177,17 @@ public class PublicRoutes {
             if (!mode.draining()) {
                 return Future.succeededFuture();
             }
-            Set<String> keys = new HashSet<>(RequestHold.cookieKeys(cookies));
-            keys.addAll(RequestHold.formKeys(form.body(), RequestHold.realmOf(path)));
-            keys.addAll(RequestHold.adminKeys(path));
-            keys.addAll(RequestHold.bearerKeys(request.headers().get("Authorization")));
+            Map<String, String> keys = new LinkedHashMap<>();
+            RequestHold.addKeys(keys, "cookie", RequestHold.cookieKeys(cookies));
+            RequestHold.addFormKeys(keys, form.body(), RequestHold.realmOf(path));
+            RequestHold.addKeys(keys, "path", RequestHold.adminKeys(path));
+            RequestHold.addKeys(keys, "bearer token", RequestHold.bearerKeys(request.headers().get("Authorization")));
             if (LOGOUT_PATH.matcher(path).matches()) {
-                keys.addAll(RequestHold.parameterKeys(queryOf(request.getURI())));
+                RequestHold.addKeys(keys, "token parameter", RequestHold.parameterKeys(queryOf(request.getURI())));
             }
             Promise<Void> gone = closed.get(incoming);
             // the request ended before its form was read, so its hold ends at once
-            return hold.await(target, keys, gone == null ? Future.succeededFuture() : gone.future());
+            return hold.await(target, keys, gone == null ? Future.succeededFuture() : gone.future(), HoldContext.of(incoming.method().name(), request.getURI()));
         });
     }
 

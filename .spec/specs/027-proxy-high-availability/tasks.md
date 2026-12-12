@@ -24,7 +24,8 @@ T-331 orders membership and confirmed fencing behind the state seam.
 T-332 prepares versioned state and proxy polling without making them the live routing source.
 T-333 prepares controller rules distribution and atomic proxy snapshots without activating split roles.
 T-334 prepares proxy-local admission and request counts under one snapshot.
-Next: T-335, the controller hold and proxy caller.
+T-335 prepares the controller hold and proxy caller without activating split roles.
+Next: T-336, the distributed capture freeze.
 
 ## Phase A: complete the specification
 
@@ -71,7 +72,7 @@ The phase ends with the existing default verify still green.
   Done when: `RoutingTest` and `CutoverRunTest` exercise concurrent snapshot changes, target counts, disconnects, expiry and extension of an expired countdown.
   Prerequisites: T-332.
 
-- [ ] **T-335 Holds can run through the controller.**
+- [x] **T-335 Holds can run through the controller.**
   Extract the controller's authenticated, bounded, event-driven hold and a proxy-side asynchronous caller, retaining request key extraction, timeout and cancellation as revised in the plan.
   Enforce the per-target concurrency limit on the proxy, forward and count overflow without a probe, and apply the key and serialized-call byte limits with safe, actionable warnings.
   Prefer HTTP/2 with HTTP/1.1 fallback for TLS and cleartext, keep one poll in flight without restricting concurrent holds to a small pool, and propagate and finish hold spans on every outcome.

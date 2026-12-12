@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy.state;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -17,6 +18,7 @@ import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import org.keycloak.switchyard.proxy.common.HttpClients;
@@ -34,7 +36,8 @@ public final class HttpControllerTransport implements ControllerClient.Transport
 
     /** The largest reply the proxy reads; the desired state carries the rules, which are small. */
     static final int MAX_REPLY_BYTES = 8 * 1024 * 1024;
-    private static final int POOL_SIZE = 2;
+    /** The client sizes its pool by the larger of the HTTP/1.1 and HTTP/2 limits, so both are set high: the proxy's hold limits bound the calls, and none may wait behind the poll. */
+    private static final int CONNECTIONS = 1 << 15;
 
     private final Vertx vertx;
     private final HttpClient client;
@@ -42,6 +45,13 @@ public final class HttpControllerTransport implements ControllerClient.Transport
     private final String authorization;
 
     public HttpControllerTransport(Vertx vertx, URI controllerUrl, String secret, Duration maxConnectionLifetime, Duration lifetimeGrace) {
+        this(vertx, controllerUrl, secret, maxConnectionLifetime, lifetimeGrace, options -> {
+        });
+    }
+
+    /** As above, with {@code customize} applied to the client's options, for the trust of a controller certificate. */
+    HttpControllerTransport(Vertx vertx, URI controllerUrl, String secret, Duration maxConnectionLifetime, Duration lifetimeGrace,
+            java.util.function.Consumer<HttpClientOptions> customize) {
         this.vertx = Objects.requireNonNull(vertx);
         String scheme = controllerUrl.getScheme() == null ? "" : controllerUrl.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https") || controllerUrl.getHost() == null) {
@@ -49,13 +59,22 @@ public final class HttpControllerTransport implements ControllerClient.Transport
         }
         this.baseUrl = controllerUrl.toString().replaceAll("/+$", "");
         this.authorization = "Bearer " + Objects.requireNonNull(secret);
-        HttpClientOptions options = new HttpClientOptions().setVerifyHost(true);
-        this.client = HttpClients.create(vertx, options, new PoolOptions().setHttp1MaxSize(POOL_SIZE), maxConnectionLifetime, lifetimeGrace);
+        // HTTP/2 multiplexes the long poll and the hold calls over one connection: https negotiates it by ALPN and cleartext http upgrades to it (h2c),
+        // and a controller that offers only HTTP/1.1 is used over a pool that leaves no call waiting behind the poll.
+        HttpClientOptions options = new HttpClientOptions().setVerifyHost(true).setProtocolVersion(HttpVersion.HTTP_2).setUseAlpn(scheme.equals("https"))
+                .setHttp2ClearTextUpgrade(true);
+        customize.accept(options);
+        this.client = HttpClients.create(vertx, options, new PoolOptions().setHttp1MaxSize(CONNECTIONS).setHttp2MaxSize(CONNECTIONS), maxConnectionLifetime, lifetimeGrace);
     }
 
     @Override
     public ControllerClient.Operation post(String path, String body, Duration connectTimeout, Duration responseTimeout) {
-        return new Call(path, body, connectTimeout, responseTimeout);
+        return new Call(path, body, Map.of(), connectTimeout, responseTimeout);
+    }
+
+    @Override
+    public ControllerClient.Operation post(String path, String body, Map<String, String> headers, Duration connectTimeout, Duration responseTimeout) {
+        return new Call(path, body, headers, connectTimeout, responseTimeout);
     }
 
     @Override
@@ -69,7 +88,7 @@ public final class HttpControllerTransport implements ControllerClient.Transport
         private volatile HttpClientRequest request;
         private volatile long timer = -1;
 
-        Call(String path, String body, Duration connectTimeout, Duration responseTimeout) {
+        Call(String path, String body, Map<String, String> headers, Duration connectTimeout, Duration responseTimeout) {
             try {
                 timer = vertx.setTimer(Math.max(1, responseTimeout.toMillis()), id -> end(null, new TimeoutException("no reply from the controller")));
                 RequestOptions options = new RequestOptions().setAbsoluteURI(baseUrl + path).setMethod(HttpMethod.POST)
@@ -81,6 +100,11 @@ public final class HttpControllerTransport implements ControllerClient.Transport
                         return;
                     }
                     req.putHeader("Authorization", authorization).putHeader("Content-Type", "application/json");
+                    headers.forEach((name, value) -> {
+                        if (!name.equalsIgnoreCase("Authorization")) {
+                            req.putHeader(name, value);
+                        }
+                    });
                     req.send(Buffer.buffer(body)).onSuccess(response -> {
                         String length = response.getHeader("Content-Length");
                         if (tooLarge(length)) {

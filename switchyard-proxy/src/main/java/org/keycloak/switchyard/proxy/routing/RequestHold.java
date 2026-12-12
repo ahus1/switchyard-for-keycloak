@@ -3,16 +3,18 @@ package org.keycloak.switchyard.proxy.routing;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,13 +25,15 @@ import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.common.SingleUseKeys;
 import org.keycloak.switchyard.proxy.common.BearerCaller;
 import org.keycloak.switchyard.proxy.common.KeycloakPath;
+import org.keycloak.switchyard.proxy.common.RateLimitedLog;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.common.Tracing;
-import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.routing.ControllerHold.Outcome;
 
 /**
  * Holds a public request while a batch queued for its target names the request's user or session (R-PRX-19 … R-PRX-22, D-47).
@@ -57,13 +61,21 @@ public class RequestHold {
     SwitchyardConfig config;
 
     @Inject
-    SwitchyardEventStore store;
+    ControllerHold controller;
 
     @Inject
     RoutingMetrics metrics;
 
     @Inject
     Tracing tracing;
+
+    /** Set only for a proxy that is not the controller; nothing sets it before T-339, so the hold stays in-process. */
+    ControllerHoldCaller remote;
+
+    private static final Logger LOG = Logger.getLogger(RequestHold.class);
+
+    /** Package-private for tests, which replace it to see every warning. */
+    RateLimitedLog warnings = new RateLimitedLog(LOG);
 
     private final Map<ClusterName, Counters> counters = new EnumMap<>(ClusterName.class);
 
@@ -96,113 +108,149 @@ public class RequestHold {
 
     /** As {@link #await(ClusterName, Set)}, and also completes, freeing its slot, when {@code gone} completes, as the request's connection closed (R-PRX-98). */
     Future<Void> await(ClusterName target, Set<String> keys, Future<Void> gone) {
-        Optional<CompletionStage<Void>> blocking = keys.isEmpty() ? Optional.empty() : store.blocking(target, keys);
-        if (blocking.isEmpty()) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        keys.forEach(key -> sources.put(key, "unspecified"));
+        return await(target, sources, gone, HoldContext.UNKNOWN);
+    }
+
+    /** The keys of a request with the source of each, which a warning names: a cookie, token parameter, bearer token or path. */
+    static void addKeys(Map<String, String> into, String source, Set<String> keys) {
+        keys.forEach(key -> into.putIfAbsent(key, source));
+    }
+
+    /** As {@link #await(ClusterName, Set, Future)}, for keys with their sources and the request that a warning names. */
+    Future<Void> await(ClusterName target, Map<String, String> keys, Future<Void> gone, HoldContext request) {
+        if (keys.isEmpty()) {
+            return Future.succeededFuture();
+        }
+        return remote != null ? awaitRemote(target, keys, gone, request) : awaitLocal(target, keys.keySet(), gone);
+    }
+
+    /** The hold of the one process that runs both roles: the controller's wait runs in-process and its limit is the limit. */
+    private Future<Void> awaitLocal(ClusterName target, Set<String> keys, Future<Void> gone) {
+        Counters c = counters.get(target);
+        Context context = vertx.getOrCreateContext();
+        ControllerHold.Wait wait = controller.start(target, keys, context, gone, config.hold().maxRequests());
+        if (wait.immediate() == Outcome.NONE) {
+            return Future.succeededFuture();
+        }
+        if (wait.immediate() == Outcome.OVERFLOW) {
+            overflowed(c, target, keys);
+            return Future.succeededFuture();
+        }
+        c.current.incrementAndGet();
+        c.held.incrementAndGet();
+        Span span = tracing.startHold(target, keys.size(), tracing.enabled() ? controller.blockingContexts(target, keys, Tracing.MAX_HOLD_LINKS) : List.of());
+        return wait.done().map(outcome -> {
+            if (outcome == Outcome.TIMEOUT) {
+                c.timeouts.incrementAndGet();
+            }
+            metrics.held(target, outcome == Outcome.TIMEOUT);
+            c.current.decrementAndGet();
+            tracing.endHold(span, endName(outcome));
+            return null;
+        });
+    }
+
+    private void overflowed(Counters c, ClusterName target, Set<String> keys) {
+        c.overflows.incrementAndGet();
+        tracing.endHold(tracing.startHold(target, keys.size(), List.of()), "overflow");
+    }
+
+    private static String endName(Outcome outcome) {
+        return switch (outcome) {
+            case CANCELLED -> "cancelled";
+            case TIMEOUT -> "timeout";
+            default -> "released";
+        };
+    }
+
+    /**
+     * The hold of a proxy that asks the controller: it is not asked while the controller is established as unreachable, and then forwards at once (R-PRX-135).
+     * Each key of at most {@link ControllerHoldCaller#MAX_KEY_BYTES} in UTF-8 goes to the controller, and a larger one is omitted with a warning that names its source;
+     * a request left without keys, or whose serialized call exceeds {@link ControllerHoldCaller#MAX_CALL_BYTES}, is forwarded without a call (R-PRX-132).
+     * The limit is the proxy's alone: a request takes a slot of its target before the call, and a request at the limit is forwarded and counted as an overflow at once, without a call (R-PRX-19, R-PRX-21).
+     * The proxy enforces the hold timeout itself, so a controller that does not answer in time is a timeout, not an outage; only a failed call is one (R-PRX-135).
+     * The hold span begins with the request's hold and its context travels with the call; it ends on every outcome, recorded as a hold only when the controller held the request.
+     */
+    private Future<Void> awaitRemote(ClusterName target, Map<String, String> sources, Future<Void> gone, HoldContext request) {
+        if (remote.bypassed()) {
+            return Future.succeededFuture();
+        }
+        Set<String> keys = new LinkedHashSet<>();
+        sources.forEach((key, source) -> {
+            int size = key.getBytes(StandardCharsets.UTF_8).length;
+            if (size > ControllerHoldCaller.MAX_KEY_BYTES) {
+                warn(target, request, source, size, ControllerHoldCaller.MAX_KEY_BYTES,
+                        "A key is over the limit and is omitted; the request is held for its other keys, and a batch that names only the omitted key does not delay it");
+            } else {
+                keys.add(key);
+            }
+        });
+        if (keys.isEmpty()) {
+            return Future.succeededFuture();
+        }
+        String body = ControllerHoldCaller.serialize(target, keys);
+        int callSize = body.getBytes(StandardCharsets.UTF_8).length;
+        if (callSize > ControllerHoldCaller.MAX_CALL_BYTES) {
+            warn(target, request, null, callSize, ControllerHoldCaller.MAX_CALL_BYTES,
+                    "A hold call is over the limit; the request is forwarded without a hold, and a batch for its keys does not delay it");
             return Future.succeededFuture();
         }
         Counters c = counters.get(target);
+        Instant began = Instant.now();
+        io.opentelemetry.context.Context parent = io.opentelemetry.context.Context.current();
         if (c.current.incrementAndGet() > config.hold().maxRequests()) {
             c.current.decrementAndGet();
             c.overflows.incrementAndGet();
-            tracing.endHold(tracing.startHold(target, keys.size(), List.of()), "overflow");
+            tracing.endHold(tracing.startHold(target, keys.size(), List.of(), began, parent), "overflow");
             return Future.succeededFuture();
         }
-        c.held.incrementAndGet();
-        Span span = tracing.startHold(target, keys.size(), tracing.enabled() ? store.blockingContexts(target, keys, Tracing.MAX_HOLD_LINKS) : List.of());
-        Hold hold = new Hold(target, keys, c, vertx.getOrCreateContext(), span);
-        hold.timer = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> hold.finish(true));
-        hold.waitFor(blocking.get());
-        gone.onSuccess(v -> hold.cancel());
-        return hold.done.future();
-    }
-
-    /**
-     * The registration on a batch's stage; a cancelled waiter is skipped when the stage completes, and is not removed from it (R-PRX-98).
-     * Cancelling drops the action, so the registration no longer keeps the hold, its span and its context alive.
-     */
-    private static final class Waiter {
-        private volatile Runnable action;
-
-        void fire() {
-            Runnable a = action;
-            if (a != null) {
-                a.run();
-            }
-        }
-
-        void cancel() {
-            action = null;
-        }
-    }
-
-    /**
-     * One held request: it waits for the end of the latest batch that names its keys and asks again at each end, until none is left or the timeout passes (R-PRX-91).
-     * Its state is touched only on the request's context.
-     */
-    private final class Hold {
-        private final ClusterName target;
-        private final Set<String> keys;
-        private final Counters counters;
-        private final Context context;
-        private final Span span;
-        final Promise<Void> done = Promise.promise();
-        long timer;
-        private boolean finished;
-        private Waiter waiter;
-
-        Hold(ClusterName target, Set<String> keys, Counters counters, Context context, Span span) {
-            this.target = target;
-            this.keys = keys;
-            this.counters = counters;
-            this.context = context;
-            this.span = span;
-        }
-
-        void waitFor(CompletionStage<Void> stage) {
-            Waiter current = new Waiter();
-            waiter = current;
-            current.action = () -> context.runOnContext(x -> next());
-            stage.whenComplete((v, e) -> current.fire());
-        }
-
-        private void next() {
-            if (finished) {
+        Context context = vertx.getOrCreateContext();
+        Promise<Void> done = Promise.promise();
+        Span holdSpan = tracing.startHold(target, keys.size(), List.of(), began, parent);
+        ControllerHoldCaller.Call call = remote.call(body, tracing.headersOf(holdSpan));
+        boolean[] finished = new boolean[1];
+        long[] timer = new long[1];
+        BiConsumer<Outcome, Throwable> finish = (outcome, error) -> {
+            if (finished[0]) {
                 return;
             }
-            Optional<CompletionStage<Void>> blocking = store.blocking(target, keys);
-            if (blocking.isPresent()) {
-                waitFor(blocking.get());
+            finished[0] = true;
+            vertx.cancelTimer(timer[0]);
+            call.cancel();
+            c.current.decrementAndGet();
+            if (error == null && outcome == Outcome.REFUSED) {
+                warnings.warn("refused", "The controller refused a hold call as malformed or too large; the request is forwarded without a hold");
+            }
+            if (error == null && (outcome == Outcome.RELEASED || outcome == Outcome.TIMEOUT)) {
+                c.held.incrementAndGet();
+                boolean timedOut = outcome == Outcome.TIMEOUT;
+                if (timedOut) {
+                    c.timeouts.incrementAndGet();
+                }
+                metrics.held(target, timedOut);
+                tracing.endHold(holdSpan, timedOut ? "timeout" : "released");
+            } else if (error == null && outcome == Outcome.CANCELLED) {
+                tracing.endHold(holdSpan, "cancelled");
             } else {
-                finish(false);
+                tracing.endUnheld(holdSpan, error != null || outcome == Outcome.REFUSED);
             }
-        }
-
-        void cancel() {
-            context.runOnContext(x -> finish(false, "cancelled"));
-        }
-
-        void finish(boolean expired) {
-            finish(expired, null);
-        }
-
-        private void finish(boolean expired, String outcome) {
-            if (finished) {
-                return;
-            }
-            finished = true;
-            if (waiter != null) {
-                waiter.cancel();
-            }
-            boolean timedOut = expired && store.blocking(target, keys).isPresent();
-            vertx.cancelTimer(timer);
-            if (timedOut) {
-                counters.timeouts.incrementAndGet();
-            }
-            metrics.held(target, timedOut);
-            counters.current.decrementAndGet();
-            tracing.endHold(span, outcome != null ? outcome : timedOut ? "timeout" : "released");
             done.complete();
-        }
+        };
+        timer[0] = vertx.setTimer(Math.max(1, config.hold().timeout().toMillis()), id -> context.runOnContext(x -> finish.accept(Outcome.TIMEOUT, null)));
+        call.result().whenComplete((outcome, error) -> context.runOnContext(x -> finish.accept(outcome, error)));
+        gone.onSuccess(v -> context.runOnContext(x -> finish.accept(Outcome.CANCELLED, null)));
+        return done.future();
+    }
+
+    /** A warning for each occurrence, as R-PRX-132 requires, with only what R-PRX-132 names: fixed words, sizes, the target, the method, the endpoint category, a path template and the trace ID. */
+    private void warn(ClusterName target, HoldContext request, String source, long size, long limit, String what) {
+        io.opentelemetry.api.trace.SpanContext span = Span.current().getSpanContext();
+        String trace = span.isValid() ? span.getTraceId() : null;
+        LOG.warnf("%s (%d bytes, limit %d). Target %s, %s request, endpoint %s%s%s%s.", what, size, limit, target.name(), request.method(), request.category(),
+                request.template() == null ? "" : ", path " + request.template(), source == null ? "" : ", source " + source,
+                trace == null ? "" : ", trace " + trace);
     }
 
     /** The ordering keys {@code u:<sub>} and {@code s:<sid>} that the identity cookie names (R-PRX-20). */
@@ -257,6 +305,15 @@ public class RequestHold {
             }
         }
         return keys;
+    }
+
+    /** Adds the {@link #formKeys form keys} with their sources: the realm key of a CIBA grant comes from the request path, every other key from the form. */
+    static void addFormKeys(Map<String, String> keys, String form, String realm) {
+        Set<String> fromForm = formKeys(form, null);
+        addKeys(keys, "token parameter", fromForm);
+        Set<String> all = formKeys(form, realm);
+        all.removeAll(fromForm);
+        addKeys(keys, "path", all);
     }
 
     /** The realm name of a {@code /realms/{realm}/...} path as Keycloak decodes it, or {@code null} when the path names none. */

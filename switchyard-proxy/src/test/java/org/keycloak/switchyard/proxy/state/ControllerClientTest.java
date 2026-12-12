@@ -374,6 +374,31 @@ class ControllerClientTest {
     }
 
     @Test
+    void theHoldBypassBeginsWithAFailedPollOrAHoldCallAndEndsOnlyWhenAPollIsApplied() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        assertFalse(client.holdBypassed());
+
+        reply(last(), 500, "");
+        assertTrue(client.holdBypassed());
+        advance(Duration.ofSeconds(1));
+        assertTrue(client.holdBypassed(), "a retry that has not been answered does not end the bypass");
+        serve(last());
+        assertFalse(client.holdBypassed());
+
+        long staleCall = client.recoveries();
+        serve(last());
+        client.controllerUnreachable(staleCall);
+        assertFalse(client.holdBypassed(), "a call that began before an applied poll proves nothing about the controller now");
+
+        client.controllerUnreachable(client.recoveries());
+        assertTrue(client.holdBypassed());
+        serve(last());
+        assertFalse(client.holdBypassed());
+    }
+
+    @Test
     void anEstablishedProxyKeepsItsSnapshotAndRulesWhileIsolatedAndAppliesTheCurrentStateOnReconnect() {
         publish(1);
         desired.hash = hash(RULES_ONE);
