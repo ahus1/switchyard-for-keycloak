@@ -13,7 +13,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +39,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.switchyard.common.CaptureRoute;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
@@ -45,8 +50,15 @@ import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.ReadinessMonitor;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
+import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
+import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
+import org.keycloak.switchyard.proxy.state.CaptureBarrier;
+import org.keycloak.switchyard.proxy.state.ControllerState;
+import org.keycloak.switchyard.proxy.state.FileStateStore;
+import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 import org.keycloak.switchyard.proxy.state.LocalAdmission;
+import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.ProxySnapshot;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
@@ -456,5 +468,535 @@ class CutoverRunTest {
         assertEquals(2, admission.snapshot().version());
         assertEquals(2L, admission.sample(false).appliedVersion());
         assertEquals(Mode.BLUE, admission.admit(byVersion()).state().mode());
+    }
+
+    // the controller's coordination of the closing step and the return, without a Quarkus application (R-PRX-136 to R-PRX-140, D-317)
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC);
+    private static final Instant DEADLINE = CLOCK.instant().minusSeconds(1);
+
+    @TempDir
+    Path dir;
+
+    private record Rig(StateStore store, ProxyMembership membership, CutoverCoordination coordination) {
+    }
+
+    private static Rig rig(StateStore store) {
+        var membership = new ProxyMembership(store);
+        var queues = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+        return new Rig(store, membership, new CutoverCoordination(store, membership, queues::stats, cluster -> true));
+    }
+
+    private static Rig draining() {
+        var store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE));
+        return rig(store);
+    }
+
+    private static long join(Rig r, String pod) {
+        var counter = r.membership().issueCounter(pod, pod + "-i", 0);
+        assertEquals(ProxyMembership.Outcome.OK, r.membership().register(pod, pod + "-i", counter.value()).outcome());
+        return r.membership().openSession(pod, pod + "-i").value();
+    }
+
+    private static void report(Rig r, String pod, long session, long sample, long version, long toBlue) {
+        assertTrue(r.membership().report(pod, pod + "-i", session, sample, Long.valueOf(version), Map.of("BLUE", toBlue, "GREEN", 0L)).ok());
+    }
+
+    private static List<String> waiting(Rig r) {
+        return r.coordination().proxiesWaiting(ClusterName.BLUE);
+    }
+
+    private static long version(Rig r) {
+        return r.store().current().controller().desiredVersion();
+    }
+
+    private static StateStore failing(StateStore real, java.util.concurrent.atomic.AtomicBoolean fail) {
+        return (StateStore) java.lang.reflect.Proxy.newProxyInstance(StateStore.class.getClassLoader(), new Class<?>[] {StateStore.class}, (proxy, method, args) -> {
+            if (fail.get() && (method.getName().equals("compareAndSetController") || method.getName().equals("returnFromDrain"))) {
+                throw new StateStore.StateWriteException("disk full", null);
+            }
+            if (method.isDefault()) {
+                return java.lang.invoke.MethodHandles.privateLookupIn(StateStore.class, java.lang.invoke.MethodHandles.lookup())
+                        .unreflectSpecial(method, StateStore.class).bindTo(proxy).invokeWithArguments(args == null ? new Object[0] : args);
+            }
+            try {
+                return method.invoke(real, args);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+            }
+        });
+    }
+
+    @Test
+    void theClosingStepAcceptsZeroOnlyFromASampleThatAcknowledgesItsVersionAndNeverFromAProxyThatDidNotReport() {
+        Rig r = draining();
+        long a = join(r, "a");
+        long b = join(r, "b");
+        long before = version(r);
+
+        long closing = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+
+        assertEquals(before + 1, closing, "the step publishes a version that proxies acknowledge");
+        assertEquals(closing, r.coordination().beginClosing(r.store().current(), CLOCK.instant()), "once per step");
+        assertEquals(List.of("a", "b"), waiting(r));
+        assertTrue(r.coordination().waitingFor(r.store().current(), 0).contains(StatusCode.REQUESTS_IN_FLIGHT));
+
+        report(r, "a", a, 1, closing, 0);
+        report(r, "b", b, 1, before, 0);
+        assertEquals(List.of("b"), waiting(r), "a delayed zero from before the closing version proves nothing");
+        report(r, "b", b, 2, closing, 2);
+        assertEquals(List.of("b"), waiting(r), "a count of requests to the drained-from cluster holds the step");
+        assertTrue(r.membership().report("b", "b-i", b, 2, Long.valueOf(closing), Map.of("BLUE", 0L, "GREEN", 0L)).outcome() == ProxyMembership.Outcome.STALE);
+        assertEquals(List.of("b"), waiting(r), "a reordered older sample changes nothing");
+        report(r, "b", b, 3, closing, 0);
+        assertEquals(List.of(), waiting(r));
+        assertEquals(List.of(), r.coordination().waitingFor(r.store().current(), 0));
+        assertEquals(List.of(StatusCode.REQUESTS_IN_FLIGHT), r.coordination().waitingFor(r.store().current(), 1), "the proxy of this process counts too");
+    }
+
+    @Test
+    void aSampleWithoutAnAppliedVersionOrACountOfTheClusterIsNoZero() {
+        Rig r = draining();
+        long a = join(r, "a");
+        long closing = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+
+        assertTrue(r.membership().report("a", "a-i", a, 1, (Long) null, Map.of("BLUE", 0L)).ok());
+        assertEquals(List.of("a"), waiting(r), "no configuration applied yet");
+        assertTrue(r.membership().report("a", "a-i", a, 2, Long.valueOf(closing), Map.of("GREEN", 0L)).ok());
+        assertEquals(List.of("a"), waiting(r), "the cluster's count is missing");
+    }
+
+    @Test
+    void aProxyJoiningDuringTheClosingStepAndAnIsolatedOneHoldItUntilTheyReportOrAreGone() {
+        Rig r = draining();
+        long a = join(r, "a");
+        long isolated = join(r, "isolated");
+        long closing = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        report(r, "a", a, 1, closing, 0);
+        assertEquals(List.of("isolated"), waiting(r), "an isolated proxy never reports zero");
+
+        join(r, "late");
+        assertEquals(List.of("isolated", "late"), waiting(r), "a joining proxy is a known member without a sample");
+
+        assertEquals(ProxyMembership.Outcome.NOT_CONFIRMED, r.membership().fence("isolated", "isolated-i", 3, "op", false).outcome());
+        assertEquals(List.of("isolated", "late"), waiting(r), "a timeout is not fencing");
+        var registration = r.store().current().controller().members().get("isolated").registrationCounter();
+        assertTrue(r.membership().fence("isolated", "isolated-i", registration, "op", true).ok());
+        assertEquals(List.of("late"), waiting(r), "a fenced proxy is safely gone");
+        assertTrue(r.membership().depart("late", "late-i", r.store().current().controller().members().get("late").registrationCounter()).ok());
+        assertEquals(List.of(), waiting(r), "a proxy that departed is safely gone");
+        assertTrue(isolated > 0);
+    }
+
+    @Test
+    void withoutKnownProxiesTheClosingStepStillPublishesItsVersionAndWaitsOnTheLocalCountAsBefore() {
+        Rig r = draining();
+        var before = r.store().current();
+
+        assertEquals(before.controller().desiredVersion() + 1, r.coordination().beginClosing(before, CLOCK.instant()));
+
+        assertEquals(0, r.coordination().beginClosing(before, DEADLINE.minusSeconds(1)), "no closing step before the deadline");
+        assertEquals(List.of(), r.coordination().waitingFor(r.store().current(), 0));
+        assertEquals(List.of(StatusCode.REQUESTS_IN_FLIGHT), r.coordination().waitingFor(r.store().current(), 2));
+    }
+
+    @Test
+    void aFailedWriteLeavesTheClosingStepUnbegunAndNoProxyCanBeAcceptedUntilItsVersionExists() {
+        var fail = new java.util.concurrent.atomic.AtomicBoolean();
+        var real = new InMemoryStateStore(Mode.BLUE, CLOCK);
+        assertTrue(real.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE));
+        Rig r = rig(failing(real, fail));
+        long a = join(r, "a");
+        long before = version(r);
+        fail.set(true);
+
+        assertThrows(StateStore.StateWriteException.class, () -> r.coordination().beginClosing(r.store().current(), CLOCK.instant()));
+
+        assertEquals(0, r.coordination().closingVersion());
+        assertEquals(before, version(r));
+        report(r, "a", a, 1, before, 0);
+        assertEquals(List.of("a"), waiting(r), "no sample is accepted before the version is published");
+        fail.set(false);
+        long closing = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        assertEquals(before + 1, closing);
+        report(r, "a", a, 2, closing, 0);
+        assertEquals(List.of(), waiting(r));
+    }
+
+    @Test
+    void aMovedDeadlineAndALaterClosingStepGetTheirOwnVersionAndTheReturnForgetsIt() {
+        Rig r = draining();
+        join(r, "a");
+        long first = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        assertTrue(r.store().moveDrainDeadline(Mode.DRAINING_TO_GREEN, CLOCK.instant().plusSeconds(60), "test", "test"));
+        assertEquals(0, r.coordination().beginClosing(r.store().current(), CLOCK.instant()), "the extended drain is not closing");
+        assertEquals(0, r.coordination().closingVersion());
+        assertTrue(r.store().moveDrainDeadline(Mode.DRAINING_TO_GREEN, DEADLINE, "test", "test"));
+        long second = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        assertTrue(second > first);
+
+        assertTrue(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        assertEquals(0, r.coordination().closingVersion());
+    }
+
+    @Test
+    void aReturnEndsTheDrainAtOnceAndPersistsABarrierThatKeepsTheReleaseVersion() {
+        Rig r = draining();
+        long a = join(r, "a");
+        long b = join(r, "b");
+        var seeded = r.store().current().controller();
+        assertTrue(r.store().compareAndSetController(seeded, new ControllerState(seeded.desiredVersion(), null, null, seeded.counterHighWater(),
+                seeded.sessionHighWater(), seeded.members(), 7)));
+        long before = version(r);
+
+        assertTrue(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+
+        var state = r.store().current();
+        assertEquals(Mode.BLUE, state.mode(), "no proxy acknowledgement is awaited");
+        assertEquals(before + 1, state.controller().desiredVersion());
+        assertEquals(before + 1, state.controller().returnBarrier().version());
+        assertEquals("op", state.controller().returnBarrier().by());
+        assertEquals(7, state.controller().releaseVersion());
+        assertEquals(List.of("a", "b"), r.coordination().returnPending());
+        assertFalse(r.coordination().settleReturn());
+
+        report(r, "a", a, 1, before + 1, 0);
+        assertEquals(List.of("b"), r.coordination().returnPending());
+        assertFalse(r.coordination().settleReturn());
+        assertNotNullBarrier(r);
+        report(r, "b", b, 1, before + 1, 0);
+        assertTrue(r.coordination().settleReturn());
+        assertNull(r.store().current().controller().returnBarrier());
+        assertEquals(7, r.store().current().controller().releaseVersion());
+        assertFalse(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null), "the mode is no longer the expected one");
+        assertThrows(IllegalArgumentException.class, () -> r.coordination().returnFromDrain(Mode.BLUE, Mode.GREEN, "op", null));
+    }
+
+    private static void assertNotNullBarrier(Rig r) {
+        assertTrue(r.store().current().controller().returnBarrier() != null);
+    }
+
+    @Test
+    void aFencedProxyDoesNotHoldTheReturnBarrierAndAMissingSampleDoesNotClearIt() {
+        Rig r = draining();
+        long a = join(r, "a");
+        join(r, "stale");
+        assertTrue(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        long returned = version(r);
+        report(r, "a", a, 1, returned, 0);
+        assertEquals(List.of("stale"), r.coordination().returnPending());
+
+        assertFalse(r.coordination().settleReturn(), "the stale proxy has not reported");
+        assertTrue(r.membership().fence("stale", "stale-i", r.store().current().controller().members().get("stale").registrationCounter(), "op", true).ok());
+        assertEquals(List.of(), r.coordination().returnPending());
+        assertTrue(r.coordination().settleReturn());
+    }
+
+    @Test
+    void aFailedWriteKeepsTheDrainWithoutABarrierAndTheBarrierSurvivesARestart() {
+        var fail = new java.util.concurrent.atomic.AtomicBoolean();
+        var file = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(file.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE));
+        Rig r = rig(failing(file, fail));
+        join(r, "a");
+        fail.set(true);
+
+        assertThrows(StateStore.StateWriteException.class, () -> r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        assertEquals(Mode.DRAINING_TO_GREEN, file.current().mode());
+        assertNull(file.current().controller().returnBarrier());
+
+        fail.set(false);
+        assertTrue(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        long returned = file.current().controller().returnBarrier().version();
+
+        Rig restarted = rig(FileStateStore.open(dir, Mode.GREEN, CLOCK));
+        assertEquals(Mode.BLUE, restarted.store().current().mode());
+        assertEquals(returned, restarted.store().current().controller().returnBarrier().version());
+        assertEquals(List.of("a"), restarted.coordination().returnPending(), "no report arrived since the restart, so the barrier stands");
+        assertFalse(restarted.coordination().settleReturn());
+        long session = restarted.membership().openSession("a", "a-i").value();
+        report(restarted, "a", session, 1, returned, 0);
+        assertTrue(restarted.coordination().settleReturn());
+    }
+
+    @Test
+    void recordingStaysOnWhileAKnownProxyHasNotAppliedTheReturn() {
+        Rig r = draining();
+        long a = join(r, "a");
+        r.store().setCapture(CaptureState.RECORDING, "test");
+        var barrier = new CaptureBarrier(r.store(), r.membership(), () -> 0, () -> null,
+                () -> CompletableFuture.completedFuture(Map.of(ClusterName.BLUE, CaptureState.SLEEPING, ClusterName.GREEN, CaptureState.SLEEPING)), CLOCK);
+        assertTrue(r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        long returned = version(r);
+
+        var refused = barrier.requestStop("op");
+
+        assertEquals(CaptureBarrier.Kind.RETURN_PENDING, refused.kind());
+        assertEquals(List.of("a"), refused.blockers());
+        assertEquals(returned, refused.version());
+        assertEquals(CaptureState.RECORDING, r.store().current().capture(), "nothing changed");
+        assertNull(r.store().current().controller().pendingCapture());
+
+        report(r, "a", a, 1, returned, 0);
+        assertEquals(CaptureBarrier.Kind.RELEASED, barrier.requestStop("op").kind());
+        assertEquals(CaptureState.SLEEPING, r.store().current().capture());
+    }
+
+    @Test
+    void anEndedDrainsHoldCallAnswersWithoutAHold() throws Exception {
+        var queues = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        queues.store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        var properties = new java.util.HashMap<>(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED);
+        properties.put("switchyard.hold.timeout", "150ms");
+        var config = org.keycloak.switchyard.proxy.common.ConfigTest.map(properties);
+        var hold = ControllerHoldTest.controllerHold(vertx, config, queues);
+        var drain = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
+        assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+        hold.modes = drain;
+        String call = "{\"target\":\"GREEN\",\"keys\":[\"u:a\"]}";
+        io.vertx.core.Future<Void> never = io.vertx.core.Promise.<Void>promise().future();
+
+        var held = hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals("{\"outcome\":\"TIMEOUT\"}", held.body(), "the drain holds the request while a batch names its key");
+
+        assertTrue(rig(drain).coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        var started = System.nanoTime();
+        var ended = hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals("{\"outcome\":\"NONE\"}", ended.body());
+        assertTrue(Duration.ofNanos(System.nanoTime() - started).compareTo(Duration.ofMillis(100)) < 0, "no wait for the batch or the timeout");
+        assertEquals(0, hold.current(ClusterName.GREEN));
+    }
+
+    @Test
+    void aProxyThatJoinsAfterAClosingStepWithoutMembersClearsItOnlyByAcknowledgingItsVersion() {
+        Rig r = draining();
+        long closing = r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        assertEquals(List.of(), waiting(r), "no member, nothing to wait for");
+        long a = join(r, "a");
+
+        assertEquals(List.of("a"), waiting(r), "the joiner has not reported");
+        report(r, "a", a, 1, closing - 1, 0);
+        assertEquals(List.of("a"), waiting(r), "an earlier version is no acknowledgement, whatever the version number");
+        report(r, "a", a, 2, closing, 0);
+        assertEquals(List.of(), waiting(r));
+    }
+
+    @Test
+    void aRestartedControllerPublishesANewClosingVersionThatAJoinedProxyMustAcknowledgeAgain() {
+        var first = FileStateStore.open(dir, Mode.BLUE, CLOCK);
+        assertTrue(first.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE));
+        Rig r = rig(first);
+        long closing = r.coordination().beginClosing(first.current(), CLOCK.instant());
+        long a = join(r, "a");
+        report(r, "a", a, 1, closing, 0);
+        assertEquals(List.of(), waiting(r));
+
+        Rig restarted = rig(FileStateStore.open(dir, Mode.BLUE, CLOCK));
+        assertEquals(List.of("a"), waiting(restarted), "before the step began again, nothing is acknowledged");
+        long again = restarted.coordination().beginClosing(restarted.store().current(), CLOCK.instant());
+
+        assertEquals(closing + 1, again);
+        assertEquals(List.of("a"), waiting(restarted));
+        long session = restarted.membership().openSession("a", "a-i").value();
+        report(restarted, "a", session, 1, again, 0);
+        assertEquals(List.of(), waiting(restarted));
+    }
+
+    @Test
+    void aJoinCannotSlipBetweenTheClosingDecisionAndTheSwitch() throws Exception {
+        Rig r = draining();
+        r.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        var joined = new CompletableFuture<Object>();
+        var joiner = new Thread(() -> joined.complete(r.membership().issueCounter("late", "late-i", 0)));
+        var inSwitch = new AtomicInteger();
+
+        assertTrue(r.coordination().finishIfReady(r.store().current(), 0, true, () -> {
+            joiner.start();
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            assertFalse(joined.isDone(), "the join waits for the switch");
+            inSwitch.incrementAndGet();
+            return true;
+        }));
+
+        assertEquals(1, inSwitch.get());
+        joined.get(5, TimeUnit.SECONDS);
+        join(r, "b");
+        assertFalse(r.coordination().finishIfReady(r.store().current(), 0, true, () -> {
+            throw new AssertionError("a member that has not reported must hold the switch");
+        }));
+    }
+
+    @Test
+    void theMembershipIsOneSharedReferenceAcrossRegistrationSamplesTheBarrierAndTheClosingAndReturn() {
+        Rig r = draining();
+        var run = new CutoverRun();
+        run.modes = r.store();
+        run.membership = r.membership();
+        run.store = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+        assertSame(r.membership(), run.coordination().membership());
+
+        long a = join(r, "a");
+        long closing = run.coordination().beginClosing(r.store().current(), CLOCK.instant());
+        assertEquals(List.of("a"), run.coordination().proxiesWaiting(ClusterName.BLUE), "a member registered through the shared reference is known to the run");
+        report(r, "a", a, 1, closing, 0);
+        assertEquals(List.of(), run.coordination().proxiesWaiting(ClusterName.BLUE), "a sample reported through it counts");
+
+        r.store().setCapture(CaptureState.RECORDING, "test");
+        var barrier = new CaptureBarrier(r.store(), r.membership(), () -> 0, () -> null,
+                () -> CompletableFuture.completedFuture(Map.of(ClusterName.BLUE, CaptureState.SLEEPING, ClusterName.GREEN, CaptureState.SLEEPING)), CLOCK);
+        assertTrue(run.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+        assertEquals(CaptureBarrier.Kind.RETURN_PENDING, barrier.requestStop("op").kind(), "the barrier sees the return the run persisted");
+    }
+
+    @Test
+    void aReturnGoesOnlyBackToTheSteadyModeTheDrainLeft() {
+        Rig r = draining();
+
+        assertThrows(IllegalArgumentException.class, () -> r.coordination().returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.GREEN, "op", null));
+        assertEquals(Mode.DRAINING_TO_GREEN, r.store().current().mode());
+        var other = new InMemoryStateStore(Mode.GREEN, CLOCK);
+        assertTrue(other.compareAndSet(Mode.GREEN, Mode.DRAINING_TO_BLUE, "test", "test", null, DEADLINE));
+        assertThrows(IllegalArgumentException.class, () -> rig(other).coordination().returnFromDrain(Mode.DRAINING_TO_BLUE, Mode.BLUE, "op", null));
+        assertThrows(IllegalArgumentException.class, () -> rig(other).coordination().returnFromDrain(Mode.DRAINING_TO_BLUE, Mode.DRAINING_TO_GREEN, "op", null));
+        assertTrue(rig(other).coordination().returnFromDrain(Mode.DRAINING_TO_BLUE, Mode.GREEN, "op", null));
+    }
+
+    @Test
+    void aReturnReleasesAHoldThatWasWaitingWithoutItsBatchOrItsTimeout() throws Exception {
+        var queues = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        queues.store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        var properties = new java.util.HashMap<>(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED);
+        properties.put("switchyard.hold.timeout", "60s");
+        var hold = ControllerHoldTest.controllerHold(vertx, org.keycloak.switchyard.proxy.common.ConfigTest.map(properties), queues);
+        var drain = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
+        assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+        hold.modes = drain;
+        var coordination = new CutoverCoordination(drain, new ProxyMembership(drain), queues::stats, cluster -> true, hold::releaseAll);
+        io.vertx.core.Future<Void> never = io.vertx.core.Promise.<Void>promise().future();
+        var waiting = hold.handle("Bearer " + ControllerHoldTest.SECRET, "{\"target\":\"GREEN\",\"keys\":[\"u:a\"]}", never);
+        await().atMost(5, TimeUnit.SECONDS).until(() -> hold.current(ClusterName.GREEN) == 1);
+        assertFalse(waiting.isComplete());
+
+        assertTrue(coordination.returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+
+        assertEquals("{\"outcome\":\"RELEASED\"}", waiting.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).body());
+        assertEquals(0, hold.current(ClusterName.GREEN));
+    }
+
+    @Test
+    void aHoldThatStartsWhileAReturnRunsIsReleasedAlsoWhenANewDrainBeginsAtOnce() throws Exception {
+        var queues = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        queues.store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        var properties = new java.util.HashMap<>(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED);
+        properties.put("switchyard.hold.timeout", "60s");
+        var hold = ControllerHoldTest.controllerHold(vertx, org.keycloak.switchyard.proxy.common.ConfigTest.map(properties), queues);
+        var drain = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
+        assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+        hold.modes = drain;
+        var coordination = new CutoverCoordination(drain, new ProxyMembership(drain), queues::stats, cluster -> true, hold::releaseAll);
+        String call = "{\"target\":\"GREEN\",\"keys\":[\"u:a\"]}";
+        io.vertx.core.Future<Void> never = io.vertx.core.Promise.<Void>promise().future();
+        hold.afterDrainCheck = () -> {
+            hold.afterDrainCheck = () -> {
+            };
+            assertTrue(coordination.returnFromDrain(Mode.DRAINING_TO_GREEN, Mode.BLUE, "op", null));
+            assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+        };
+
+        var old = hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never);
+
+        assertEquals("{\"outcome\":\"RELEASED\"}", old.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).body(),
+                "the call saw the old drain and cannot wait after the return");
+        var next = hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never);
+        await().atMost(5, TimeUnit.SECONDS).until(() -> hold.current(ClusterName.GREEN) == 1);
+        assertFalse(next.isComplete(), "a call under the new drain is held");
+        hold.releaseAll();
+        next.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals(0, hold.current(ClusterName.GREEN));
+    }
+
+    private ControllerHold holdOfADrain(InMemoryEventStore queues, String timeout, InMemoryStateStore drain) {
+        var properties = new java.util.HashMap<>(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED);
+        properties.put("switchyard.hold.timeout", timeout);
+        var hold = ControllerHoldTest.controllerHold(vertx, org.keycloak.switchyard.proxy.common.ConfigTest.map(properties), queues);
+        hold.modes = drain;
+        return hold;
+    }
+
+    @Test
+    void aReleaseEndsTheHoldsOfTheEndedDrainAndNotAHoldThatTheNextDrainRegistersWhileItRuns() throws Exception {
+        var queues = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        queues.store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        var drain = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
+        assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+        var hold = holdOfADrain(queues, "60s", drain);
+        String call = "{\"target\":\"GREEN\",\"keys\":[\"u:a\"]}";
+        io.vertx.core.Future<Void> never = io.vertx.core.Promise.<Void>promise().future();
+        var old = hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never);
+        await().atMost(5, TimeUnit.SECONDS).until(() -> hold.current(ClusterName.GREEN) == 1);
+        var next = new java.util.concurrent.atomic.AtomicReference<io.vertx.core.Future<org.keycloak.switchyard.proxy.state.ControllerClient.Reply>>();
+        hold.duringRelease = () -> {
+            hold.duringRelease = () -> {
+            };
+            assertTrue(drain.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.BLUE, "test", "test", null, null));
+            assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+            next.set(hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never));
+        };
+
+        hold.releaseAll();
+
+        assertEquals("{\"outcome\":\"RELEASED\"}", old.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).body());
+        await().atMost(5, TimeUnit.SECONDS).until(() -> hold.current(ClusterName.GREEN) == 1);
+        assertFalse(next.get().isComplete(), "the hold of the next drain survives the release of the earlier one");
+        hold.releaseAll();
+        next.get().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals(0, hold.current(ClusterName.GREEN));
+    }
+
+    @Test
+    void aReleaseThatEndsAHoldBeforeItInstallsItsTimerAndWaiterLeavesNothingBehind() throws Exception {
+        var queues = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC());
+        queues.store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+        var drain = new InMemoryStateStore(Mode.BLUE, Clock.systemUTC());
+        assertTrue(drain.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, Instant.now().plusSeconds(60)));
+        var hold = holdOfADrain(queues, "100ms", drain);
+        hold.afterRegister = () -> {
+            hold.afterRegister = () -> {
+            };
+            hold.releaseAll();
+        };
+        String call = "{\"target\":\"GREEN\",\"keys\":[\"u:a\"]}";
+        io.vertx.core.Future<Void> never = io.vertx.core.Promise.<Void>promise().future();
+
+        var answer = hold.handle("Bearer " + ControllerHoldTest.SECRET, call, never);
+
+        assertEquals("{\"outcome\":\"RELEASED\"}", answer.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS).body());
+        Thread.sleep(300);
+        assertEquals(0, hold.current(ClusterName.GREEN), "the slot was freed once, and no timer of the ended hold ran after");
+        assertEquals(0, hold.current(ClusterName.BLUE));
+    }
+
+    @Test
+    void aCompletedSwitchEndsTheDrainsHoldsAlsoWhenForcedButNotAnUnfinishedOne() {
+        for (boolean forced : new boolean[] {false, true}) {
+            var queues = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+            queues.store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "a"));
+            var store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+            assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE, forced ? 1L : null));
+            var released = new AtomicInteger();
+            var coordination = new CutoverCoordination(store, new ProxyMembership(store), queues::stats, cluster -> true, released::incrementAndGet);
+
+            boolean done = coordination.finishIfReady(store.current(), 0, true,
+                    () -> store.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover", "drain", null));
+
+            assertEquals(forced, done, "a queued batch holds an unforced switch only");
+            assertEquals(forced ? 1 : 0, released.get());
+            assertEquals(forced ? Mode.GREEN : Mode.DRAINING_TO_GREEN, store.current().mode());
+        }
     }
 }

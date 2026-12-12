@@ -343,6 +343,33 @@ public final class ProxyMembership {
         return waiting;
     }
 
+    /** The active members that have not reported applying the return barrier's version; empty without a barrier or once every known member applied it or is safely gone. */
+    public synchronized List<String> returnPending() {
+        ControllerState.ReturnBarrier barrier = store.current().controller().returnBarrier();
+        return barrier == null ? List.of() : unacknowledged(barrier.version());
+    }
+
+    /**
+     * Clears the persisted return barrier once no member is pending; a member with no report since a restart still is, so a missing sample never clears it.
+     * Returns whether a barrier was cleared.
+     *
+     * @throws StateStore.StateWriteException if the clearing could not be persisted; the barrier stays then
+     */
+    public synchronized boolean settleReturn() {
+        if (store.current().controller().returnBarrier() == null || !returnPending().isEmpty()) {
+            return false;
+        }
+        while (true) {
+            ControllerState before = store.current().controller();
+            if (before.returnBarrier() == null) {
+                return false;
+            }
+            if (store.compareAndSetController(before, before.published(before.desiredVersion(), null))) {
+                return true;
+            }
+        }
+    }
+
     public synchronized boolean acknowledged(long version) {
         return unacknowledged(version).isEmpty();
     }

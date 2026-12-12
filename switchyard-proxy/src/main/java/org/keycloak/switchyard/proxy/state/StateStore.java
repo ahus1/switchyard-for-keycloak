@@ -105,6 +105,16 @@ public interface StateStore {
             return new State(next, capture, now, source, captureChangedAt, nextDeadline, timeline.with(entry), captureRoundDone, route, controller);
         }
 
+        /**
+         * The return from a drain to {@code next}: the mode changes, the desired-state version advances and the return barrier names that version, in one state,
+         * so no proxy can acknowledge the version without the returned mode, and the mode cannot return without a barrier (D-317).
+         */
+        State withReturn(Mode next, Instant now, String source, String by, Map<ClusterName, Timeline.Counters> counters) {
+            State returned = withMode(next, now, source, by, counters, null, null);
+            long version = Math.addExact(controller.desiredVersion(), 1);
+            return returned.withController(controller.published(version, new ControllerState.ReturnBarrier(version, now, by)));
+        }
+
         State withDeadline(Instant now, Instant deadline, String source, String by, Long forcedPending) {
             var entry = new Timeline.Entry(now, Timeline.Kind.DEADLINE, null, mode.name(), by, null, null, deadline, forcedPending);
             return new State(mode, capture, now, source, captureChangedAt, deadline, timeline.with(entry), captureRoundDone, route, controller);
@@ -200,6 +210,18 @@ public interface StateStore {
 
     State current();
 
+    /** Refuses a return that does not leave a drain for the steady mode it started from (R-PRX-140). */
+    static void requireReturn(Mode expected, Mode next) {
+        Mode origin = switch (expected) {
+            case DRAINING_TO_GREEN -> Mode.BLUE;
+            case DRAINING_TO_BLUE -> Mode.GREEN;
+            default -> null;
+        };
+        if (origin != next) {
+            throw new IllegalArgumentException("A return leaves a drain for the steady mode it started from: " + expected + " -> " + next);
+        }
+    }
+
     /**
      * Sets the mode to {@code next} only if it is still {@code expected}; returns whether it did.
      * The capture state stays as it is.
@@ -231,6 +253,15 @@ public interface StateStore {
      */
     boolean compareAndSet(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters, Instant drainDeadline,
             Long forcedPending);
+
+    /**
+     * Ends the drain in progress by returning to the steady mode {@code next}, only if the mode is still {@code expected}; returns whether it did.
+     * The mode, the new desired-state version and the return barrier that names it are written together; a return ends the drain's protections at once (D-317).
+     *
+     * @throws IllegalArgumentException if {@code expected} is not draining or {@code next} is
+     * @throws StateWriteException if the state could not be persisted; the previous state then remains (R-PRX-32)
+     */
+    boolean returnFromDrain(Mode expected, Mode next, String source, String by, Map<ClusterName, Timeline.Counters> counters);
 
     /**
      * Moves the deadline of the drain in progress to {@code deadline} only if the mode is still {@code expected}; returns whether it did.
