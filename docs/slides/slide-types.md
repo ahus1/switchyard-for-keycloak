@@ -1,5 +1,6 @@
 ---
 theme: default
+favicon: ./switchyard-favicon.svg
 title: Switchyard's slide types
 colorSchema: auto
 aspectRatio: 16/9

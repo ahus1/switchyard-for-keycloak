@@ -1,5 +1,6 @@
 ---
 theme: default
+favicon: ./switchyard-favicon.svg
 title: Upgrading Keycloak without downtime, and back
 colorSchema: auto
 aspectRatio: 16/9
