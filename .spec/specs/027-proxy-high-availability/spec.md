@@ -1,6 +1,6 @@
 # 027 Proxy high availability
 
-Status: draft; not reviewed.
+Status: accepted.
 
 ## Goal
 
@@ -36,7 +36,7 @@ Out of scope:
 
 ## Requirements
 
-The new requirements are intentionally unnumbered for this draft.
+The new requirements are intentionally unnumbered.
 Existing IDs identify the requirements that this feature proposes to restate; numbering new requirements is deferred.
 
 ### Roles and configuration
@@ -151,8 +151,8 @@ Capabilities: [State and status](../../capabilities/state-and-status.md), [Obser
 
 ## Restated and withdrawn from earlier specs
 
-The exact replacement text is to be completed during review, before approval.
-No frozen feature or capability is changed by this draft.
+The exact replacement text is to be completed during plan review, before implementation.
+No frozen feature or capability is changed by this spec.
 
 - `R-SPI-16` and `R-CFG-3` (proposed restatement): the extension uses `controller-url`, and the removed `proxy-url` is diagnosed.
 - `R-PRX-19` (proposed restatement): each proxy consults the controller for the hold while draining.
