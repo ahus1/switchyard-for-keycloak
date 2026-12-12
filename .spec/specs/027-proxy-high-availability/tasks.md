@@ -33,7 +33,8 @@ T-339 activates both roles, their listeners and counter reporting; the migrated 
 T-340 points the extension and the shared test environment at the controller.
 T-347 bounds the closing wait and closes the direct-route handover gap.
 T-341 updates the distribution and deployment examples for both roles.
-Next: T-342 exercises multiple proxies with real Keycloak.
+T-342 exercises multiple proxies and controller recovery with real Keycloak.
+Next: T-343 updates metrics and traces for both roles.
 
 ## Phase A: complete the specification
 
@@ -145,7 +146,7 @@ The phase ends with the existing default verify still green.
   Done when: the image and ZIP contain the renamed JAR, and `dev/ci.sh compose kubernetes` and the role listener tests pass.
   Prerequisites: T-347.
 
-- [ ] **T-342 Multiple proxies survive and recover.**
+- [x] **T-342 Multiple proxies survive and recover.**
   Add `ProxyHaIT` with real `BLUE` and `GREEN`, one controller and two independently addressable public proxies.
   Exercise freeze and rule propagation, switch and rollback, an isolated proxy, its return barrier and fence, controller outage and restart, local drain expiry, hold bypass and recovery, lost queue and absent state.
   Exercise the bounded closing wait with a live proxy reporting an in-flight request, and the missing-proxy acknowledgement barrier.

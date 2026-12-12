@@ -15,6 +15,7 @@ import static org.keycloak.switchyard.e2e.SharedEnvironment.session;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -28,7 +29,7 @@ import org.keycloak.switchyard.e2e.SharedEnvironment.TestUser;
 /**
  * The draining split (R-E2E-2): while in {@code DRAINING_TO_GREEN}, a flow started on {@code BLUE} completes there, and
  * everything else, including a new flow with that flow's cookie, reaches {@code GREEN}.
- * A request for {@code GREEN} drains, closes and switches by itself; the closing step waits for a request that a held dispatch keeps in flight to {@code BLUE}.
+ * A request for {@code GREEN} drains, closes and switches by itself; the closing step waits for a request in flight to {@code BLUE}.
  */
 class DrainingIT {
 
@@ -120,7 +121,7 @@ class DrainingIT {
     }
 
     @Test
-    void aHeldDispatchOfARequestToBlueDelaysTheSwitch() {
+    void aRequestInFlightToBlueDelaysTheSwitch() throws Exception {
         ProxyNode proxy = environment.proxy();
         String clientSecret = environment.secrets().clientSecret();
         TestUser user = createUser(environment.blueNode());
@@ -129,14 +130,14 @@ class DrainingIT {
         awaitDelivered();
 
         proxy.cutover("GREEN", Duration.ofMinutes(10));
-        CompletableFuture<String> lock = null;
+        boolean paused = false;
         try {
             String code = Browser.codeOf(browser.submitLoginForm(user.username(), user.password()));
-            lock = holdInDatabase(environment::queryBlueDatabase,
-                    "SELECT 1 FROM user_entity WHERE id = '" + user.id() + "' FOR NO KEY UPDATE", "2.5");
+            environment.blueNode().pause();
+            paused = true;
             CompletableFuture<JsonNode> redeemed = CompletableFuture.supplyAsync(
                     () -> new Browser(proxy.publicUrl(), proxy.publicUrl()).redeem(code, clientSecret));
-            Await.until(Duration.ofSeconds(10), "the request in flight to BLUE", () -> proxy.status().path("cutover").path("requestsInFlight").asLong() >= 1);
+            Await.until(Duration.ofSeconds(30), "the request in flight to BLUE", () -> proxy.status().path("cutover").path("requestsInFlight").asLong() >= 1);
 
             proxy.cutover("GREEN", Duration.ZERO);
             Await.until(Duration.ofSeconds(10), "the closing step", () -> "CLOSING".equals(proxy.status().path("cutover").path("step").asText()));
@@ -144,13 +145,15 @@ class DrainingIT {
             assertEquals("DRAINING_TO_GREEN", closing.get("mode").asText(), "the switch waits for the request in flight");
             assertTrue(closing.get("cutover").get("codes").toString().contains("REQUESTS_IN_FLIGHT"), closing.get("cutover").toString());
 
-            String sid = Browser.claims(redeemed.join().get("refresh_token").asText()).get("sid").asText();
+            environment.blueNode().unpause();
+            paused = false;
+            String sid = Browser.claims(redeemed.get(20, TimeUnit.SECONDS).get("refresh_token").asText()).get("sid").asText();
             proxy.awaitMode("GREEN");
             awaitDelivered();
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the held request's session reached GREEN before the switch");
         } finally {
-            if (lock != null) {
-                lock.join();
+            if (paused) {
+                environment.blueNode().unpause();
             }
             awaitDelivered();
             proxy.cutover("BLUE");

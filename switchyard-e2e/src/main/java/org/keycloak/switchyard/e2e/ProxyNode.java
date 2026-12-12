@@ -52,6 +52,16 @@ public final class ProxyNode {
         return managementUrl;
     }
 
+    /** The public proxy's health and metrics listener. */
+    public String proxyMetricsUrl() {
+        return "http://" + container.getHost() + ":" + container.getMappedPort(9000);
+    }
+
+    /** The controller's health and metrics listener. */
+    public String controllerMetricsUrl() {
+        return "http://" + controller.getHost() + ":" + controller.getMappedPort(9000);
+    }
+
     /** The body of {@code GET /q/switchyard/status}. */
     public JsonNode status() {
         HttpResponse<String> response = send(authorized("/q/switchyard/status").GET());
@@ -140,7 +150,12 @@ public final class ProxyNode {
 
     /** Waits until the proxy is in {@code mode}. */
     public void awaitMode(String mode) {
-        Await.until(Duration.ofSeconds(60), "the proxy in mode " + mode, () -> mode.equals(status().get("mode").asText()));
+        Await.until(Duration.ofSeconds(60), "the controller and active proxies in mode " + mode, () -> {
+            JsonNode current = status();
+            return mode.equals(current.path("mode").asText()) && activeProxies(current)
+                    && current.path("controller").path("proxies").valueStream().filter(p -> "ACTIVE".equals(p.path("state").asText()))
+                            .allMatch(p -> mode.equals(p.path("applied").path("mode").asText()));
+        });
     }
 
     /** Requests {@code POST /q/switchyard/queue/purge} for a target cluster and returns the response. */

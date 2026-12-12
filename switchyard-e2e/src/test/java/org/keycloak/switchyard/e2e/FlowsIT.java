@@ -237,6 +237,8 @@ class FlowsIT {
             awaitDelivered();
             proxy.cutover("BLUE");
         }
+        Await.until(Duration.ofSeconds(15), "the proxy reports the held request",
+                () -> proxy.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
         JsonNode after = proxy.status().get("targets").get("GREEN");
         assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
         assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");
@@ -410,6 +412,8 @@ class FlowsIT {
             awaitDelivered();
             proxy.cutover("BLUE");
         }
+        Await.until(Duration.ofSeconds(15), "the proxy reports the held request",
+                () -> proxy.status().path("targets").path("GREEN").path("held").asLong() >= before.path("held").asLong() + 1);
         JsonNode after = proxy.status().get("targets").get("GREEN");
         assertEquals(before.get("held").asLong() + 1, after.get("held").asLong(), "held requests");
         assertEquals(before.get("holdTimeouts").asLong(), after.get("holdTimeouts").asLong(), "timed-out holds");

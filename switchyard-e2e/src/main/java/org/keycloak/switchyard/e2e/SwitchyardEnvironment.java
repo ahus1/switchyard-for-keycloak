@@ -98,6 +98,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private static final String LDAP_SEED = "/seed/seed.ldif";
     private static final String CIBA_STUB_ALIAS = "ciba-stub";
     private static final String GREEN_RELAY_ALIAS = "kc-green-relay";
+    private static final String SECOND_PROXY_RELAY_ALIAS = "second-proxy-controller-relay";
     private static final int TOXIPROXY_API_PORT = 8474;
 
     private final E2eSettings settings;
@@ -129,6 +130,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private GenericContainer<?> ldap;
     private GenericContainer<?> cibaStub;
     private ProxyNode proxy;
+    private ProxyNode secondProxy;
     private JsonNode capturedBeforeWaking;
     private KeycloakNode blueNode;
     private KeycloakNode greenNode;
@@ -142,6 +144,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
     private Map<String, String> proxyEnv = Map.of();
     /** The relay between the proxy and {@code GREEN}, or {@code null} when the proxy reaches {@code GREEN} directly. */
     private GenericContainer<?> greenRelay;
+    private GenericContainer<?> secondProxyRelay;
 
     private SwitchyardEnvironment(E2eSettings settings, Secrets secrets, SandboxAddress sandbox) {
         this.settings = settings;
@@ -193,7 +196,7 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .waitingFor(Wait.forHttp("/version").forPort(TOXIPROXY_API_PORT).withStartupTimeout(Duration.ofMinutes(2)));
         try {
             environment.start(environment.greenRelay);
-            environment.toxiproxy("POST", "/proxies",
+            environment.toxiproxy(environment.greenRelay, "POST", "/proxies",
                     "{\"name\":\"green\",\"listen\":\"0.0.0.0:8080\",\"upstream\":\"kc-green:8080\",\"enabled\":true}", 201);
         } catch (RuntimeException e) {
             environment.close();
@@ -210,11 +213,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
         if (greenRelay == null) {
             throw new IllegalStateException("Start the environment with startWithRelayToGreen");
         }
-        toxiproxy("POST", "/proxies/green", "{\"enabled\":" + enabled + "}", 200);
+        toxiproxy(greenRelay, "POST", "/proxies/green", "{\"enabled\":" + enabled + "}", 200);
     }
 
-    private void toxiproxy(String method, String path, String body, int expected) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://" + greenRelay.getHost() + ":" + greenRelay.getMappedPort(TOXIPROXY_API_PORT) + path))
+    private void toxiproxy(GenericContainer<?> relay, String method, String path, String body, int expected) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://" + relay.getHost() + ":" + relay.getMappedPort(TOXIPROXY_API_PORT) + path))
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(body))
@@ -383,6 +386,37 @@ public final class SwitchyardEnvironment implements AutoCloseable {
 
     public ProxyNode proxy() {
         return proxy;
+    }
+
+    /** Starts a second public proxy whose controller connection can be isolated independently. */
+    public ProxyNode startSecondProxy() {
+        if (secondProxy != null) {
+            throw new IllegalStateException("The second proxy has already been started");
+        }
+        secondProxyRelay = new GenericContainer<>(DockerImageName.parse(settings.toxiproxyImage()))
+                .withNetwork(network)
+                .withNetworkAliases(SECOND_PROXY_RELAY_ALIAS)
+                .withExposedPorts(TOXIPROXY_API_PORT)
+                .waitingFor(Wait.forHttp("/version").forPort(TOXIPROXY_API_PORT).withStartupTimeout(Duration.ofMinutes(2)));
+        start(secondProxyRelay);
+        toxiproxy(secondProxyRelay, "POST", "/proxies",
+                "{\"name\":\"controller\",\"listen\":\"0.0.0.0:8080\",\"upstream\":\"" + CONTROLLER_ALIAS + ":8080\",\"enabled\":true}", 201);
+        GenericContainer<?> container = publicProxy("test-proxy-2", "http://" + SECOND_PROXY_RELAY_ALIAS + ":8080");
+        forwardLogs(container, "proxy-2");
+        start(container);
+        return secondProxy = new ProxyNode(container, proxy.controller(), secrets.switchyardSecret());
+    }
+
+    /** Cuts or restores the second proxy's controller connection without interrupting its public listener. */
+    public void relaySecondProxy(boolean enabled) {
+        if (secondProxyRelay == null) {
+            throw new IllegalStateException("Start the second proxy first");
+        }
+        toxiproxy(secondProxyRelay, "POST", "/proxies/controller", "{\"enabled\":" + enabled + "}", 200);
+    }
+
+    public ProxyNode secondProxy() {
+        return secondProxy;
     }
 
     /** The Jaeger UI and its query API, as mapped to the test JVM (D-82). */
@@ -612,17 +646,30 @@ public final class SwitchyardEnvironment implements AutoCloseable {
      * file and the same host ports, so the clusters' {@code --hostname} still matches. The queue in memory is lost.
      */
     public ProxyNode restartProxy() {
+        return restartController(true);
+    }
+
+    /** Replaces the controller without its state file, as after the state volume was lost. */
+    public ProxyNode restartControllerWithoutState() {
+        return restartController(false);
+    }
+
+    private ProxyNode restartController(boolean keepState) {
         GenericContainer<?> old = proxy.controller();
-        byte[] state = old.copyFileFromContainer(STATE_FILE, InputStream::readAllBytes);
         List<String> bindings = List.of(old.getMappedPort(8080) + ":8080", old.getMappedPort(9000) + ":9000");
         synchronized (containers) {
             containers.remove(old);
         }
         // a graceful stop, so the proxy logs the batches its shutdown discards (R-DLV-9)
         DockerClientFactory.instance().client().stopContainerCmd(old.getContainerId()).withTimeout(30).exec();
+        byte[] state = keepState ? old.copyFileFromContainer(STATE_FILE, InputStream::readAllBytes) : null;
         stoppedProxyLogs = old.getLogs();
         old.stop();
-        proxy = new ProxyNode(proxy.container(), startController(state, bindings), secrets.switchyardSecret());
+        GenericContainer<?> controller = startController(state, bindings);
+        proxy = new ProxyNode(proxy.container(), controller, secrets.switchyardSecret());
+        if (secondProxy != null) {
+            secondProxy = new ProxyNode(secondProxy.container(), controller, secrets.switchyardSecret());
+        }
         return proxy;
     }
 
@@ -639,12 +686,23 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withDockerfile(dockerfile)
                 .withBuildArg("BASE_IMAGE", baseImage(dockerfile));
         GenericContainer<?> controller = startController(null, sandbox == null ? null : List.of(sandbox.binding(sandbox.managementPort(), 8080)));
-        GenericContainer<?> container = new GenericContainer<>(proxyImage)
+        GenericContainer<?> container = publicProxy("test-proxy", controllerUrl)
+                .withNetworkAliases(PROXY_ALIAS);
+        if (sandbox != null) {
+            container.setPortBindings(List.of(sandbox.binding(sandbox.publicPort(), 8080)));
+        }
+        forwardLogs(container, "proxy");
+        start(container);
+        progress.accept("Proxy ready");
+        return new ProxyNode(container, controller, secrets.switchyardSecret());
+    }
+
+    private GenericContainer<?> publicProxy(String instance, String controller) {
+        return new GenericContainer<>(proxyImage)
                 .withNetwork(network)
-                .withNetworkAliases(PROXY_ALIAS)
                 .withEnv("SWITCHYARD_ROLE", "proxy")
-                .withEnv("SWITCHYARD_INSTANCE_ID", "test-proxy")
-                .withEnv("SWITCHYARD_CONTROLLER_URL", controllerUrl)
+                .withEnv("SWITCHYARD_INSTANCE_ID", instance)
+                .withEnv("SWITCHYARD_CONTROLLER_URL", controller)
                 .withEnv("SWITCHYARD_SECRET", secrets.switchyardSecret())
                 .withEnv("SWITCHYARD_CLUSTERS_BLUE_URL", "http://kc-blue:8080")
                 .withEnv("SWITCHYARD_CLUSTERS_GREEN_URL", "http://kc-green:8080")
@@ -655,13 +713,6 @@ public final class SwitchyardEnvironment implements AutoCloseable {
                 .withEnv(proxyEnv)
                 .withExposedPorts(8080, 9000)
                 .waitingFor(Wait.forHttp("/q/health/ready").forPort(9000).withStartupTimeout(Duration.ofMinutes(2)));
-        if (sandbox != null) {
-            container.setPortBindings(List.of(sandbox.binding(sandbox.publicPort(), 8080)));
-        }
-        forwardLogs(container, "proxy");
-        start(container);
-        progress.accept("Proxy ready");
-        return new ProxyNode(container, controller, secrets.switchyardSecret());
     }
 
     private GenericContainer<?> startController(byte[] state, List<String> bindings) {
