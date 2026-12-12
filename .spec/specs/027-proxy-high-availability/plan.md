@@ -10,6 +10,7 @@ T-329 numbers the new requirements and restates affected earlier ones; the revis
 
 The approved T-329 revision supplies complete replacement requirements for the changed ownership and behavior and assigns IDs to the new requirements.
 The approved hold-size revision bounds extracted keys and serialized calls and specifies the warning context.
+The approved proxy landing-page revision gives operators a role identification page on the proxy's management root.
 The capability files remain unchanged until the feature's last task.
 
 ## Versions and boundaries
@@ -34,6 +35,10 @@ Refactor `ManagementRoutes` to register ingestion, node reports, status, the sta
 Keep role health and metrics on the Quarkus management listener.
 Apply `BearerAuth` to each machine and operator route, keep the existing status-page policy, body limits and neutral public refusals, and ensure the proxy's public listener cannot forward a Switchyard control path.
 Role-specific route tests check the actual listeners, including `404` and `401`, rather than merely checking which beans exist.
+
+Observe Quarkus's `ManagementInterface` event and register a `GET /` handler on its router only in the proxy role.
+Return a fixed HTML identification page, without reading state or contacting the controller, with `Cache-Control: no-store`, a content security policy that forbids scripts and framing, and `X-Content-Type-Options: nosniff`.
+It needs no secret, does not expose a status or control endpoint, and does not change the controller's existing status page or the public proxy routes.
 
 The container image, distribution ZIP, Compose and Kubernetes examples, sandbox and CI invocations set the role explicitly.
 Rename the released JAR to `switchyard-<version>.jar` and the image's JAR to `switchyard.jar`, and update the Dockerfile, release assembly and scripts that refer to the old name.
@@ -206,6 +211,7 @@ Tests named for the new protocol are to be added; existing tests retain their co
 | `R-PRX-140`, `R-PRX-10`, `R-PRX-11`, `R-DLV-8` | Existing `CutoverTest`, `DrainingIT`, `DeliveryTest`, `InMemoryEventStoreTest`, `IngestionTest` and `RouteRoutesTest`; new `CutoverRunTest`, `RouteHandoverTest` and `ProxyHaIT`: immediate return, stale proxy warning, sleep refusal, acknowledgement or fence, and direct-route handover |
 | `R-STA-37`, `R-DOC-61` | New `ProxyHaIT` and existing `FileStateStoreTest`: restart, lost queue and absent state; documentation review checks resync and external fencing |
 | `R-PRX-9`, `R-PRX-142`, `R-PRX-143`, `R-PRX-144` | New `RoleRoutesTest`: role listeners, authentication, body limits and absence of public control paths; existing `ManagementMetricsTest` and `LifecycleTest` |
+| `R-STA-39` | `RoleConfigTest` and `RoleRoutesTest`: the proxy's actual management root returns the identification page without a secret, no versions or operational status, and the required headers; the controller's management root does not serve the proxy's page, and the public listener keeps routing normally |
 | `R-STA-38`, `R-MET-33`, `R-MET-34`, `R-MET-35` | Existing `StatusResponseTest`, `ManagementMetricsTest`, `TracingIT` and `dev/promtool.sh`; new `ProxyMetricsTest`: role-local state, isolation, label bounds, spans, dashboard and alerts |
 | `R-SBX-30`, `R-SBX-31`, `R-K8S-3` | `dev/ci.sh kubernetes` and new `RoleRoutesTest`: roles, Service, ingress, volume, `Recreate`, protected controller port and management endpoints; documentation review checks fencing and port-forward |
 | `R-DOC-62`, `R-TST-21`, `R-CMP-1`, `R-CMP-2`, `R-SBX-2`, `R-SBX-22`, `R-SBX-26` | `dev/ci.sh compose docs lint`, existing `SandboxIT` and new `ProxyHaIT`; review the example's guide and documentation against the spec and personas |
