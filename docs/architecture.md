@@ -455,12 +455,19 @@ Then the request starts the drain: the proxy writes the draining mode and the en
 A new request for the same mode moves the deadline to its own drain time, so a drain time of `0s` ends the drain at once, and a request for the mode the switch left returns to it at once.
 A proxy that restarts during a drain resumes it with the stored deadline, or goes on to the closing step when the deadline has passed.
 
-When the deadline has passed, the closing step runs: the proxy sends nothing more to the drained-from cluster, not even a request with a marker for it, keeps the [hold](#the-hold), and waits until the requests in flight to the drained-from cluster have finished, and the queue of the drained-to cluster is empty.
-Then it switches to the new mode, and sends the chosen route to both clusters again.
+When the deadline has passed, each proxy sends nothing more to the drained-from cluster, not even a request with a marker for it, and keeps the [hold](#the-hold).
+The controller waits for every known proxy to acknowledge the closing state and report its in-flight count, or be safely gone, and for the drained-to cluster to be ready and, unless the switch is forced, its queue to empty.
+It waits for nonzero reported counts only until `switchyard.hold.timeout` after the drain deadline, `2s` by default, and warns if it switches with a nonzero count.
+The count is the proxy's last report and can include a request that has already finished.
+The controller then switches to the new mode and restores the chosen route.
+For the direct route, it keeps delivery before the answer without a gap through the route handover, bounded by the forward timeout.
 An outbox entry sent after the switch would carry the drained-from cluster's state over newer changes of the new one, which is why the proxy refuses to start a cutover while an outbox holds an entry, and reads both clusters' capture reports at that moment.
 The closing step does not wait for an entry that arises during the drain, as a send that keeps failing would hold the switch for the outbox's retry time.
-The wait is safe because Keycloak answers a request only after the extension has dispatched the batches that the request created, so a request that has finished has its batches in the queue, and a queue that is empty has delivered them.
-The proxy counts the requests in flight per cluster, and counts a request at the moment it routes it, so no request reaches the drained-from cluster without being counted.
+Keycloak answers a request only after the extension has dispatched the batches that the request created, so a request that has finished has its batches in the queue, and a queue that is empty has delivered them.
+With a drain long enough for ordinary requests to finish, requests to the old cluster near its end are mostly login-flow continuations, marked code exchanges and logout confirmations.
+An unusually long request routed before the drain can still be running too.
+Each proxy counts a request at the moment it routes it, but one still running after the bounded wait can write after the switch, and its batch can overwrite a newer change on the new cluster.
+A disconnected request can also continue in Keycloak after it is no longer counted.
 
 ### Protocol steps while draining
 

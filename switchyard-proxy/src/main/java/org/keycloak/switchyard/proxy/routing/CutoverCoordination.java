@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy.routing;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -10,7 +13,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.ClusterName;
+import org.keycloak.switchyard.common.LogValues;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
@@ -34,12 +39,18 @@ import org.keycloak.switchyard.proxy.state.Timeline;
  */
 public final class CutoverCoordination {
 
+    private static final Logger LOG = Logger.getLogger(CutoverCoordination.class);
+    /** The longest instance ID that the controller accepts, which a log line keeps whole. */
+    private static final int MAX_INSTANCE_ID_CHARS = 256;
+
     private final StateStore store;
     private final ProxyMembership membership;
     private final Function<ClusterName, TargetStats> queues;
     private final Predicate<ClusterName> ready;
 
     private final Runnable drainEnded;
+    private final Clock clock;
+    private final Duration inFlightBound;
 
     private StateStore.State closingFor;
     private long closingVersion;
@@ -59,6 +70,17 @@ public final class CutoverCoordination {
      */
     public CutoverCoordination(StateStore store, ProxyMembership membership, Function<ClusterName, TargetStats> queues, Predicate<ClusterName> ready,
                                Runnable drainEnded) {
+        this(store, membership, queues, ready, drainEnded, Clock.systemUTC(), null);
+    }
+
+    /**
+     * @param inFlightBound how long after the drain's deadline the closing step waits for a nonzero reported count of requests in flight (D-320), {@code null} for no bound;
+     *                      a missing or stale sample is never bounded
+     */
+    public CutoverCoordination(StateStore store, ProxyMembership membership, Function<ClusterName, TargetStats> queues, Predicate<ClusterName> ready,
+                               Runnable drainEnded, Clock clock, Duration inFlightBound) {
+        this.clock = Objects.requireNonNull(clock);
+        this.inFlightBound = inFlightBound;
         this.drainEnded = Objects.requireNonNull(drainEnded);
         this.store = Objects.requireNonNull(store);
         this.membership = Objects.requireNonNull(membership);
@@ -119,22 +141,46 @@ public final class CutoverCoordination {
      * Closed and fenced members are safely gone and never wait.
      */
     public List<String> proxiesWaiting(ClusterName origin) {
+        return waitingProxies(origin, false).waiting();
+    }
+
+    /** As {@link #proxiesWaiting(ClusterName)}, but a nonzero count no longer holds the step once the bound after the drain's deadline is reached (D-320). */
+    public List<String> proxiesWaiting(StateStore.State state, ClusterName origin) {
+        return waitingProxies(origin, boundReached(state)).waiting();
+    }
+
+    private boolean boundReached(StateStore.State state) {
+        return inFlightBound != null && state.drainDeadline() != null && !clock.instant().isBefore(state.drainDeadline().plus(inFlightBound));
+    }
+
+    /** The members that hold the step, and those with a valid sample that counts requests that the reached bound no longer waits for. */
+    private record ProxyWait(List<String> waiting, Map<String, Long> late) {
+    }
+
+    private ProxyWait waitingProxies(ClusterName origin, boolean boundReached) {
         long required;
         synchronized (this) {
             required = begun ? closingVersion : Long.MAX_VALUE;
         }
         var waiting = new ArrayList<String>();
+        var late = new LinkedHashMap<String, Long>();
         for (ControllerState.Member member : store.current().controller().members().values()) {
             if (member.state() != ControllerState.MemberState.ACTIVE) {
                 continue;
             }
             ProxyMembership.Sample sample = membership.latestSample(member.instanceId());
             Long count = sample == null ? null : sample.inFlight().get(origin.name());
-            if (sample == null || sample.appliedVersion() == null || sample.appliedVersion() < required || count == null || count != 0) {
+            if (sample == null || sample.appliedVersion() == null || sample.appliedVersion() < required || count == null) {
                 waiting.add(member.instanceId());
+            } else if (count != 0) {
+                if (boundReached) {
+                    late.put(member.instanceId(), count);
+                } else {
+                    waiting.add(member.instanceId());
+                }
             }
         }
-        return waiting;
+        return new ProxyWait(waiting, late);
     }
 
     /** The requests in flight toward {@code origin} that the active known proxies show in their latest samples, for the status. */
@@ -163,9 +209,19 @@ public final class CutoverCoordination {
      * As {@link #waitingFor(StateStore.State, long)}, optionally without the known proxies: the monolith's closing step, which no proxy reports to until the roles split (T-339).
      */
     public List<StatusCode> waitingFor(StateStore.State state, long localInFlight, boolean knownProxies) {
+        return evaluate(state, localInFlight, knownProxies).codes();
+    }
+
+    private record Evaluation(List<StatusCode> codes, Map<String, Long> late, long localLate) {
+    }
+
+    private Evaluation evaluate(StateStore.State state, long localInFlight, boolean knownProxies) {
         var waiting = new ArrayList<StatusCode>();
         ClusterName target = Routing.defaultCluster(state.mode());
-        if (localInFlight > 0 || knownProxies && !proxiesWaiting(target.peer()).isEmpty()) {
+        boolean bound = boundReached(state);
+        ProxyWait proxies = knownProxies ? waitingProxies(target.peer(), bound) : new ProxyWait(List.of(), Map.of());
+        long localLate = bound ? localInFlight : 0;
+        if (!bound && localInFlight > 0 || !proxies.waiting().isEmpty()) {
             waiting.add(StatusCode.REQUESTS_IN_FLIGHT);
         }
         TargetStats stats = queues.apply(target);
@@ -175,21 +231,52 @@ public final class CutoverCoordination {
         if (!ready.test(target)) {
             waiting.add(StatusCode.NOT_READY);
         }
-        return waiting;
+        return new Evaluation(waiting, proxies.late(), localLate);
     }
 
     /**
      * Switches the mode with {@code switchMode} only if the closing step may switch now, deciding and switching as one step under the membership's serialization,
      * so a proxy that joins in between is either counted by the decision or registers after the switch and applies the new mode (R-PRX-139).
      * A completed switch, forced or not, ends the drain's holds without waiting for their batches (R-PRX-140); the monolith does not call this until T-339.
+     * Once the bound after the drain's deadline is reached, a nonzero count of a valid closing sample no longer holds the step, and a completed switch warns with
+     * the counts it ignored; a missing or stale sample still holds it (D-320).
      * {@code switchMode} writes the state, so it runs under the controller's state-change boundary and never waits on the network.
      */
     public boolean finishIfReady(StateStore.State state, long localInFlight, boolean knownProxies, BooleanSupplier switchMode) {
-        boolean switched = membership.serialized(() -> waitingFor(state, localInFlight, knownProxies).isEmpty() && switchMode.getAsBoolean());
+        Evaluation[] decided = new Evaluation[1];
+        boolean switched = membership.serialized(() -> {
+            Evaluation evaluation = evaluate(state, localInFlight, knownProxies);
+            if (!evaluation.codes().isEmpty() || !switchMode.getAsBoolean()) {
+                return false;
+            }
+            decided[0] = evaluation;
+            return true;
+        });
         if (switched) {
+            warnLate(state, decided[0]);
             drainEnded.run();
         }
         return switched;
+    }
+
+    /** The instance IDs come from the authenticated protocol, so a log line escapes them (CA-24). */
+    private static String quotedCounts(Map<String, Long> counts) {
+        var out = new StringBuilder("{");
+        counts.forEach((id, count) -> out.append(out.length() > 1 ? ", " : "").append(LogValues.quote(id, MAX_INSTANCE_ID_CHARS)).append('=').append(count));
+        return out.append('}').toString();
+    }
+
+    private void warnLate(StateStore.State state, Evaluation evaluation) {
+        if (evaluation.late().isEmpty() && evaluation.localLate() == 0) {
+            return;
+        }
+        ClusterName target = Routing.defaultCluster(state.mode());
+        LOG.warnf("The closing step switched from %s to %s although the latest samples count requests in flight toward %s: %s%s. "
+                        + "It waited %s after the drain's deadline %s (switchyard.hold.timeout). The counts are the proxies' last samples and may be stale. "
+                        + "A request that is still in flight can write a change that Keycloak dispatches late, and that late write can overwrite a newer change of the same user or session; "
+                        + "check the users and sessions that changed around the switch",
+                state.mode(), target, target.peer(), quotedCounts(evaluation.late()),
+                evaluation.localLate() > 0 ? " and " + evaluation.localLate() + " at the proxy of this process" : "", inFlightBound, state.drainDeadline());
     }
 
     /**

@@ -53,6 +53,7 @@ import org.keycloak.switchyard.proxy.ingestion.CaptureMonitor;
 import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.ingestion.NodeReports;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
+import org.keycloak.switchyard.proxy.routing.CutoverRun.RouteSwitch;
 import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.ControllerState;
 import org.keycloak.switchyard.proxy.state.FileStateStore;
@@ -844,6 +845,8 @@ class CutoverRunTest {
         run.membership = r.membership();
         run.store = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
         run.controllerHold = ControllerHoldTest.controllerHold(vertx, org.keycloak.switchyard.proxy.common.ConfigTest.map(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED), run.store);
+        run.clock = CLOCK;
+        run.config = org.keycloak.switchyard.proxy.common.ConfigTest.map(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED);
         assertSame(r.membership(), run.coordination().membership());
 
         long a = join(r, "a");
@@ -1004,5 +1007,397 @@ class CutoverRunTest {
             assertEquals(forced ? 1 : 0, released.get());
             assertEquals(forced ? Mode.GREEN : Mode.DRAINING_TO_GREEN, store.current().mode());
         }
+    }
+
+    // the bounded wait for reported requests in flight after the drain's deadline (R-PRX-139, R-PRX-44, R-PRX-46, D-320)
+
+    private static final class Ticking extends Clock {
+        private volatile Instant now = CLOCK.instant();
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+
+        void at(Instant instant) {
+            now = instant;
+        }
+    }
+
+    private static final Duration BOUND = Duration.ofSeconds(2);
+    private final List<String> warnings = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final java.util.logging.Logger coordinationLog = java.util.logging.Logger.getLogger(CutoverCoordination.class.getName());
+    private final java.util.logging.Handler warningHandler = new java.util.logging.Handler() {
+        @Override
+        public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+                warnings.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+            }
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    @org.junit.jupiter.api.BeforeEach
+    void captureCoordinationWarnings() {
+        coordinationLog.addHandler(warningHandler);
+    }
+
+    @AfterEach
+    void releaseCoordinationWarnings() {
+        coordinationLog.removeHandler(warningHandler);
+    }
+
+    private static final class Bounded {
+        private final StateStore store;
+        private final ProxyMembership membership;
+        private final Ticking clock = new Ticking();
+        private final InMemoryEventStore queues = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+        private final java.util.concurrent.atomic.AtomicBoolean ready = new java.util.concurrent.atomic.AtomicBoolean(true);
+        private final CutoverCoordination coordination;
+
+        Bounded(StateStore store, Duration bound) {
+            this(store, new ProxyMembership(store), bound);
+        }
+
+        Bounded(StateStore store, ProxyMembership membership, Duration bound) {
+            this.store = store;
+            this.membership = membership;
+            this.coordination = new CutoverCoordination(store, membership, queues::stats, cluster -> ready.get(), () -> {
+            }, clock, bound);
+        }
+
+        StateStore store() {
+            return store;
+        }
+
+        ProxyMembership membership() {
+            return membership;
+        }
+
+        Ticking clock() {
+            return clock;
+        }
+
+        InMemoryEventStore queues() {
+            return queues;
+        }
+
+        java.util.concurrent.atomic.AtomicBoolean ready() {
+            return ready;
+        }
+
+        CutoverCoordination coordination() {
+            return coordination;
+        }
+
+        boolean finish() {
+            return coordination.finishIfReady(store.current(), 0, true,
+                    () -> store.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover", "drain", null));
+        }
+    }
+
+    private static Bounded bounded(Duration bound, boolean forced) {
+        var store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE, forced ? 1L : null));
+        return new Bounded(store, bound);
+    }
+
+    private static Rig asRig(Bounded b) {
+        return new Rig(b.store(), b.membership(), b.coordination());
+    }
+
+    @Test
+    void anEarlyZeroSwitchesWithoutWaitingForTheBoundAndWithoutAWarning() {
+        Bounded b = bounded(BOUND, false);
+        Rig r = asRig(b);
+        long a = join(r, "a");
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 1, closing, 0);
+        b.clock().at(DEADLINE);
+
+        assertTrue(b.finish());
+        assertEquals(Mode.GREEN, b.store().current().mode());
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void aNonzeroCountHoldsUntilTheBoundAfterTheDeadlineThenSwitchesWithAWarningThatNamesTheCounts() {
+        Bounded b = bounded(BOUND, false);
+        Rig r = asRig(b);
+        long a = join(r, "a");
+        long c = join(r, "c");
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 1, closing, 3);
+        report(r, "c", c, 1, closing, 0);
+
+        b.clock().at(DEADLINE.plus(BOUND).minusMillis(1));
+        assertFalse(b.finish(), "just before the bound");
+        assertEquals(List.of("a"), b.coordination().proxiesWaiting(b.store().current(), ClusterName.BLUE));
+        assertTrue(b.coordination().waitingFor(b.store().current(), 0).contains(StatusCode.REQUESTS_IN_FLIGHT));
+        assertEquals(List.of(), warnings);
+
+        b.clock().at(DEADLINE.plus(BOUND));
+        assertEquals(List.of(), b.coordination().proxiesWaiting(b.store().current(), ClusterName.BLUE), "at the bound a counted request no longer waits");
+        assertTrue(b.finish());
+        assertEquals(Mode.GREEN, b.store().current().mode());
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("\"a\"=3"), warnings.get(0));
+        assertTrue(warnings.get(0).contains("from DRAINING_TO_GREEN to GREEN") && warnings.get(0).contains("toward BLUE"), "source and target are named: " + warnings.get(0));
+        assertTrue(warnings.get(0).contains("overwrite a newer change"), warnings.get(0));
+        assertFalse(warnings.get(0).contains("\"c\"="), "a zero count is not reported");
+        assertTrue(warnings.get(0).contains("switchyard.hold.timeout"), warnings.get(0));
+        assertTrue(warnings.get(0).contains("stale"), warnings.get(0));
+    }
+
+    @Test
+    void aNonDefaultTimeoutMovesTheBound() {
+        Bounded b = bounded(Duration.ofSeconds(30), false);
+        Rig r = asRig(b);
+        long a = join(r, "a");
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 1, closing, 1);
+
+        b.clock().at(DEADLINE.plus(BOUND).plusSeconds(1));
+        assertFalse(b.finish(), "the default 2s is long past");
+        b.clock().at(DEADLINE.plusSeconds(30).minusMillis(1));
+        assertFalse(b.finish());
+        b.clock().at(DEADLINE.plusSeconds(30));
+        assertTrue(b.finish());
+        assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void aMissingStaleOrUnreportedSampleHoldsTheStepAfterTheBoundToo() {
+        Bounded b = bounded(BOUND, false);
+        Rig r = asRig(b);
+        long a = join(r, "a");
+        long stale = join(r, "stale");
+        join(r, "silent");
+        long before = version(r);
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 1, closing, 5);
+        report(r, "stale", stale, 1, before, 0);
+        b.clock().at(DEADLINE.plus(BOUND).plusSeconds(60));
+
+        assertEquals(List.of("stale", "silent"), b.coordination().proxiesWaiting(b.store().current(), ClusterName.BLUE));
+        assertFalse(b.finish());
+        assertEquals(Mode.DRAINING_TO_GREEN, b.store().current().mode());
+        assertEquals(List.of(), warnings);
+
+        assertTrue(r.membership().report("stale", "stale-i", stale, 2, Long.valueOf(closing), Map.of("GREEN", 0L)).ok());
+        assertTrue(b.coordination().proxiesWaiting(b.store().current(), ClusterName.BLUE).contains("stale"), "no count of the cluster");
+    }
+
+    @Test
+    void aFencedMemberDoesNotWaitAndAJoiningOneStillDoesAfterTheBound() {
+        Bounded b = bounded(BOUND, false);
+        Rig r = asRig(b);
+        long a = join(r, "a");
+        join(r, "gone");
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 1, closing, 4);
+        b.clock().at(DEADLINE.plus(BOUND));
+        assertFalse(b.finish(), "a member that never reported holds it");
+
+        var registration = b.store().current().controller().members().get("gone").registrationCounter();
+        assertTrue(r.membership().fence("gone", "gone-i", registration, "op", true).ok());
+        join(r, "joining");
+        assertFalse(b.finish(), "a member that joins during the step has no sample");
+        assertEquals(List.of("joining"), b.coordination().proxiesWaiting(b.store().current(), ClusterName.BLUE));
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void theQueueAndReadinessBarriersHoldAfterTheBoundAndAForcedSwitchSkipsOnlyTheQueue() {
+        for (boolean forced : new boolean[] {false, true}) {
+            warnings.clear();
+            Bounded b = bounded(BOUND, forced);
+            Rig r = asRig(b);
+            long a = join(r, "a");
+            long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+            report(r, "a", a, 1, closing, 2);
+            b.queues().store(org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE, "u"));
+            b.ready().set(false);
+            b.clock().at(DEADLINE.plus(BOUND));
+
+            assertEquals(forced ? List.of(StatusCode.NOT_READY) : List.of(StatusCode.PENDING_BATCHES, StatusCode.NOT_READY),
+                    b.coordination().waitingFor(b.store().current(), 0));
+            assertFalse(b.finish(), "a target that is not ready is never skipped");
+            assertEquals(List.of(), warnings, "no warning while the step does not switch");
+
+            b.ready().set(true);
+            assertEquals(forced, b.finish());
+            assertEquals(forced ? 1 : 0, warnings.size());
+        }
+    }
+
+    @Test
+    void aMovedDeadlineMovesTheBoundAndTheLocalCountIsBoundedLikeASample() {
+        var store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE));
+        Bounded b = new Bounded(store, BOUND);
+        var moved = DEADLINE.plusSeconds(10);
+        store.moveDrainDeadline(Mode.DRAINING_TO_GREEN, moved, "test", "test");
+        b.coordination().beginClosing(b.store().current(), moved);
+
+        b.clock().at(DEADLINE.plus(BOUND));
+        assertEquals(List.of(StatusCode.REQUESTS_IN_FLIGHT), b.coordination().waitingFor(b.store().current(), 1), "the bound counts from the moved deadline");
+        b.clock().at(moved.plus(BOUND));
+        assertEquals(List.of(), b.coordination().waitingFor(b.store().current(), 1));
+        assertTrue(b.coordination().finishIfReady(b.store().current(), 1, true,
+                () -> store.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover", "drain", null)));
+        assertTrue(warnings.get(0).contains("1 at the proxy of this process"), warnings.get(0));
+    }
+
+    @Test
+    void aRestartKeepsTheBoundFromThePersistedDeadlineButNeedsFreshSamples() {
+        var store = new InMemoryStateStore(Mode.BLUE, CLOCK);
+        assertTrue(store.compareAndSet(Mode.BLUE, Mode.DRAINING_TO_GREEN, "test", "test", null, DEADLINE));
+        var membership = new ProxyMembership(store);
+        Bounded first = new Bounded(store, membership, BOUND);
+        Rig r = asRig(first);
+        long a = join(r, "a");
+        long closing = first.coordination().beginClosing(store.current(), first.clock().instant());
+        report(r, "a", a, 1, closing, 7);
+
+        Bounded restarted = new Bounded(store, membership, BOUND);
+        restarted.clock().at(DEADLINE.plus(BOUND).plusSeconds(1));
+        long again = restarted.coordination().beginClosing(store.current(), restarted.clock().instant());
+        assertTrue(again > closing);
+        assertEquals(List.of("a"), restarted.coordination().proxiesWaiting(store.current(), ClusterName.BLUE), "the old sample does not acknowledge the new version");
+        assertFalse(restarted.finish());
+
+        report(r, "a", a, 2, again, 7);
+        assertTrue(restarted.finish(), "the bound passed from the persisted deadline, and the fresh sample is valid");
+        assertTrue(warnings.get(0).contains("\"a\"=7"), warnings.get(0));
+    }
+
+    @Test
+    void aFailedStateWriteAtTheBoundKeepsTheDrainWithoutAWarningAndTheNextAttemptSwitches() {
+        Bounded b = bounded(BOUND, false);
+        Rig r = asRig(b);
+        long a = join(r, "a");
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 1, closing, 2);
+        b.clock().at(DEADLINE.plus(BOUND));
+        var released = new AtomicInteger();
+        var coordination = new CutoverCoordination(b.store(), b.membership(), b.queues()::stats, cluster -> true, released::incrementAndGet, b.clock(), BOUND);
+        coordination.beginClosing(b.store().current(), b.clock().instant());
+        report(r, "a", a, 2, coordination.closingVersion(), 2);
+
+        assertThrows(StateStore.StateWriteException.class, () -> coordination.finishIfReady(b.store().current(), 0, true, () -> {
+            throw new StateStore.StateWriteException("disk full", null);
+        }));
+        assertEquals(Mode.DRAINING_TO_GREEN, b.store().current().mode());
+        assertEquals(List.of(), warnings);
+        assertEquals(0, released.get());
+
+        assertTrue(coordination.finishIfReady(b.store().current(), 0, true,
+                () -> b.store().compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover", "drain", null)));
+        assertEquals(1, warnings.size());
+        assertEquals(1, released.get());
+    }
+
+    @Test
+    void aStableModeOnTheDirectRouteCountsAsSwitchingBeforeTheTickerBeginsTheSwitchSoNoBatchIsAnsweredEarly() {
+        var run = new CutoverRun();
+        var store = new InMemoryStateStore(Mode.DRAINING_TO_GREEN, CLOCK);
+        store.setRoute(CaptureRoute.DIRECT);
+        assertEquals(RouteSwitch.OFF, run.routeSwitch());
+
+        assertTrue(store.compareAndSet(Mode.DRAINING_TO_GREEN, Mode.GREEN, "cutover"));
+        assertTrue(run.switchingRoutes(store.current()), "the mode changed and the switch has not begun");
+        assertFalse(run.switchingRoutes(), "which the state-free check cannot know");
+
+        store.setRoute(CaptureRoute.PROXY);
+        assertFalse(run.switchingRoutes(store.current()), "the chosen route is the proxy");
+    }
+
+    @Test
+    void theRunBoundsTheClosingWaitByTheControllersHoldTimeout() {
+        for (String timeout : new String[] {"500ms", "5s"}) {
+            Rig r = draining();
+            var run = new CutoverRun();
+            run.modes = r.store();
+            run.membership = r.membership();
+            run.store = new InMemoryEventStore(new InMemorySequencer(), CLOCK);
+            run.clock = CLOCK;
+            var properties = new java.util.HashMap<>(org.keycloak.switchyard.proxy.common.ConfigTest.REQUIRED);
+            properties.put("switchyard.hold.timeout", timeout);
+            run.config = org.keycloak.switchyard.proxy.common.ConfigTest.map(properties);
+            run.controllerHold = ControllerHoldTest.controllerHold(vertx, run.config, run.store);
+            run.readiness = new ReadinessMonitor();
+            run.readiness.update(ClusterName.GREEN, true);
+            long a = join(r, "a");
+            long closing = run.coordination().beginClosing(r.store().current(), CLOCK.instant());
+            report(r, "a", a, 1, closing, 2);
+
+            assertEquals(timeout.equals("500ms") ? List.of() : List.of(StatusCode.REQUESTS_IN_FLIGHT), run.waitingFor(r.store().current()),
+                    "the deadline passed one second ago");
+        }
+    }
+
+    @Test
+    void theWarningEscapesAndBoundsInstanceIdsButKeepsTheLongestAcceptedWhole() {
+        Bounded b = bounded(BOUND, false);
+        Rig r = asRig(b);
+        String hostile = "pod\n2026 FORGED \u001b[31m\"x\"";
+        String longest = "p".repeat(256);
+        var ids = List.of(hostile, longest);
+        var sessions = new java.util.HashMap<String, Long>();
+        for (String id : ids) {
+            var counter = r.membership().issueCounter(id, id + "-i", 0);
+            assertEquals(ProxyMembership.Outcome.OK, r.membership().register(id, id + "-i", counter.value()).outcome());
+            sessions.put(id, r.membership().openSession(id, id + "-i").value());
+        }
+        long closing = b.coordination().beginClosing(b.store().current(), b.clock().instant());
+        long n = 1;
+        for (String id : ids) {
+            Long count = n++;
+            assertTrue(r.membership().report(id, id + "-i", sessions.get(id).longValue(), 1, Long.valueOf(closing), Map.of("BLUE", count, "GREEN", 0L)).ok());
+        }
+        b.clock().at(DEADLINE.plus(BOUND));
+
+        assertTrue(b.finish());
+
+        String warning = warnings.get(0);
+        assertFalse(warning.contains("\n") || warning.contains("\u001b"), "no control character reaches the log");
+        assertTrue(warning.contains("\"pod\\u000a2026 FORGED \\u001b[31m\\\"x\\\"\"=1"), warning);
+        assertTrue(warning.contains("\"" + longest + "\"=2"), "the longest accepted ID stays whole");
+    }
+
+    @Test
+    void anEntryStepThatStartsBeforeTheSwitchOfRoutesBeginsKeepsBothTargetsSynchronousButOrdinaryEntryIsUnchanged() {
+        var run = new CutoverRun();
+        run.modes = new InMemoryStateStore(Mode.GREEN, CLOCK);
+        var store = (InMemoryStateStore) run.modes;
+        store.setRoute(CaptureRoute.DIRECT);
+        assertTrue(run.beginEntry(ClusterName.BLUE));
+        assertEquals(RouteSwitch.OFF, run.routeSwitch(), "the entry step leaves a switch that has not begun");
+        assertEquals(ClusterName.BLUE, run.entering());
+        assertTrue(run.switchingRoutes(store.current()), "the handover to the direct route has not begun, and the nodes still use the proxy");
+        run.endEntry();
+
+        store.setRoute(CaptureRoute.PROXY);
+        assertTrue(run.beginEntry(ClusterName.BLUE));
+        assertFalse(run.switchingRoutes(store.current()), "on the proxy route only the entry's target is synchronous");
+        assertEquals(ClusterName.BLUE, run.entering());
     }
 }

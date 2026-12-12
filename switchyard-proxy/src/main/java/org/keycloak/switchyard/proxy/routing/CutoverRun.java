@@ -135,7 +135,8 @@ public class CutoverRun {
     /** The controller's side of the cutover, which every known proxy takes part in through the shared membership. */
     public synchronized CutoverCoordination coordination() {
         if (coordination == null) {
-            coordination = new CutoverCoordination(modes, membership, cluster -> store.stats(cluster), cluster -> readiness.isReady(cluster), controllerHold::releaseAll);
+            coordination = new CutoverCoordination(modes, membership, cluster -> store.stats(cluster), cluster -> readiness.isReady(cluster), controllerHold::releaseAll,
+                    clock, config.hold().timeout());
         }
         return coordination;
     }
@@ -229,8 +230,23 @@ public class CutoverRun {
         return phase != RouteSwitch.OFF && phase != RouteSwitch.DIRECT;
     }
 
+    /**
+     * As {@link #switchingRoutes()} for the {@code state} the caller read: a stable mode whose chosen route is {@code direct} counts as switching while the switch has not begun,
+     * so the batches accepted right after the closing step ends are still delivered before they are answered, without a gap (D-320).
+     * An entry step that starts in that window does not end it: the nodes still use the proxy, so the batches toward either cluster stay synchronous until the switch begins or the route changes.
+     * Read the state first and the phase once, as the phase only leaves {@code OFF} after the mode changed, so a caller never sees the new mode with a phase older than it.
+     */
+    public boolean switchingRoutes(StateStore.State state) {
+        RouteSwitch phase = routeSwitch;
+        return phase == RouteSwitch.OFF ? directChosen(state) : phase != RouteSwitch.DIRECT;
+    }
+
+    private static boolean directChosen(StateStore.State state) {
+        return state.route() == CaptureRoute.DIRECT && !state.mode().draining();
+    }
+
     private boolean routeSwitchWanted(StateStore.State state) {
-        return state.route() == CaptureRoute.DIRECT && entering == null && !state.mode().draining();
+        return entering == null && directChosen(state);
     }
 
     private boolean queuesEmpty() {

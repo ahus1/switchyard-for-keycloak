@@ -132,9 +132,10 @@ public class Ingestion {
         ClusterName target = batch.sourceCluster().peer();
         long seqId;
         Optional<QueuedBatch> claimed = Optional.empty();
-        Mode mode = modes.current().mode();
+        StateStore.State state = modes.current();
+        Mode mode = state.mode();
         boolean draining = mode.draining();
-        boolean beforeAnswer = draining || cutover.entering() == target || cutover.switchingRoutes();
+        boolean beforeAnswer = draining || cutover.entering() == target || cutover.switchingRoutes(state);
         SwitchyardEventStore.Limits limits = limits(mode, batch.sourceCluster());
         synchronized (claimLock) {
             SwitchyardEventStore.Stored stored = store.store(batch, size, limits, draining, traced);
