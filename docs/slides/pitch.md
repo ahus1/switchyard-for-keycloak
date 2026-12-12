@@ -1,5 +1,6 @@
 ---
 theme: default
+favicon: ./switchyard-favicon.svg
 title: Upgrade and roll back Keycloak, while your users stay logged in
 colorSchema: auto
 aspectRatio: 16/9
