@@ -229,7 +229,7 @@ public class CaptureMonitor {
         });
     }
 
-    /** Warns, before the proxy has stored its own state on the cluster, that the nodes report another state than the state file says. */
+    /** Warns, before the controller has stored its own state on the cluster, that the nodes report another state than the state file says. */
     private void warnDivergence(ClusterName name, CaptureState desired) {
         Cluster cluster = clusters.get(name);
         CaptureReport report = cluster.observed.report();
@@ -239,8 +239,8 @@ public class CaptureMonitor {
         }
         if (!pushed && report != null && report.record().state() != desired) {
             divergence.warn(name + " " + report.record().state(),
-                    "The nodes of cluster %s report the capture state %s, but the state file of the proxy says %s; the proxy pushes its own state, "
-                            + "and another proxy instance that shares the clusters may have changed it",
+                    "The nodes of cluster %s report the capture state %s, but the state file of the controller says %s; the controller pushes its own state, "
+                            + "and another controller that shares the clusters may have changed it",
                     name, report.record().state(), desired);
         }
     }

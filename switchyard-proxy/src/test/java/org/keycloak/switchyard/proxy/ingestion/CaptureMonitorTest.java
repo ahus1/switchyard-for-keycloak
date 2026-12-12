@@ -128,8 +128,8 @@ class CaptureMonitorTest {
         assertTrue(green.posts.isEmpty(), "the recording cluster is not sent anything");
         // R-PRX-52
         assertEquals(1, LINES.stream().filter(l -> l.contains("report the capture state")).count(), LINES.toString());
-        assertTrue(LINES.contains("WARN The nodes of cluster BLUE report the capture state SLEEPING, but the state file of the proxy says RECORDING; "
-                + "the proxy pushes its own state, and another proxy instance that shares the clusters may have changed it"), LINES.toString());
+        assertTrue(LINES.contains("WARN The nodes of cluster BLUE report the capture state SLEEPING, but the state file of the controller says RECORDING; "
+                + "the controller pushes its own state, and another controller that shares the clusters may have changed it"), LINES.toString());
     }
 
     @Test

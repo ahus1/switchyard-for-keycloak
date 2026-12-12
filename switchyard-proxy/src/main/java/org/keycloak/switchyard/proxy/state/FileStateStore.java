@@ -101,8 +101,8 @@ public final class FileStateStore implements StateStore {
             state = new State(initialMode, null, null, null);
         }
         if (state.capture() == CaptureState.RECORDING) {
-            LOG.warnf("The state file %s says that a cluster records; this is expected only after a restart of the single proxy instance, "
-                    + "so check that no other proxy instance runs on the same clusters", file);
+            LOG.warnf("The state file %s says that a cluster records; this is expected only after a restart of the single controller, "
+                    + "so check that no other controller runs on the same clusters", file);
         }
         return new FileStateStore(dir, state, clock, instance, gracefulStop, writer);
     }
