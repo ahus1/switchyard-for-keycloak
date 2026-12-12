@@ -60,6 +60,7 @@ class DrainingIT {
         awaitDelivered();
         proxy.cutover("GREEN", Duration.ofMinutes(10));
         try {
+            proxy.awaitMode("DRAINING_TO_GREEN");
             HttpResponse<String> drainingMode = proxy.requestCutover("DRAINING_TO_GREEN");
             assertEquals(400, drainingMode.statusCode(), drainingMode.body());
             assertTrue(drainingMode.body().contains("request GREEN instead"), drainingMode.body());
