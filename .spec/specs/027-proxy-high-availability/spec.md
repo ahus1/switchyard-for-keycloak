@@ -3,6 +3,7 @@
 Status: accepted.
 
 The T-329 requirement numbering and restatements below are approved.
+The bounded closing-wait revision is approved.
 
 ## Goal
 
@@ -122,8 +123,14 @@ Capabilities: [Routing and cutover](../../capabilities/routing-and-cutover.md), 
 - **R-PRX-138** WHEN the countdown expires, THE proxy SHALL stop routing new requests to the drained-from cluster, even if the controller is unreachable, and SHALL continue the hold as in the closing step.
   The controller remains responsible for completing the cutover.
   Regular requests already go to the drained-to cluster from the start of the drain; the countdown mainly bounds authentication flow continuations routed back to the drained-from cluster.
-- **R-PRX-139** DURING the closing step, THE controller SHALL wait until each known proxy has applied the closing state and reports zero in-flight requests to the drained-from cluster, or is safely gone, before completing the cutover (user input).
-  As today, work may still run in Keycloak after a request is no longer visible to its proxy.
+- **R-PRX-139** DURING the closing step, THE controller SHALL wait until each known proxy has applied the closing state and reported its in-flight count to the drained-from cluster under that state, or is safely gone, before completing the cutover (user input).
+  It SHALL also wait for those counts to reach zero, but for no longer than the controller's `switchyard.hold.timeout` after the drain deadline, `2s` by default.
+  The timeout does not excuse a missing closing-state acknowledgement or count, even if the proxy is unreachable.
+  A moved drain deadline moves this bound, and a controller restart uses the persisted drain deadline rather than starting the wait again.
+  IF the controller completes the cutover with a nonzero count after that bound, THEN it SHALL log a warning naming the drained-from and drained-to clusters, each reporting proxy and its count, and the risk that a late write may overwrite a newer change.
+  A request can still run and commit on the drained-from cluster after the switch; its batch can arrive after the hold ends and overwrite a newer change on the target, or the clusters can disagree until a later change or resync.
+  If the chosen route is `direct`, the route handover also delivers batches before answering, subject to the forward timeout (`R-PRX-114`); it does not extend the request hold or prevent a later write.
+  As today, work may also run in Keycloak after a request is no longer visible to its proxy.
 - **R-PRX-140** WHEN an operator returns a drain or its closing step to the mode it came from, THE controller SHALL end drain-time delivery protections immediately and MAY restore the direct route without waiting for all proxies to apply the return (user decision).
   THE controller SHALL answer that no hold is needed to a proxy that still asks about the ended drain.
   THE status SHALL warn about each known proxy that has not applied the return, and THE controller SHALL refuse to stop recording until every known proxy has applied it or is safely gone.
@@ -170,7 +177,8 @@ References to a replication route named `proxy` remain the name of that route, w
 ### Configuration and capture
 
 - **R-CFG-1** (restated) THE proxy SHALL take as configuration its public and management ports, one base URL per cluster and no cluster management base URL, the controller base URL, the shared secret, the token request body limit, the trusted proxy addresses (single addresses and CIDR ranges, none by default), the type of the forwarded headers (`R-CFG-15`), the hold timeout (`2s` by default) and the maximum number of held requests per target (`1000` by default).
-  THE controller SHALL take as configuration its regular and management ports, one base URL per cluster and no cluster management base URL, the shared secret, the forward timeout, the delivery concurrency limit per target, the initial mode and the maximum size of the queue per target (`R-CFG-16`).
+  THE controller SHALL take as configuration its regular and management ports, one base URL per cluster and no cluster management base URL, the shared secret, the forward timeout, the hold timeout (`R-PRX-139`), the delivery concurrency limit per target, the initial mode and the maximum size of the queue per target (`R-CFG-16`).
+  Each instance reads its own `switchyard.hold.timeout`; the controller's value bounds its closing wait and a proxy's value bounds its request holds.
   The controller derives cluster readiness from the extension's capture report; the removed `management-url` is refused with its replacement (`R-CFG-9`, `D-158`).
 - **R-CFG-7** (restated) THE controller SHALL take as configuration the state directory, which defaults to `data` relative to its working directory, whether the state file is enabled, which it is by default, the drain time (`R-PRX-42`), the maximum retry time (`R-DLV-5`) and whether the status page requires the secret (`R-STA-12`), in addition to `R-CFG-1`.
   THE proxy and controller SHALL take the connections' maximum lifetime (`R-PRX-48`).
@@ -227,10 +235,16 @@ References to a replication route named `proxy` remain the name of that route, w
   Proxies receive the remaining time and enforce the local countdown of `R-PRX-136` to `R-PRX-138`.
 - **R-PRX-44** (restated) WHEN a drain ends, THE controller SHALL enter the closing step and publish it to the proxies.
   Each proxy SHALL send no new request to the drained-from cluster, also none that a login marker would route back, and SHALL keep the per-request hold as while draining; the controller SHALL keep delivering before it answers.
-  THE controller SHALL switch to the target's mode once every known proxy has applied the closing state and reports zero in-flight requests to the drained-from cluster or is safely gone, the target's queue is empty and the target is ready (`R-PRX-139`).
+  THE controller SHALL switch to the target's mode once the acknowledgements and bounded in-flight wait of `R-PRX-139` are satisfied, the target's queue is empty and the target is ready.
+  WHEN the chosen replication route is `direct`, THE controller SHALL begin the direct-route handover as that closing step ends, without a gap in delivery-before-answer between the drain and the handover (`R-PRX-114`).
+  The handover need not wait for the full timeout when the in-flight counts reach zero sooner.
   A proxy counts a request as in flight at the moment it routes it (`R-PRX-14`); a login still open on the drained-from cluster starts again on the target.
   A console open across Keycloak versions can fail to load parts of the other version or have its tokens refused (`L-30`).
-- **R-DLV-8** (restated) WHILE the controller's mode is `BLUE` or `GREEN`, WHEN the controller accepts a batch, THE controller SHALL answer the extension once it has queued the batch, and deliver it under `R-DLV-2` … `R-DLV-5` in the background; WHILE draining, in the closing step and in the entry step, it SHALL deliver the batch before it answers, and answer with outcome `queued` once the forward timeout, `200ms` by default, expires (`CA-22`, `D-67`).
+- **R-PRX-46** (restated) WHEN an operator requests a cutover with `force`, THE controller SHALL skip only the waits and refusals for pending batches toward the target, the entry step (`R-DLV-12`, `R-DLV-13`) and the closing step's wait for the target's queue, drain for the request's drain time, keep delivering the queue in the background, log the users and sessions of the pending batches as a resync body, keep them as `forcedCutover` in the authenticated status JSON, and record the forced cutover with the pending count in the timeline.
+  It still refuses a target that is not ready, a node that does not record and a spilled backlog (`R-PRX-12`), and the closing step still observes `R-PRX-139`.
+  A forced request for the same target during a drain or its closing step makes that switch forced, and a later request without `force` makes the closing step wait for the queue again.
+  A batch delivered after the switch can overwrite a change that the target made to the same user since (`L-32`); the operator can purge the queue and resync from the logged body instead.
+- **R-DLV-8** (restated) WHILE the controller's mode is `BLUE` or `GREEN` and no route handover is active, WHEN the controller accepts a batch, THE controller SHALL answer the extension once it has queued the batch, and deliver it under `R-DLV-2` … `R-DLV-5` in the background; WHILE draining, in the closing step, in the entry step and during a route handover, it SHALL deliver the batch before it answers, and answer with outcome `queued` once the forward timeout, `200ms` by default, expires (`CA-22`, `D-67`, `R-PRX-114`).
   Returning from a drain ends this drain-time protection immediately (`R-PRX-140`); route handover retains its own protection (`R-PRX-114`).
 - **R-PRX-72** (restated) THE controller SHALL write the spill files to a directory of their own, `switchyard.queue.spill-directory`, apart from the state file's (`switchyard.state.directory`, `R-PRX-28`), and the container image SHALL set it to a directory of its own as it does for the state file.
 

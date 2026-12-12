@@ -13,6 +13,7 @@ The approved hold-size revision bounds extracted keys and serialized calls and s
 The approved proxy landing-page revision gives operators a role identification page on the proxy's management root.
 The approved admission-count revision permits a refused write to count until its refusal ends.
 The approved counter-reporting revision reports per-proxy samples, changes the status JSON to schema 2 and warns when preflight lacks a current sample.
+The approved closing-wait revision bounds the wait for reported in-flight requests and requires an uninterrupted transition to direct-route handover.
 The capability files remain unchanged until the feature's last task.
 
 ## Versions and boundaries
@@ -120,8 +121,21 @@ No freeze acknowledgement asserts that previously admitted requests finished.
 Split `CutoverRun` into controller coordination and local request admission.
 On each proxy, route and increment the chosen target's in-flight count under the same lock that applies the closing snapshot; decrement once on completion or disconnect.
 A poll reports the closing version and counts from one snapshot.
-The controller accepts zero for closing only from a fresh sample acknowledging that closing version, and waits for every known member or a safely gone member and the existing queue checks.
+For each active member, distinguish a missing sample or closing acknowledgement from a nonzero count in a closing-version sample.
+The former still blocks until the member reports or is safely gone; the latter blocks only until the persisted drain deadline plus the controller's configured `switchyard.hold.timeout`.
+Use the controller's existing option, default `2s`, independently of each proxy's setting, and document both uses; do not add another timeout.
+A zero count lets the step finish sooner, subject to the acknowledgements, target readiness and queue checks.
+Use the current persisted deadline after a move or restart, and do not restart the bounded wait when a controller starts.
+Serialize membership, the decision and the mode switch as today so a joining proxy is not missed.
+If the switch succeeds with a nonzero reported count after the bound, log the two clusters, each such member and its last closing-version count, and the risk of a late write; do not claim the sampled requests are still running.
+The samples can lag until the next poll, so the warning can include requests that have already finished.
 Do not treat a disconnected request as proof that its Keycloak work ended.
+
+When the chosen route is `direct`, activate route-handover delivery protection before publishing the steady mode, and keep it active through `EMPTYING` and `CONFIRMING` until all live nodes report `direct`.
+Make ingestion's decision to deliver before answering coherent with that transition: it must not observe the steady mode together with a pre-handover state, including under concurrent ingestion.
+The existing ticker starts handover only on its next pass after the mode switch, leaving a gap; eliminate that gap rather than relying on the ticker interval.
+Do not expose a successful steady-mode switch if its state write fails, and leave the prior drain protections in effect.
+The handover remains bounded by the existing forward timeout and does not keep the per-request hold active.
 
 Keep the controller's existing queue indexes and event-driven `RequestHold` waiting behind an authenticated hold endpoint accepting a target and bounded keys.
 The proxy extracts keys as today, preserving each key's source for warnings, limits held public requests per target, and calls the controller asynchronously within the existing hold timeout; disconnect cancels its waiter and both sides release their resources.
@@ -208,6 +222,10 @@ The Compose example and sandbox start both roles, and the test environment adds 
   Why: local counts have different lifetimes and can lag or be unavailable while a proxy is isolated.
   Alternatives rejected: combining refusal counts across recording starts or adding a separate synchronous request for each status or preflight read.
   Revisit if operators need durable or real-time cross-proxy accounting.
+- **D-320** Bound the closing step's wait for reported in-flight requests by the controller's existing hold timeout after the drain deadline, and carry synchronous delivery without a gap into direct-route handover.
+  Why: a slow request should not block a switch indefinitely, while an unacknowledged proxy can still route traffic and must remain a barrier.
+  Alternatives rejected: waiting indefinitely for zero, treating an unresponsive proxy as gone, or adding a separate timeout option.
+  Revisit if late writes or sampled-count warnings occur often enough to need a stronger in-flight request guard.
 
 ## Constitution amendment
 
@@ -227,7 +245,7 @@ Tests named for the new protocol are to be added; existing tests retain their co
 
 | Spec requirement | Verification |
 |---|---|
-| `R-CFG-1`, `R-CFG-5`, `R-CFG-7`, `R-CFG-16`, `R-CFG-18`, `R-CFG-19`, `R-PRX-115` | Existing `ConfigTest`, `InMemoryEventStoreTest`, `SpillStartTest` and `ReferencePageTest`; new `RoleConfigTest`: role-specific options, store ownership, defaults and required role |
+| `R-CFG-1`, `R-CFG-5`, `R-CFG-7`, `R-CFG-16`, `R-CFG-18`, `R-CFG-19`, `R-PRX-115` | Existing `ConfigTest`, `InMemoryEventStoreTest`, `SpillStartTest` and `ReferencePageTest`; `RoleConfigTest`: role-specific options, controller and proxy hold timeout uses and defaults, store ownership and required role |
 | `R-CFG-3`, `R-SPI-16`, `R-SPI-96`, `R-SPI-97` | Existing extension `SwitchyardConfigTest`, `CaptureIT` and `ApplyIT`; `NodeDepartureIT`: controller URL, old option alone and with the new option, inactive extension and Keycloak startup |
 | `R-CFG-12`, `R-CFG-13`, `R-CFG-20`, `R-STA-21` | Existing `WriteRulesTest`, `RulesReloadTest`, `WriteGateTest`, `StateFileTest` and `ReferencePageTest`; new `ProxyRulesTest`: validation, invalid reload, propagation, isolated members, hash, timeline and warning reset |
 | `R-PRX-116` | New `ControllerClientTest`: mismatch assumes sleeping and no freeze; matching versions apply the snapshot |
@@ -236,8 +254,8 @@ Tests named for the new protocol are to be added; existing tests retain their co
 | `R-PRX-131`, `R-STA-35`, `R-STA-36`, `R-CAP-23`, `R-CAP-24` | New `ControllerClientTest` and `CaptureBarrierTest`: one poll, retry, timeout, freeze acknowledgements and release, pending and cancelled start, join and restart |
 | `R-PRX-132`, `R-PRX-133`, `R-PRX-134`, `R-PRX-135`, `R-PRX-19` | Existing `HoldTest`, `RequestHoldTest` and `FlowsIT`; new `ControllerHoldTest` and `ProxyHaIT`: UTF-8 key and serialized-call limits at and over the boundary, multibyte keys, partial omission, safe warning context and path templates, timeout, outage bypass and recovery |
 | `R-PRX-21`, `R-PRX-22`, `R-TRC-8` | `RequestHoldTest`, `ControllerHoldTest`, `HttpControllerTransportTest`, `ProxyCountersTest`, `StatusTest` and `StatusPageTest`: per-proxy per-target hold counts and availability, overflow, span completion and propagation, concurrent holds alongside one poll over HTTP/2 and HTTP/1.1 with and without TLS |
-| `R-PRX-136`, `R-PRX-137`, `R-PRX-138`, `R-PRX-139`, `R-PRX-42`, `R-PRX-44` | Existing `CutoverTest` and `DrainingIT`; new `CutoverRunTest` and `ProxyHaIT`: expiry during isolation, moved deadline, fresh closing counts, joining and queue checks |
-| `R-PRX-140`, `R-PRX-10`, `R-PRX-11`, `R-DLV-8` | Existing `CutoverTest`, `DrainingIT`, `DeliveryTest`, `InMemoryEventStoreTest`, `IngestionTest` and `RouteRoutesTest`; new `CutoverRunTest`, `RouteHandoverTest` and `ProxyHaIT`: immediate return, stale proxy warning, sleep refusal, acknowledgement or fence, and direct-route handover |
+| `R-PRX-136`, `R-PRX-137`, `R-PRX-138`, `R-PRX-139`, `R-PRX-42`, `R-PRX-44`, `R-PRX-46` | `CutoverTest`, `CutoverRunTest` and `ProxyHaIT`: zero before the bound, nonzero at and beyond it, non-default timeout, missing or stale closing sample, fencing, joining, deadline move and restart, target readiness and queue checks, force and warning context; retain `DrainingIT` |
+| `R-PRX-140`, `R-PRX-10`, `R-PRX-11`, `R-DLV-8` | `CutoverRunTest`, `IngestionTest` and `RouteHandoverTest`: deterministic concurrent ingestion at the closing-to-direct transition, synchronous forwarding through handover, forward timeout and failed state write; retain `CutoverTest`, `DrainingIT`, `DeliveryTest`, `InMemoryEventStoreTest`, `RouteRoutesTest` and `ProxyHaIT` for return and barriers |
 | `R-STA-37`, `R-DOC-61` | New `ProxyHaIT` and existing `FileStateStoreTest`: restart, lost queue and absent state; documentation review checks resync and external fencing |
 | `R-PRX-9`, `R-PRX-142`, `R-PRX-143`, `R-PRX-144` | New `RoleRoutesTest`: role listeners, authentication, body limits and absence of public control paths; existing `ManagementMetricsTest` and `LifecycleTest` |
 | `R-STA-39` | `RoleConfigTest` and `RoleRoutesTest`: the proxy's actual management root returns the identification page without a secret, no versions or operational status, and the required headers; the controller's management root does not serve the proxy's page, and the public listener keeps routing normally |
