@@ -47,6 +47,11 @@ public final class ControllerClient {
      */
     public interface Transport {
         Operation post(String path, String body, Duration connectTimeout, Duration responseTimeout);
+
+        /** As {@link #post(String, String, Duration, Duration)} with more request headers, such as {@code traceparent}; a transport that ignores them sends none. */
+        default Operation post(String path, String body, Map<String, String> headers, Duration connectTimeout, Duration responseTimeout) {
+            return post(path, body, connectTimeout, responseTimeout);
+        }
     }
 
     /** One call in progress. */
@@ -118,6 +123,8 @@ public final class ControllerClient {
 
     private volatile boolean connected;
     private volatile Phase phase = Phase.IDLE;
+    private volatile boolean holdBypass;
+    private long recoveries;
     private volatile CompletableFuture<Boolean> departed;
 
     // the fields below are touched only by the trampoline
@@ -188,6 +195,23 @@ public final class ControllerClient {
 
     public Phase phase() {
         return phase;
+    }
+
+    /** Whether the controller is established as unreachable, so that holds are not asked for (R-PRX-135); only an applied poll clears it. */
+    public boolean holdBypassed() {
+        return holdBypass;
+    }
+
+    /** The number of applied polls, which a hold call reads before it starts and passes back with a connectivity failure. */
+    public synchronized long recoveries() {
+        return recoveries;
+    }
+
+    /** Establishes the bypass after a hold call failed to reach the controller, unless a poll was applied since the call started at {@code observed}. */
+    public synchronized void controllerUnreachable(long observed) {
+        if (observed == recoveries) {
+            holdBypass = true;
+        }
     }
 
     /** Begins registering; does nothing after the first call. */
@@ -510,6 +534,9 @@ public final class ControllerClient {
             }
         } else if (sent == Phase.POLL) {
             connected = false;
+            synchronized (this) {
+                holdBypass = true;
+            }
         }
         failures++;
         return delayed(retryDelay());
@@ -573,6 +600,10 @@ public final class ControllerClient {
             return failed(Phase.POLL);
         }
         admission.publish(next, afterPublish);
+        synchronized (this) {
+            recoveries++;
+            holdBypass = false;
+        }
         connected = true;
         failures = 0;
         resets = 0;

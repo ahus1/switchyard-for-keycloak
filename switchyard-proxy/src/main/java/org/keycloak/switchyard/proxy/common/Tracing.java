@@ -114,15 +114,28 @@ public class Tracing {
      * the span ends with {@code released}, or {@code timeout} or {@code overflow}, which are errors.
      */
     public Span startHold(ClusterName target, int keys, List<Context> waitsFor) {
+        return startHold(target, keys, waitsFor, null);
+    }
+
+    /** As {@link #startHold(ClusterName, int, List)}, from {@code start}: a proxy that learns from the controller that it held a request records the hold from its beginning. */
+    public Span startHold(ClusterName target, int keys, List<Context> waitsFor, java.time.Instant start) {
+        return startHold(target, keys, waitsFor, start, Context.current());
+    }
+
+    /** As above, under {@code parent}, the request's context, which is no longer current where the controller's answer arrives. */
+    public Span startHold(ClusterName target, int keys, List<Context> waitsFor, java.time.Instant start, Context parent) {
         if (!enabled) {
             return Span.getInvalid();
         }
-        SpanBuilder builder = tracer.spanBuilder(HOLD).setParent(Context.current());
+        SpanBuilder builder = tracer.spanBuilder(HOLD).setParent(parent);
         for (Context ingest : waitsFor) {
             SpanContext linked = Span.fromContext(ingest).getSpanContext();
             if (linked.isValid()) {
                 builder.addLink(linked);
             }
+        }
+        if (start != null) {
+            builder.setStartTimestamp(start);
         }
         Span span = builder.startSpan();
         span.setAttribute("switchyard.target", target.name());
@@ -130,8 +143,37 @@ public class Tracing {
         return span;
     }
 
+    /** The {@code traceparent} and {@code tracestate} of the current span, which the hold call carries to the controller; none while tracing is disabled (R-TRC-6). */
+    public Map<String, String> currentHeaders() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        if (enabled && Span.current().getSpanContext().isValid()) {
+            PROPAGATOR.inject(Context.current(), headers, Map::put);
+        }
+        return headers;
+    }
+
+    /** As {@link #currentHeaders()}, of {@code span}, which a call made after the request's context ended still carries, so that the controller's work is its child. */
+    public Map<String, String> headersOf(Span span) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        if (enabled && span.getSpanContext().isValid()) {
+            PROPAGATOR.inject(Context.root().with(span), headers, Map::put);
+        }
+        return headers;
+    }
+
     public void endHold(Span span, String outcome) {
         end(span, outcome, !"released".equals(outcome));
+    }
+
+    /**
+     * Ends a hold span of a request that was not held, because no batch named its keys, the controller refused the call or could not be reached, with no outcome of R-TRC-8;
+     * a refusal or failure sets the status {@code ERROR}.
+     */
+    public void endUnheld(Span span, boolean error) {
+        if (error) {
+            span.setStatus(StatusCode.ERROR);
+        }
+        span.end();
     }
 
     /** The headers that carry the span's context to the apply endpoint: none for a span that is not recorded. */

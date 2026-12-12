@@ -19,6 +19,9 @@ public final class ControllerProtocol {
     public static final String SESSION_PATH = "/q/switchyard/proxy/session";
     public static final String POLL_PATH = "/q/switchyard/proxy/poll";
     public static final String DEPART_PATH = "/q/switchyard/proxy/depart";
+    /** The hold call: {@code {"target":…,"keys":[…]}} in UTF-8 of at most 1 MiB answers {@code 200} with {@code {"outcome":"NONE|RELEASED|TIMEOUT"}} once no queued batch names a key or the hold timeout passed (R-PRX-132);
+     * {@code 400} and {@code 413} refuse a malformed or too large call, which is no outage. */
+    public static final String HOLD_PATH = "/q/switchyard/proxy/hold";
 
     /** The longest the controller holds a poll without a new version (R-PRX-117). */
     public static final Duration LONG_POLL = Duration.ofSeconds(10);
