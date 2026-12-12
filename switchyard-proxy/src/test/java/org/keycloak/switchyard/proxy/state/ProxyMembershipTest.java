@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy.state;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome.CLOSED;
@@ -451,5 +452,61 @@ class ProxyMembershipTest {
         var second = membership.issueCounter("a", "b\nc", 0);
         assertEquals(OK, membership.register("a", "b\nc", second.value()).outcome());
         assertEquals(OK, membership.register("a\nb", "c", first.value()).outcome());
+    }
+
+    @Test
+    void aStaleCounterRequestNamesTheCurrentRegistrationSoARestartedProcessCanJoin() {
+        long a = join(membership, "pod", "a", 0);
+        var stale = membership.issueCounter("pod", "b", 0);
+        assertEquals(STALE, stale.outcome());
+        assertEquals(a, stale.value());
+        join(membership, "pod", "b", stale.value());
+        assertEquals("b", member("pod").incarnationId());
+    }
+
+    @Test
+    void theLatestSamplePairsTheAppliedVersionWithItsCountsAndIgnoresDelayedOnes() {
+        join(membership, "pod", "a", 0);
+        desired(3);
+        long s = membership.openSession("pod", "a").value();
+        assertNull(membership.latestSample("pod"));
+
+        assertEquals(OK, membership.report("pod", "a", s, 2, 3, java.util.Map.of("BLUE", 4L)).outcome());
+        assertEquals(STALE, membership.report("pod", "a", s, 1, 2, java.util.Map.of("BLUE", 0L)).outcome());
+        assertEquals(new ProxyMembership.Sample(2, 3L, java.util.Map.of("BLUE", 4L)), membership.latestSample("pod"));
+
+        assertEquals(OK, membership.report("pod", "a", s, 3, 3, java.util.Map.of("BLUE", 1L)).outcome());
+        assertEquals(java.util.Map.of("BLUE", 1L), membership.latestSample("pod").inFlight());
+
+        long next = membership.openSession("pod", "a").value();
+        assertNull(membership.latestSample("pod"));
+        assertEquals(NO_SESSION, membership.report("pod", "a", s, 4, 3, java.util.Map.of("BLUE", 0L)).outcome());
+        assertNull(membership.latestSample("pod"));
+        assertEquals(OK, membership.report("pod", "a", next, 4, 3).outcome());
+        assertEquals(java.util.Map.of(), membership.latestSample("pod").inFlight());
+    }
+
+    @Test
+    void aSampleWithoutAVersionAcknowledgesNothingNotEvenVersionZeroAndKeepsAnEarlierAcknowledgement() {
+        join(membership, "pod", "a", 0);
+        long s = membership.openSession("pod", "a").value();
+
+        assertEquals(OK, membership.report("pod", "a", s, 1, (Long) null, java.util.Map.of("BLUE", 2L)).outcome());
+        assertFalse(membership.acknowledged(0));
+        assertEquals(java.util.List.of("pod"), membership.unacknowledged(0));
+        assertNull(membership.latestSample("pod").appliedVersion());
+
+        assertEquals(OK, membership.report("pod", "a", s, 2, 0).outcome());
+        assertTrue(membership.acknowledged(0));
+        desired(3);
+        assertEquals(OK, membership.report("pod", "a", s, 3, 3).outcome());
+        assertEquals(OK, membership.report("pod", "a", s, 4, (Long) null, java.util.Map.of()).outcome());
+        assertTrue(membership.acknowledged(3));
+        assertNull(membership.latestSample("pod").appliedVersion());
+
+        assertEquals(STALE, membership.report("pod", "a", s, 4, (Long) null, java.util.Map.of()).outcome());
+        long next = membership.openSession("pod", "a").value();
+        assertEquals(OK, membership.report("pod", "a", next, 5, (Long) null, java.util.Map.of()).outcome());
+        assertFalse(membership.acknowledged(0));
     }
 }
