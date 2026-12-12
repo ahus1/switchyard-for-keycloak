@@ -17,13 +17,14 @@ section: The timeline
 
 <div class="sy-note">
 
-A no-go at any step allows you to go back to BLUE and safely start over.
+A no-go at any step allows you to go back to BLUE and safely start over.\
+Keep the controller available during the switch for smooth operation.
 
 </div>
 
 <!--
 Wake Switchyard before the clone, so GREEN catches up from the queue with what the copy misses.
-The queue bridges a clone and an upgrade that take minutes to hours: by default about 2 hours at 10 logins and 100 refreshes per second, spilling to encrypted files on the proxy's disk.
+The queue bridges a clone and an upgrade that take minutes to hours: by default about 2 hours at 10 logins and 100 refreshes per second, spilling to encrypted files on the controller's disk.
 A no-go stops GREEN, and users never notice; try again with the next clone.
 The switch moves new traffic at once; for a minute by default, logins that started on BLUE finish there, and users do not notice.
 Keep the rollback until the new version has seen a full cycle of your traffic, such as the month-end runs; a rollback is as safe on the last day as on the first.

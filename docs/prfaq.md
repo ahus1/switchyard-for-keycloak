@@ -29,8 +29,8 @@ Because the clusters keep synchronizing in both directions, sessions created on 
 
 "An upgrade should be a routine traffic switch with an undo button, not a maintenance window," said the Switchyard maintainers.
 
-To try it, clone the database of the running cluster, start the new version on the clone with the Switchyard extension, put the Switchyard proxy in front of both, and switch when the new cluster is ready.
-Developers can explore all of this locally in a sandbox that starts both clusters and the proxy with one script.
+To try it, clone the database of the running cluster, start the new version on the clone with the Switchyard extension, put Switchyard proxies in front of both, and switch through the controller when the new cluster is ready.
+Developers can explore all of this locally in a sandbox that starts both clusters, a controller and a proxy with one script.
 
 ## External FAQ
 
@@ -135,29 +135,29 @@ Events still capture sessions, single-use records, revoked tokens and stored eve
 
 **Why encrypt each queued item?**
 The items carry credential material, such as password hashes and OTP secrets.
-Only the Keycloak nodes hold the key, so the proxy, its logs and anyone who can read its queue see only what the proxy needs to order and route the items.
+Only the Keycloak nodes hold the key, so the controller, its logs and anyone who can read its queue see only what the controller needs to order and route the items.
 The key stays out of the database, so a database dump or backup does not reveal it either.
 
 **How do I see how much latency Switchyard adds?**
-With OpenTelemetry tracing enabled in Keycloak and the proxy, one trace follows each change from the login or refresh that made it, through the proxy, to the other cluster, and shows how long each hop takes.
+With OpenTelemetry tracing enabled in Keycloak and the controller, one trace follows each change from the login or refresh that made it, through the controller, to the other cluster, and shows how long each hop takes.
 
-**Why does the proxy sometimes deliver before it answers, instead of always using the queue?**
-Outside a switch only one cluster serves traffic, so the proxy answers once it has queued a change and delivers it in the background; a slow peer then costs no change.
-While a switch drains, a browser often follows a login with a request that lands on the other cluster, so the proxy applies the change on the peer before it answers the source cluster.
+**Why does the controller sometimes deliver before it answers, instead of always using the queue?**
+Outside a switch only one cluster serves traffic, so the controller answers once it has queued a change and delivers it in the background; a slow peer then costs no change.
+While a switch drains, a browser often follows a login with a request that lands on the other cluster, so the controller applies the change on the peer before it answers the source cluster.
 The queue remains the fallback when the peer is slow or down.
 <!-- R-DLV-8, D-67 -->
 
 **What happens while the new cluster is built for hours?**
-The proxy queues the changes for it, the first `64M` in memory and the rest in encrypted files on its disk, up to `switchyard.queue.max-size`, `2G` by default, which holds about 2 hours of 10 logins and 100 refreshes per second.
-Once the new cluster is ready, the proxy delivers the queue in order, and a switch waits until it has caught up.
-The files only save memory: a restart of the proxy still loses the queue.
+The controller queues the changes for it, the first `64M` in memory and the rest in encrypted files on its disk, up to `switchyard.queue.max-size`, `2G` by default, which holds about 2 hours of 10 logins and 100 refreshes per second.
+Once the new cluster is ready, the controller delivers the queue in order, and a switch waits until it has caught up.
+The files only save memory: a restart of the controller still loses the queue.
 <!-- R-PRX-68, D-206 -->
 
 **What could make this fail?**
 
 - Ignoring the operational preconditions, especially key rotation and structural edits.
 - The multi-node edge cases accepted in the known limitations, for example a change that a node sends without the race guard's lock, which can arrive after a newer one.
-- On Keycloak 26.6, changes that happen while the proxy is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions; on Keycloak 26.7 and later, they wait in the cluster's database and are sent later.
+- On Keycloak 26.6, changes that happen while the controller is unreachable, or while its queue is full because the other cluster was down for too long: they are logged on the cluster, and an admin can resync the affected users and sessions; on Keycloak 26.7 and later, they wait in the cluster's database and are sent later.
 - The controller: a restart keeps its mode in a state file but loses the queue, in memory and on disk; with the direct route, the queue stays empty while no switch runs, so a restart then loses nothing.
   A graceful stop logs how many batches each cluster loses, and then the administrator clones the database again or resyncs the users who changed.
 

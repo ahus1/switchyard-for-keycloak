@@ -70,13 +70,13 @@ section: The switch
 - Upgrades between Keycloak 26.6, 26.7 and 26.8, each tested end-to-end
 
 ```bash
-curl -X POST -d '{"mode":"GREEN"}' "$PROXY/q/switchyard/cutover"   # switch
-curl -X POST -d '{"mode":"BLUE"}'  "$PROXY/q/switchyard/cutover"   # and back
+curl -X POST -d '{"mode":"GREEN"}' "$CONTROLLER/q/switchyard/cutover"   # switch
+curl -X POST -d '{"mode":"BLUE"}'  "$CONTROLLER/q/switchyard/cutover"   # and back
 ```
 
 <!--
 Rollback uses the same mechanism as the forward switch.
-The calls are shortened: they go to the proxy's management port, with a token.
+The calls are shortened: they go to the controller's regular port, with a token.
 Switchyard keeps users and sessions in sync, not the configuration, so the configuration stays frozen: the proxy refuses edits to realm settings, clients, roles, groups, identity providers, organizations and flows, so nobody has to police the freeze.
 Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch releases.
 A rollback is not a downgrade: it switches back to BLUE, which still runs the old version on its own database.
@@ -99,14 +99,14 @@ layout: cover
 
 <div />
 
-One script starts both clusters and the proxy: [github.com/ahus1/switchyard-for-keycloak](https://github.com/ahus1/switchyard-for-keycloak#switchyard)
+One script starts both clusters, a controller and a proxy: [github.com/ahus1/switchyard-for-keycloak](https://github.com/ahus1/switchyard-for-keycloak#switchyard)
 
 In preview: try it in your test environment and [tell us what breaks](https://github.com/ahus1/switchyard-for-keycloak/blob/main/docs/feedback.md).
 
 <!--
 Point to the sandbox guide; if a demo slot follows, switch to the terminal now.
 Ask for feedback: what would you need to try Switchyard in your setup?
-If asked whether the proxy is a single point of failure: yes, during the upgrade, by design; it runs as one instance, and afterwards you take it out of the traffic path.
+If asked about availability: several public proxies can serve, but one controller coordinates them and a controller restart can lose queued changes.
 
 ***
 **By 2:45**, end by 3:00

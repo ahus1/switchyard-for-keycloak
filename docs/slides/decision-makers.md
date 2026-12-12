@@ -136,7 +136,7 @@ POST /q/switchyard/cutover   {"mode":"BLUE"}
 </div>
 <div class="sy-note">
 
-The proxy checks both clusters before each step and refuses a step that would fail.
+The controller checks both clusters before each step and refuses a step that would fail.
 
 One call switches, one call rolls back.
 
@@ -148,7 +148,7 @@ The status page, metrics and alerts show progress and problems.
 <!--
 Effort is not only time; it is also how much of the upgrade a person has to do by hand.
 The preflight check reads what both clusters and their databases report, before every wake and every switch; it refuses a switch to a cluster that is not ready or does not record every change, and warns about what could surprise you, as on this status page.
-The switch and the rollback are calls to the proxy's management API, secured by a shared secret, so the same pipeline or runbook that deploys Keycloak today can run them.
+The switch and the rollback are calls to the controller's operator API, secured by a shared secret, so the same pipeline or runbook that deploys Keycloak today can run them.
 The status page and the status JSON show where the upgrade stands; the metrics come with a Grafana dashboard and example alerts, such as for replication lag.
 The steps stay the team's decision: the go for the switch and the final go are calls a person or an approval in the pipeline makes.
 -->
@@ -178,7 +178,7 @@ answer: Keycloak 26.6 to 26.8, with a settings freeze
 
 - A settings freeze
 - A database each
-- One proxy
+- Proxies and a controller
 
 </div>
 <div>
@@ -194,8 +194,8 @@ answer: Keycloak 26.6 to 26.8, with a settings freeze
 
 <div class="sy-note">
 
-Frozen by Switchyard's proxy, which refuses the edits: realm settings, clients, roles and the rest of the configuration.\
-Not synced: user-managed access and workflows.
+The proxy freezes realm and client configuration during the upgrade.\
+Not synced: user-managed access and workflow state.
 
 </div>
 
@@ -204,9 +204,11 @@ Supported: upgrades between Keycloak 26.6, 26.7 and 26.8, and between 26.8 patch
 Version upgrades: minor and major Keycloak versions; the same switch moves Keycloak to a new database version, another database host or another platform.
 A database each: each cluster runs on its own database; the new one starts on a clone of the old one.
 Changes made directly in the database, rather than through Keycloak, reach the other cluster only with a resync.
+Immediate workflows run on the serving cluster; scheduled steps may run twice or be missed after a switch.
 The freeze: during the upgrade, realm settings, clients, client scopes, roles, groups, organizations, identity providers and authentication flows must not change, as Switchyard syncs users and sessions, not the configuration; the proxy refuses such edits, so the team does not have to police the freeze.
-The proxy is a single point of failure for public traffic during the upgrade, by design; it runs as one instance while Switchyard records.
-A restart loses changes queued for the other cluster; on the optional direct route, an empty proxy queue has no changes to lose, but public traffic still stops until the proxy returns.
+Several public proxies can serve; if the controller is lost, established proxies keep serving their last state.
+A controller restart loses changes queued for the other cluster; on the optional direct route, an empty controller queue has no changes to lose.
+During a switch, the controller also coordinates the proxies and their holds, so keep it available throughout.
 On Keycloak 26.7 and later, a failed send can be retried from the cluster's outbox; on 26.6, the extension logs how to resync.
 Switchyard is not multi-region: each change reaches the other cluster before the request completes, so the latency between regions would slow every login.
 It is not permanent: it runs for an upgrade, as the freeze is too restrictive for longer; and it is not active-active, as each user and session is served by one cluster at a time.

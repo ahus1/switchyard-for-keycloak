@@ -21,10 +21,10 @@ The first start pulls these images and builds the others from them, which takes 
 | `quay.io/keycloak/keycloak`, the versions of `BLUE` and `GREEN` | Quay | Each cluster's image, built with the extension and the sandbox's theme |
 | `mirror.gcr.io/library/postgres:17` | Google's mirror of Docker Hub | The database of each cluster |
 | `mirror.gcr.io/jaegertracing/jaeger:2.11.0` | Google's mirror of Docker Hub | The Jaeger UI |
-| `quay.io/prometheus/prometheus:v3.16.0` | Quay | Prometheus, which scrapes both clusters and the proxy and loads the example alerts |
+| `quay.io/prometheus/prometheus:v3.16.0` | Quay | Prometheus, which scrapes both clusters, the controller and the proxy and loads the example alerts |
 | `mirror.gcr.io/grafana/grafana:13.3.2` | Google's mirror of Docker Hub | Grafana, with the Switchyard dashboard |
 | `mirror.gcr.io/library/alpine:3.22` | Google's mirror of Docker Hub | The LDAP directory, built with OpenLDAP |
-| `registry.access.redhat.com/hi/openjdk:21-runtime` | Red Hat | The proxy's image, built from `switchyard-proxy/target/` |
+| `registry.access.redhat.com/hi/openjdk:21-runtime` | Red Hat | The controller and proxy image, built from `switchyard-proxy/target/` |
 | `testcontainers/ryuk` | Docker Hub | Testcontainers' cleanup of the containers when the process ends |
 
 ## Start and stop
@@ -54,8 +54,8 @@ When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` addre
 | Public URL (through the proxy, the `--hostname` of both clusters) | `http://localhost:8080` |
 | Admin console of `BLUE`, directly | `http://localhost:8081/admin/` |
 | Admin console of `GREEN`, directly, once started | `http://localhost:8082/admin/` |
-| Jaeger UI with the traces of both clusters and the proxy | `http://localhost:8083/` |
-| Proxy management interface, with the status page | `http://localhost:8084/` |
+| Jaeger UI with the traces of both clusters, the controller and the proxy | `http://localhost:8083/` |
+| Controller's regular interface, with the status page and operator endpoints | `http://localhost:8084/` |
 | LDAP directory that both clusters share, for `ldapsearch` | `ldap://localhost:8085` |
 | Prometheus, with the metrics and the example alerts, scraping every 5 seconds | `http://localhost:8089/` |
 | Grafana with the dashboard "Switchyard" and its exemplars linked to Jaeger; on `localhost` it needs no login, otherwise sign in as `admin` with the admin password above | `http://localhost:8090/` |
@@ -64,7 +64,8 @@ When `SANDBOX_PUBLIC_URL` names a host other than `localhost` or a `127.*` addre
 flowchart LR
     browser["Browser"] -- ":8080" --> proxy["Switchyard proxy"]
     browser -- ":8083" --> jaeger["Jaeger"]
-    scripts["dev/*.sh"] -- ":8084" --> proxy
+    scripts["dev/*.sh"] -- ":8084" --> controller["Switchyard controller"]
+    proxy <-- "configuration, holds" --> controller
 
     subgraph blue["BLUE: Keycloak 26.6"]
         blueKc["Keycloak"] --- blueDb[("Database")]
@@ -74,8 +75,10 @@ flowchart LR
         greenKc["Keycloak"] --- greenDb[("Database")]
     end
 
-    proxy <--> blueKc
-    proxy <--> greenKc
+    proxy -- "traffic" --> blueKc
+    proxy -- "traffic" --> greenKc
+    controller <-- "changes, capture" --> blueKc
+    controller <-- "changes, capture" --> greenKc
     blueKc <-. "direct route" .-> greenKc
     blueKc --> ldap[("LDAP directory")]
     greenKc --> ldap
@@ -84,7 +87,7 @@ flowchart LR
 
 All containers run on a private network; only the ports in the table are mapped to `localhost`, including the admin consoles of `BLUE` and `GREEN`, which the diagram leaves out.
 Both clusters reach the same LDAP directory, as an operator keeps it for the migration window.
-The proxy routes the browser's traffic and carries the batches between the clusters, unless you choose the direct route, where the clusters send them to each other; every component sends its traces to Jaeger.
+The proxy routes the browser's traffic, and the controller carries the batches between the clusters, unless you choose the direct route, where the clusters send them to each other; every component sends its traces to Jaeger.
 
 Commands in the sandbox console:
 
@@ -99,7 +102,7 @@ To try a change to the extension on `GREEN`, build the JAR in another terminal, 
 ./mvnw -B -pl switchyard-spi -am package -DskipTests
 ```
 
-To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the proxy's management interface the fourth, and the LDAP directory the fifth; Prometheus and Grafana use the ninth and tenth, after the debug ports.
+To use other ports, set `SANDBOX_PUBLIC_URL`, for example `SANDBOX_PUBLIC_URL=http://localhost:9080 dev/sandbox.sh`; the admin consoles then use the next two ports, the Jaeger UI the third, the controller's regular interface the fourth, and the LDAP directory the fifth; Prometheus and Grafana use the ninth and tenth, after the debug ports.
 
 ### Debug
 
@@ -112,26 +115,26 @@ Your IDE's HotSwap reloads changed method bodies over the debugger without a res
 
 Helper scripts, run from another terminal.
 Each script prints the `curl` request it sends before it sends it, with the secret written as `$SWITCHYARD_SECRET`, so you can copy the request into a runbook.
-Set `SANDBOX_CACERT` to the path of a certificate authority file when the proxy's management interface uses a private one; the scripts pass it to `curl` as `--cacert`.
+Set `SANDBOX_CACERT` to the path of a certificate authority file when the controller's regular interface uses a private one; the scripts pass it to `curl` as `--cacert`.
 
 - `dev/status.sh` shows the mode and, for each cluster, its readiness and the pending, delivered and failed batches.
   It indents the answer when `jq` is installed.
-- `dev/preflight.sh` runs the [preflight check](operations.md#the-preflight-check) and shows each check, indented when `jq` is installed; the proxy also runs it before every wake and every switch.
+- `dev/preflight.sh` runs the [preflight check](operations.md#the-preflight-check) and shows each check, indented when `jq` is installed; the controller also runs it before every wake and every switch.
 - `dev/cutover.sh <mode> [drain]` requests `BLUE` or `GREEN`, with an optional drain time such as `0s` or `5m`.
-  A request for the other cluster's mode drains and then switches by itself; the proxy refuses with `409` a request for the mode it is in, or one that would send regular traffic to a cluster that is not ready or has a backlog.
+  A request for the other cluster's mode drains and then switches by itself; the controller refuses with `409` a request for the mode it is in, or one that would send regular traffic to a cluster that is not ready or has a backlog.
 - `dev/sleep.sh` puts Switchyard to sleep, and `dev/wake.sh` wakes it; both print what each cluster reports.
-  The proxy refuses with `409` while the mode is draining.
+  The controller refuses with `409` while the mode is draining.
 - `dev/capture.sh <state>` sets the capture state of both clusters, `RECORDING` or `SLEEPING`, as `dev/wake.sh` and `dev/sleep.sh` do.
-- `dev/route.sh <direct|proxy>` chooses the route of replication through the proxy: `proxy`, the default, or `direct`, where the nodes send to the other cluster without the proxy.
-  The proxy accepts `direct` only while both clusters are ready and every node reaches the other cluster; otherwise it refuses with `409`, `ROUTE_NOT_READY` and the nodes that do not.
+- `dev/route.sh <direct|proxy>` chooses the route of replication: `proxy`, the default through the controller, or `direct`, where the nodes send to the other cluster without the controller.
+  The controller accepts `direct` only while both clusters are ready and every node reaches the other cluster; otherwise it refuses with `409`, `ROUTE_NOT_READY` and the nodes that do not.
   `dev/status.sh` shows the chosen `route` and the route of each node.
 - `dev/purge.sh <cluster>` purges the batches queued for `BLUE` or `GREEN`; purge only as the [operations guide](operations.md#purge-the-queue-of-a-cluster-that-will-not-return) says, for example for a `GREEN` that is down before you type `rebuild-green`.
-  The proxy refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
+  The controller refuses with `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready.
 - `dev/outbox.sh <cluster> list|requeue|remove [id...]` lists, requeues or removes the [outbox entries](reference.md#endpoints-of-the-extension) of `BLUE` or `GREEN` in the sandbox's realm, logging in as the sandbox's administrator; without IDs, `requeue` and `remove` take every dead letter, and `OUTBOX_REALM` names another realm.
   Keycloak 26.6 has no outbox table, so the calls answer `409` with `no_outbox` there.
-- `dev/reload-rules.sh` reloads the proxy's rules file, `dev/.generated/rules/switchyard-rules.yaml`, after you edit it; the [operations guide](operations.md) describes the rules, which classify writes to the endpoints of your own extensions as open or frozen while Switchyard records.
+- `dev/reload-rules.sh` reloads the controller's rules file, `dev/.generated/rules/switchyard-rules.yaml`, after you edit it; the [operations guide](operations.md) describes the rules, which classify writes to the endpoints of your own extensions as open or frozen while Switchyard records.
   The sandbox writes the file from a commented example with no active rules when it is missing, and keeps your edits across restarts.
-  When the proxy refuses the file, the script prints the rule and the error and exits with an error, and the rules in use stay.
+  When the controller refuses the file, the script prints the rule and the error and exits with an error, and the rules in use stay.
 
 ## Walkthrough
 
@@ -144,7 +147,7 @@ A browser keeps a login to only one admin console at a time, since both are on `
    `BLUE` serves the login, and the account console's logo shows `BLUE` and its Keycloak version.
 3. Run `dev/status.sh`: `GREEN` has pending batches for the login, which wait, because `GREEN` is not running.
 4. Type `rebuild-green` in the sandbox console and wait for `GREEN is running.`
-   `GREEN` migrates the cloned database, becomes ready, and the proxy delivers the pending batches; `dev/status.sh` shows them as delivered.
+   `GREEN` migrates the cloned database, becomes ready, and the controller delivers the pending batches; `dev/status.sh` shows them as delivered.
    In `GREEN`'s admin console, log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`; the realm `switchyard` shows the user's session under **Sessions**.
 5. Run `dev/cutover.sh GREEN 5s`: the proxy drains for five seconds and switches to `GREEN`; `dev/status.sh` shows the mode.
 6. Reload the account console: you are still logged in, now served by `GREEN`, and the logo shows `GREEN` and its Keycloak version.
@@ -152,17 +155,17 @@ A browser keeps a login to only one admin console at a time, since both are on `
 7. Roll back: run `dev/cutover.sh BLUE 0s` and reload the account console: you are still logged in, served by `BLUE` again.
 8. Sign out in the account console; after delivery, the session also disappears from `GREEN`'s admin console.
 9. Run `dev/status.sh`: no pending and no failed batches.
-10. Open the Jaeger UI and search for the service `keycloak-blue` or `keycloak-green` and the operation `switchyard dispatch`: each trace follows a batch from the request that changed it through the proxy's queue to the apply on the other cluster, and shows the latency each hop adds.
+10. Open the Jaeger UI and search for the service `keycloak-blue` or `keycloak-green` and the operation `switchyard dispatch`: each trace follows a batch from the request that changed it through the controller's queue to the apply on the other cluster, and shows the latency each hop adds.
 
 ### Choose the direct route
 
-The direct route lets the nodes send their changes to the other cluster without the proxy, see [The route of replication](operations.md#the-route-of-replication).
+The direct route lets the nodes send their changes to the other cluster without the controller, see [The route of replication](operations.md#the-route-of-replication).
 Start after the walkthrough, in mode `BLUE` with `GREEN` running.
 
-1. Run `dev/route.sh direct`: the proxy checks that every node reaches the other cluster, waits until its queues are empty and every node reports the direct route, and answers with the route.
+1. Run `dev/route.sh direct`: the controller checks that every node reaches the other cluster, waits until its queues are empty and every node reports the direct route, and answers with the route.
    `dev/status.sh` shows `route` `direct`, and each node of both clusters with the route `direct`.
-2. Log in to the account console again, and run `dev/status.sh`: the login added no pending batch for `GREEN` at the proxy, because `BLUE` sent it to `GREEN` directly.
-3. Run `dev/cutover.sh GREEN 5s`: before the drain starts, the proxy hands the nodes over to the proxy route, so `dev/status.sh` during the drain shows each node with the route `proxy`.
+2. Log in to the account console again, and run `dev/status.sh`: the login added no pending batch for `GREEN` at the controller, because `BLUE` sent it to `GREEN` directly.
+3. Run `dev/cutover.sh GREEN 5s`: before the drain starts, the controller hands the nodes over to the proxy route, so `dev/status.sh` during the drain shows each node with the route `proxy`.
    After the switch, the nodes return to the route `direct`.
 4. Run `dev/route.sh proxy` to return to the default.
 
@@ -175,7 +178,7 @@ A change that the other cluster refuses to apply becomes a dead letter in the ou
 2. Break the freeze on purpose: in `GREEN`'s admin console, opened directly at `http://localhost:8082/admin/` and not through the proxy, add the realm role `only-on-green` in the realm `switchyard`, and assign it to `TEST_USERNAME`.
    `GREEN` sends the user to `BLUE`, which answers `422`, because the role does not exist there.
 3. Run `dev/outbox.sh GREEN list`: the user's entry is a dead letter, with the reason that `BLUE` gave; `GREEN`'s log has the line `The outbox entry … is a dead letter: …`, and `dev/status.sh` shows `deadLetters` `1` in `GREEN`'s `capture.outbox`.
-4. Run `dev/cutover.sh BLUE 0s`: after waiting up to 10 seconds for the outboxes to empty, the proxy refuses with `409` and `OUTBOX_NOT_EMPTY`, naming `GREEN` and its dead letter, and the nodes keep the route `direct`.
+4. Run `dev/cutover.sh BLUE 0s`: after waiting up to 10 seconds for the outboxes to empty, the controller refuses with `409` and `OUTBOX_NOT_EMPTY`, naming `GREEN` and its dead letter, and the nodes keep the route `direct`.
 5. Fix the cause: add the realm role `only-on-green` in `BLUE`'s admin console, opened directly at `http://localhost:8081/admin/`.
 6. Run `dev/outbox.sh GREEN requeue`: `GREEN` sends the user again, `BLUE` applies it, and `dev/outbox.sh GREEN list` shows no entries.
    Instead of requeueing, `dev/outbox.sh GREEN remove` drops the dead letter; `BLUE` then lacks the role assignment until the user changes again on `GREEN`.
@@ -183,7 +186,7 @@ A change that the other cluster refuses to apply becomes a dead letter in the ou
 
 ### See the queue spill
 
-The sandbox starts the proxy with `switchyard.queue.memory-size` set to `256K` and prints it with the URLs.
+The sandbox starts the controller with `switchyard.queue.memory-size` set to `256K` and prints it with the URLs.
 Some dozens of logins fill that memory while `GREEN` is not running, so you can watch the queue spill to disk and catch up.
 
 1. Start the sandbox and do not type `rebuild-green`, so `GREEN` stays stopped.
@@ -194,7 +197,7 @@ Some dozens of logins fill that memory while `GREEN` is not running, so you can 
 4. Once the memory is full, the row **Spill** shows the memory at its limit and the disk bytes growing, and `dev/status.sh` reports that `GREEN` spills.
    While it spills, a cutover to `GREEN` is refused with `BACKLOG_SPILLED`.
 5. Type `rebuild-green`.
-   When `GREEN` is ready, the proxy reads the spill back and the row **Spill** shows the unread bytes and the disk bytes going back to zero.
+   When `GREEN` is ready, the controller reads the spill back and the row **Spill** shows the unread bytes and the disk bytes going back to zero.
    A backlog this small drains within seconds, so the estimate of the catch-up, which needs the unread bytes falling for a while, shows only with a larger spill.
 
 ### Follow an exemplar to its trace

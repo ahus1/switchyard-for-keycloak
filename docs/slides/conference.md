@@ -20,7 +20,7 @@ deck: Upgrading Keycloak without downtime
 
 Upgrading Keycloak without downtime, and back
 
-Two clusters, one proxy, and a rollback that keeps your users' changes
+Two clusters, Switchyard, and a rollback that keeps your users' changes
 
 <!--
 Introduce yourself.
@@ -197,7 +197,7 @@ Ended on both clusters.
 </div>
 
 <!--
-The extension is a Keycloak provider in each node of both clusters; it reads what a transaction changed while the transaction runs, and sends it after the commit as one batch, to the proxy by default.
+The extension is a Keycloak provider in each node of both clusters; it reads what a transaction changed while the transaction runs, and sends it after the commit as one batch, to the controller by default.
 The send has a short timeout and fails open, so a failed send does not stop the login.
 Also kept in sync: events, consents, identity provider links, and single-use records such as used action tokens, so a token used on one cluster cannot be replayed on the other.
 Not kept in sync: the configuration, which the proxy freezes during the upgrade; more on that in a moment.
@@ -210,14 +210,14 @@ Not kept in sync: the configuration, which the proxy freezes during the upgrade;
 section: The idea
 ---
 
-# The proxy numbers its batches and delivers them in order
+# The controller numbers batches and delivers them in order
 
 <ProxyQueue />
 
 <!--
-On the proxy route, Keycloak nodes never number batches; the proxy does, so there is one order across all nodes of a cluster.
+On the proxy route, Keycloak nodes never number batches; the controller does, so there is one order across all nodes of a cluster.
 The queue holds the batches while GREEN is not running: during the clone and the upgrade, which take minutes to hours; it spills to encrypted files on disk.
-The proxy delivers a user's batches one at a time, in order, and only when the target reports ready.
+The controller delivers a user's batches one at a time, in order, and only when the target reports ready.
 GREEN marks what it applies as coming from its peer, so it never sends it back: no echo loop.
 -->
 
@@ -231,9 +231,9 @@ section: Challenge
 
 <!--
 The queue of the cluster that serves no traffic grows for as long as an operator needs to build it, hours for a large database.
-Beyond the memory size, the proxy writes the batches to encrypted files, up to a maximum for memory and files together.
+Beyond the memory size, the controller writes the batches to encrypted files, up to a maximum for memory and files together.
 Once a batch for a target spills, every later batch for that target follows it until the spill is read back, so memory holds the lowest numbers and no batch passes another.
-The files are scratch space, not a store: the proxy deletes them at its start, so they need no format that survives a version and no recovery.
+The files are scratch space, not a store: the controller deletes them at its start, so they need no format that survives a version and no recovery.
 Only the cluster that serves no traffic spills, and the switch waits until its spill is read back.
 
 ***
@@ -252,7 +252,7 @@ section: Challenge
 ### Direct route
 
 - Once both clusters are ready, nodes can send to each other
-- The proxy still routes traffic and coordinates the switch
+- Proxies route traffic; the controller coordinates the switch
 
 </div>
 <div>
@@ -273,8 +273,8 @@ The outbox needs Keycloak 26.7 or later; 26.6 logs resync instructions.
 
 <!--
 The proxy route is the default and keeps changes while the other cluster starts.
-Once both clusters are ready, the operator can choose direct replication: each node sends to the other cluster without the proxy in the replication path.
-The proxy still carries user traffic and, during a switch, the changes too, so its hold can see them.
+Once both clusters are ready, the operator can choose direct replication: each node sends to the other cluster without the controller in the replication path.
+Public proxies still carry user traffic, and during a switch the controller carries the changes, so the holds can see them.
 On Keycloak 26.7 and later, a failed send can be stored in an outbox in the source cluster's database, on either route; a relay thread in each node retries it when the destination is ready.
 An entry that keeps failing becomes a dead letter for an administrator to inspect, and a failure to write the outbox is logged for resync.
 On 26.6 there is no outbox, so a failed send is logged with resync instructions.
@@ -291,7 +291,7 @@ section: Challenge
 
 ### <noto-input-numbers class="sy-icon" />One sequencer
 
-The proxy numbers batches on its route
+The controller numbers batches on the proxy route
 
 </div>
 <div class="sy-tile sy-tile-wide">
@@ -318,7 +318,7 @@ A request waits for its own batch
 </div>
 
 <!--
-On the proxy route, the proxy is the single sequencer and delivers batches that share a user or a session in order, the others in parallel.
+On the proxy route, the controller is the single sequencer and delivers batches that share a user or a session in order, the others in parallel.
 Two nodes of one cluster can commit in one order and reach the proxy in the other: after the commit, the extension locks the user's rows, reads them and sends the batch, so the order at the proxy matches the order of the snapshots.
 A batch carries the user's or session's state, not the change, so a later batch repairs whatever an earlier one missed; the price is that the last write wins.
 While draining, a refresh can reach GREEN before the batch of its session: the proxy reads the user and the session from the request and holds it until that batch is delivered, at most the hold timeout.
@@ -381,7 +381,7 @@ The proxy refuses a switch to a cluster that is not ready or has a backlog.
 section: Demo
 ---
 
-# Each step of the upgrade is one call to the proxy
+# Each step of the upgrade is one call to the controller
 
 <div class="sy-code-note">
 
@@ -397,15 +397,15 @@ POST /q/switchyard/capture   {"state":"SLEEPING"}
 
 Start recording, check, switch, roll back, and stop recording.
 
-The proxy refuses a switch that is not safe.
+The controller refuses a switch that is not safe.
 
 </div>
 </div>
 
 <!--
-All calls go to the proxy's management port, with the shared secret as bearer token; a script or a pipeline runs the upgrade with them.
+All calls go to the controller's regular port, with the shared secret as bearer token; a script or a pipeline runs the upgrade with them.
 Recording starts before the clone, so GREEN catches up on everything that changed since.
-The preflight check runs again with every request that starts a switch, and the proxy answers 409 with the reason if a cluster is not ready, does not record or has a backlog.
+The preflight check runs again with every request that starts a switch, and the controller answers 409 with the reason if a cluster is not ready, does not record or has a backlog.
 The switch drains for 60 seconds by default; the field drain in the body changes it.
 The rollback is the same call with the other cluster; recording stops once the old cluster is gone.
 The demo's scripts make exactly these calls.
@@ -635,8 +635,8 @@ section: Fit
 
 <!--
 Frozen: Switchyard syncs users and sessions, not the configuration; the proxy refuses edits to realm settings, clients, roles, groups, organizations, identity providers and flows while it records.
-Not synced: user-managed access and workflows.
-The proxy is a single instance while Switchyard records, by design.
+Not synced: user-managed access and workflow state; scheduled workflow steps may run twice or be missed after a switch.
+Several public proxies can serve while Switchyard records; keep the controller available during a switch, as it coordinates the proxies and their holds and can lose its queue on restart.
 Needs: the Switchyard extension in each Keycloak of both clusters; GREEN starts from a clone of BLUE's database taken after BLUE records; browsers, applications and admins all go through the proxy; users change through Keycloak, its APIs and its user federations, not directly in the database, and periodic LDAP syncs run only on the active cluster.
 Not multi-region: each change reaches the other cluster before the request completes; not permanent: it runs for an upgrade; not active-active: each user is served by one cluster at a time.
 Supported: Keycloak 26.6, 26.7 and 26.8, each path tested every night.

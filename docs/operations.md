@@ -16,18 +16,15 @@ Between patch releases, Keycloak's own rolling update may already be enough: whe
 
 Everyone who runs or watches an upgrade needs these few ideas; each step of the checklist follows from them, and they help with a case this guide does not list.
 
-With the proxy route, the default and the route of every switch, the nodes send their changes to the proxy, which applies them on the other cluster:
+With the proxy route, the default and the route of every switch, the nodes send their changes to the controller, which applies them on the other cluster:
 
 ```mermaid
 flowchart TB
     clients["Browsers and applications"]
     operator["Operator"]
 
-    subgraph proxy["Switchyard proxy, one instance"]
-        direction LR
-        public["public port 8443"]
-        management["management port 9000"]
-    end
+    public["Switchyard public proxies<br/>regular port 8443"]
+    controller["Switchyard controller<br/>regular port 8443"]
 
     subgraph green["GREEN cluster"]
         greenNodes["Keycloak nodes<br/>with the extension"]
@@ -42,11 +39,12 @@ flowchart TB
     end
 
     clients -- "HTTPS" --> public
-    operator -- "status, cutover,<br/>capture, route" --> management
+    operator -- "status, cutover,<br/>capture, route" --> controller
+    public <-- "state, holds" --> controller
     public -- "traffic" --> blueNodes
     public -- "traffic" --> greenNodes
-    management <-- "changes, capture state,<br/>node reports" --> blueNodes
-    management <-- "changes, capture state,<br/>node reports" --> greenNodes
+    controller <-- "changes, capture state,<br/>node reports" --> blueNodes
+    controller <-- "changes, capture state,<br/>node reports" --> greenNodes
 ```
 
 With the direct route, which you can choose while no switch runs, the nodes send their changes to the other cluster themselves:
@@ -56,11 +54,8 @@ flowchart TB
     clients["Browsers and applications"]
     operator["Operator"]
 
-    subgraph proxy["Switchyard proxy, one instance"]
-        direction LR
-        public["public port 8443"]
-        management["management port 9000"]
-    end
+    public["Switchyard public proxies<br/>regular port 8443"]
+    controller["Switchyard controller<br/>regular port 8443"]
 
     subgraph green["GREEN cluster"]
         greenNodes["Keycloak nodes<br/>with the extension"]
@@ -75,26 +70,28 @@ flowchart TB
     end
 
     clients -- "HTTPS" --> public
-    operator -- "status, cutover,<br/>capture, route" --> management
+    operator -- "status, cutover,<br/>capture, route" --> controller
+    public <-- "state, holds" --> controller
     public -- "traffic" --> blueNodes
     public -- "traffic" --> greenNodes
-    management <-- "capture state,<br/>node reports" --> blueNodes
-    management <-- "capture state,<br/>node reports" --> greenNodes
+    controller <-- "capture state,<br/>node reports" --> blueNodes
+    controller <-- "capture state,<br/>node reports" --> greenNodes
     blueNodes <-- "changes" --> greenNodes
 ```
 
-In both, the proxy reaches each cluster on one URL, a load balancer in front of that cluster's nodes, and a load balancer or ingress may sit in front of the public port.
+In both, the controller and proxies reach each cluster on one URL, a load balancer in front of that cluster's nodes, and a load balancer or ingress may sit in front of the public proxies.
+Each role also exposes health and metrics on its management port, `9000` by default; keep that port and the controller's regular port private.
 
 - **Two clusters, two databases.**
   `BLUE` and `GREEN` are separate Keycloak clusters, each with its own database and its own Infinispan, and they share no cluster traffic.
   With the direct route, each node sends its changes to the other cluster's URL over HTTPS, and nothing else passes between them.
   `GREEN` starts on a clone of `BLUE`'s database and migrates it to the new version; Keycloak migrates a database only forward, so `BLUE` keeps running on its own database, ready for a rollback.
-- **One proxy in front.**
-  Users, applications, administrators and the admin console reach Keycloak only through the proxy's public port.
-  The proxy's mode decides which cluster serves them, and the proxy reaches each cluster on one URL, a load balancer in front of that cluster's nodes.
+- **Proxies in front, one controller.**
+  Users, applications, administrators and the admin console reach Keycloak only through the public proxies.
+  The controller coordinates the mode that each proxy applies to decide which cluster serves them.
 - **The same users and sessions on both.**
   After each Keycloak transaction that changes users, sessions or a few short-lived records, the Switchyard extension on that node sends the change as a batch to the other cluster, usually before the user's request completes.
-  With the proxy route, the default, the node sends the batch to the proxy, which applies it on the other cluster; with the direct route, which you choose, the node sends it to the other cluster's URL itself, see [The route of replication](#the-route-of-replication).
+  With the proxy route, the default, the node sends the batch to the controller, which applies it on the other cluster; with the direct route, which you choose, the node sends it to the other cluster's URL itself, see [The route of replication](#the-route-of-replication).
   The clone gives both clusters the same keys and the same realm configuration, and both use the same public hostname, so a session, a token or a cookie from one cluster works on the other.
 - **The freeze.**
   Switchyard replicates users and their sessions, not the realm configuration, so realm settings, clients, roles, groups, flows and keys stay frozen during the migration window, from the clone until you no longer need the rollback.
@@ -104,9 +101,9 @@ In both, the proxy reaches each cluster on one URL, a load balancer in front of 
   You wake it before you clone `BLUE`'s database, so every change after the clone reaches `GREEN`.
   Between upgrades, it can stay installed asleep.
 - **The queue.**
-  Until `GREEN` runs and is ready, the proxy keeps the changes for it in a queue in memory, and delivers them in order once `GREEN` is ready.
+  Until `GREEN` runs and is ready, the controller keeps the changes for it in a queue in memory and spill files, and delivers them in order once `GREEN` is ready.
   A pending batch is only delayed.
-  A restart of the proxy loses its queue.
+  A restart of the controller loses its queue; a public proxy restart does not.
 - **The outbox.**
   On Keycloak 26.7 and later, a node keeps a change that it cannot send, to the proxy or directly, in its cluster's database, and the cluster's nodes send it again until it arrives, see [The outbox](#the-outbox).
   On Keycloak 26.6, such a change is only logged, and it is lost until you resync its users from the active cluster, which sends their current state.
@@ -114,7 +111,7 @@ In both, the proxy reaches each cluster on one URL, a load balancer in front of 
 - **Draining.**
   A login in progress and an authorization code exist only on the cluster that started them, because Keycloak keeps them in memory and Switchyard does not replicate them.
   So a request for the other cluster's mode starts a drain: new requests go to the new cluster, while the logins that started on the old one finish there, and when the drain time has passed the proxy switches by itself.
-  The proxy refuses a switch to a cluster that is not ready, has pending batches or does not record.
+  The controller refuses a switch to a cluster that is not ready, has pending batches or does not record.
 
 The [architecture guide](architecture.md) explains each of these in depth.
 
@@ -139,13 +136,13 @@ The [Compose example](../examples/compose/README.md#walkthrough-an-upgrade-and-a
    Every node needs the extension before Switchyard wakes, because a node without it does not capture its writes.
    With Keycloak's [metrics](#metrics) on, the nodes count what they would send, so you can size the queue from your traffic before you wake Switchyard.
    Check: no node logs a `WARN` or `ERROR` line from `org.keycloak.switchyard` at startup, and `/realms/master/switchyard/capture` answers `401` without the secret on the cluster's URL from the proxy's network.
-4. **Start the proxy** in mode `BLUE`, with a [state file](#the-state-file) on a persistent volume, [put it in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers` set to the proxy's `switchyard.proxy-headers`, only if their setting differs.
+4. **Start the controller and proxies** in mode `BLUE`, with the controller's [state file](#the-state-file) on a persistent volume, [put the proxies in the traffic path](#put-the-proxy-in-the-traffic-path), and restart `BLUE`'s nodes one at a time with `--proxy-headers` set to the proxies' `switchyard.proxy-headers`, only if their setting differs.
    Check: the [status](#cutover) shows `mode` `BLUE`, `BLUE` `ready`, its `switchyardVersion` equal to `proxyVersion`, and its capture `state` `SLEEPING`; a login through the public URL works.
 5. **Wake Switchyard** with the capture state `RECORDING`, and wait until the status shows that all nodes record, see [Wake before an upgrade](#wake-before-an-upgrade).
    Check: the status shows `capture` `RECORDING`, and `BLUE`'s capture `state` `RECORDING` with an `ageMillis` larger than its `refreshIntervalMillis`.
 6. **Clone `BLUE`'s database and start `GREEN`** on it, with the extension and the cluster name `GREEN`, see step 2 of the [cutover procedure](#cutover).
    Check: the status shows `GREEN` `ready`, with its `keycloakVersion` the new version, `pending` `0` and `failed` `0`, and both clusters' `capture.outbox` with `pending` and `deadLetters` `0`.
-   Optionally, choose the [direct route](#the-route-of-replication) now, so a restart of the proxy until the switch loses no change.
+   Optionally, choose the [direct route](#the-route-of-replication) now, so a restart of the controller until the switch loses no change.
 7. **Switch** by requesting the mode `GREEN`; the mode becomes `DRAINING_TO_GREEN` for the drain time, and the proxy then switches by itself.
    Check: the status shows the mode and `cutover`; new logins reach `GREEN`.
 8. **Wait for the switch** to finish, or end the drain early when the logins started on `BLUE` have finished.
@@ -166,7 +163,7 @@ Before you install anything, check that your deployment keeps these during the m
 - Start `GREEN` from a database clone of `BLUE` taken after every `BLUE` node records, see [Wake before an upgrade](#wake-before-an-upgrade).
 - Don't rotate, add or reprioritize realm keys; the clone shares them, so tokens from one cluster are valid on the other.
 - Give both clusters the same public hostname (`--hostname`), so the token issuer and the cookies are the same.
-- Keep the clocks of the proxy and of every Keycloak node in sync to within 2 seconds, for example with NTP: the proxy refuses a wake and the start of a cutover with `CLOCK_DIFFERS` while a node's clock differs from its own by more, and a cluster refuses a batch that it would apply after the time the proxy gives it, and a token issued on one cluster is checked on the other.
+- Keep the clocks of the controller, proxies and every Keycloak node in sync to within 2 seconds, for example with NTP: the controller refuses a wake and the start of a cutover with `CLOCK_DIFFERS` while a node's clock differs from its own by more, and a cluster refuses a batch that it would apply after the time the controller gives it, and a token issued on one cluster is checked on the other.
 - Give both clusters the same user federation backends, for example the same LDAP directory, and keep them reachable from both; a user of a user federation is the same user on both clusters only if both see the same entry.
 - Run periodic LDAP and user federation syncs only on the active cluster.
 - Freeze structural changes: realm settings, clients, client scopes, protocol mappers, roles, groups, organizations (their settings, domains, identity provider links and groups), identity providers, authentication flows and keys.
@@ -185,7 +182,7 @@ Before you install anything, check that your deployment keeps these during the m
 - Use TLS between the components, see [TLS](#tls).
 - Keep `BLUE` and `GREEN` in separate Keycloak clusters: block the cluster traffic between them with network policies, and clean the clone as step 2 of the cutover describes.
   For the [direct route](#the-route-of-replication), allow each cluster's nodes to reach the other cluster's URL over HTTPS.
-- Size the proxy's queue for the time the clone and the start of `GREEN` take, see [Size the queue](#size-the-queue).
+- Size the controller's queue for the time the clone and the start of `GREEN` take, see [Size the queue](#size-the-queue).
 
 ### A load balancer in front of each cluster
 
@@ -199,7 +196,7 @@ The proxy needs no access to Keycloak's management port, `9000` by default; only
 
 ### Size the queue
 
-The proxy queues the changes for `GREEN` from the moment you clone `BLUE`'s database until `GREEN` is ready and has caught up, so the queue must hold at least the changes made while you clone the database and start `GREEN`.
+The controller queues the changes for `GREEN` from the moment you clone `BLUE`'s database until `GREEN` is ready and has caught up, so the queue must hold at least the changes made while you clone the database and start `GREEN`.
 A full queue rejects further changes, which you then resync (see [Failed dispatches and resync](#failed-dispatches-and-resync)).
 
 `switchyard.queue.max-size` counts the JSON size of the queued changes, and on disk the bytes their files take.
@@ -227,29 +224,32 @@ To size it from your own traffic, turn on the metrics some days before and read 
 
 #### Memory and disk
 
-The proxy keeps the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, which lasts about 4 minutes in the example.
-Beyond that, the queue of the cluster that serves no traffic spills to encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, and the proxy reads them back as that cluster takes its batches.
+The controller keeps the first `switchyard.queue.memory-size` of each cluster's queue in memory, `64M` by default, which lasts about 4 minutes in the example.
+Beyond that, the queue of the cluster that serves no traffic spills to encrypted files in `switchyard.queue.spill-directory`, up to `switchyard.queue.max-size` for memory and files together, and the controller reads them back as that cluster takes its batches.
 The queue of the serving cluster never spills, so its limit is `switchyard.queue.memory-size`.
 A cutover waits until the spill is read back, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
 
-The files are scratch space, not persistence: the proxy deletes them when it starts, so a restart still loses the queue, see [After a proxy restart](#after-a-proxy-restart).
+The files are scratch space, not persistence: the controller deletes them when it starts, so a controller restart still loses the queue, see [After a controller restart](#after-a-controller-restart).
 The container image writes them to `/home/build/spill`.
 Give that directory a volume of its own, apart from the [state file's](#the-state-file), as the [Kubernetes notes](#kubernetes-notes) show; it needs no persistence, so a Kubernetes `emptyDir` with a size limit fits.
 Put it on a local SSD or a fast block volume.
-Avoid a network filesystem, whose writes can stall for seconds: the batches waiting to be written then reach their bound of 10,000, and the proxy rejects further batches, which you then resync.
+Avoid a network filesystem, whose writes can stall for seconds: the batches waiting to be written then reach their bound of 10,000, and the controller rejects further batches, which you then resync.
 Avoid a volume in memory, such as an `emptyDir` with the medium `Memory`, which puts the spill back into the container's memory.
-Only one cluster spills at a time, and the proxy never lets the queue's memory and files together pass `switchyard.queue.max-size`, so a volume of that size suffices.
-The proxy logs a `WARN` line when it starts if the directory has less free space, and the [preflight check](#the-preflight-check) warns about it at each run; the proxy refuses to start if it cannot create, empty or write the directory.
-If a write fails, for example because the disk is full or the record would pass `switchyard.queue.max-size`, the proxy logs the batch's resync body and counts the batch as failed, as for a delivery that gives up.
+Only one cluster spills at a time, and the controller never lets the queue's memory and files together pass `switchyard.queue.max-size`, so a volume of that size suffices.
+The controller logs a `WARN` line when it starts if the directory has less free space, and the [preflight check](#the-preflight-check) warns about it at each run; the controller refuses to start if it cannot create, empty or write the directory.
+If a write fails, for example because the disk is full or the record would pass `switchyard.queue.max-size`, the controller logs the batch's resync body and counts the batch as failed, as for a delivery that gives up.
 
-To run without a disk, set `switchyard.queue.spill-directory` to an empty value: the proxy then keeps the whole queue in memory, bounds it by `switchyard.queue.memory-size` and ignores `switchyard.queue.max-size`, so raise `switchyard.queue.memory-size` and the heap for the time your clone takes.
+To run without a disk, set `switchyard.queue.spill-directory` to an empty value: the controller then keeps the whole queue in memory, bounds it by `switchyard.queue.memory-size` and ignores `switchyard.queue.max-size`, so raise `switchyard.queue.memory-size` and the heap for the time your clone takes.
 
-#### The proxy's heap
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="the-proxys-heap"></a>
 
-The proxy keeps the batches in memory as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects.
-Size its heap from about 1.6 times `switchyard.queue.memory-size` per cluster, as the limit counts the batches' JSON and the objects that hold a batch in memory take up to 1.6 times its JSON, plus about 40 MB per cluster for the batches that wait to be written to the spill, plus what the proxy needs without a queue: with the defaults, (1.6 × 64 MB + 40 MB) × 2 is about 290 MB for the queues.
-The batches in the spill files take no heap: the proxy keeps only a few counters and the details of two records for each spill, however many batches the files hold.
-The files don't count against the heap, but the operating system caches what the proxy writes, and in a container with a memory limit that cache counts against the limit.
+#### The controller's heap
+
+The controller keeps the batches in memory as Java objects with the encrypted bodies as bytes, which take about as much memory as their JSON plus the overhead of the objects.
+Size its heap from about 1.6 times `switchyard.queue.memory-size` per cluster, as the limit counts the batches' JSON and the objects that hold a batch in memory take up to 1.6 times its JSON, plus about 40 MB per cluster for the batches that wait to be written to the spill, plus what the controller needs without a queue: with the defaults, (1.6 × 64 MB + 40 MB) × 2 is about 290 MB for the queues.
+The batches in the spill files take no heap: the controller keeps only a few counters and the details of two records for each spill, however many batches the files hold.
+The files don't count against the heap, but the operating system caches what the controller writes, and in a container with a memory limit that cache counts against the limit.
 Leave room in the limit beyond the heap for it, for example 1 GB; with too little, single writes stall for a few hundred milliseconds while the cache is written back, which the alert `SwitchyardSpillWriteSlow` shows.
 Check the heap with the JVM's metrics while the queue is full in memory, for example `jvm_memory_used_bytes{area="heap"}` and `jvm_gc_pause_seconds`, see [Metrics](#metrics).
 
@@ -261,12 +261,12 @@ With online sessions only in memory, a clone of the database holds none of them:
 Offline sessions are always in the database, so the clone holds them.
 Also, with sessions only in memory, an administrator's removal of a single session and its resync request don't name the session's user, so the removal can reach the other cluster before that user's earlier changes, and the [race guard](#the-race-guard) does not protect the session.
 
-### Clusters far from the proxy
+### Clusters far from the controller
 
-When a cluster runs far from the proxy, as in a switchover between regions, set the extension's dispatch timeout, `--spi-events-listener--switchyard--dispatch-timeout`, on each cluster's nodes for that cluster's way to the proxy: <!-- R-DOC-35 -->
+When a cluster runs far from the controller, as in a switchover between regions, set the extension's dispatch timeout, `--spi-events-listener--switchyard--dispatch-timeout`, on each cluster's nodes for that cluster's way to the controller: <!-- R-DOC-35 -->
 
-- In modes `BLUE` and `GREEN`, the proxy answers once it has queued a batch, so the dispatch timeout has to exceed the round trip between a node and the proxy and the wait for the [race guard](#the-race-guard)'s lock.
-- While a switch drains, in its closing step and in its entry step, the proxy delivers each batch to the other cluster before it answers, for up to `switchyard.forward-timeout`, so the dispatch timeout also has to exceed the forward timeout, for each cluster.
+- In modes `BLUE` and `GREEN`, the controller answers once it has queued a batch, so the dispatch timeout has to exceed the round trip between a node and the controller and the wait for the [race guard](#the-race-guard)'s lock.
+- While a switch drains, in its closing step and in its entry step, the controller delivers each batch to the other cluster before it answers, for up to `switchyard.forward-timeout`, so the dispatch timeout also has to exceed the forward timeout, for each cluster.
 
 Measure the round trip from a node of each cluster to the controller's regular port, for example with `curl -w '%{time_total}'`, and add a margin.
 Each Keycloak request that changes users or sessions waits up to the dispatch timeout after its commit, and a dispatch that runs out of time logs `Dispatch failed for batch …` and needs a resync, so neither a short nor a long timeout comes for free.
@@ -287,7 +287,7 @@ A sleeping extension captures nothing, sends nothing and takes no lock, so it ad
 Each [release](https://github.com/ahus1/switchyard-for-keycloak/releases) holds:
 
 - the Switchyard extension, `switchyard-spi-<version>.jar`, for Keycloak's `providers` directory;
-- the proxy as a single file, `switchyard-<version>.jar`, which you start with Java 21 or later;
+- the controller and public proxy application as a single file, `switchyard-<version>.jar`, which you start with Java 21 or later;
 - `switchyard-<version>.zip` with both JARs, the user docs, the examples, the helper scripts, the licence and the licences of the libraries the JARs bundle;
 - a CycloneDX SBOM, `.cdx.json`, for each JAR and the ZIP, and a SHA-256 checksum, `.sha256`, for each file.
 
@@ -303,7 +303,7 @@ To build Switchyard from source, see the [contributing guide](../CONTRIBUTING.md
 
 ### The container image
 
-The proxy is also a container image, `quay.io/ahus1/switchyard`, for `amd64` and `arm64`:
+Both roles use the container image `quay.io/ahus1/switchyard`, for `amd64` and `arm64`:
 
 - `<version>`, such as `0.1.0`, the latest build of that release; it moves when a respin rebuilds the release on a newer base image;
 - `<version>-<n>`, the `n`-th respin of that release, which never moves;
@@ -356,7 +356,7 @@ bin/kc.sh start --optimized \
 - `--https-certificate-file` and `--https-certificate-key-file` set the certificate that the proxy checks on the cluster's URL, see [TLS](#tls).
 - `--truststore-paths` adds the authority of the controller's regular port and of the other cluster's URL, which the extension calls.
 - `--spi-events-listener--switchyard--peer-url` is the other cluster's URL, here `GREEN`'s on a node of `BLUE`, and `BLUE`'s on a node of `GREEN`: a load balancer in front of the other cluster's ready nodes, as the proxy uses it, never the proxy.
-  The nodes check that they reach it, and send their changes to it once you choose the [direct route](#the-route-of-replication); without it, the proxy refuses the direct route, and everything else works as before.
+  The nodes check that they reach it, and send their changes to it once you choose the [direct route](#the-route-of-replication); without it, the controller refuses the direct route, and everything else works as before.
 - `--health-enabled=true`, a build option in the image above, serves `/health/ready` on Keycloak's management port for the cluster's load balancer and Keycloak's own probes; the proxy does not use it.
 - Pass the shared secret, the encryption key and the database password as environment variables, not as options, which process listings show.
 
@@ -376,19 +376,19 @@ The nodes sleep, as on every new installation.
 
 ### The shared secret
 
-One shared secret guards the calls between the extension and the proxy in both directions, and your calls to the proxy's management endpoints.
-It has at least 32 bytes in UTF-8, or the proxy and Keycloak refuse to start.
-Generate it, for example with `openssl rand -hex 32`, and give the same value to the proxy as `SWITCHYARD_SECRET` and to every node of both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET`.
+One shared secret guards the calls between the controller, the public proxies and the extension, and your calls to the controller's operator endpoints.
+It has at least 32 bytes in UTF-8, or Switchyard and Keycloak refuse to start.
+Generate it, for example with `openssl rand -hex 32`, and give the same value to the controller and every proxy as `SWITCHYARD_SECRET` and to every node of both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__SECRET`.
 Keep it in your secret store, and pass it as an environment variable, never as a command-line option, which process listings show.
-Changing it needs a restart of the proxy and of every Keycloak node. <!-- L-15 -->
-A request with a missing or wrong secret logs a `WARN` line with the caller's address, in the proxy or on the Keycloak node it reached, at most once per address and minute.
+Changing it needs a restart of the controller, every proxy and every Keycloak node. <!-- L-15 -->
+A request with a missing or wrong secret logs a `WARN` line with the caller's address, in the controller or on the Keycloak node it reached, at most once per address and minute.
 
-The proxy logs every cutover, sleep, wake and purge, done or refused, with the caller's address and the old and the new state, so the log shows who changed what.
+The controller logs every cutover, sleep, wake and purge, done or refused, with the caller's address and the old and the new state, so the log shows who changed what.
 
 ### The encryption key
 
 The extension encrypts the body of each change with AES-256-GCM under a key that both clusters share and the proxy never sees.
-The proxy stores and forwards the encrypted bodies as it receives them, and the other cluster decrypts them before it applies anything.
+The controller stores and forwards the encrypted bodies as it receives them, and the other cluster decrypts them before it applies anything.
 An altered body, or a change moved to another batch or realm, fails to decrypt there, and the other cluster applies none of the batch.
 
 Generate a key, for example with `openssl rand -base64 32`, and give the same key to every node of both clusters as `KC_SPI_EVENTS_LISTENER__SWITCHYARD__ENCRYPTION_KEY`, or as the option `--spi-events-listener--switchyard--encryption-key`.
@@ -419,12 +419,25 @@ The `proxy` serves the public traffic to Keycloak, keeps no state file, spill or
 Both roles need the shared secret and the URLs of both clusters.
 Each option is a property or an environment variable; the reference lists [all options of the proxy](reference.md#options-of-the-proxy) with their defaults.
 With the container image, mount a persistent volume, writable by the user `65532`, at the [state directory](#the-state-file) `/home/build/data` of the controller, and pass the options as environment variables.
-This example starts the controller; start a proxy with `-e SWITCHYARD_ROLE=proxy -e SWITCHYARD_CONTROLLER_URL=… -e SWITCHYARD_INSTANCE_ID=…` instead, without the volume:
+For example, on a Docker network named `switchyard`, start the controller first and then one proxy.
+The controller certificate must name `switchyard-controller`, and the trust store must trust the authorities of the controller and both clusters:
 
 ```shell
-docker run -d --name switchyard-proxy -p 8443:8443 -p 9000:9000 \
+docker run -d --name switchyard-controller --network switchyard -p 127.0.0.1:9443:8443 \
   -v switchyard-state:/home/build/data -v /etc/switchyard/certs:/certs:ro \
   --env-file /etc/switchyard/proxy.env -e SWITCHYARD_ROLE=controller \
+  -e SWITCHYARD_CLUSTERS_BLUE_URL=https://keycloak-blue.internal:8443 \
+  -e SWITCHYARD_CLUSTERS_GREEN_URL=https://keycloak-green.internal:8443 \
+  -e QUARKUS_HTTP_SSL_CERTIFICATE_FILES=/certs/controller.pem -e QUARKUS_HTTP_SSL_CERTIFICATE_KEY_FILES=/certs/controller-key.pem \
+  -e QUARKUS_HTTP_INSECURE_REQUESTS=disabled \
+  -e QUARKUS_MANAGEMENT_SSL_CERTIFICATE_FILES=/certs/controller.pem -e QUARKUS_MANAGEMENT_SSL_CERTIFICATE_KEY_FILES=/certs/controller-key.pem \
+  -e JAVA_TOOL_OPTIONS='-Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=…' \
+  quay.io/ahus1/switchyard:<version>
+
+docker run -d --name switchyard-proxy --network switchyard -p 8443:8443 \
+  -v /etc/switchyard/certs:/certs:ro \
+  --env-file /etc/switchyard/proxy.env -e SWITCHYARD_ROLE=proxy \
+  -e SWITCHYARD_INSTANCE_ID=proxy-1 -e SWITCHYARD_CONTROLLER_URL=https://switchyard-controller:8443 \
   -e SWITCHYARD_CLUSTERS_BLUE_URL=https://keycloak-blue.internal:8443 \
   -e SWITCHYARD_CLUSTERS_GREEN_URL=https://keycloak-green.internal:8443 \
   -e QUARKUS_HTTP_SSL_CERTIFICATE_FILES=/certs/proxy.pem -e QUARKUS_HTTP_SSL_CERTIFICATE_KEY_FILES=/certs/proxy-key.pem \
@@ -436,6 +449,8 @@ docker run -d --name switchyard-proxy -p 8443:8443 -p 9000:9000 \
 
 `/etc/switchyard/proxy.env` holds the line `SWITCHYARD_SECRET=…`, readable only by the user who starts the container, so the secret appears neither in the command line nor in your shell's history.
 A named volume takes the owner of the image's directory; a directory on the host must belong to the user `65532`.
+The cluster URLs must resolve and be reachable from both containers.
+For more proxies, use a unique, stable `SWITCHYARD_INSTANCE_ID` for each and put a load balancer in front of their public ports.
 
 Without the image, start the JAR with the same variables, for example `java -jar switchyard-<version>.jar` with `SWITCHYARD_SECRET` exported from your secret store.
 
@@ -446,8 +461,8 @@ Expose the controller's regular port, the management ports and the Keycloak inst
 
 ### Put the proxy in the traffic path
 
-1. Start the proxy with a [state file](#the-state-file) on a persistent volume, in mode `BLUE`, the default of `switchyard.initial-mode`.
-2. Point your public load balancer or DNS name at the proxy's public port instead of at `BLUE`'s nodes.
+1. Start the controller with a [state file](#the-state-file) on a persistent volume, in mode `BLUE`, the default of `switchyard.initial-mode`, and start the public proxies.
+2. Point your public load balancer or DNS name at the proxies' public ports instead of at `BLUE`'s nodes.
    A load balancer that stays in front keeps clients' addresses, if you list it as a [trusted proxy](#trusted-proxies), and the proxy forwards each request to `BLUE` as before.
 3. If `BLUE`'s nodes run with a `--proxy-headers` setting other than the proxy's `switchyard.proxy-headers`, or without one, restart them one at a time with the proxy's type, so Keycloak takes the client's address from the proxy's headers; if the setting matches, they need no restart.
 
@@ -462,7 +477,7 @@ The proxy's public port answers `404` for them, but a client that reaches Keyclo
 In every load balancer or reverse proxy in front of Keycloak's public port that clients can reach without the Switchyard proxy, block `/realms/*/switchyard` and `/admin/realms/*/switchyard` and everything below them.
 Match the path after percent-decoding and normalization, as Keycloak resolves it, and expose Keycloak only through that load balancer or the proxy.
 Add the rule before the first node starts with the extension; it covers the time while you install the extension before you add the proxy, and the time after you take the proxy out of the traffic path.
-Don't block these paths on the cluster's URL that the proxy uses on the internal network: the proxy delivers batches and reads the capture report and the preflight facts there, and you send resync requests there.
+Don't block these paths on the cluster's URL that the controller uses on the internal network: the controller delivers batches and reads the capture report and the preflight facts there, and you send resync requests there.
 
 ### The status page
 
@@ -482,7 +497,9 @@ A browser cannot send the header by itself, so use it with a tool that adds the 
 ### Health and shutdown
 
 The management port serves `/q/health/ready`, `/q/health/live` and `/q/health/started` without the shared secret, for a load balancer's health check or Kubernetes' probes.
-The readiness of the controller says whether it has read its state file and serves its endpoints; the readiness of the proxy says whether it applied the controller's first state and serves public traffic, so a proxy that cannot reach the controller stays not ready; it does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
+The readiness of the controller says whether it has read its state file and serves its endpoints; the readiness of the proxy says whether it applied the controller's first state and serves public traffic, so a new proxy that cannot reach the controller stays not ready.
+An established proxy keeps serving its last applied state when contact is lost.
+Readiness does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
 
 When the proxy is asked to stop, for example with `SIGTERM`, it reports not ready and keeps serving for 5 seconds, so the load balancer or the Kubernetes Service stops sending it traffic.
 It then stops accepting connections and lets the requests in flight finish, for at most 20 seconds, before it stops.
@@ -515,14 +532,14 @@ List only proxies that overwrite or append these headers, because a client can s
 ### The state file
 
 The controller keeps its mode and the desired capture state in `switchyard-state.json` in `switchyard.state.directory`, `data` relative to its working directory by default, and `/home/build/data` in the image.
-A restarted proxy routes to the cluster you last chose.
-The file holds a format version, the mode, the capture state, and the time and source of the last change; it holds no queue, no `seqId` and no secret.
-The directory holds only this file and its temporary file, so mount it from a persistent volume, writable by the proxy's user only.
+A restarted controller retains the mode you last chose and sends it to the proxies.
+The file holds a format version, the mode, the capture state, known proxy membership, and the time and source of the last change; it holds no queue, no `seqId` and no secret.
+The directory holds only this file and its temporary file, so mount it from a persistent volume, writable by the controller's user only.
 This version reads earlier state files and writes the new format, which earlier Switchyard versions cannot read.
 
-- The proxy writes the file before it acts on a cutover or a capture change; if it cannot, it logs a `WARN`, keeps its state, and answers the request with `503` and the cause, see [A full state volume](#a-full-state-volume).
-- At startup, the proxy creates the directory if needed, and refuses to start with an `ERROR` if it cannot write there, or if the file cannot be read or has an unknown format version.
-- Without a file, as on the first start, the proxy starts in `switchyard.initial-mode`, and takes the capture state from what the clusters report: `RECORDING` if any cluster records.
+- The controller writes the file before it acts on a cutover or a capture change; if it cannot, it logs a `WARN`, keeps its state, and answers the request with `503` and the cause, see [A full state volume](#a-full-state-volume).
+- At startup, the controller creates the directory if needed, and refuses to start with an `ERROR` if it cannot write there, or if the file cannot be read or has an unknown format version.
+- Without a file, as on the first start, the controller starts in `switchyard.initial-mode`, and takes the capture state from what the clusters report: `RECORDING` if any cluster records.
 - The Quarkus `dev` and `test` profiles keep the state only in memory, unless `switchyard.state.enabled` is set to `true`.
 
 ## Sleeping and recording
@@ -532,13 +549,13 @@ While it sleeps, the extension captures nothing, sends no batches and takes no l
 With Keycloak's [metrics](#metrics) on, it counts the items it would send, which costs no time that a login shows.
 While it records, it captures every change and sends it to the other cluster, through the proxy or [directly](#the-route-of-replication).
 
-You set one capture state for both clusters through the proxy.
+You set one capture state for both clusters through the controller.
 Every running node follows it within a second, and at the latest within the capture refresh interval.
-Each node reports its capture state to the proxy, and the status shows how many nodes of each cache cluster record; the advice tells you when all of them do, or, for nodes without a cache cluster, when one capture refresh interval has passed.
-On an orderly stop, a node attempts to remove its report from the proxy; if that message is lost or an earlier report arrives later, the proxy applies its existing silent-node and membership rules instead.
-The proxy refuses a cutover while a node that the reports of either cluster list does not record, or has not reported for two capture refresh intervals.
+Each node reports its capture state to the controller, and the status shows how many nodes of each cache cluster record; the advice tells you when all of them do, or, for nodes without a cache cluster, when one capture refresh interval has passed.
+On an orderly stop, a node attempts to remove its report from the controller; if that message is lost or an earlier report arrives later, the controller applies its existing silent-node and membership rules instead.
+The controller refuses a cutover while a node that the reports of either cluster list does not record, or has not reported for two capture refresh intervals.
 A cluster keeps its capture state across restarts, and a cluster started on a clone of another cluster's database starts in that cluster's capture state, so it records from its first request if the other cluster recorded.
-A new installation sleeps until you set the capture state through the proxy.
+A new installation sleeps until you set the capture state through the controller.
 
 The commands below use the variables `MANAGEMENT_URL` and `SWITCHYARD_SECRET` of [Cutover](#cutover).
 Set the capture state:
@@ -548,9 +565,10 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"state":"RECORDING"}' "$MANAGEMENT_URL/q/switchyard/capture"
 ```
 
-The proxy writes the state to its [state file](#the-state-file), sends it to both clusters, and answers `200` with what each cluster reports.
-A cluster that is not running gets the state when it starts, because the proxy keeps sending it until the cluster confirms it.
-The proxy answers `409` while the mode is draining, and `503` if it cannot write its state file, in which case nothing changes.
+The controller persists the change in its [state file](#the-state-file) and coordinates the proxies' freeze before it sends `RECORDING` to the clusters.
+It answers `200` when the change completes, or `202` with the blockers while it waits for a proxy or cluster; the controller finishes it when they respond.
+A cluster that is not running gets the state when it starts, because the controller keeps sending it until the cluster confirms it.
+The controller answers `409` while the mode is draining, and `503` if it cannot write its state file.
 The status shows the desired capture state as `capture`, and for each cluster what it reports under `targets.<cluster>.capture`, including its `state` and how long ago it was set in `ageMillis`; see [the status JSON](reference.md#the-status-json).
 Each node logs `Switchyard on this node of BLUE is now RECORDING` when its state changes.
 When a node of a cluster on Keycloak 26.7 or later receives `SLEEPING`, it deletes the cluster's [outbox](#the-outbox) entries, dead letters included, and logs `Switchyard on BLUE deleted 3 outbox entries, as it sleeps now` when there were any, so a clone made while Switchyard sleeps carries none.
@@ -575,9 +593,9 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
    Don't run long tasks, such as a large partial import or a user federation sync, while you wake Switchyard, or wait until they finish before you clone.
 4. Clone `BLUE`'s database and start `GREEN` on it, as step 2 of the [cutover procedure](#cutover) describes.
    `GREEN` starts in `BLUE`'s capture state and records from its first request.
-   The batches that the proxy queued for `GREEN` since you woke Switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
+   The batches that the controller queued for `GREEN` since you woke Switchyard bring `GREEN` up to date with the changes the clone does not hold, so don't purge them.
 
-The proxy refuses a request that starts a switch while either cluster does not report `RECORDING`.
+The controller refuses a request that starts a switch while either cluster does not report `RECORDING`.
 
 ### The preflight check
 
@@ -592,13 +610,13 @@ The [reference](reference.md#preflight-checks) lists the checks.
 
 ## The route of replication
 
-The extension sends the changes of a recording cluster to the other cluster on one of two routes, which you choose on the proxy for both clusters:
+The extension sends the changes of a recording cluster to the other cluster on one of two routes, which you choose on the controller for both clusters:
 
-- **`proxy`**, the default: each node sends its batches to the proxy, which queues them and delivers them in order.
-  The queue keeps the changes for a cluster that is not running yet, such as `GREEN` before it starts, and a restart of the proxy loses it. <!-- L-4 -->
-- **`direct`**: each node sends its batches to the other cluster's URL, its `peer-url`, and the proxy carries no changes while the mode is `BLUE` or `GREEN`.
-  An unplanned restart of the proxy then loses no change, as long as its queue was empty; public traffic still stops until the proxy runs again.
-  On Keycloak 26.7 and later, a change that a node cannot send directly waits in its cluster's [outbox](#the-outbox) until the other cluster takes it; it never goes to the proxy instead, where it could overtake a newer change.
+- **`proxy`**, the default: each node sends its batches to the controller, which queues them and delivers them in order.
+  The queue keeps the changes for a cluster that is not running yet, such as `GREEN` before it starts, and a restart of the controller loses it. <!-- L-4 -->
+- **`direct`**: each node sends its batches to the other cluster's URL, its `peer-url`, and the controller carries no changes while the mode is `BLUE` or `GREEN`.
+  An unplanned restart of the controller then loses no change, as long as its queue was empty; established public proxies keep serving.
+  On Keycloak 26.7 and later, a change that a node cannot send directly waits in its cluster's [outbox](#the-outbox) until the other cluster takes it; it never goes to the controller instead, where it could overtake a newer change.
 
 Choose the direct route once both clusters run and are ready:
 
@@ -607,7 +625,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"route":"direct"}' "$MANAGEMENT_URL/q/switchyard/route"
 ```
 
-The proxy accepts `direct` only while both clusters are ready and every node of both reports that it reaches the other cluster.
+The controller accepts `direct` only while both clusters are ready and every node of both reports that it reaches the other cluster.
 Otherwise it answers `409` with `ROUTE_NOT_READY` and names each cluster that is not ready, each node named by a live cache view or the shared database that has no report, and each node that does not reach the other cluster, for example because it has no `peer-url` or its call fails a TLS check.
 Check the named nodes and their `peer-url`, wait for their next reports or for the cluster's view and database to reflect nodes that have left, and request again.
 It writes the chosen route to its [state file](#the-state-file) and switches the nodes in two steps, so that no batch in its queue arrives after a newer direct send of the same user or session: <!-- R-PRX-114 -->
@@ -618,8 +636,8 @@ It writes the chosen route to its [state file](#the-state-file) and switches the
 It answers `200` with the route, and logs `Route change by 10.0.0.5: PROXY -> DIRECT`.
 If the queues do not empty or the nodes do not report the direct route within 10 seconds, it keeps the proxy route and answers `409` with `QUEUE_NOT_EMPTY` and the batches of each queue, or `ROUTE_NOT_CONFIRMED` and the nodes it waited for; check the status for failed batches and for the nodes, and request again.
 While it waits, it refuses another choice of the route and a switch with `ROUTE_CHANGE_RUNNING`.
-Return to the proxy route the same way, with `{"route":"proxy"}`, which the proxy always accepts at once; until every live node reports the proxy route, the proxy delivers each batch before it answers, as some nodes may still send directly.
-The proxy never changes the chosen route by itself, but it has the nodes send to it during a drain, see [The route in a drain](#the-route-in-a-drain).
+Return to the proxy route the same way, with `{"route":"proxy"}`, which the controller always accepts at once; until every live node reports the proxy route, the controller delivers each batch before it answers, as some nodes may still send directly.
+The controller never changes the chosen route by itself, but it has the nodes send to it during a drain, see [The route in a drain](#the-route-in-a-drain).
 The status shows the chosen `route`, and for each node the route it uses and whether it reaches the other cluster; the status page shows the same without node names.
 
 Before you choose the direct route:
@@ -635,13 +653,13 @@ When the other cluster goes down on the direct route, the nodes' sends to it fai
 
 ### The route in a drain
 
-A drain always carries the changes through the proxy, because only the proxy's queue knows which changes the new cluster still waits for, so it can [hold](#the-hold) a request until they arrive.
-When you request a switch while the route is `direct`, the proxy first has every node of both clusters send to it, and waits, within the 10 seconds of the switch's first step, until every live node reports the route `proxy` and the outbox of both clusters is empty.
+A drain always carries the changes through the controller, because only its queue knows which changes the new cluster still waits for, so it can [hold](#the-hold) a request until they arrive.
+When you request a switch while the route is `direct`, the controller first has every node of both clusters send to it, and waits, within the 10 seconds of the switch's first step, until every live node reports the route `proxy` and the outbox of both clusters is empty.
 Only then does the drain start.
-If that does not happen in time, the proxy refuses the switch with `409` and `ROUTE_NOT_PROXY`, or `OUTBOX_NOT_EMPTY` when an outbox did not empty, names the nodes and the entries it waited for, and returns the nodes to the direct route; fix what it names, and request again.
-While the switch drains and closes, the batches pass through the proxy's queue, so a restart of the proxy in that time loses the batches in its queue, as on the proxy route.
+If that does not happen in time, the controller refuses the switch with `409` and `ROUTE_NOT_PROXY`, or `OUTBOX_NOT_EMPTY` when an outbox did not empty, names the nodes and the entries it waited for, and returns the nodes to the direct route; fix what it names, and request again.
+While the switch drains and closes, the batches pass through the controller's queue, so a restart of the controller in that time loses the batches in its queue, as on the proxy route.
 When the switch ends, or you return to the mode you came from, the nodes return to the direct route in the same two steps as when you choose it, but without a time limit: they stay on the proxy route until both queues are empty.
-A proxy that starts with the direct route in its state file has an empty queue, and sends the direct route to the nodes at once.
+A controller that starts with the direct route in its state file has an empty queue, and sends the direct route to the nodes at once.
 
 ## The freeze
 
@@ -693,7 +711,7 @@ To see each refused request with its method and path, raise the category `org.ke
 The status JSON counts the refused writes per code since Switchyard last woke under `controller.proxies[].counters.refused`, one count set per proxy as of its last report, and the status page shows the totals of unknown writes and how many proxies reported.
 
 The proxies own these counts and report them to the controller in their periodic poll, so they are samples, not live values.
-A sample is `CURRENT` while its proxy is connected, but can still lag behind it by up to a poll; it is `STALE` once the proxy lost contact, left or was fenced, and shows the age of the last report; it is `UNAVAILABLE` before the proxy's first report, after a restart of the proxy or of the controller, and shows no count, which is not zero.
+A sample is `CURRENT` while its proxy is connected, but can still lag behind it by up to a poll; it is `STALE` once the proxy lost contact, reported a graceful departure or was reported as fenced, and shows the age of the last report; it is `UNAVAILABLE` before the proxy's first report, after a restart of the proxy or of the controller, and shows no count, which is not zero.
 The proxy's own metrics on its management port stay live and are the proxy's alone; read the controller's samples for the whole fleet, and a proxy's metrics for the latest value of one.
 The [preflight check](#the-preflight-check) warns with `PROXY_COUNTS_INCOMPLETE` for each active proxy that has not reported or lost contact, so the unknown writes it lists may lack that proxy's writes; it names the proxy and the age of its last report, and blocks nothing.
 A closed or fenced proxy does not warn.
@@ -782,7 +800,7 @@ The proxy has four modes, but you request only `BLUE` and `GREEN`; the draining 
 
 The commands below use these variables; the sandbox's and the Compose example's `.generated/sandbox.env` set them:
 
-- `MANAGEMENT_URL`, the proxy's management base URL, for example `https://switchyard-proxy:9000`;
+- `MANAGEMENT_URL`, the controller's regular base URL, for example `https://switchyard-controller:8443`;
 - `SWITCHYARD_SECRET`, the shared secret.
 
 With a private certificate authority, add `--cacert` with its certificate to each `curl` command.
@@ -804,11 +822,11 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 The proxy answers `200` with the mode and the time the drain ends, `400` for a draining mode, which names the mode to request instead, or `409` with the reason when it refuses.
 The field `drain` sets the drain time; without it the proxy uses `switchyard.drain.time`, `60s` by default.
 The proxy still takes the query parameters `?mode=GREEN&drain=300s` without a body until 1.0, and logs a `WARN` line for each such request that names the body to send instead.
-A request that starts a switch first waits, up to 10 seconds, for the batches that are queued for the new cluster at that moment to be applied or to fail, while the proxy keeps routing to the active cluster and delivers each new batch for the new cluster before it answers; so a queue that never empties under load no longer blocks the switch.
+A request that starts a switch first waits, up to 10 seconds, for the batches that are queued for the new cluster at that moment to be applied or to fail, while the proxies keep routing to the active cluster and the controller delivers each new batch for the new cluster before it answers; so a queue that never empties under load no longer blocks the switch.
 The request answers once the drain begins.
-If a batch was accepted more than 10 seconds before the request, or the queued batches are not applied within 10 seconds, the proxy answers `409` with the number of pending batches, changes nothing and records the refusal in the timeline: check that the new cluster is healthy and that no batches fail, wait and request again, or [force the cutover](#force-a-cutover).
+If a batch was accepted more than 10 seconds before the request, or the queued batches are not applied within 10 seconds, the controller answers `409` with the number of pending batches, changes nothing and records the refusal in the timeline: check that the new cluster is healthy and that no batches fail, wait and request again, or [force the cutover](#force-a-cutover).
 A second request while the first waits answers `409` as well.
-The closing step waits until the queue of the new cluster is empty; a batch that keeps failing ends that wait once it has failed for `switchyard.delivery.max-retry-time`, `5m` by default, counting only the time while the cluster is ready, and the proxy then drops it as failed, so resync it as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+The closing step waits until the queue of the new cluster is empty; a batch that keeps failing ends that wait once it has failed for `switchyard.delivery.max-retry-time`, `5m` by default, counting only the time while the cluster is ready, and the controller then drops it as failed, so resync it as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 It refuses a request for the mode it is in, one that would send regular traffic to a cluster that is not ready, and a request that starts a switch while either cluster does not report `RECORDING`; the reference lists [each refusal](reference.md#refusals) with its fix.
 It also refuses a request that starts a switch while the [outbox](#the-outbox) of either cluster holds an entry, a dead letter included, with `OUTBOX_NOT_EMPTY`, the cluster and the number of entries, because an entry sent after the switch would overwrite newer changes of the new cluster with an older state.
 The closing step does not wait for an entry that arises after the drain started; the status and the alerts show it, and the next switch refuses until it is sent or removed.
@@ -841,12 +859,12 @@ The procedure:
    Without the copies, such a login starts again on `GREEN`, as it does without `stateless`.
    `GREEN` migrates the database when it starts.
    On Keycloak 26.7 and later, the clone also holds the entries of `BLUE`'s [outbox](#the-outbox), which are `BLUE`'s to send; `GREEN`'s nodes delete them when they start, and log `Switchyard deleted 2 outbox entries of the other cluster, which this database inherited`, while `BLUE` still sends its own.
-   The proxy queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
-   Keep the proxy route until then: the proxy accepts the [direct route](#the-route-of-replication) only while both clusters are ready.
+   The controller queues the changes on `BLUE` for `GREEN` and delivers them once `GREEN` is ready.
+   Keep the proxy route until then: the controller accepts the [direct route](#the-route-of-replication) only while both clusters are ready.
 3. Wait until the status shows `GREEN` ready with no pending and no failed batches, and the outbox of both clusters empty.
    Now you can choose the [direct route](#the-route-of-replication) for the time until the switch.
 4. Request `GREEN` with a drain time that lets the logins started on `BLUE` finish, for example `"drain": "300s"`.
-   With the direct route, the proxy first has every node of both clusters send to it again, as the drain needs every change in its queue, see [The route in a drain](#the-route-in-a-drain).
+   With the direct route, the controller first has every node of both clusters send to it again, as the drain needs every change in its queue, see [The route in a drain](#the-route-in-a-drain).
    The mode becomes `DRAINING_TO_GREEN`: new requests go to `GREEN`, and a login that a user started on `BLUE` finishes there.
    The status shows the end of the drain under `cutover`.
 5. Wait until the drain ends.
@@ -870,7 +888,7 @@ The procedure:
    Changes on `GREEN` now flow to `BLUE`, so `BLUE` stays ready for a rollback.
 7. To roll back, request `BLUE`, the same way.
    While the switch drains or closes, a request for the mode you came from returns to it at once.
-   A proxy that restarts during a drain resumes it with the stored end, or closes it if that time has passed.
+   A controller that restarts during a drain resumes it with the stored end, or closes it if that time has passed; a restarted proxy applies the state it receives from the controller.
 8. When you no longer need the rollback, [put Switchyard to sleep](#sleep-after-an-upgrade).
 
 Sessions, tokens and cookies stay valid across each switch, because both clusters share the keys, the hostname and the replicated sessions.
@@ -878,26 +896,26 @@ Sessions, tokens and cookies stay valid across each switch, because both cluster
 ### While a cluster is behind its spill
 
 A cluster is behind its spill from the moment its queue spills until it has taken every batch from the spill, as the status shows in `targets.<cluster>.spill.behindSpill`.
-Until then, its database lacks changes that the serving cluster made, so the proxy treats what that cluster writes itself, for example through a workflow, an administrator or a client that calls it directly, with care:
+Until then, its database lacks changes that the serving cluster made, so the controller treats what that cluster writes itself, for example through a workflow, an administrator or a client that calls it directly, with care:
 
 - Sign-outs, revoked grants, used single-use records and deleted users reach the serving cluster at once, and the cluster they came from gets them again after its spill, so a session it had not yet received ends there too.
 - Revoked tokens and stored events reach the serving cluster at once.
-- Other changes of users and sessions reach the serving cluster only once the cluster has caught up: the proxy keeps their keys, the parked keys, and then asks the cluster to resync the current state of these users and sessions.
+- Other changes of users and sessions reach the serving cluster only once the cluster has caught up: the controller keeps their keys, the parked keys, and then asks the cluster to resync the current state of these users and sessions.
   A change of the same user or session that the serving cluster made in the meantime, and that waited in the spill, overwrites the cluster's own change, as the last write wins. <!-- L-41 -->
 - Changes of single-use records, such as the approval of a device code, never reach the serving cluster. <!-- L-40 -->
 
 So don't change users or sessions on a cluster directly while it is behind its spill, for example through its admin console or its admin API, and wait until `behindSpill` is `false`.
-A change of the serving cluster may overwrite such a change, and if the proxy stops before the resync of the parked keys, the change stays on that cluster only.
+A change of the serving cluster may overwrite such a change, and if the controller stops before the resync of the parked keys, the change stays on that cluster only.
 Resyncing it by hand doesn't help, as the cluster's other data is stale and a resync would overwrite newer changes of the serving cluster.
 
 The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
-The proxy refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
-If the resync gives up, the proxy logs a `WARN` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
+The controller refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
+If the resync gives up, the controller logs a `WARN` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
 
 In a planned upgrade, nothing writes to the unserved cluster, so none of this happens.
 Before you clone the database, pause Keycloak's workflows on the cluster you build, and keep clients and scripts from calling it directly until the cutover.
 A workflow that deletes users it finds inactive, run on a cluster that is hours behind, deletes users who logged in meanwhile on the serving cluster too, and a deleted user cannot be restored.
-To find the cause of such writes, read `switchyard_behind_spill_items_total` by item type and action, and the alerts `SwitchyardItemsBehindSpill` and `SwitchyardUserDeleteBehindSpill`; the proxy logs a `WARN` line with the realm and the user for each deleted user it forwards.
+To find the cause of such writes, read `switchyard_behind_spill_items_total` by item type and action, and the alerts `SwitchyardItemsBehindSpill` and `SwitchyardUserDeleteBehindSpill`; the controller logs a `WARN` line with the realm and the user for each deleted user it forwards.
 
 ### Force a cutover
 
@@ -910,10 +928,10 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
 
 A forced request skips only the waits for pending batches: the entry step's wait and refusals when it starts the switch, and the closing step's wait for the new cluster's queue.
 It still refuses a cluster that is not ready or does not record, and the closing step still applies the bounded wait for requests in flight and the proxy acknowledgement barrier described above.
-The drain lasts the request's drain time, and the proxy keeps delivering the queue in the background.
+The drain lasts the request's drain time, and the controller keeps delivering the queue in the background.
 A forced request for the same mode during a drain or the closing step makes that switch forced; a later request without `force` makes it wait again.
 
-The proxy logs a `WARN` with the pending batches and a resync body for their users and sessions, keeps the body in `forcedCutover` of the [status](reference.md#the-status-json), and records the pending count in the timeline.
+The controller logs a `WARN` with the pending batches and a resync body for their users and sessions, keeps the body in `forcedCutover` of the [status](reference.md#the-status-json), and records the pending count in the timeline.
 The status page shows none of it.
 Once the queue is empty, check the users and sessions of the body on the new cluster: a batch that failed, or one that overwrote a newer change, leaves them wrong there or on the other cluster.
 Sending the body to the new cluster as [Failed dispatches and resync](#failed-dispatches-and-resync) describes makes the other cluster hold the new cluster's current state of them.
@@ -940,7 +958,7 @@ This covers:
 - Requests that name neither a user nor a session in one of these ways, such as the steps of a login, and form bodies larger than `switchyard.token-body-limit`, are not held.
 - The proxy does not verify the IDs it holds by, so a request that names someone else's user only waits, at most the hold timeout, and is answered as without the hold.
 - In `BLUE` and `GREEN`, the proxy holds nothing.
-- A held request whose hold times out or whose client disconnects frees its place at once, but the proxy keeps a few dozen bytes for it until the batch it waited for is delivered, fails after `switchyard.delivery.max-retry-time` or is purged.
+- A held request whose hold times out or whose client disconnects frees its place at once, but the controller keeps a few dozen bytes for it until the batch it waited for is delivered, fails after `switchyard.delivery.max-retry-time` or is purged.
   While draining, a batch toward a cluster that is down waits until the cluster returns, as the retry time counts only while the cluster is ready, so clients that retry and disconnect meanwhile add to this.
   If the cluster stays down, roll back to end the drain: the proxy then holds no new requests, and you can purge the queue of the cluster that is not ready. <!-- L-42 -->
 
@@ -957,7 +975,7 @@ Every other step goes to the drained-to cluster, where it works because Switchya
 The architecture guide lists [each protocol step](architecture.md#protocol-steps-while-draining) with how it is routed.
 
 A sign-out on one cluster can race with a session update that the other cluster read before the sign-out reached it.
-The proxy drops such session updates from the queue, which the status counts as `droppedItems`, and while draining it also sends each sign-out and revoked grant back to the cluster it came from, counted as `echoedLogouts`.
+The controller drops such session updates from the queue, which the status counts as `droppedItems`, and while draining it also sends each sign-out and revoked grant back to the cluster it came from, counted as `echoedLogouts`.
 A session that the user starts at the same moment as a sign-out of all of the user's sessions, or as a revoked grant, may be signed out as well, as if the sign-out had come a moment later.
 
 ## After the upgrade
@@ -983,14 +1001,14 @@ A rollback stays as safe on the last day as on the first, because Switchyard kee
 2. Stop `BLUE`, and wait until the status shows it as not ready.
 3. [Purge](#purge-the-queue-of-a-cluster-that-will-not-return) the batches still queued for `BLUE`.
 
-Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the proxy keeps trying to send it the capture state, which does no harm.
+Until the next upgrade starts a cluster named `BLUE`, the status shows it as not ready and unreachable, and the controller keeps trying to send it the capture state, which does no harm.
 
 For the next upgrade, the roles swap: `GREEN` runs the current version, and the new version starts as `BLUE` on a clone of `GREEN`'s database.
 The clone starts in `GREEN`'s capture state, so it records as soon as `GREEN` does.
 
 ### Purge the queue of a cluster that will not return
 
-The proxy never discards queued batches by itself, not when Switchyard sleeps and not while their cluster is gone.
+The controller never discards queued batches by itself, not when Switchyard sleeps and not while their cluster is gone.
 Batches left for a cluster that you stopped would reach the next cluster you start under that name, and overwrite its newer state with an older one.
 
 Purge a cluster's queue only when a new cluster replaces it under the same name and the batches were queued for the old one: stop the old cluster, wait until the status shows it as not ready, and purge before you clone the database for the new one.
@@ -1002,7 +1020,7 @@ curl -sS --fail-with-body -X POST -H "Authorization: Bearer $SWITCHYARD_SECRET" 
   --data '{"target":"BLUE"}' "$MANAGEMENT_URL/q/switchyard/queue/purge"
 ```
 
-The proxy removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and answers with the same.
+The controller removes every batch queued for that cluster that is not being delivered, in memory and in its spill, and the cluster's parked keys, empties the cluster's list of failed batches, logs an `INFO` line with the number of batches, their `seqId` range, the number of parked keys and the number of failed batches cleared, and answers with the same.
 A purge also clears the status's note that the cluster lost spilled batches and needs a new clone.
 It answers `409` while the mode is draining, for the cluster that the mode routes to, and for a cluster that is ready, so stop the cluster first and wait until the status shows it as not ready.
 The purge is also an escape hatch when the queue of a stopped cluster fills up before you clone its successor.
@@ -1011,11 +1029,11 @@ The proxy cannot tell a cluster that is down for good from one that is starting 
 ### Hand over the proxy
 
 The proxy stays in the traffic path after the upgrade, every request to Keycloak passes through it, until you remove Switchyard.
-From the handover, the team that operates Keycloak owns it, as it owns the Keycloak clusters: a proxy that nobody watches is a single point of failure for every login.
+From the handover, the team that operates Keycloak owns the proxies and controller, as it owns the Keycloak clusters.
 
-- **Monitoring**: the proxy's public and management ports, the status JSON with each running cluster `ready`, and the proxy's log, see the [runbook](#runbook).
-- **Restarts**: the proxy restarts or is replaced only while Switchyard sleeps, with the same state volume, see [Replace the proxy](#replace-the-proxy); its certificates and the shared secret follow the team's rotation.
-  With the [direct route](#the-route-of-replication) in a steady mode, an unplanned restart loses no change, see [After a proxy restart](#after-a-proxy-restart).
+- **Monitoring**: each proxy's public and management ports, the controller's status JSON and management port, and both roles' logs, see the [runbook](#runbook).
+- **Restarts**: public proxies can roll independently; replace the controller with the same state volume, see [Replace the proxy](#replace-the-proxy).
+  A controller restart loses its queue unless the [direct route](#the-route-of-replication) kept it empty in a steady mode, see [After a controller restart](#after-a-controller-restart).
 - **Removal**: when the team no longer wants Switchyard, it [removes it](#remove-switchyard).
 
 Hand over the shared secret, the encryption key, the state volume, the certificates and the trust store with it, and this guide.
@@ -1025,7 +1043,7 @@ Hand over the shared secret, the encryption key, the state volume, the certifica
 To remove Switchyard for good:
 
 1. [Put Switchyard to sleep](#sleep-after-an-upgrade), stop the old cluster and purge its queue, so the status shows both the desired capture state and the running cluster as `SLEEPING`, with no pending batches.
-2. Point your public load balancer or DNS name at the running cluster instead of at the proxy, and stop the proxy.
+2. Point your public load balancer or DNS name at the running cluster instead of at the proxies, and stop the proxies and controller.
 3. Take the extension and its options out of every node of the running cluster, set `--proxy-headers` to match the load balancer now in front of it, and restart its nodes one at a time; a sleeping node captures nothing, so nodes with and without the extension can run side by side during the restart.
 4. Remove the rule that [blocks the extension's endpoints](#block-the-extensions-endpoints) once no node runs the extension.
 
@@ -1044,25 +1062,24 @@ Read the section Upgrading in the release notes of each release you skip first.
 1. Check that the status shows both the desired capture state and every running cluster as `SLEEPING`, with no pending or in-flight batches.
 2. Replace the extension JAR in the `providers` directory of every node of the running cluster, and restart its nodes one at a time, as when you [installed it](#install-asleep); Keycloak loads providers only at startup.
    A sleeping node captures and sends nothing, so nodes with the old and the new version can run side by side during the restart.
-3. Stop the old proxy instances before starting the new version on the same state volume, as [Replace the proxy](#replace-the-proxy) describes.
+3. Stop the old controller before starting the new version on the same state volume, and update the public proxies, as [Replace the proxy](#replace-the-proxy) describes.
    The new version writes a state file that the old version cannot read.
 
 The next Keycloak upgrade then installs the new extension version on the new cluster too.
 
 ### Replace the proxy
 
-Replace or restart the proxy only while Switchyard sleeps and the status shows no pending batches, because the queue is in memory. <!-- L-4 -->
-While Switchyard records with the [direct route](#the-route-of-replication) in a steady mode, the queue stays empty, so a restart that you cannot avoid loses no change; public traffic stops until the proxy runs again.
-Start the new proxy with the same state volume: it takes the mode and the capture state from the file.
-Don't change the mode or the capture state while the old and the new instance both run, because each writes the whole state file, and one can drop the other's change and its timeline entry. <!-- L-33, R-DOC-37 -->
+Public proxies can restart or roll one at a time while Switchyard records; each needs its own stable instance ID and applies the controller's state before it becomes ready.
+Ensure the remaining proxies can carry the traffic.
+A proxy that loses contact can still serve, so restore it or [fence it](#a-proxy-that-lost-contact) before excluding it from a switch.
 
-While Switchyard sleeps, you can run several proxy instances, for example one per site or behind a load balancer, because a sleeping proxy holds no queue and only routes to the active cluster.
-Give all instances the same mode and capture state, for example from a copy of the same state file.
-Before you wake Switchyard, scale down to one instance, and keep one until both clusters sleep again with no pending batches: each instance tells the clusters its own capture state, so a second, sleeping instance would put a woken cluster back to sleep. <!-- D-60 -->
+The controller's restart loses queued changes, so plan its replacement while Switchyard sleeps and the queues are empty. <!-- L-4 -->
+While Switchyard records with the [direct route](#the-route-of-replication) in a steady mode, a restart with an empty queue loses no change.
+Start the replacement with the same state volume, and first ensure the old controller cannot run or write it, especially after a partition or forced deletion. <!-- L-33 -->
 
 To return to an earlier Switchyard version after this version has written its state file, first put Switchyard to sleep and wait for empty queues.
-Stop this version, start the earlier proxy with an empty state directory and `switchyard.initial-mode` set to the cluster serving users, and select the direct route again if needed.
-The earlier proxy cannot read this version's state file, so save its timeline separately if you need it.
+Stop this version, start the earlier controller with an empty state directory and `switchyard.initial-mode` set to the cluster serving users, and select the direct route again if needed.
+The earlier version cannot read this version's state file, so save its timeline separately if you need it.
 
 ### Rotate the encryption key
 
@@ -1082,6 +1099,7 @@ The proxy and the extension log a `WARN` line at startup for each of their URLs 
 | Browsers and applications to the proxy's public port | The proxy's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files`, and `quarkus.http.insecure-requests=disabled` for HTTPS only | The clients' usual trust in public authorities | Its name is the host of `--hostname`, which both clusters share, so the token issuer and the cookies are the same on both, and a client checks the proxy's certificate against it. |
 | The proxy to each cluster's URL | Keycloak's `--https-certificate-file` and `--https-certificate-key-file`, or the certificate of the cluster's load balancer | The proxy's trust store, through `JAVA_TOOL_OPTIONS` | The certificate names the host of `switchyard.clusters.<cluster>.url`, and the proxy's trust store holds its authority. |
 | The extension to the controller's ingestion endpoint | The controller's certificate, `quarkus.http.ssl.certificate.files` and `quarkus.http.ssl.certificate.key-files` | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--controller-url`, an `https` URL, and Keycloak's trust store holds its authority. |
+| Each proxy to the controller | The controller's regular-port certificate | The proxy's trust store, through `JAVA_TOOL_OPTIONS` | The certificate names the host of `switchyard.controller.url`, and the proxy trusts its authority. |
 | You to the controller's regular port | The same certificate as the regular port | `curl --cacert` for a private authority | Your status, cutover and capture requests use `https` as well. |
 | The extension to the other cluster's URL, for the direct route | The other cluster's Keycloak certificate, or the certificate of its load balancer | Keycloak's `--truststore-paths` | The certificate names the host of `--spi-events-listener--switchyard--peer-url`, an `https` URL, and Keycloak's trust store holds its authority. |
 
@@ -1196,57 +1214,38 @@ spec:
     - {name: management, port: 9000}
 ```
 
-**The proxy runs as a single replica**, with its state file on a persistent volume that both pods of a rolling update mount, so `ReadWriteMany`.
-The rolling update starts the new pod before the old one stops, so the proxy serves throughout; two pods run for a moment, so change the Deployment only while Switchyard sleeps, as [Replace the proxy](#replace-the-proxy) says. <!-- D-60, D-130 -->
-The probes use the [health endpoints](#health-and-shutdown):
+**Run several public proxies and one controller.**
+The [Kubernetes example](../examples/kubernetes/README.md) provides both Deployments, their Services, the probes and TLS settings.
+Each proxy has a distinct instance ID and no state volume; its readiness admits traffic only after it applies the controller's state.
+The controller uses `Recreate` and a `ReadWriteOnce` state volume so normal rollouts do not overlap state writers.
+These settings do not fence a controller on a partitioned node: before forcing a replacement, ensure the old controller cannot run or write the state volume. <!-- L-33 -->
+
+The controller Deployment's relevant fields are:
 
 ```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: switchyard-proxy
 spec:
   replicas: 1
-  strategy:
-    type: RollingUpdate
-    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
-  selector:
-    matchLabels: {app: switchyard-proxy}
+  strategy: {type: Recreate}
   template:
-    metadata:
-      labels: {app: switchyard-proxy}
     spec:
-      securityContext: {fsGroup: 65532}
       containers:
-        - name: proxy
-          image: quay.io/ahus1/switchyard:<version>
+        - name: controller
           env:
-            - name: SWITCHYARD_SECRET
-              valueFrom: {secretKeyRef: {name: switchyard-proxy, key: secret}}
-            - {name: SWITCHYARD_CLUSTERS_BLUE_URL, value: "https://keycloak-blue-service:8443"}
-            - {name: SWITCHYARD_CLUSTERS_GREEN_URL, value: "https://keycloak-green-service:8443"}
-          startupProbe:
-            httpGet: {path: /q/health/started, port: 9000, scheme: HTTPS}
-            failureThreshold: 30
-          readinessProbe:
-            httpGet: {path: /q/health/ready, port: 9000, scheme: HTTPS}
-            periodSeconds: 2
-          livenessProbe:
-            httpGet: {path: /q/health/live, port: 9000, scheme: HTTPS}
+            - {name: SWITCHYARD_ROLE, value: controller}
           volumeMounts:
             - {name: state, mountPath: /home/build/data}
             - {name: spill, mountPath: /home/build/spill}
       volumes:
         - name: state
-          persistentVolumeClaim: {claimName: switchyard-proxy-state}
+          persistentVolumeClaim: {claimName: controller-state}
         - name: spill
           emptyDir: {sizeLimit: 2Gi}
 ```
 
-The volume `spill` holds the [spill of the queue](#memory-and-disk); size it from `switchyard.queue.max-size`, and put it on the node's local disk, not in memory.
-
+Size the controller's [spill](#memory-and-disk) volume from `switchyard.queue.max-size`, and put it on local disk, not in memory.
+Protect the controller's regular port with an internal Service and an internal ingress with network access controls or ingress authentication, or use port forwarding.
 Add the TLS settings of [TLS](#tls) as environment variables, with the certificates and the trust store from Secrets.
-The Secret `switchyard-proxy` holds only the shared secret, and `switchyard-keycloak` the shared secret and the encryption key, so the proxy never sees the key.
+The controller and proxies need the shared secret, while only Keycloak nodes need the encryption key.
 
 ## Runbook
 
@@ -1257,6 +1256,7 @@ Most symptoms are a delay that heals itself; a change is lost only when the prox
 
 A proxy that lost contact with the controller may still serve with old routing or write rules.
 The controller keeps waiting for it during operations that need every proxy to apply a state; a timeout alone does not remove it, and `"force": true` on a cutover does not skip this barrier.
+During a drain, it uses the last known deadline to stop sending new requests to the old cluster, and bypasses holds while it knows the controller is unreachable, so a request may miss a change still on its way.
 Restore its connection if you can.
 
 Otherwise, first make sure it cannot serve or resume serving, for example by powering off or isolating its node.
@@ -1278,27 +1278,27 @@ See the [endpoint reference](reference.md#for-operators) for its answers.
 | Symptom | Meaning | Action |
 |---|---|---|
 | Page `Attention`; `pending` above `0` on a ready cluster and falling | The cluster catches up. | Wait; switch only when `pending` is `0`. |
-| Page `Problem`; `ready` `false` on a cluster that should run, `pending` growing | The proxy cannot reach the cluster's capture report; the status names the cause. | Fix the cluster or its URL, see [the reasons](reference.md#refusals); if the cluster will not return, stop it and [purge](#purge-the-queue-of-a-cluster-that-will-not-return) its queue. |
+| Page `Problem`; `ready` `false` on a cluster that should run, `pending` growing | The controller cannot reach the cluster's capture report; the status names the cause. | Fix the cluster or its URL, see [the reasons](reference.md#refusals); if the cluster will not return, stop it and [purge](#purge-the-queue-of-a-cluster-that-will-not-return) its queue. |
 | Page `Problem`; the cluster that the mode routes to is not `ready` | Users get errors from that cluster. | Fix it as any Keycloak outage; if the new version is at fault and the other cluster is ready with `pending` `0`, [roll back](#cutover). |
-| Page `Problem`; `failed` above `0`, `failedBatches` with a reason; proxy log `Cluster … rejected batch …` | The other cluster refused a batch; its changes are lost there. | Fix the cause, usually a broken freeze or another encryption key, and [resync](#failed-dispatches-and-resync) the users of the batch. |
-| Page `Problem`; `failedBatches` with a reason `gave up after …`; proxy log `Gave up delivering batch …` | The cluster failed every delivery of a batch for the maximum retry time while it was ready, and the proxy dropped the batch; on Keycloak 26.7 and later, it asked the source cluster to write the batch's users and sessions to its outbox. | Fix the cluster; on 26.7 and later, wait until the source's outbox is empty, otherwise [resync](#failed-dispatches-and-resync) with the body the log line names; then clear the failed batches. |
-| Proxy log `Gave up asking cluster … for outbox entries …` | The source cluster did not write the outbox entries for a dropped batch. | [Resync](#failed-dispatches-and-resync) with the body the line names. |
-| `rejected` above `0`; proxy log `The queue for … is full`; Keycloak log `Dispatch failed for batch … the proxy responded 503` | The queue for that cluster was full and refused batches. | Make the cluster ready, or purge the queue of a cluster that will not return, then resync from the Keycloak log. |
-| Keycloak log `Dispatch failed for batch …`, on Keycloak 26.6 | The proxy, or the other cluster on the direct route, did not accept a batch in time. | Resync with the body the line names. |
+| Page `Problem`; `failed` above `0`, `failedBatches` with a reason; controller log `Cluster … rejected batch …` | The other cluster refused a batch; its changes are lost there. | Fix the cause, usually a broken freeze or another encryption key, and [resync](#failed-dispatches-and-resync) the users of the batch. |
+| Page `Problem`; `failedBatches` with a reason `gave up after …`; controller log `Gave up delivering batch …` | The cluster failed every delivery of a batch for the maximum retry time while it was ready, and the controller dropped the batch; on Keycloak 26.7 and later, it asked the source cluster to write the batch's users and sessions to its outbox. | Fix the cluster; on 26.7 and later, wait until the source's outbox is empty, otherwise [resync](#failed-dispatches-and-resync) with the body the log line names; then clear the failed batches. |
+| Controller log `Gave up asking cluster … for outbox entries …` | The source cluster did not write the outbox entries for a dropped batch. | [Resync](#failed-dispatches-and-resync) with the body the line names. |
+| `rejected` above `0`; controller log `The queue for … is full`; Keycloak log `Dispatch failed for batch …` | The queue for that cluster was full and refused batches. | Make the cluster ready, or purge the queue of a cluster that will not return, then resync from the Keycloak log. |
+| Keycloak log `Dispatch failed for batch …`, on Keycloak 26.6 | The controller, or the other cluster on the direct route, did not accept a batch in time. | Resync with the body the line names. |
 | Keycloak log `Guard timed out for batch …`, on Keycloak 26.6 | A batch was sent without the race guard and may deliver an older state. | Resync once the queue has drained, see [The race guard](#the-race-guard). |
 | Keycloak log `Could not write … to the outbox` | A node could neither send a change nor keep it in the outbox. | Resync with the body the line names, see [Failed dispatches and resync](#failed-dispatches-and-resync). |
-| Page `Attention`; `OUTBOX_PENDING`; `capture.outbox.pending` above `0` | Nodes could not send changes and send them again from the [outbox](#the-outbox). | Check that the proxy, or the other cluster on the direct route, is ready; the entries go once it is. |
+| Page `Attention`; `OUTBOX_PENDING`; `capture.outbox.pending` above `0` | Nodes could not send changes and send them again from the [outbox](#the-outbox). | Check that the controller, or the other cluster on the direct route, is ready; the entries go once it is. |
 | Page `Problem`; `OUTBOX_DEAD_LETTERS`; Keycloak log `The outbox entry … is a dead letter` | A change failed for good, so the clusters differ and a switch is refused. | Fix the cause, then requeue or remove the entry, see [Dead letters](#dead-letters). |
 | `holdTimeouts` growing while draining | Requests waited the whole hold timeout for their batches. | Wait for `pending` to fall; raise `switchyard.hold.timeout` if the cluster applies slowly, see [The hold](#the-hold). |
 | `holdOverflows` above `0` | Too many requests waited at once. | Raise `switchyard.hold.max-requests`. |
 | Page `Attention`; a cluster's capture `state` differs from `capture` | A node has not followed the capture state yet. | Wait one capture refresh interval; if it stays, check that the cluster is reachable. |
 | Page `Problem`; `switchyardVersion` differs from `proxyVersion` | The cluster runs an extension of another release. | Install the same release on the cluster and the proxy, see [Upgrade Switchyard](#upgrade-switchyard). |
-| Cutover, capture or route answers `409` | The proxy refused the change; nothing changed. | Follow the fix in [Refusals](reference.md#refusals). |
+| Cutover, capture or route answers `409` | The controller refused the change; nothing changed. | Follow the fix in [Refusals](reference.md#refusals). |
 | A user or an administrator reports an error with a reference, such as `(reference 3f9a2c1d)`; `counters.refused` of a proxy above `0` | The proxy refused a write while Switchyard records, see [The freeze](#the-freeze). | Search the proxy's log for the reference to find the rule; make the edit after Switchyard sleeps, or [on both clusters](#an-urgent-edit-while-switchyard-records) if it is urgent. |
 | Proxy log `Refused an unknown write …` or `Forwarded an unknown write …`; `writes.unknown` not empty | A write to an endpoint that no rule classifies, such as one of your extensions. | Add a rule for it to the [rules file](#the-rules-file) and reload it. |
-| Cutover or capture answers `503`; proxy log `Cutover to … failed` | The proxy cannot write its state file. | See [A full state volume](#a-full-state-volume). |
-| The status shows a mode that names a cluster your users have not been working on | The proxy lost its state file, or started in the wrong initial mode. | See [A proxy that points at the wrong cluster](#a-proxy-that-points-at-the-wrong-cluster). |
-| `delivered` and the other counters back at `0`, or the proxy's log starts anew | The proxy restarted and lost its queue. | See [After a proxy restart](#after-a-proxy-restart). |
+| Cutover or capture answers `503`; controller log reports a state write failure | The controller cannot write its state file. | See [A full state volume](#a-full-state-volume). |
+| The status shows a mode that names a cluster your users have not been working on | The controller lost its state file, or started in the wrong initial mode. | See [A controller that points at the wrong cluster](#a-controller-that-points-at-the-wrong-cluster). |
+| `delivered` and the other counters back at `0`, or the controller's log starts anew | The controller restarted and lost its queue. | See [After a controller restart](#after-a-controller-restart). |
 | A Keycloak node of the recording cluster crashed | The batches of its last transactions may be lost without a log line. | See [A Keycloak node that dies](#a-keycloak-node-that-dies). |
 
 The reference lists [all log messages](reference.md#log-messages) that ask for an action.
@@ -1307,28 +1307,33 @@ The reference lists [all log messages](reference.md#log-messages) that ask for a
 
 The counters of the status JSON fall into three kinds:
 
-- **Lost unless resynced**: `rejected`, batches the proxy refused because the queue was full, which on Keycloak 26.7 and later wait in the source's outbox instead; `failed`, batches the other cluster refused, listed in `failedBatches`, the latest 100 of them; an outbox's dead letters; and, outside the counters, a batch that the proxy discarded on shutdown and, on Keycloak 26.6, a batch the race guard sent without its lock, each with a log line.
+- **Lost unless resynced**: `rejected`, batches the controller refused because the queue was full, which on Keycloak 26.7 and later wait in the source's outbox instead; `failed`, batches the other cluster refused, listed in `failedBatches`, the latest 100 of them; an outbox's dead letters; and, outside the counters, a batch that the controller discarded on shutdown and, on Keycloak 26.6, a batch the race guard sent without its lock, each with a log line.
   The other cluster misses these changes until you [resync](#failed-dispatches-and-resync) them from the active cluster, or requeue the dead letters.
-  A batch that the proxy gave up after its maximum retry time is healed from the source's outbox on Keycloak 26.7 and later.
-- **Delayed**: `pending` and `inFlight`, batches on their way; the proxy delivers them once the cluster is ready, in order; and an outbox's pending entries, which its nodes send once their destination is ready.
+  A batch that the controller gave up after its maximum retry time is healed from the source's outbox on Keycloak 26.7 and later.
+- **Delayed**: `pending` and `inFlight`, batches on their way; the controller delivers them once the cluster is ready, in order; and an outbox's pending entries, which its nodes send once their destination is ready.
 - **Superseded on purpose**: `droppedItems`, session updates that a later sign-out replaced; nothing to do.
 
-The proxy keeps these counters and its list of failed batches in memory, with its queue, so they all reset when it restarts, and clearing the list resets the list only: after a restart, `failed` at `0` does not mean that nothing failed before it, so read the previous run's log for `rejected batch` lines.
+The controller keeps these counters and its list of failed batches in memory, with its queue, so they all reset when it restarts, and clearing the list resets the list only: after a restart, `failed` at `0` does not mean that nothing failed before it, so read the previous run's log for `rejected batch` lines.
 
 ### After a proxy restart
 
-The proxy keeps the mode in its [state file](#the-state-file) and the queue in memory and its [spill](#memory-and-disk).
-After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the proxy deletes the spill files when it starts. <!-- L-4 -->
-With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the nodes send their changes to each other while the proxy is down, so a restart with an empty queue loses no change, whether planned or not, and you need nothing of this section; the status after the restart shows whether the queue held batches, and the timeline records whether the last stop was graceful.
-Users get no answer until the proxy runs again.
+A public proxy restart does not lose the controller's queue; a controller restart does.
+
+### After a controller restart
+
+The controller keeps the mode in its [state file](#the-state-file) and the queue in memory and its [spill](#memory-and-disk).
+After a restart, it keeps its mode, but its queue is empty: a restart loses the batches still queued or being delivered, and the controller deletes the spill files when it starts. <!-- L-4 -->
+With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the nodes send their changes to each other while the controller is down, so a restart with an empty queue loses no change, whether planned or not.
+The timeline records whether the last stop was graceful; after a crash it cannot tell which batches were lost.
+Established proxies keep serving their last applied state while the controller is unavailable; a new proxy waits until it receives its first state.
 During a drain, and on the proxy route, the rest of this section applies.
-On a graceful stop, the proxy logs one `WARN` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
+On a graceful stop, the controller logs one `WARN` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
 
 ```text
 WARN  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
 ```
 
-The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the proxy does not read the spill files.
+The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the controller does not read the spill files.
 Do as the line says: clone the database of the other cluster again, or resync the users who changed since the time the oldest batch was queued, by their IDs, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 A batch that was being delivered may have arrived; resyncing its users again does no harm.
 The parked keys are changes that the cluster made itself while it was behind its spill; they are lost too, see [While a cluster is behind its spill](#while-a-cluster-is-behind-its-spill).
@@ -1338,30 +1343,34 @@ A crash or a forced kill logs nothing:
 - while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
 - while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the last time the status showed no pending batches.
 
-### A proxy that cannot be restarted
+### A controller that cannot be restarted
 
-When the proxy fails while Switchyard records and does not come back, for example because its host is gone, Keycloak's users get no answer until traffic flows again. <!-- R-DOC-36 -->
-Bypass the proxy at the load balancer or DNS name in front of it: send all traffic to the cluster that the mode routed to, the active cluster.
-This loses the queue toward the other cluster and the routing of logins in progress, so users in the middle of a login start it again, and the other cluster is no longer a safe target for a switch or a rollback.
+Established proxies keep serving when the controller is unavailable, but keep their last routing and rules; a proxy that starts during the outage cannot serve until it receives its first configuration.
+During a drain, requests can bypass the hold if the controller cannot answer, and a request may reach a cluster before a change it needs.
+The controller's queue and switch coordination remain unavailable.
 
-To restart the migration, start a proxy with the same state file, or a new one in the active cluster's mode, put it back in the traffic path, and then, as after a crash of the proxy:
+Restore the controller with its state volume if possible, after ensuring the old controller cannot run or write it.
+Then follow [After a controller restart](#after-a-controller-restart) for any queued changes that may have been lost.
+If the state volume is lost, the replacement may not know established proxies that still serve, including isolated ones.
+Before relying on it, check every proxy and restore its connection, or ensure it cannot serve or resume serving; do not assume the replacement knows about an absent proxy.
+Recover the correct mode as described below, and reconcile the lost queue.
 
-- while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone, as in steps 2 and 3 of the [procedure](#cutover);
-- while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the proxy failed, or give up the rollback.
+If no public proxy can serve, bypass them at the load balancer or DNS name and send traffic to the active cluster. <!-- R-DOC-36 -->
+Logins in progress must start again, and the other cluster is not a safe switch or rollback target until changes are reconciled.
 
-### A proxy that points at the wrong cluster
+### A controller that points at the wrong cluster
 
-If the proxy's mode names a cluster that is not the one your users have been working on, for example after you lost the state file and the proxy started in the default initial mode, do not switch with a cutover.
+If the controller's mode names a cluster that is not the one your users have been working on, for example after it lost its state file and started in the default initial mode, do not switch with a cutover.
 A cutover is refused while a cluster sleeps or a node does not record, also with `force`, because users would land on a cluster that lacks their changes. <!-- R-CAP-11 -->
-Instead, decide which cluster holds the current state of your users, and restart the proxy on it:
+Instead, decide which cluster holds the current state of your users:
 
-1. Stop the proxy, and remove its [state file](#the-state-file), or start a new proxy on a new state directory.
-2. Start the proxy with `switchyard.initial-mode` set to `BLUE` or `GREEN`, the cluster that holds the current state, and check the status page.
-3. Continue as after a [crash of the proxy](#after-a-proxy-restart): the restart loses the queue, so clone again or resync the users who changed since.
+1. Stop the controller safely, and check or fence every established proxy so none can keep serving stale routing; a controller without its state file may not know all of them.
+2. Remove the controller's [state file](#the-state-file), or use a new state directory, and start one controller with `switchyard.initial-mode` set to `BLUE` or `GREEN`, the cluster that holds the current state.
+3. Reconnect or start the proxies, check their applied state in the status, and continue as after a [controller restart](#after-a-controller-restart): the restart loses the queue, so clone again or resync the users who changed since.
 
 ### A full state volume
 
-When the proxy cannot write its [state file](#the-state-file), for example because the volume is full, routing keeps working in the current mode, and the proxy keeps delivering batches.
+When the controller cannot write its [state file](#the-state-file), for example because the volume is full, routing keeps working in the current mode, and the controller keeps delivering batches.
 It refuses every cutover and capture change with `503` and the cause, and logs `Cutover to … failed, the previous mode … stays` or `Capture change to … failed, the previous state stays`.
 Free space on the volume, or make the directory writable again, and request the change again.
 
@@ -1406,7 +1415,7 @@ After a direct send that got no answer, a node waits until the other cluster can
 The status shows each cluster's pending entries, dead letters and the age of the oldest entry under `targets.<cluster>.capture.outbox`, and the cluster's verdict is `ATTENTION` with `OUTBOX_PENDING` while it has pending entries, and `PROBLEM` with `OUTBOX_DEAD_LETTERS` while it has dead letters.
 The [metrics](#metrics) and the [alerts](#the-alerts) show the same.
 A pending entry is only delayed: it is sent once its destination is ready.
-The proxy refuses a switch with `OUTBOX_NOT_EMPTY` while either outbox holds an entry, see [Cutover](#cutover); an entry that arises during a drain does not hold the closing step.
+The controller refuses a switch with `OUTBOX_NOT_EMPTY` while either outbox holds an entry, see [Cutover](#cutover); an entry that arises during a drain does not hold the closing step.
 
 A sign-out of all of a user's sessions that waits in the outbox can reach the other cluster after the user signed in again there, and then also ends the user's new sessions, so the user signs in again. <!-- L-46 -->
 It happens rarely: on the other cluster, when the race guard's lock was not taken in time, and on the cluster that made the sign-out, while the proxy drains.
@@ -1439,9 +1448,9 @@ Each requeue and removal is logged at `INFO` with the number of entries, and the
 
 When a change did not reach the other cluster, the on-call SRE resyncs it from the active cluster, which sends the current state of the users and sessions it names.
 
-After each Keycloak transaction that changed users or sessions, the extension sends the changes to the proxy, or on the [direct route](#the-route-of-replication) to the other cluster, and waits up to the dispatch timeout.
-Outside a switch the proxy answers once it has queued the batch and delivers it in the background, so the dispatch timeout covers only the way to the proxy, and a slow or busy cluster costs no change.
-While a switch drains, in its closing step and in its entry step, the proxy delivers a batch before it answers, up to the forward timeout, then answers `queued` and goes on delivering.
+After each Keycloak transaction that changed users or sessions, the extension sends the changes to the controller, or on the [direct route](#the-route-of-replication) to the other cluster, and waits up to the dispatch timeout.
+Outside a switch the controller answers once it has queued the batch and delivers it in the background, so the dispatch timeout covers only the way to the controller, and a slow or busy cluster costs no change.
+While a switch drains, in its closing step and in its entry step, the controller delivers a batch before it answers, up to the forward timeout, then answers `queued` and goes on delivering.
 In normal operation the status can therefore show a few pending batches for a moment.
 <!-- R-DLV-8 -->
 If that fails, the user's request still succeeds.
@@ -1454,18 +1463,18 @@ WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Dispa
 
 On Keycloak 26.7 and later, a node that can write the change neither to the other cluster nor to the outbox, for example because the database refused the entry, logs the same body at `WARN` with `Could not write batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…] to the outbox: …; to resync, send {…}`.
 
-On Keycloak 26.6, the extension logs the `Dispatch failed` line also when the proxy rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
-The proxy then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
+On Keycloak 26.6, the extension logs the `Dispatch failed` line also when the controller rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
+The controller then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
 A full queue usually means the other cluster has not been ready for a long time; resync once its queue drains.
 
-The proxy retries a batch whose delivery fails with an error or a status other than `204` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
+The controller retries a batch whose delivery fails with an error or a status other than `204` and `422`, with growing waits, and holds back the later batches of the same users and sessions.
 When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches` among the latest 100, and logs the body to resync:
 
 ```text
 WARN  [org.keycloak.switchyard.proxy.queue.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
-On Keycloak 26.7 and later, the proxy also asks the cluster that sent the batch to write outbox entries for its users and sessions, whose nodes then send their current state, so the batch heals without you once that outbox is empty; the proxy logs `Gave up asking cluster BLUE for outbox entries after PT5M with …: realm …; to resync, send {…}` when that request keeps failing.
+On Keycloak 26.7 and later, the controller also asks the cluster that sent the batch to write outbox entries for its users and sessions, whose nodes then send their current state, so the batch heals without you once that outbox is empty; the controller logs `Gave up asking cluster BLUE for outbox entries after PT5M with …: realm …; to resync, send {…}` when that request keeps failing.
 Otherwise, resync it once the cluster applies batches again; the later batches of the same users then proceed, and a switch in its closing step no longer waits for the batch.
 
 The body names users, sessions, revoked tokens and stored events by ID only, without credentials or other personal data, for example `{"users":["1b2c…"],"sessions":[],"revokedTokens":[{"id":"9a7d…","expiresAt":1794778570466}],"events":[{"id":"4e5f…","time":1794778510466}]}`; admin events are listed as `adminEvents` in the same form.
@@ -1477,7 +1486,7 @@ The other cluster stores an event that it already has only once.
 The line names single-use records only by the hash of their key and their expiry time, as `SINGLE_USE_PUT <hash> expires <time>` or `SINGLE_USE_REMOVE <hash>`, because a key can be a bearer secret.
 A resync cannot send them; <!-- L-17 --> they are short-lived, and a user whose device authorization or pushed request was lost starts it again.
 
-A proxy shutdown logs no such line for the batches it discards; it logs one line per cluster with their counts, see [After a proxy restart](#after-a-proxy-restart).
+A controller shutdown logs no such line for the batches it discards; it logs one line per cluster with their counts, see [After a controller restart](#after-a-controller-restart).
 
 On Keycloak 26.6, the [race guard](#the-race-guard) logs a line in the same form for a batch it sent without the lock; resync it as well.
 
@@ -1516,7 +1525,7 @@ The extension answers `202` with the resync's `outcome`: `applied` on the other 
 A resync sends the current state, so it heals lost changes but would overwrite a newer change on the other cluster.
 It also makes the other cluster's sessions match: a user's resync sends all the user's sessions and removes the user's other sessions there, and a session's resync removes the client sessions that this cluster no longer has.
 This heals a lost sign-out and a lost consent revocation as well.
-That is why the proxy accepts it only in a steady mode and only from the active cluster, where the other cluster cannot have a newer change.
+That is why the controller accepts it only in a steady mode and only from the active cluster, where the other cluster cannot have a newer change.
 After a switch, the resync from the log of the previous cluster no longer applies: check those users on the now active cluster, correct them there if needed, and the correction replicates as usual.
 
 A `WARN` line that starts with `Capture failed in realm` means the extension could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
@@ -1704,7 +1713,7 @@ Stored events are replicated to the other cluster's event store, see [Stored eve
 
 ## Metrics
 
-The extension and the proxy expose metrics in the Prometheus format: what each node captures, also what it would capture while Switchyard sleeps, and the proxy's queue, delivery, replication lag, hold and freeze.
+The extension, controller and public proxies expose metrics in the Prometheus format: what each node captures, also what it would capture while Switchyard sleeps; the controller's queue, delivery and replication lag; and each proxy's holds and freeze.
 The [reference](reference.md#metrics) lists every metric with its type, tags and meaning.
 The folder `examples/metrics/` of the distribution holds a Grafana dashboard, example alerts and the Prometheus configuration that the [developer sandbox](sandbox.md) uses.
 
@@ -1720,9 +1729,9 @@ bin/kc.sh start --optimized --http-metrics-histograms-enabled=true
 Keycloak serves its metrics and the extension's on the management port, `:9000/metrics`.
 Without `--metrics-enabled=true`, the extension counts nothing and takes no time for its metrics.
 
-The proxy always serves its metrics on its management port, `:9000/q/metrics`, without the shared secret and with the port's TLS settings, next to the status page.
-They hold no secret and no ID, but tell the mode, the queues, the names of the rules that refused writes and the keys of unknown writes, which name the paths of extensions, so keep the port on the internal network, as for [the status page](#the-status-page).
-Besides Switchyard's, the proxy serves the JVM's metrics, such as the heap, the garbage collection and the uptime, and no metrics per request path.
+The controller and each public proxy always serve their metrics on their management ports, `:9000/q/metrics`, without the shared secret and with each port's TLS settings.
+They hold no secret and no ID, but can reveal the mode, queues, names of rules that refused writes and keys of unknown writes, which name the paths of extensions, so keep the ports on the internal network.
+Each role also serves the JVM's metrics, such as the heap, the garbage collection and the uptime, and no metrics per request path.
 
 ### Scrape the controller, the proxies and the nodes
 
@@ -1792,7 +1801,7 @@ Once Switchyard records, `sum(rate(switchyard_capture_batch_bytes_sum{cluster="B
 Import [`examples/metrics/grafana/switchyard.json`](../examples/metrics/grafana/switchyard.json) into Grafana; it has two variables:
 
 - **Data source**: the Prometheus that scrapes the nodes and the proxy.
-- **Target cluster**: the cluster the proxy delivers to, `GREEN` for an upgrade from `BLUE`; the panels of the queue, the delivery and the replication lag show the queue for this cluster, the panels of the capture show the other cluster's nodes, and the panel of the applies shows this cluster's nodes.
+- **Target cluster**: the cluster the controller delivers to, `GREEN` for an upgrade from `BLUE`; the panels of the queue, the delivery and the replication lag show the queue for this cluster, the panels of the capture show the other cluster's nodes, and the panel of the applies shows this cluster's nodes.
   Switch it to `BLUE` for a rollback.
 
 The annotation **Draining** shades the time series while the proxy drains, so you see whether a peak in the lag, the held requests or the queue falls into a switch.
@@ -1825,12 +1834,12 @@ Read the row with these three caveats:
 | Alert | Severity | Means | What to do |
 |---|---|---|---|
 | `SwitchyardOldestBatchTooOld` | `page` | Changes for a cluster have waited for more than a minute. | Check that the target cluster is ready and applies, and the status for failed batches. |
-| `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the proxy rejects batches. | Bring the target cluster back; a higher limit needs a restart of the proxy, which loses the queue, so size it before the upgrade. |
+| `SwitchyardQueueNearLimit` | `page` | A queue is over 80% of its limit, `switchyard.queue.max-size`, or `switchyard.queue.memory-size` for a queue that cannot spill; when it is full, the controller rejects batches. | Bring the target cluster back; a higher limit needs a restart of the controller, which loses the queue, so size it before the upgrade. |
 | `SwitchyardBatchRejected` | `page` | A full queue rejected batches, so the clusters differ. | Free the queue as above, then [resync](#failed-dispatches-and-resync) from the nodes' logs. |
 | `SwitchyardDeliveryFailed` | `page` | The proxy gave up on a batch, so the clusters differ. | Find the batch in the status and the proxy's log, its reason in the target's log, and resync. |
-| `SwitchyardSpillBatchLost` | `page` | The proxy could not read a record of a spill, so it lost batches and the cluster needs a new clone. | Read the proxy's log for the record, check the disk of the spill directory, then clone the cluster again. |
+| `SwitchyardSpillBatchLost` | `page` | The controller could not read a record of a spill, so it lost batches and the cluster needs a new clone. | Read the controller's log for the record, check the disk of the spill directory, then clone the cluster again. |
 | `SwitchyardParkedResyncFailed` | `page` | A resync of the parked keys of a cluster failed, so snapshots that it wrote may be stale on the other cluster. | Check the proxy's log and the cluster's readiness, then resync the users and sessions by hand. |
-| `SwitchyardParkedKeyLost` | `page` | The proxy could not keep the key of a snapshot that a cluster wrote while it was behind its spill. | Check the disk of the spill directory and the proxy's log, then resync the users and sessions it names. |
+| `SwitchyardParkedKeyLost` | `page` | The controller could not keep the key of a snapshot that a cluster wrote while it was behind its spill. | Check the disk of the spill directory and the controller's log, then resync the users and sessions it names. |
 | `SwitchyardOutboxDeadLetter` | `page` | A cluster's outbox holds a dead letter, a change that it gave up sending, so the clusters differ and a cutover is refused. The alert uses the maximum of the cluster's nodes and has no delay. | List the entries with the [outbox calls](reference.md#for-operators-1), find the reason in the Keycloak log, then requeue or remove them. |
 | `SwitchyardOutboxPendingTooOld` | `warning` | The oldest pending entry in a cluster's outbox has waited more than a minute for 5 minutes, so its destination does not accept changes. | Check that the proxy, or the other cluster on the direct route, is ready, and the nodes' log for failed sends. |
 | `SwitchyardSendTimeouts` | `warning` | More than 1% of a cluster's sends to the proxy time out, and those changes wait for a resync. | Check the proxy's load and the network; the extension's `dispatch-timeout` sets the limit. |
@@ -1838,19 +1847,19 @@ Read the row with these three caveats:
 | `SwitchyardDrainingTooLong` | `warning` | The proxy has drained for 15 minutes. | Check the status for the pending and in-flight batches and the target's readiness, or [finish the switch](#while-draining). |
 | `SwitchyardDeliverySaturated` | `warning` | All delivery slots are busy and the queue grows. | Check how fast the target applies, or raise `switchyard.delivery.concurrency`. |
 | `SwitchyardClusterNotReady` | `warning` | A cluster that the mode needs is not ready. | Check its nodes and the readiness probe. |
-| `SwitchyardItemsBehindSpill` | `warning` | A cluster wrote while the proxy still held its changes in a spill. | Look for a workflow or a client that calls that cluster directly while the other cluster is served. |
-| `SwitchyardUserDeleteBehindSpill` | `warning` | The proxy forwarded the deletion of a user that a cluster behind its spill sent; it cannot be undone. | Find the user in the proxy's log, and the workflow or client that deleted it. |
+| `SwitchyardItemsBehindSpill` | `warning` | A cluster wrote while the controller still held its changes in a spill. | Look for a workflow or a client that calls that cluster directly while the other cluster is served. |
+| `SwitchyardUserDeleteBehindSpill` | `warning` | The controller forwarded the deletion of a user that a cluster behind its spill sent; it cannot be undone. | Find the user in the controller's log, and the workflow or client that deleted it. |
 | `SwitchyardSpillWriteSlow` | `warning` | A write to a spill took more than 150 ms, which shows a disk that stalls or too little room for the cache in the proxy's memory limit. | Check the disk and the memory limit of the proxy. |
 | `SwitchyardProxiesWithoutContact` | `warning` | The controller has lost contact with a known public proxy for 5 minutes; that does not mean the proxy is gone, and a switch waits for it, also with `force`. | Restore the proxy's connection, or first make sure it cannot serve or resume serving, for example by powering off or isolating its node, and only then [report it as fenced](#a-proxy-that-lost-contact). |
 | `SwitchyardProxyIsolated` | `warning` | A public proxy has lost the controller for 2 minutes and serves with its last applied state. | Check the controller and the network between them. |
-| `SwitchyardControllerRestarted` | `info` | The controller restarted in the last 5 minutes, which loses the queue. | See [After a proxy restart](#after-a-proxy-restart). |
+| `SwitchyardControllerRestarted` | `info` | The controller restarted in the last 5 minutes, which loses the queue. | See [After a controller restart](#after-a-controller-restart). |
 | `SwitchyardProxyRestarted` | `info` | A public proxy restarted in the last 5 minutes; it has no replication queue to lose, but requests in flight at the restart may have failed. | Check that it serves again once it has applied the controller's state. |
 | `SwitchyardMixedVersionsInCluster` | `info` | The nodes of a cluster have run different extension versions for 30 minutes. | Finish the rolling update, or find the node that did not restart. |
 | `SwitchyardWritesRefused` | `info` | The freeze refused writes. | Expected during a switch; otherwise find who sends them, see [What callers see](#what-callers-see). |
 
 ## Tracing
 
-With OpenTelemetry tracing enabled in Keycloak and in the proxy, one trace follows each batch from the Keycloak request that changed a user or session, through the proxy's queue, to the apply on the other cluster, and shows the latency each hop adds.
+With OpenTelemetry tracing enabled in Keycloak and in the controller, one trace follows each batch from the Keycloak request that changed a user or session, through the controller's queue, to the apply on the other cluster, and shows the latency each hop adds.
 Tracing is off by default.
 
 Enable it in Keycloak on both clusters; `--tracing-enabled` is a build option, so build with it or don't start with `--optimized`:
@@ -1900,15 +1909,14 @@ Delivery and switching:
 
 - One user's changes are applied on the other cluster one at a time, in order, so a user that changes very often, or a slow target, makes that user's batches wait in the queue and arrive later. <!-- L-1 -->
   The total throughput is bounded by the [concurrent deliveries](reference.md#options-of-the-proxy) per target.
-  Outside a switch, the proxy answers the extension once a batch is queued; while a switch drains, a batch that exceeds the forward timeout queues up and is delivered later, so the other cluster shows the change later.
-- The proxy runs as a single instance and keeps its queue in memory and its [spill](#memory-and-disk), so it is a single point of failure for public traffic during the migration window. <!-- L-4 -->
-  A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes, in memory and in the spill files, which the proxy deletes when it starts.
-  With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the clusters send their changes to each other without the proxy, so a restart with an empty queue, planned or not, loses no change; users still get no answer until the proxy runs again, and a drain sends every change through the proxy.
+  Outside a switch, the controller answers the extension once a batch is queued; while a switch drains, a batch that exceeds the forward timeout queues up and is delivered later, so the other cluster shows the change later.
+- The controller keeps its queue in memory and its [spill](#memory-and-disk), so its restart loses queued changes, even when public proxies keep serving. <!-- L-4 -->
+  A restart keeps the mode in the [state file](#the-state-file), and starts in the configured initial mode only without one, but loses the queued changes, in memory and in the spill files, which the controller deletes when it starts.
+  With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, the clusters send their changes to each other without the controller, so a restart with an empty queue, planned or not, loses no change; a drain sends every change through the controller.
   A graceful stop logs per cluster the number of its lost batches, in memory, in delivery and spilled, their `seqId` range and the time the oldest was queued; a crash or a forced kill does not, so a sign-out or a revocation in a lost batch does not hold on the other cluster, and no log line names it.
-  While `BLUE` is active, restore the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the crash, see [After a proxy restart](#after-a-proxy-restart).
-  Several proxy instances run only while Switchyard sleeps, and you [replace the proxy](#replace-the-proxy) only then.
-- While two proxy instances run, for example during a rolling update of the proxy, each writes the whole state file, so one can drop the other's change of the mode or the capture state and its timeline entry. <!-- L-33 -->
-  Update the proxy only while Switchyard sleeps, and change neither the mode nor the capture state during the update.
+  While `BLUE` is active, restore the guarantee by stopping `GREEN`, cloning `BLUE`'s database again and starting `GREEN` on the new clone; while `GREEN` is active, Keycloak cannot downgrade a database, so resync the users who changed since the crash, see [After a controller restart](#after-a-controller-restart).
+- If two controllers run against the same state file, each writes the whole file, so one can drop the other's timeline entry. <!-- L-33 -->
+  Normal Kubernetes replacement uses `Recreate`, but before forcing a replacement after a partition or forced deletion, make sure the old controller cannot run or write the state volume.
 - A Keycloak node that dies between a transaction's commit and the dispatch of its batch loses that batch without a log line, so the other cluster misses the change until you resync the users it touched, see [A Keycloak node that dies](#a-keycloak-node-that-dies). <!-- L-31 -->
   A dispatch that fails or times out leaves [outbox](#the-outbox) entries on Keycloak 26.7 and later, which the cluster's nodes send later, and is logged with the users and sessions to resync on Keycloak 26.6; a crash leaves neither behind.
   Where you cannot tell which users the node touched, restart the migration: while `BLUE` is active, stop `GREEN`, clone `BLUE`'s database again and start `GREEN` on the new clone.
@@ -1916,7 +1924,7 @@ Delivery and switching:
   Waiting one capture refresh interval before cloning covers a missed notification, not a longer outage, so clone a cluster's database only while all its nodes are healthy.
 - One shared secret guards all Switchyard endpoints in both directions: the extension's deliveries, the applies on the other cluster, also the direct calls between the clusters, the capture state, the status, the cutover and the purge. <!-- L-15 -->
   The [encryption key](#the-encryption-key) keeps a holder of the secret alone from reading or forging changes, but whoever holds the secret can post a recorded change again, switch the traffic, put Switchyard to sleep and purge a queue.
-  Changing the secret needs a restart of the proxy and of every Keycloak node.
+  Changing the secret needs a restart of the controller, every proxy and every Keycloak node.
 - While draining, a device poll or a CIBA poll is [held](#the-hold) until the change it depends on reaches the new cluster, but only for the hold timeout. <!-- R-PRX-64, R-PRX-65 -->
   When the hold times out during a long backlog, a poll that comes before the approval, or before the user session of an approved device code, gets `authorization_pending`, and the next poll succeeds.
   A poll that comes before the record of the device authorization or the CIBA request itself gets `invalid_grant`, which ends the flow for the client, and the user starts the flow again.
@@ -1928,8 +1936,8 @@ Delivery and switching:
   If this matters in your deployment, tell us in an [issue](https://github.com/ahus1/switchyard-for-keycloak/issues) how often both clusters change the same user during a drain and what a disagreement costs you, so we can judge how far to go to prevent it.
 
 - While the proxy drains, a change that a node fails to send to the proxy waits in the [outbox](#the-outbox), and the [hold](#the-hold) does not know of it until the outbox has sent it, so a request on the new cluster can miss that change until then. <!-- L-45 -->
-  The status shows the cluster's pending entries, and the switch completes only after both outboxes are empty, so the change arrives before it.
-  A send to the proxy fails during a drain only when the proxy is overloaded or unreachable, which also stops the users' requests.
+  The status shows the cluster's pending entries; an entry that arises during the drain does not delay the switch, and a later switch is refused until the entry is sent or removed.
+  A send to the controller can fail during a drain if it is overloaded or unreachable, even while public proxies keep serving.
 - On Keycloak 26.6, which has no outbox table, a change that a node fails to send directly to the other cluster is only logged with the users and sessions to resync, where the proxy route's queue would have kept it until the other cluster could take it. <!-- L-47 -->
   Keep the proxy route while a cluster runs 26.6, or resync the users in the `WARN` lines after the other cluster was down, see [The route of replication](#the-route-of-replication).
 - A change that waits in the outbox becomes a dead letter only after it failed for `outbox-max-retry-time` while its destination was ready, and that time starts again whenever a node finds the destination not ready. <!-- L-49 -->
@@ -1962,7 +1970,7 @@ Users:
 - After a switch between different Keycloak versions, an Admin Console or Account Console that is open in a browser can show an error, because the other version's console loads different files, and it may not accept the tokens that the open page holds; for example, a security fix in Keycloak may make the admin API refuse the open page's tokens. <!-- L-30 -->
   This is one example of such differences between Keycloak versions, not a complete list.
   The administrator or user reloads the page, stays logged in and gets new tokens; applications are not affected.
-- After a forced cutover, a batch that the proxy delivers to the new cluster after the switch can overwrite a change that this cluster made to the same user since, see [Force a cutover](#force-a-cutover). <!-- L-32 -->
+- After a forced cutover, a batch that the controller delivers to the new cluster after the switch can overwrite a change that this cluster made to the same user since, see [Force a cutover](#force-a-cutover). <!-- L-32 -->
   The forced cutover logs the users and sessions of the pending batches, and the status keeps them, so you can purge the queue and resync them instead.
 - User-managed access (UMA) is not replicated: the resources that users own, the permissions with which they share them, the permission requests they receive and the user-managed policies stay on the cluster where they were made. <!-- L-26 -->
   A share revoked on one cluster would still hold on the other, and a resource, share or request made on one cluster would be missing on the other, so the proxy refuses these writes while Switchyard records, see [The freeze](#the-freeze).
