@@ -105,6 +105,11 @@ Capabilities: [State and status](../../capabilities/state-and-status.md), [Write
 Capabilities: [Routing and cutover](../../capabilities/routing-and-cutover.md), [Queue and delivery](../../capabilities/queue-and-delivery.md).
 
 - **R-PRX-132** WHILE a drain or its closing step is active, WHEN a public request names keys covered by the hold, THE proxy SHALL ask the controller whether a batch for those keys is still on its way to the request's target, and SHALL wait for the answer within the hold timeout.
+  IF an extracted key exceeds 4 KiB in UTF-8, THE proxy SHALL omit that key, continue the hold for the remaining keys, and log a warning without the key or token.
+  IF the serialized hold call exceeds 1 MiB in UTF-8, THE proxy SHALL forward the request without waiting for the hold and log a warning without keys or tokens.
+  EACH warning SHALL identify the scenario and its consequence, measured size and limit, target cluster, request method and endpoint category, and trace ID when available, without logging keys or tokens.
+  It SHALL include a sanitized path when the endpoint is recognized, replacing request-supplied path segments with placeholders and omitting the query and fragment; otherwise it SHALL omit the path.
+  The warning for an oversized key SHALL also name its source, such as a cookie, token parameter, bearer token or path.
 - **R-PRX-133** WHILE the mode is steady, THE proxy SHALL NOT call the controller for the hold, whether replication uses the proxy or direct route.
   Why: the current hold applies during the drain and closing step, not during steady routing.
 - **R-PRX-134** WHEN a hold call times out, THE proxy SHALL forward the request, as the existing hold does.
@@ -204,6 +209,7 @@ References to a replication route named `proxy` remain the name of that route, w
   The return ends drain protections immediately and retains the acknowledgement barrier of `R-PRX-140`.
 - **R-PRX-19** (restated) WHILE the proxy's applied mode is draining or in its closing step, WHEN a public request names a user or a session that a batch still queued for the request's target cluster also names, THE proxy SHALL consult the controller and hold the request until no such batch is queued or the hold timeout `switchyard.hold.timeout`, 2 seconds by default, expires, and then forward it (`C-5`).
   WHEN the controller is known unreachable, the proxy bypasses the hold as `R-PRX-135` specifies.
+  Oversized keys and hold calls follow `R-PRX-132`.
   The hold orders a request after batches queued before it; simultaneous changes to the same user or session can still diverge until another change or resync (`L-37`).
 - **R-PRX-42** (restated) WHEN a cutover enters the draining mode, THE controller SHALL end the drain through the closing step once the drain time has passed, `switchyard.drain.time`, 60 seconds by default.
   A request MAY name its own drain time, such as `"drain": "300s"`, and a new request for the same target during the drain or its closing step SHALL move the deadline to its own drain time from now, so `"drain": "0s"` ends the drain at once.

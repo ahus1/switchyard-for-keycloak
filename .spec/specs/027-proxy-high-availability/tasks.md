@@ -17,7 +17,7 @@ Operator-visible changes update the next release notes in the same commit, and t
 
 ## Handover
 
-The spec, plan, task list and T-329 requirement revision are accepted.
+The spec, plan, task list, T-329 requirement revision and hold revision are accepted.
 The earlier decisions in `CA-28` are folded into the constitution.
 T-330 persists controller coordination state in format 3 and reads earlier formats.
 T-331 orders membership and confirmed fencing behind the state seam.
@@ -72,9 +72,11 @@ The phase ends with the existing default verify still green.
   Prerequisites: T-332.
 
 - [ ] **T-335 Holds can run through the controller.**
-  Extract the controller's authenticated, bounded, event-driven hold and a proxy-side asynchronous caller, retaining the existing request key extraction, timeout, cancellation and limit.
+  Extract the controller's authenticated, bounded, event-driven hold and a proxy-side asynchronous caller, retaining request key extraction, timeout and cancellation as revised in the plan.
+  Enforce the per-target concurrency limit on the proxy, forward and count overflow without a probe, and apply the key and serialized-call byte limits with safe, actionable warnings.
+  Prefer HTTP/2 with HTTP/1.1 fallback for TLS and cleartext, keep one poll in flight without restricting concurrent holds to a small pool, and propagate and finish hold spans on every outcome.
   Establish a bypass on controller connectivity failure, not merely on a queued-batch hold timeout; clear it only after a successful poll and application of its state.
-  Done when: `RequestHoldTest` and `ControllerHoldTest` cover keys, release, cancellation, limits, timeout, outage bypass, restart and recovery without token or key logging.
+  Done when: `RequestHoldTest`, `ControllerHoldTest` and `HttpControllerTransportTest` cover byte boundaries, multibyte and partially omitted keys, warning context and safe paths, release, cancellation, overflow counting, tracing, protocol fallback, concurrent holds and poll, timeout, outage bypass, restart and recovery without token or key logging.
   Prerequisites: T-332.
 
 - [ ] **T-336 Capture waits for the distributed freeze.**
@@ -99,6 +101,7 @@ The phase ends with the existing default verify still green.
 
 - [ ] **T-339 Each process starts in exactly one role.**
   Activate the prepared services as a single Quarkus application with mandatory `switchyard.role=proxy|controller`; register only the role's routes, workers, storage and readiness.
+  Extract the propagated hold trace context at the controller route and verify propagation through the live route.
   Move control and ingestion to the controller's internal regular listener, retain role metrics and health on management listeners, and ensure the proxy's public listener cannot expose control functions.
   Name the image's executable JAR `switchyard.jar` and the released JAR `switchyard-<version>.jar`.
   Done when: `RoleConfigTest` and `RoleRoutesTest` cover missing and invalid role, startup resources, listener ownership, body limits, authentication and public refusals; the image and release build use the new names.
