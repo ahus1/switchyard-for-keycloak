@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.keycloak.switchyard.proxy.state;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.LongSupplier;
 
 import org.keycloak.switchyard.proxy.state.ControllerState.Member;
 import org.keycloak.switchyard.proxy.state.ControllerState.MemberState;
@@ -58,10 +60,14 @@ public final class ProxyMembership {
     }
 
     /** The latest accepted status sample of a member: the version it applied when it sampled, or {@code null} when it had applied none, and its in-flight request count per target. */
-    public record Sample(long counter, Long appliedVersion, Map<String, Long> inFlight) {
+    public record Sample(long counter, Long appliedVersion, AppliedState applied, Map<String, Long> inFlight) {
 
         public Sample {
             inFlight = inFlight == null ? Map.of() : Map.copyOf(inFlight);
+        }
+
+        public Sample(long counter, Long appliedVersion, Map<String, Long> inFlight) {
+            this(counter, appliedVersion, null, inFlight);
         }
     }
 
@@ -70,10 +76,13 @@ public final class ProxyMembership {
         long lastSample;
         long applied = -1;
         Sample latest;
+        AppliedState appliedState;
+        long contactNanos;
 
-        Live(long session, long lastSample) {
+        Live(long session, long lastSample, long contactNanos) {
             this.session = session;
             this.lastSample = lastSample;
+            this.contactNanos = contactNanos;
         }
     }
 
@@ -88,12 +97,21 @@ public final class ProxyMembership {
         }
     }
 
+    /** How long a member may stay silent before it counts as having lost contact: three long polls, which covers one failed poll and its retry. */
+    public static final Duration CONTACT_TIMEOUT = ControllerProtocol.LONG_POLL.multipliedBy(3);
+
     private final StateStore store;
+    private final LongSupplier nanoTime;
     private final Map<Key, Issue> issued = new HashMap<>();
     private final Map<String, Live> live = new HashMap<>();
 
     public ProxyMembership(StateStore store) {
+        this(store, System::nanoTime);
+    }
+
+    public ProxyMembership(StateStore store, LongSupplier nanoTime) {
         this.store = Objects.requireNonNull(store);
+        this.nanoTime = Objects.requireNonNull(nanoTime);
     }
 
     /**
@@ -266,7 +284,7 @@ public final class ProxyMembership {
             long session = before.sessionHighWater() + 1;
             return new Plan(new Result(Outcome.OK, session), with(before, before.counterHighWater(), session, before.members()), () -> {
                 Live old = live.get(instanceId);
-                live.put(instanceId, new Live(session, old == null ? 0 : old.lastSample));
+                live.put(instanceId, new Live(session, old == null ? 0 : old.lastSample, nanoTime.getAsLong()));
             });
         });
     }
@@ -292,6 +310,17 @@ public final class ProxyMembership {
      */
     public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, Long appliedVersion,
             Map<String, Long> inFlight) {
+        return report(instanceId, incarnationId, session, sampleCounter, appliedVersion, null, inFlight);
+    }
+
+    /**
+     * As above, with the state of the snapshot that {@code appliedVersion} names; both are {@code null} together while nothing is applied.
+     * Without the rules' text, the text of the same hash that an earlier sample of the session carried is kept; a changed hash without text leaves the text unknown.
+     * The state is kept for the highest version of the session: a later sample that applied nothing, or a lower version, does not replace it.
+     * A higher version without its state makes the state unknown, as the kept one belongs to an older version.
+     */
+    public synchronized Result report(String instanceId, String incarnationId, long session, long sampleCounter, Long appliedVersion, AppliedState applied,
+            Map<String, Long> inFlight) {
         Objects.requireNonNull(instanceId);
         Objects.requireNonNull(incarnationId);
         ControllerState state = store.current().controller();
@@ -309,11 +338,27 @@ public final class ProxyMembership {
         if (appliedVersion != null && (appliedVersion < 0 || appliedVersion > state.desiredVersion())) {
             return new Result(Outcome.INVALID_VERSION, 0);
         }
+        if (applied != null && appliedVersion == null) {
+            return new Result(Outcome.INVALID_VERSION, 0);
+        }
         current.lastSample = sampleCounter;
+        current.contactNanos = nanoTime.getAsLong();
+        // the state belongs to the highest version accepted: a later sample with a lower version still counts for contact and in-flight counts, but must not replace it
+        long previouslyApplied = current.applied;
+        boolean newest = appliedVersion != null && appliedVersion >= previouslyApplied;
         if (appliedVersion != null) {
             current.applied = Math.max(current.applied, appliedVersion);
         }
-        current.latest = new Sample(sampleCounter, appliedVersion, inFlight);
+        if (appliedVersion != null && appliedVersion > previouslyApplied && applied == null) {
+            current.appliedState = null;
+        }
+        if (applied != null && newest) {
+            AppliedState before = current.appliedState;
+            current.appliedState = applied.rules() == null && applied.rulesHash() != null && before != null && applied.rulesHash().equals(before.rulesHash())
+                    ? new AppliedState(applied.mode(), applied.frozen(), applied.rulesHash(), before.rules())
+                    : applied;
+        }
+        current.latest = new Sample(sampleCounter, appliedVersion, applied, inFlight);
         return new Result(Outcome.OK, current.applied);
     }
 
@@ -326,6 +371,38 @@ public final class ProxyMembership {
     public synchronized Sample latestSample(String instanceId) {
         Live l = live.get(instanceId);
         return l == null ? null : l.latest;
+    }
+
+    /** The highest desired-state version that the member's current session acknowledged, or {@code null} while it acknowledged none since the session or controller process started. */
+    public synchronized Long appliedVersion(String instanceId) {
+        Live l = live.get(instanceId);
+        return l == null || l.applied < 0 ? null : l.applied;
+    }
+
+    /** What the member's applied snapshot enforces, as its latest sample of the current session reported, or {@code null} while it reported none since the session or controller process started. */
+    public synchronized AppliedState appliedState(String instanceId) {
+        Live l = live.get(instanceId);
+        return l == null ? null : l.appliedState;
+    }
+
+    /**
+     * Whether an active member has lost contact: it has no polling session in this controller process, or its last accepted report is older than {@link #CONTACT_TIMEOUT}.
+     * This is observation only: a member that lost contact may still serve, so it stays a known member until it departs or an operator fences it.
+     */
+    public synchronized boolean lostContact(String instanceId) {
+        Live l = live.get(instanceId);
+        return l == null || nanoTime.getAsLong() - l.contactNanos > CONTACT_TIMEOUT.toNanos();
+    }
+
+    /** The active members that have lost contact; closed and fenced members are safely gone and are not counted. */
+    public synchronized List<String> disconnected() {
+        List<String> lost = new ArrayList<>();
+        for (Member member : store.current().controller().members().values()) {
+            if (member.state() == MemberState.ACTIVE && lostContact(member.instanceId())) {
+                lost.add(member.instanceId());
+            }
+        }
+        return lost;
     }
 
     /** The active members that have not reported, in a current session, that they applied {@code version}; empty when a barrier on it is complete. */

@@ -27,7 +27,8 @@ T-334 prepares proxy-local admission and request counts under one snapshot.
 T-335 prepares the controller hold and proxy caller without activating split roles.
 T-336 prepares the distributed capture freeze and pending capture orchestration.
 T-337 prepares controller cutover and return coordination; T-339 activates its closing and return seams and the capture orchestration.
-Next: T-338, status and metrics for both roles.
+T-338 prepares status and metrics for both roles.
+Next: T-339, activate the roles and their prepared services.
 
 ## Phase A: complete the specification
 
@@ -94,7 +95,7 @@ The phase ends with the existing default verify still green.
   Done when: `CutoverRunTest` and `RouteHandoverTest` cover joins, delayed zero counts, isolation, return, a fenced proxy, restart and the direct route.
   Prerequisites: T-334, T-335 and T-336.
 
-- [ ] **T-338 Status and metrics represent both roles.**
+- [x] **T-338 Status and metrics represent both roles.**
   Prepare the controller's status, advice, timeline and disconnected-proxy gauge, and the proxy's applied-mode, freeze and connectivity metrics, without identity labels on the gauge.
   Show pending capture, per-proxy versions and rules hashes, unacknowledged freeze release and return, and isolation without treating a timeout as fencing.
   Done when: `StatusResponseTest`, `AdviceTest`, `ProxyMetricsTest` and `ManagementMetricsTest` cover the new views and absence of a controller queue from proxy-local metrics; the phase's full verify passes.

@@ -3,6 +3,7 @@ package org.keycloak.switchyard.proxy;
 
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.List;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.runtime.Startup;
@@ -17,6 +18,9 @@ import org.keycloak.switchyard.proxy.ingestion.InMemorySequencer;
 import org.keycloak.switchyard.proxy.queue.InMemoryEventStore;
 import org.keycloak.switchyard.proxy.queue.SpillDirectory;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
+import org.keycloak.switchyard.proxy.routing.CutoverRun;
+import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.FileStateStore;
 import org.keycloak.switchyard.proxy.state.InMemoryStateStore;
 import org.keycloak.switchyard.proxy.state.ProxyMembership;
@@ -73,5 +77,13 @@ class StateBeans {
     @Singleton
     ProxyMembership proxyMembership(StateStore store) {
         return new ProxyMembership(store);
+    }
+
+    /** The status of the known proxies; no rules distribution or capture barrier runs before the roles split (T-339), so it names none of their blockers. */
+    @Produces
+    @Singleton
+    ControllerStatus controllerStatus(StateStore store, ProxyMembership membership, CutoverRun cutover, Clock clock) {
+        return new ControllerStatus(store, membership, () -> null, List::of, List::of,
+                state -> state.closing(clock.instant()) ? cutover.coordination().proxiesWaiting(Routing.defaultCluster(state.mode()).peer()) : List.of());
     }
 }

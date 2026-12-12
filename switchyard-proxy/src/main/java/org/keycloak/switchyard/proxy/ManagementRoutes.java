@@ -73,6 +73,8 @@ import org.keycloak.switchyard.proxy.routing.CutoverCheck;
 import org.keycloak.switchyard.proxy.routing.CutoverRun;
 import org.keycloak.switchyard.proxy.routing.RequestHold;
 import org.keycloak.switchyard.proxy.routing.Routing;
+import org.keycloak.switchyard.proxy.state.ControllerState;
+import org.keycloak.switchyard.proxy.state.ControllerStatus;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
@@ -133,6 +135,9 @@ public class ManagementRoutes {
 
     @Inject
     CutoverRun cutoverRun;
+
+    @Inject
+    ControllerStatus controllerStatus;
 
     @Inject
     Vertx vertx;
@@ -294,6 +299,7 @@ public class ManagementRoutes {
 
     private void status(RoutingContext ctx) {
         var state = modes.current();
+        var controller = controllerStatus.view();
         var targets = new EnumMap<ClusterName, StatusResponse.Target>(ClusterName.class);
         for (ClusterName cluster : ClusterName.values()) {
             TargetStats stats = store.stats(cluster);
@@ -321,7 +327,8 @@ public class ManagementRoutes {
         try {
             ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                     .end(mapper.writeValueAsString(new StatusResponse(StatusResponse.SCHEMA_VERSION, proxyVersion, state.mode(), state.route(), state.capture(),
-                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last(), writes())));
+                            state.captureChangedAt(), cutoverRun.view(state, Instant.now()), cutoverRun.forcedCutover(), state.timeline(), targets, advice(state, Instant.now()), preflight.last(), writes(),
+                            controller)));
         } catch (JsonProcessingException e) {
             ctx.fail(e);
         }
@@ -350,7 +357,7 @@ public class ManagementRoutes {
             clusters.put(cluster, new Advice.ClusterInput(readiness.isReady(cluster), captures.observed(cluster), store.stats(cluster), ingestion.backlog(cluster),
                     nodeReports.summary(cluster), mismatched.contains(cluster), cutoverRun.inFlight(cluster), parkedKeyResync.running(cluster), clockOff.contains(cluster)));
         }
-        return Advice.of(state, clusters, now);
+        return Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view()));
     }
 
     /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): a fixed template, every value escaped, no version, error or control. */
@@ -456,6 +463,11 @@ public class ManagementRoutes {
             page.append("</li>\n");
         }
         page.append("</ul>\n");
+        var controller = controllerStatus.view();
+        if (controller != null) {
+            page.append("<p>Known proxies: ").append(controller.proxies().stream().filter(p -> p.state() == ControllerState.MemberState.ACTIVE).count())
+                    .append(", ").append(controller.disconnected()).append(" without contact. Names and versions are in the authenticated status JSON.</p>\n");
+        }
         preflightSection(page);
         page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Verdict</th></tr>\n");
         page.append(rows);

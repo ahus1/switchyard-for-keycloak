@@ -61,6 +61,8 @@ public enum StatusCode {
     MODE_CHANGED_CONCURRENTLY(Kind.REFUSAL),
     /** The capture state cannot change while draining. */
     CAPTURE_CHANGE_WHILE_DRAINING(Kind.REFUSAL),
+    /** A known proxy has not applied the latest freeze, release or return, so the step waits for it or is refused (R-CAP-23, R-PRX-140). */
+    PROXY_NOT_APPLIED(Kind.REFUSAL),
     /** The direct route needs both clusters ready and every node reaching the other cluster (R-PRX-110). */
     ROUTE_NOT_READY(Kind.REFUSAL),
     /** A queue still holds a batch when the bound of the switch to the direct route ended, so the route stays proxy (R-PRX-114). */
@@ -108,6 +110,10 @@ public enum StatusCode {
     FINISH_SWITCH(Kind.ADVICE),
     /** Return to the cluster that the draining switch left. */
     RETURN(Kind.ADVICE),
+    /** Cancel a recording start that waits for the proxies to apply the freeze. */
+    CANCEL_WAKE(Kind.ADVICE),
+    /** Check a known proxy that lost contact and holds back a step, and fence it outside Switchyard before reporting it as gone. */
+    CHECK_PROXY(Kind.ADVICE),
 
     /** The nodes of the clusters use different encryption key IDs. */
     KEY_ID_DIFFERS(Kind.CHECK),

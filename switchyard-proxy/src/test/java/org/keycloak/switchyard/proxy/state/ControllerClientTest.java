@@ -209,7 +209,7 @@ class ControllerClientTest {
                 Map<String, Long> counts = new java.util.HashMap<>();
                 p.body.path("inFlight").fields().forEachRemaining(e -> counts.put(e.getKey(), e.getValue().asLong()));
                 r = membership.report(instance, incarnation, p.body.path("session").asLong(), p.body.path("sampleCounter").asLong(),
-                        p.body.path("appliedVersion").isNull() ? null : Long.valueOf(p.body.path("appliedVersion").asLong()), counts);
+                        p.body.path("appliedVersion").isNull() ? null : Long.valueOf(p.body.path("appliedVersion").asLong()), AppliedState.fromJson(p.body.path("applied")), counts);
                 if (r.ok()) {
                     reply(p, 200, desired.json());
                     return;
@@ -260,7 +260,7 @@ class ControllerClientTest {
         assertEquals(2, last().body.path("inFlight").path("BLUE").asLong());
         serve(last());
         assertTrue(membership.acknowledged(1));
-        assertEquals(new ProxyMembership.Sample(2, 1L, Map.of("BLUE", 2L, "GREEN", 0L)), membership.latestSample("pod-1"));
+        assertEquals(new ProxyMembership.Sample(2, 1L, new AppliedState(Mode.BLUE, false, null, null), Map.of("BLUE", 2L, "GREEN", 0L)), membership.latestSample("pod-1"));
         assertEquals(1, maxPolls);
     }
 
@@ -396,6 +396,71 @@ class ControllerClientTest {
         assertTrue(client.holdBypassed());
         serve(last());
         assertFalse(client.holdBypassed());
+    }
+
+    @Test
+    void aPollCarriesTheAppliedSnapshotAndTheRulesTextOnlyWhileTheControllerLacksIt() {
+        publish(1);
+        desired.hash = hash(RULES_ONE);
+        desired.rules = RULES_ONE;
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        for (int i = 0; i < 3; i++) {
+            serve(last());
+        }
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        assertTrue(last().body.path("applied").isNull(), "nothing applied is sent as such, not as an empty state");
+        assertTrue(last().body.path("appliedVersion").isNull());
+        assertNull(membership.appliedState("pod-1"));
+
+        serve(last());
+        var first = last().body.path("applied");
+        assertEquals("BLUE", first.path("mode").asText());
+        assertFalse(first.path("frozen").asBoolean());
+        assertEquals(hash(RULES_ONE), first.path("rulesHash").asText());
+        assertEquals(RULES_ONE, first.path("rules").asText());
+
+        serve(last());
+        assertEquals(new AppliedState(Mode.BLUE, false, hash(RULES_ONE), RULES_ONE), membership.appliedState("pod-1"));
+        assertFalse(last().body.path("applied").has("rules"), "the controller has the text of this hash");
+        assertEquals(hash(RULES_ONE), last().body.path("applied").path("rulesHash").asText());
+
+        publish(2);
+        desired.frozen = true;
+        desired.hash = hash(RULES_FOUR);
+        desired.rules = RULES_FOUR;
+        serve(last());
+        assertTrue(last().body.path("applied").path("frozen").asBoolean());
+        assertEquals(RULES_FOUR, last().body.path("applied").path("rules").asText(), "a changed hash sends its text");
+        serve(last());
+        assertEquals(new AppliedState(Mode.BLUE, true, hash(RULES_FOUR), RULES_FOUR), membership.appliedState("pod-1"));
+    }
+
+    @Test
+    void theRulesTextOfTheLargestDocumentFitsThePollBodyLimitAfterEscapingAndALargerOneIsNeverSent() throws Exception {
+        String largest = "\u0001".repeat(ControllerProtocol.MAX_RULES_BYTES);
+        var state = new AppliedState(Mode.BLUE, true, hash(RULES_ONE), largest);
+        String body = MAPPER.createObjectNode().put("session", Long.MAX_VALUE).put("sampleCounter", Long.MAX_VALUE).put("appliedVersion", Long.MAX_VALUE)
+                .set("applied", ControllerClient.appliedNode(state, null)).toString();
+        int bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        assertTrue(bytes > 6 * ControllerProtocol.MAX_RULES_BYTES, "every byte escapes to six characters");
+        assertTrue(bytes <= ControllerProtocol.MAX_POLL_BODY_BYTES, bytes + " bytes");
+        assertEquals(state, AppliedState.fromJson(MAPPER.readTree(body).path("applied")));
+
+        var tooLarge = new AppliedState(Mode.BLUE, true, hash(RULES_ONE), "a".repeat(ControllerProtocol.MAX_RULES_BYTES + 1));
+        var sent = ControllerClient.appliedNode(tooLarge, null);
+        assertFalse(sent.has("rules"), "only the hash describes it");
+        assertEquals(hash(RULES_ONE), sent.path("rulesHash").asText());
+        var multibyte = new AppliedState(Mode.BLUE, true, hash(RULES_ONE), "\u00e4".repeat(ControllerProtocol.MAX_RULES_BYTES / 2 + 1));
+        assertFalse(ControllerClient.appliedNode(multibyte, null).has("rules"), "the limit counts UTF-8 bytes");
+
+        assertThrows(IllegalArgumentException.class, () -> AppliedState.fromJson(MAPPER.readTree(
+                MAPPER.createObjectNode().put("mode", "BLUE").put("frozen", true).put("rulesHash", "h").put("rules", "a".repeat(ControllerProtocol.MAX_RULES_BYTES + 1)).toString())));
+        assertThrows(IllegalArgumentException.class, () -> AppliedState.fromJson(MAPPER.readTree(
+                MAPPER.createObjectNode().put("mode", "BLUE").put("frozen", true).put("rulesHash", "h".repeat(129)).toString())));
+        assertEquals(ControllerProtocol.MAX_RULES_BYTES, AppliedState.fromJson(MAPPER.readTree(
+                MAPPER.createObjectNode().put("mode", "BLUE").put("frozen", true).put("rulesHash", "h").put("rules", "a".repeat(ControllerProtocol.MAX_RULES_BYTES)).toString()))
+                .rules().length());
     }
 
     @Test

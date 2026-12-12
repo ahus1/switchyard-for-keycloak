@@ -24,10 +24,16 @@ import org.keycloak.switchyard.common.ClusterName;
  */
 public class LocalAdmission {
 
-    /** The applied version and the in-flight count per target, read together; the version is {@code null} while nothing is acknowledged. */
-    public record Reading(Long appliedVersion, Map<String, Long> inFlight) {
+    /**
+     * The applied version, what that snapshot enforces and the in-flight count per target, read together; the version and the state are {@code null} while nothing is acknowledged.
+     */
+    public record Reading(Long appliedVersion, AppliedState applied, Map<String, Long> inFlight) {
         public Reading {
             inFlight = Map.copyOf(inFlight);
+        }
+
+        public Reading(Long appliedVersion, Map<String, Long> inFlight) {
+            this(appliedVersion, null, inFlight);
         }
     }
 
@@ -115,7 +121,9 @@ public class LocalAdmission {
             for (ClusterName cluster : ClusterName.values()) {
                 read.put(cluster.name(), counts.getOrDefault(cluster, 0L));
             }
-            return new Reading(nothingApplied || applied == null ? null : applied.version(), read);
+            boolean none = nothingApplied || applied == null;
+            return new Reading(none ? null : applied.version(),
+                    none ? null : new AppliedState(applied.mode(), applied.frozen(), applied.rulesHash(), applied.rules()), read);
         }
     }
 
