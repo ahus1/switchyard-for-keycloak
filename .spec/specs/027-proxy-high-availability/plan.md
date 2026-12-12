@@ -9,6 +9,7 @@ T-329 numbers the new requirements and restates affected earlier ones; the revis
 ## Spec changes
 
 The approved T-329 revision supplies complete replacement requirements for the changed ownership and behavior and assigns IDs to the new requirements.
+The approved hold-size revision bounds extracted keys and serialized calls and specifies the warning context.
 The capability files remain unchanged until the feature's last task.
 
 ## Versions and boundaries
@@ -109,10 +110,20 @@ A poll reports the closing version and counts from one snapshot.
 The controller accepts zero for closing only from a fresh sample acknowledging that closing version, and waits for every known member or a safely gone member and the existing queue checks.
 Do not treat a disconnected request as proof that its Keycloak work ended.
 
-Keep the controller's existing queue indexes and event-driven `RequestHold` waiting behind an authenticated hold endpoint accepting a target and the same bounded keys.
-The proxy extracts keys as today, limits held public requests per target, and calls the controller asynchronously within the existing hold timeout; disconnect cancels its waiter and both sides release their resources.
+Keep the controller's existing queue indexes and event-driven `RequestHold` waiting behind an authenticated hold endpoint accepting a target and bounded keys.
+The proxy extracts keys as today, preserving each key's source for warnings, limits held public requests per target, and calls the controller asynchronously within the existing hold timeout; disconnect cancels its waiter and both sides release their resources.
+Enforce the per-target concurrency limit only on the proxy; at the limit, forward and count further requests without waiting for a controller probe.
+Measure each extracted key in UTF-8 bytes and omit only those over 4096 bytes; if no keys remain, forward without a hold call.
+Serialize the call as UTF-8 JSON, and forward without calling the controller if it exceeds 1048576 bytes.
+Bound the authenticated controller's request body to 1048576 bytes while reading it, independent of listener defaults or controller configuration.
+For each skipped key or bypassed oversized call, log the context required by `R-PRX-132`, never the key or token.
+For recognized endpoints, use a fixed path template with placeholders for every request-supplied segment, never a reconstructed raw path; omit the query, fragment and unrecognized paths.
+Do not let user-controlled log fields inject log lines or grow without bounds.
 The controller answers immediately when the drain has ended.
-Do not log token contents or keys, and propagate tracing without adding identities as metric labels.
+Prefer HTTP/2 for controller calls over TLS using ALPN or cleartext using h2c when available, and fall back to HTTP/1.1.
+Allow concurrent hold calls without a small connection-pool cap; enforce one long poll in flight with the client's serialized state machine and reject stale responses with the existing counters.
+Propagate the proxy hold span's trace context to the controller without adding identities as metric labels; finish the span on every outcome, including no matching batch, refusal, failure and cancellation.
+When T-339 activates the controller route, extract the incoming trace context for controller-side work and exercise the live route's propagation.
 When a connection failure or failed poll establishes controller unreachability, bypass subsequent hold calls; a hold that merely times out waiting for a queued batch is not evidence that the controller is unreachable.
 After a successful authenticated poll, apply its state before clearing the bypass.
 
@@ -189,7 +200,8 @@ Tests named for the new protocol are to be added; existing tests retain their co
 | `R-PRX-117`, `R-PRX-118`, `R-PRX-119`, `R-PRX-120`, `R-PRX-121`, `R-PRX-122`, `R-PRX-123`, `R-PRX-141` | New `ProxyMembershipTest`, `ControllerClientTest` and `ProxyHaIT`: joins, applied-before-acknowledged snapshots, persistence, first readiness, isolation and reconnect |
 | `R-PRX-124`, `R-PRX-125`, `R-PRX-126`, `R-PRX-127`, `R-PRX-128`, `R-PRX-129`, `R-PRX-130` | New `ProxyMembershipTest` and `ProxyShutdownTest`: delay, in-flight requests and updates, authenticated fence, incarnation, reordered messages, restart and stale sessions |
 | `R-PRX-131`, `R-STA-35`, `R-STA-36`, `R-CAP-23`, `R-CAP-24` | New `ControllerClientTest` and `CaptureBarrierTest`: one poll, retry, timeout, freeze acknowledgements and release, pending and cancelled start, join and restart |
-| `R-PRX-132`, `R-PRX-133`, `R-PRX-134`, `R-PRX-135`, `R-PRX-19` | Existing `HoldTest`, `RequestHoldTest` and `FlowsIT`; new `ControllerHoldTest` and `ProxyHaIT`: bounded keys, timeout, outage bypass and recovery |
+| `R-PRX-132`, `R-PRX-133`, `R-PRX-134`, `R-PRX-135`, `R-PRX-19` | Existing `HoldTest`, `RequestHoldTest` and `FlowsIT`; new `ControllerHoldTest` and `ProxyHaIT`: UTF-8 key and serialized-call limits at and over the boundary, multibyte keys, partial omission, safe warning context and path templates, timeout, outage bypass and recovery |
+| `R-PRX-21`, `R-TRC-8` | `RequestHoldTest`, `ControllerHoldTest`, `HttpControllerTransportTest` and role-route tests: per-target overflow and counting, span completion and propagation, concurrent holds alongside one poll over HTTP/2 and HTTP/1.1 with and without TLS |
 | `R-PRX-136`, `R-PRX-137`, `R-PRX-138`, `R-PRX-139`, `R-PRX-42`, `R-PRX-44` | Existing `CutoverTest` and `DrainingIT`; new `CutoverRunTest` and `ProxyHaIT`: expiry during isolation, moved deadline, fresh closing counts, joining and queue checks |
 | `R-PRX-140`, `R-PRX-10`, `R-PRX-11`, `R-DLV-8` | Existing `CutoverTest`, `DrainingIT`, `DeliveryTest`, `InMemoryEventStoreTest`, `IngestionTest` and `RouteRoutesTest`; new `CutoverRunTest`, `RouteHandoverTest` and `ProxyHaIT`: immediate return, stale proxy warning, sleep refusal, acknowledgement or fence, and direct-route handover |
 | `R-STA-37`, `R-DOC-61` | New `ProxyHaIT` and existing `FileStateStoreTest`: restart, lost queue and absent state; documentation review checks resync and external fencing |
