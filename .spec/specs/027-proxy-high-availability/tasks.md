@@ -23,7 +23,8 @@ T-330 persists controller coordination state in format 3 and reads earlier forma
 T-331 orders membership and confirmed fencing behind the state seam.
 T-332 prepares versioned state and proxy polling without making them the live routing source.
 T-333 prepares controller rules distribution and atomic proxy snapshots without activating split roles.
-Next: T-334, proxy-local routing and request counts under one snapshot.
+T-334 prepares proxy-local admission and request counts under one snapshot.
+Next: T-335, the controller hold and proxy caller.
 
 ## Phase A: complete the specification
 
@@ -64,7 +65,7 @@ The phase ends with the existing default verify still green.
   Done when: `RulesReloadTest`, `WriteGateTest` and `ProxyRulesTest` cover propagation, a delayed acknowledgement, invalid reload, versioned atomic replacement and the existing warning reset.
   Prerequisites: T-332.
 
-- [ ] **T-334 Local routing counts requests under one snapshot.**
+- [x] **T-334 Local routing counts requests under one snapshot.**
   Extract proxy-local admission from `CutoverRun`, so the applied mode, closing state and per-target in-flight increment are read atomically and release happens once.
   Apply the remaining drain time on a monotonic countdown, including a moved deadline and a late closing update.
   Done when: `RoutingTest` and `CutoverRunTest` exercise concurrent snapshot changes, target counts, disconnects, expiry and extension of an expired countdown.

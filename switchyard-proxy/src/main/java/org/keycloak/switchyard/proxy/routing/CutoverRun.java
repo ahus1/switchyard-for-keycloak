@@ -13,7 +13,6 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -37,6 +36,7 @@ import org.keycloak.switchyard.proxy.common.StatusCode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.queue.SwitchyardEventStore;
 import org.keycloak.switchyard.proxy.queue.TargetStats;
+import org.keycloak.switchyard.proxy.state.LocalAdmission;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
 
@@ -72,37 +72,6 @@ public class CutoverRun {
         ClusterName route(StateStore.State state, boolean closing);
     }
 
-    /** A public request counted as in flight to a cluster until it is released. */
-    static final class Admission {
-        private final CutoverRun run;
-        private final ClusterName cluster;
-        private final StateStore.State state;
-        private final AtomicBoolean released = new AtomicBoolean();
-
-        private Admission(CutoverRun run, ClusterName cluster, StateStore.State state) {
-            this.run = run;
-            this.cluster = cluster;
-            this.state = state;
-        }
-
-        ClusterName cluster() {
-            return cluster;
-        }
-
-        /** The state that the request was routed under. */
-        StateStore.State state() {
-            return state;
-        }
-
-        void release() {
-            if (released.compareAndSet(false, true)) {
-                synchronized (run.routing) {
-                    run.inFlight.merge(cluster, -1L, Long::sum);
-                }
-            }
-        }
-    }
-
     @Inject
     StateStore modes;
 
@@ -120,8 +89,7 @@ public class CutoverRun {
 
     /** Serializes the changes of state, so a disk write never blocks the event loop and two changes never interleave. */
     private final Object stateChange = new Object();
-    private final Object routing = new Object();
-    private final Map<ClusterName, Long> inFlight = new EnumMap<>(ClusterName.class);
+    private final LocalAdmission local = new LocalAdmission(System::nanoTime);
     private final RateLimitedLog failures = new RateLimitedLog(LOG);
     private volatile ForcedCutover forcedCutover;
     private volatile ClusterName entering;
@@ -190,19 +158,17 @@ public class CutoverRun {
      * Routes a public request and counts it as in flight to the chosen cluster in one step, so the closing step never switches
      * while a request that it did not count is on its way to the drained-from cluster.
      */
-    Admission admit(Router router) {
-        synchronized (routing) {
-            StateStore.State state = modes.current();
-            ClusterName cluster = router.route(state, state.closing(clock.instant()));
-            inFlight.merge(cluster, 1L, Long::sum);
-            return new Admission(this, cluster, state);
-        }
+    LocalAdmission.Admission<StateStore.State> admit(Router router) {
+        return local.admit(modes::current, state -> router.route(state, state.closing(clock.instant())));
+    }
+
+    /** The local admission, which the proxy role's snapshot will share once the roles split (T-339). */
+    public LocalAdmission localAdmission() {
+        return local;
     }
 
     public long inFlight(ClusterName cluster) {
-        synchronized (routing) {
-            return inFlight.getOrDefault(cluster, 0L);
-        }
+        return local.inFlight(cluster);
     }
 
     /** The deadline of a drain that begins or is moved now. */

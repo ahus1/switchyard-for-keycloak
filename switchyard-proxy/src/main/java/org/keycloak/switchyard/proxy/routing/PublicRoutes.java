@@ -45,6 +45,7 @@ import org.keycloak.switchyard.proxy.common.KeycloakPath;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.WriteGate;
+import org.keycloak.switchyard.proxy.state.LocalAdmission;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /**
@@ -85,7 +86,7 @@ public class PublicRoutes {
     private HttpClient client;
     private TrustedProxies trustedProxies = TrustedProxies.NONE;
     private volatile boolean registered;
-    private final Map<HttpServerRequest, CutoverRun.Admission> admitted = new ConcurrentHashMap<>();
+    private final Map<HttpServerRequest, LocalAdmission.Admission<StateStore.State>> admitted = new ConcurrentHashMap<>();
     private final Map<HttpServerRequest, Promise<Void>> closed = new ConcurrentHashMap<>();
 
     void register(@Observes Router router) {
@@ -141,7 +142,7 @@ public class PublicRoutes {
     }
 
     private void release(HttpServerRequest incoming) {
-        CutoverRun.Admission admission = admitted.remove(incoming);
+        LocalAdmission.Admission<StateStore.State> admission = admitted.remove(incoming);
         if (admission != null) {
             admission.release();
         }
@@ -163,7 +164,7 @@ public class PublicRoutes {
             String path = pathOf(request.getURI());
             boolean samlResponse = Routing.isSamlEndpoint(path)
                     && (hasParameter(queryOf(request.getURI()), SAML_RESPONSE) || hasParameter(form.body(), SAML_RESPONSE));
-            CutoverRun.Admission admission = cutover.admit(
+            LocalAdmission.Admission<StateStore.State> admission = cutover.admit(
                     (state, closing) -> Routing.route(state.mode(), closing, path, samlResponse, cookieMarker, form.marker()));
             HttpServerRequest incoming = request.proxiedRequest();
             admitted.put(incoming, admission);

@@ -4,6 +4,7 @@ package org.keycloak.switchyard.proxy.routing;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -40,8 +41,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.common.ClusterName;
 import org.keycloak.switchyard.proxy.common.Mode;
+import org.keycloak.switchyard.proxy.state.LocalAdmission;
+import org.keycloak.switchyard.proxy.state.ProxySnapshot;
 import org.keycloak.switchyard.proxy.state.StateStore;
 
 /** Runs the public listener against in-process Vert.x stubs on the ports of the test configuration. */
@@ -70,6 +74,9 @@ class RoutingTest {
 
     @Inject
     StateStore modes;
+
+    @Inject
+    CutoverRun cutoverRun;
 
     @TestHTTPResource
     URL publicUrl;
@@ -351,6 +358,30 @@ class RoutingTest {
     }
 
     @Test
+    void aClientThatDisconnectsReleasesItsAdmissionOnceAndALaterCompletionChangesNothing() throws Exception {
+        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        var connection = new CompletableFuture<io.vertx.core.http.HttpConnection>();
+        client.request(new RequestOptions().setHost("localhost").setPort(publicUrl.getPort()).setURI("/slow"))
+                .compose(request -> {
+                    connection.complete(request.connection());
+                    return request.send();
+                });
+        await(gate("slow-started").future().toCompletionStage().toCompletableFuture());
+        assertEquals(1, cutoverRun.inFlight(ClusterName.BLUE));
+
+        await(connection).close();
+        org.awaitility.Awaitility.await("the disconnect released the admission").atMost(java.time.Duration.ofSeconds(10))
+                .until(() -> cutoverRun.inFlight(ClusterName.BLUE) == 0);
+
+        gate("slow-release").complete();
+        assertEquals("blue", send("GET", "/", null).body());
+        org.awaitility.Awaitility.await("nothing is counted").atMost(java.time.Duration.ofSeconds(10))
+                .until(() -> cutoverRun.inFlight(ClusterName.BLUE) == 0);
+        assertEquals(0, cutoverRun.inFlight(ClusterName.BLUE));
+        assertEquals(0, cutoverRun.inFlight(ClusterName.GREEN));
+    }
+
+    @Test
     void requestInProgressFinishesOnItsOriginalUpstream() throws Exception {
         CompletableFuture<HttpResponse<String>> inFlight = CompletableFuture.supplyAsync(() -> {
             try {
@@ -455,5 +486,66 @@ class RoutingTest {
         assertFalse(body.isDone());
         gate("download-release").complete();
         assertEquals("firstsecond", await(body));
+    }
+
+    private static final long SECOND = 1_000_000_000L;
+
+    private static ProxySnapshot applied(long version, Mode mode, boolean closing, Long deadline) {
+        return new ProxySnapshot(version, "test", mode, closing, CaptureState.RECORDING, false, null, null, false, deadline);
+    }
+
+    private static LocalAdmission.Router flowRouter() {
+        return (snapshot, closing) -> Routing.route(snapshot.mode(), closing, "/realms/r/login-actions/authenticate", ClusterName.BLUE, null);
+    }
+
+    @Test
+    void theLocalCountdownEndsTheDrainWithoutTheControllerAndAnExtensionRestoresIt() {
+        AtomicLong nanos = new AtomicLong(5 * SECOND);
+        var admission = new LocalAdmission(nanos::get);
+        admission.publish(applied(1, Mode.DRAINING_TO_GREEN, false, nanos.get() + 10 * SECOND), (old, next) -> {
+        });
+
+        var draining = admission.admit(flowRouter());
+        assertEquals(ClusterName.BLUE, draining.cluster());
+
+        nanos.addAndGet(10 * SECOND);
+        var expired = admission.admit(flowRouter());
+        assertEquals(ClusterName.GREEN, expired.cluster());
+        assertEquals(1, admission.inFlight(ClusterName.BLUE));
+        assertEquals(1, admission.inFlight(ClusterName.GREEN));
+
+        admission.publish(applied(2, Mode.DRAINING_TO_GREEN, false, nanos.get() + 5 * SECOND), (old, next) -> {
+        });
+        var extended = admission.admit(flowRouter());
+        assertEquals(ClusterName.BLUE, extended.cluster());
+        assertEquals(2, extended.state().version());
+
+        nanos.addAndGet(5 * SECOND);
+        assertEquals(ClusterName.GREEN, admission.admit(flowRouter()).cluster());
+    }
+
+    @Test
+    void aLateClosingUpdateEndsTheDrainBeforeItsCountdownDoesAndAReturnLeavesIt() {
+        AtomicLong nanos = new AtomicLong(0);
+        var admission = new LocalAdmission(nanos::get);
+        admission.publish(applied(1, Mode.DRAINING_TO_GREEN, false, 60 * SECOND), (old, next) -> {
+        });
+        assertEquals(ClusterName.BLUE, admission.admit(flowRouter()).cluster());
+
+        admission.publish(applied(2, Mode.DRAINING_TO_GREEN, true, 60 * SECOND), (old, next) -> {
+        });
+        assertEquals(ClusterName.GREEN, admission.admit(flowRouter()).cluster());
+
+        admission.publish(applied(3, Mode.BLUE, false, null), (old, next) -> {
+        });
+        assertEquals(ClusterName.BLUE, admission.admit(flowRouter()).cluster());
+        assertFalse(admission.snapshot().closingAt(Long.MAX_VALUE));
+    }
+
+    @Test
+    void aProxyWithoutAnAppliedSnapshotAdmitsNothing() {
+        var admission = new LocalAdmission(() -> 0);
+        assertThrows(IllegalStateException.class, () -> admission.admit(flowRouter()));
+        assertEquals(0, admission.inFlight(ClusterName.BLUE) + admission.inFlight(ClusterName.GREEN));
     }
 }

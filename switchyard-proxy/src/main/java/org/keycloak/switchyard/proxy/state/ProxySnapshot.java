@@ -9,7 +9,7 @@ import org.keycloak.switchyard.proxy.common.Mode;
 
 /**
  * What a proxy applies from the controller's desired state, immutable and replaced as a whole (feature 027, R-PRX-118, plan "Desired state").
- * Later tasks make {@code WriteGate}, {@code Routing} and the request counters read one snapshot; until then nothing reads it.
+ * The split-role wiring will make {@code WriteGate} and {@code Routing} read the snapshot held by {@link LocalAdmission}.
  * The countdown is monotonic from the receipt of the update, so a wall-clock change cannot shorten or extend a drain.
  *
  * @param captureState   the desired capture state, or {@code null} while the controller has none yet (R-PRX-29, R-PRX-100), which is not {@code SLEEPING};
@@ -46,6 +46,14 @@ public record ProxySnapshot(long version, String controllerVersion, Mode mode, b
     /** The drain time left at {@code nowNanos}, zero once it ended, or {@code null} without a countdown. */
     public Duration remainingDrain(long nowNanos) {
         return drainDeadline == null ? null : Duration.ofNanos(Math.max(0, drainDeadline - nowNanos));
+    }
+
+    /**
+     * Whether the closing step runs at {@code nowNanos}: the controller said so, or the local countdown ended while draining (R-PRX-138).
+     * A later snapshot that moves the deadline replaces both, so an expired countdown can be extended.
+     */
+    public boolean closingAt(long nowNanos) {
+        return mode.draining() && (closing || drainExpired(nowNanos));
     }
 
     /** Whether a countdown exists and has ended at {@code nowNanos}. */
