@@ -137,6 +137,13 @@ class OperatingIT {
         awaitDelivered();
         ProxyNode restarted = environment.restartProxy();
         assertEquals(proxy.publicUrl(), restarted.publicUrl(), "the same host port, so the clusters' hostname still matches");
+        Await.until(TIMEOUT, "both clusters report to the restarted controller", () -> {
+            JsonNode targets = restarted.status().path("targets");
+            return java.util.stream.Stream.of("BLUE", "GREEN").allMatch(cluster -> {
+                JsonNode nodes = targets.path(cluster).path("nodes");
+                return !nodes.isEmpty() && nodes.valueStream().noneMatch(node -> node.path("silent").asBoolean());
+            });
+        });
         JsonNode status = restarted.status();
         assertEquals("GREEN", status.get("mode").asText());
         assertEquals("RECORDING", status.get("capture").asText());
