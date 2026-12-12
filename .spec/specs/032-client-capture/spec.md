@@ -89,9 +89,12 @@ The affected requirements need review before approval; this draft changes no fro
 
 ## Assumptions
 
-- **A-?** Keycloak's client provider and client models see every write to a client and its owned rows, including Keycloak's own runtime writes. Verified by: still open; [researching Keycloak's internals](../../../docs/development/keycloak-research.md).
-- **A-?** A database clone leaves the client scopes, roles and realm configuration identical on both clusters at the start, and the freeze keeps them so, so a snapshot's references resolve on the target. Verified by: still open.
-- **A-?** Admin events do not suffice, because they are optional and miss runtime writes and registration. Verified by: still open.
+- **A-?** Keycloak's client provider and client models see every write to a client and its owned rows, including Keycloak's own runtime writes.
+  Verified by: still open; [researching Keycloak's internals](../../../docs/development/keycloak-research.md).
+- **A-?** A database clone leaves the client scopes, roles and realm configuration identical on both clusters at the start, and the freeze keeps them so, so a snapshot's references resolve on the target.
+  Verified by: still open.
+- **A-?** Admin events do not suffice, because they are optional and miss runtime writes and registration.
+  Verified by: still open.
 
 ## Ideas for the plan
 
