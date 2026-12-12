@@ -142,6 +142,10 @@ Capabilities: [State and status](../../capabilities/state-and-status.md), [Obser
 - **R-PRX-143** THE controller SHALL authenticate machine-to-machine and management calls with the shared secret; the status page retains its existing access policy.
 - **R-PRX-144** EACH role's management port SHALL serve its health checks and metrics; the proxy's management port SHALL NOT serve the controller's API.
 - **R-STA-38** THE status SHALL show the state and acknowledgement of each known proxy and the hash of its installed custom rules, and SHALL identify a proxy that delays a switch or is isolated.
+- **R-STA-39** WHEN an operator requests `GET /` on the proxy's management port, THE proxy SHALL answer `200` with an HTML page identifying it as a Switchyard proxy, without requiring the shared secret.
+  The page SHALL show no Switchyard or Keycloak version, operational status or control functions.
+  The proxy SHALL send headers that forbid scripts and framing, and prevent the page from being cached.
+  This identification page is not a status endpoint; status remains on the controller (`C-11`).
 - **R-MET-33** THE controller SHALL expose a gauge counting known proxies that have lost contact, without a proxy identity label (user input).
   Losing contact does not mean the proxy is safely gone; the status identifies individual proxies.
 - **R-MET-34** WHILE the controller is unreachable, THE proxy and extension metrics SHALL remain available from their own management ports and show the proxy's last applied mode and freeze, and the extension's current capture state, send failures and outbox where supported (user input).

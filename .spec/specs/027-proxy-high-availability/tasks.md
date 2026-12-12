@@ -107,8 +107,9 @@ The phase ends with the existing default verify still green.
   Activate the prepared services as a single Quarkus application with mandatory `switchyard.role=proxy|controller`; register only the role's routes, workers, storage and readiness.
   Extract the propagated hold trace context at the controller route and verify propagation through the live route.
   Move control and ingestion to the controller's internal regular listener, retain role metrics and health on management listeners, and ensure the proxy's public listener cannot expose control functions.
+  Serve the proxy's version-free identification page on its management root without a secret, independently of controller contact (`R-STA-39`).
   Name the image's executable JAR `switchyard.jar` and the released JAR `switchyard-<version>.jar`.
-  Done when: `RoleConfigTest` and `RoleRoutesTest` cover missing and invalid role, startup resources, listener ownership, body limits, authentication and public refusals; the image and release build use the new names.
+  Done when: `RoleConfigTest` and `RoleRoutesTest` cover missing and invalid role, startup resources, listener ownership, the identification page and its headers, body limits, authentication and public refusals; the image and release build use the new names.
   Prerequisites: T-338.
 
 - [ ] **T-340 The extension sends to the controller.**
