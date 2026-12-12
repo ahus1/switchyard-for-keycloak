@@ -12,14 +12,14 @@ const seg = (a: string, b: string, fwd: boolean) => fwd ? `M${a} L${b}` : `M${b}
 </script>
 
 <template>
-  <svg class="sy-hiw" viewBox="-4 -4 808 552" role="img" aria-label="Browsers and applications reach the Switchyard proxies, which send their traffic to BLUE, the current version. The controller replays BLUE's changes on GREEN, the new version on a clone. After the switch, traffic goes to GREEN and the controller replays its changes on BLUE">
+  <svg class="sy-hiw" viewBox="-4 -4 808 552" role="img" aria-label="Browsers and applications reach the Switchyard proxies, which send their traffic to BLUE, the current version. The Switchyard controller replays BLUE's changes on GREEN, the new version on a clone. After the switch, traffic goes to GREEN and the controller replays its changes on BLUE">
     <defs>
       <marker id="sy-hiw-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="head" /></marker>
     </defs>
     <rect class="box" x="290" y="0" width="220" height="84" rx="14" /><text x="400" y="36">Browsers and</text><text x="400" y="68">applications</text>
     <line class="line" x1="400" y1="84" x2="400" y2="136" />
-    <rect class="box" x="290" y="140" width="220" height="185" rx="14" /><text class="name" x="400" y="190">Switchyard</text><text class="name" x="400" y="222">proxies</text>
-    <rect class="box" x="290" y="345" width="220" height="195" rx="14" /><text class="name" x="400" y="390">Controller</text>
+    <rect class="box" x="290" y="140" width="220" height="170" rx="14" /><text class="name" x="400" y="190">Switchyard</text><text class="name" x="400" y="222">proxies</text>
+    <rect class="box" x="290" y="330" width="220" height="210" rx="14" /><text class="name" x="400" y="365">Switchyard</text><text class="name" x="400" y="397">controller</text>
     <text class="small" x="400" y="490">replays changes</text><text class="small" x="400" y="518">on the other cluster</text>
     <path class="line" :class="{ off: green }" d="M290,270 L180,270" /><text class="lbl" x="235" y="256">traffic</text>
     <path class="line" :class="{ off: !green }" d="M510,270 L620,270" /><text class="lbl" x="565" y="256">traffic</text>
