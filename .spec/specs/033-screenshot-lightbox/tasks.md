@@ -19,7 +19,8 @@ The slide build, browser checks and both PDF modes passed using the installed de
 The slide builds and exports took 61 seconds.
 All 136 PDF pages match the baseline apart from the existing version footer and the phase of the existing animated flow line.
 Markdown, links, IDs and the lint job passed.
-Next: T-349, maintainer acceptance.
+The maintainer accepted T-349.
+Next: T-350, capability consolidation.
 
 ## Implementation and acceptance
 
@@ -31,7 +32,7 @@ Next: T-349, maintainer acceptance.
   Done when: all plan-mapped browser checks pass; `dev/ci.sh slides` builds and exports every deck in both modes; rendered PDF pages match the baseline in content and layout, apart from the existing slide-version footer; and `dev/ci.sh lint docs` passes.
   Prerequisites: this task list is accepted.
 
-- [ ] **T-349 The maintainer accepts the lightbox.**
+- [x] **T-349 The maintainer accepts the lightbox.**
   The maintainer tries the web presentation, image cycling, keyboard use and the unchanged PDFs, and approves or names a change to make before acceptance.
   Done when: the maintainer has approved the feature.
   Prerequisites: T-348.
