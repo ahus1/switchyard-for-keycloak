@@ -34,8 +34,8 @@ final class ReplicationSection {
 
     static String html(CaptureRoute chosen, Map<ClusterName, Cluster> clusters, long nowMillis) {
         var page = new StringBuilder();
-        page.append("<h2>Replication</h2>\n<p>Chosen route: <strong>").append(escape(tag(chosen))).append("</strong></p>\n");
-        page.append("<table><tr><th>Cluster</th><th>Route of its nodes</th><th>Its nodes reach the other cluster</th><th>Pending outbox entries</th>"
+        page.append("<section id=\"replication\">\n<h2>Replication</h2>\n<p>Chosen route: <strong>").append(escape(tag(chosen))).append("</strong></p>\n");
+        page.append("<div class=\"scroll\"><table><caption>Route, peers and outbox of each cluster</caption><tr><th>Cluster</th><th>Route of its nodes</th><th>Its nodes reach the other cluster</th><th>Pending outbox entries</th>"
                 + "<th>Dead letters</th><th>Oldest outbox entry</th></tr>\n");
         for (var entry : clusters.entrySet()) {
             Cluster cluster = entry.getValue();
@@ -48,12 +48,12 @@ final class ReplicationSection {
                     .append("</td><td>").append(outbox.get(2))
                     .append("</td></tr>\n");
         }
-        page.append("</table>\n");
-        page.append("<p>The outbox holds the changes that a node could not send; they are separate from the pending batches in the proxy's queue."
+        page.append("</table></div>\n");
+        page.append("<p>The outbox holds the changes that a node could not send; they are separate from the pending batches in the controller's queue."
                 + " An outbox that is unavailable has not reported yet or does not answer, and is not known to be empty;"
                 + " an outbox that is not supported belongs to a Keycloak release that keeps none.</p>\n");
         page.append("<h3>Direct send attempts observed</h3>\n");
-        page.append("<table><tr><th>Source cluster</th><th>Origin</th><th>Acknowledged</th><th>Rejected</th><th>Timeout</th><th>Failure</th><th>Totals</th></tr>\n");
+        page.append("<div class=\"scroll\"><table><caption>Direct send attempts by the nodes, as the controller accumulated them from their reports</caption><tr><th>Source cluster</th><th>Origin</th><th>Acknowledged</th><th>Rejected</th><th>Timeout</th><th>Failure</th><th>Totals</th></tr>\n");
         for (var entry : clusters.entrySet()) {
             var totals = entry.getValue().direct();
             boolean first = true;
@@ -66,9 +66,9 @@ final class ReplicationSection {
                 first = false;
             }
         }
-        page.append("</table>\n");
+        page.append("</table></div>\n");
         page.append("<p>These totals come from the reports of the nodes: they miss attempts before a node's first report and after its last one,"
-                + " retries count again, a timeout does not say whether the peer applied the batch, and the totals start again at zero when the proxy restarts.</p>\n");
+                + " retries count again, a timeout does not say whether the peer applied the batch, and the totals start again at zero when the controller restarts.</p>\n</section>\n");
         return page.toString();
     }
 
@@ -135,7 +135,7 @@ final class ReplicationSection {
         return "mixed: " + escape(String.join(", ", parts));
     }
 
-    private static List<String> outboxCells(OutboxStatus outbox, long nowMillis) {
+    static List<String> outboxCells(OutboxStatus outbox, long nowMillis) {
         OutboxSummary counts = outbox.counts();
         return switch (outbox.state()) {
             case UNSUPPORTED -> List.of("not supported", "not supported", "not supported");

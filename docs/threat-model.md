@@ -220,6 +220,8 @@ Someone with write access to the controller's state directory, or a volume left 
 ### TM-17 The status page and the metrics without credentials
 
 By default the status page on the controller's regular port needs no secret, so anyone who reaches the port learns the mode, the capture state, each cluster's readiness, pending batches and counters, the chosen replication route, the route and peer reachability of each cluster's nodes, each cluster's outbox counts and oldest entry age, the observed direct send totals, and the internal URLs of both clusters, including that an upgrade is underway.
+The overview and `?view=diagnostics` have the same access policy; moving the full tables and URLs to diagnostics is a presentation choice, not an access restriction.
+The controller serves the static logo variants at `/switchyard.svg` and `/switchyard-compact.svg` and the icon at `/favicon.svg` without credentials; they disclose no deployment state.
 The metrics at `/q/metrics` on each role's management port need no secret either; they tell the mode, the capture state, each cluster's readiness, the queues, the delivery and the lag, the versions, and the names of the rules that refused writes and the keys of unknown writes, which name the paths of extensions.
 
 - Mitigation: the page shows no secret, Keycloak or Switchyard version, error message, batch, user or node ID, node name, peer URL, outbox entry, realm or control, only counts and states, escapes every value, and sends headers that forbid scripts and framing and allow images only from the proxy itself, for its logo; <!-- R-STA-3, R-STA-5, R-STA-32 --> it is read-only, and the endpoints that change anything still need the secret. <!-- R-STA-2 -->

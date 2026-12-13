@@ -101,6 +101,7 @@
                 <directory>${project.basedir}/../docs/logo</directory>
                 <includes>
                     <include>switchyard.svg</include>
+                    <include>switchyard-compact.svg</include>
                     <include>switchyard-favicon.svg</include>
                 </includes>
                 <targetPath>META-INF/switchyard</targetPath>

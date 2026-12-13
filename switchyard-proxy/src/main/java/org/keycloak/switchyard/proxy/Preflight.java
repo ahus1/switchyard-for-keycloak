@@ -815,7 +815,7 @@ public class Preflight {
             if (facts.ready() && facts.database() == null) {
                 problems.add(problem(StatusCode.PREFLIGHT_UNREADABLE, Status.WARN, cluster,
                         "the preflight endpoint of " + cluster + " did not answer with its facts, so the checks of its database, its realms and its workflows did not run",
-                        "check the proxy's log, that the extension of " + cluster + " has the proxy's Switchyard release and that the realm master answers, then run the preflight check again"));
+                        "check the controller's log, that the extension of " + cluster + " has the proxy's Switchyard release and that the realm master answers, then run the preflight check again"));
             }
         }
         return outcome(StatusCode.PREFLIGHT_UNREADABLE, problems);
