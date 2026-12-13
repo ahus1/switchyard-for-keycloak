@@ -36,7 +36,10 @@ import javax.naming.directory.InitialDirContext;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.dockerjava.api.DockerClient;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.testcontainers.DockerClientFactory;
 
 /**
@@ -44,6 +47,8 @@ import org.testcontainers.DockerClientFactory;
  * directory user's login, the rules file and its reload, and the console commands, stop, and check that its containers and network are gone
  * and the edited rules file stays (R-SBX-9, R-SBX-12, R-SBX-16, R-SBX-17, R-SBX-22, R-SBX-23).
  */
+@Order(0)
+@Execution(ExecutionMode.CONCURRENT)
 class SandboxIT {
 
     private static final Duration STARTUP = Duration.ofMinutes(5);

@@ -11,7 +11,10 @@ Read this page before you add, change or remove a test.
 
 ## The shared environment
 
-All end-to-end test classes share one container environment, which starts once per run and takes most of the runtime, about 40 seconds.
+Most end-to-end test classes share one container environment, which starts once per run and takes most of the runtime, about 40 seconds.
+The standalone `SandboxIT` owns a separate environment and starts first, concurrently with the shared-environment tests, in a pool of two threads.
+Every other class and its methods stay sequential; do not opt a shared-environment test into concurrency, because its mode, clocks and containers are shared.
+The test nodes refresh their capture reports every second; the developer sandbox retains its 10-second interval.
 So each test:
 
 - creates its own users and sessions, and does not rely on what another test created;
@@ -27,6 +30,7 @@ The proxy's tests wait for a condition with Awaitility, `await("what").until(...
 Each of the proxy's tests sits in the package of the class it tests, and the fake cluster and the helpers for refusals sit in the root test package, which the tests of every package share.
 The proxy's `@QuarkusTest` classes share one application, so a test that starts a fake cluster as ready waits in its `@AfterAll` until the proxy no longer counts that cluster ready; otherwise the next test class delivers to it.
 Quarkus starts one application per test profile, so `@QuarkusTest` classes with the same configuration overrides share one profile, with the ports of their fake clusters aligned.
+When a test waits for counters from a public proxy in a stable mode, `StubController.nudge()` ends its pending long poll by publishing a new version with unchanged state, rather than waiting 10 seconds for the report.
 A class that shares a profile starts in the state that the class before it left, such as the mode, the queue or the versions the readiness poll read; it resets what its tests assume, or waits for the poll, and keeps a profile of its own only for a setting that no other class shares or a state it cannot reset.
 A check that the proxy or the extension can verify on its own is tested in that module and not end to end, as an end-to-end case that starts a node costs tens of seconds.
 

@@ -159,6 +159,17 @@
                 <configuration>
                     <!-- Container logs go to target/failsafe-reports/*-output.txt instead of the console. -->
                     <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                    <properties>
+                        <configurationParameters>
+                            junit.jupiter.execution.parallel.enabled = true
+                            junit.jupiter.execution.parallel.mode.default = same_thread
+                            junit.jupiter.execution.parallel.mode.classes.default = same_thread
+                            junit.jupiter.execution.parallel.config.strategy = fixed
+                            junit.jupiter.execution.parallel.config.fixed.parallelism = 2
+                            junit.jupiter.execution.parallel.config.fixed.max-pool-size = 2
+                            junit.jupiter.testclass.order.default = org.junit.jupiter.api.ClassOrderer$OrderAnnotation
+                        </configurationParameters>
+                    </properties>
                     <!-- D-50: only the profile extended runs these -->
                     <excludes>
                         <exclude>**/MultiNodeIT.java</exclude>
