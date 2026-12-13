@@ -1,0 +1,265 @@
+# 031 Recoverable recording and replication: tasks
+
+Status: accepted.
+
+Implement the accepted [plan](plan.md) for the [specification](spec.md) one task at a time in the order below.
+Each task includes its focused tests from the [verification mapping](plan.md#requirement--verification-mapping), including the full scenarios in the named test requirements.
+Use controlled clocks, barriers and test-only providers, never production fault options or timing-dependent kills.
+Run Keycloak internals work in the main loop.
+Stop and report any contradiction with the specification, plan or verified facts; do not work around a failed feasibility gate.
+
+Keep every commit buildable and existing tests green.
+T-409 installs the additive schema; T-410 verifies migrations.
+From T-411 through T-431 keep the current production paths selected, including the old `Outboxes` selection, wire emission, wake and cutover behavior.
+Build the new implementations separately and compose them in focused tests, not as branches in the live request path.
+For real Keycloak checks use a test-only provider in `switchyard-e2e-providers` to select the staged components in dedicated containers, with explicit committed fixtures for inputs not built yet.
+For controller tests construct the new components with controlled peers and exercise their HTTP boundaries.
+T-432 switches the production wiring together and removes the temporary test selector; repeat the cross-component cases with normal packaged artifacts.
+Do not expose a partially protected route, introduce an operator rollout flag or allow mixed wire versions.
+Update affected guides, release notes, slides and threat model in the same change as visible behavior or trust boundaries.
+Markdown-only tasks require `dev/ci.sh lint docs` and `java .github/scripts/CheckIds.java`.
+Before completing the last task of each phase run `./mvnw -B verify` from the root, report its runtime and raise any [budget overrun](../../../docs/development/testing.md#runtime-budget).
+After the checks pass, the coordinator ticks the box, updates the handover and commits with `031 T-n: what now holds`.
+
+## Handover
+
+The specification, plan and task list are accepted.
+Next: T-405.
+Record the evidence for each feasibility gate before proceeding.
+
+## Verification gates
+
+For T-405 through T-408 record versions, exact commands, transaction observations, pass criteria and conclusions in the plan's **Versions and feasibility** section.
+T-405 and T-406 update `A-99`'s verification in the specification separately; only the second can establish both sides.
+T-407 updates `A-102` and T-408 records the selected alternative under `D-366` in the decision log.
+Keep failed assumptions open and stop at the affected task with evidence for review.
+
+Keep multi-node, migration, controlled restart and large-database fixtures in `-Pextended`, adding explicit includes and default excludes in `switchyard-e2e/pom.xml`.
+Run the applicable extended cases at each task that uses them, not just at phase boundaries.
+For T-405 through T-407, T-409, T-410, T-416 and T-417 exercise each supported minor as the writer under test using `-Dkeycloak.blue.version` and `-Dkeycloak.green.version` from the [supported paths](../../../.github/supported-versions.json).
+Keep the transaction probes as regression tests and finish the complete gate matrix before closing T-408.
+Default `verify` includes the module tests and the shared-environment continuation case in T-432, not the dedicated restart fixtures.
+
+## Phase A: prove the design against real writers
+
+- [ ] **T-405 Identify and prove the source commit boundary.**
+  Add `WriterBoundaryIT` using `switchyard-e2e-providers` and real Keycloak 26.6.4, 26.7.5 and 26.8.3 with a shared database and a second observer node (`A-99`, `D-357`, `R-SPI-101`, `R-TST-31`).
+  Use test-only enlisted marker writes to trace ordinary, nested and deferred transactions, including the immediate error before client detach, immediate success, lock fallback, worker retries, row-only changes and bulk removals.
+  Cover the plan's user, session, offline, event, federation, revocation and single-use matrix, including `R-SPI-33` and `R-SPI-44`.
+  Done when: an independent connection after rollback or restart proves each protected marker commits exactly with its writer, the immediate event survives outer rollback independently, and a competing observer never sees premature session work even beyond grace.
+  Require a demonstrated writer hook for inserts, updates, removals and bulk writes on every minor that preserves origin, epoch and mirror suppression without relying on a thread-local close callback.
+  Prerequisites: task-list approval.
+
+- [ ] **T-406 Prove atomic target application.**
+  Extend `WriterBoundaryIT` to exercise the existing apply writers with a test receipt, including mixed batches and deferred writes, on the same matrix (`A-99`, `R-APL-1`, `R-APL-38`, `R-TST-36`).
+  Where needed, probe synchronous persistence and post-commit cache invalidation as described in the plan.
+  Done when: failure after each effect and before each commit leaves neither partial changes nor receipts, both nodes observe committed results and no apply echoes.
+  Stop for review if any effect escapes rollback; the source single-use exception does not waive target atomicity.
+  Prerequisites: T-405.
+
+- [ ] **T-407 Establish whether clone readiness has a finite safe bound.**
+  In `CloneBoundaryIT` trace effective timeouts, overrides, delayed cancellation and pre-wake writes queued for another writer on each minor (`A-102`, `R-CAP-26`, `R-CAP-31`).
+  Verify the unmodified server reports the `5m` default from Keycloak's `TransactionOptions`, distinct from the `30m` migration, import and export timeout.
+  Determine which longer overrides can affect captured writes during wake.
+  Use a short explicit Keycloak timeout for real expiry tests; T-428 covers the controller's wait.
+  Do not shorten the production wait or add five minutes to each test run.
+  Hold a write across wake and delay the writer beyond the reported timeout.
+  Done when: the recorded evidence establishes that no unprotected change can commit after the proposed wait, including on fallback paths.
+  If not, stop for a specification decision rather than adding a margin.
+  Prerequisites: T-406.
+
+- [ ] **T-408 Choose the ordering mechanism from evidence.**
+  Compare explicit predecessor links with bounded guarded re-reads for snapshot-only work using an isolated PostgreSQL prototype with synthetic attempt states, not production dispatch code (`D-366`, `R-SPI-76`, `R-DLV-26`, `R-TST-32`).
+  Race two writers, overlapping multi-owner groups, first insertions, deferred flushes, unsent sealed values, uncertain attempts, logout and deletion across restart.
+  Done when: record the write cost and lock behavior, preserve every identity and dependency, and retain explicit ordering wherever the shortcut fails.
+  Stop if neither approach avoids lock inversion, unbounded claims and failures under ordinary contention.
+  Prerequisites: T-407.
+
+## Phase B: durable records and contracts
+
+- [ ] **T-409 Install the extension-owned schema.**
+  Register the JPA provider and immutable Liquibase changesets for state, epoch guards, outbox, dispatch, receipts, cuts and the selected owner relations (`R-SPI-112`, `R-CAP-30`, `D-363`, `D-364`, `D-365`).
+  Include split membership, terminal outcomes, the six delivery indexes, stable 64-bucket assignment and unindexed versions on mutable coordination rows.
+  Done when: `SchemaIT` proves automatic creation on new and existing databases on every supported minor, including 26.6, honors `manual` and `validate`, and leaves Keycloak's own tables untouched (`R-TST-41`).
+  Prerequisites: T-408.
+
+- [ ] **T-410 Preserve durable state through upgrades.**
+  In `SchemaIT` seed representative rows directly in the prior schema fixture, then restart, upgrade only Keycloak and upgrade only the sleeping extension (`A-101`, `R-SPI-87`, `R-TST-41`, `R-DOC-68`).
+  Document schema permissions, the sleep prerequisite and manual cleanup after retirement.
+  Done when: changesets do not repeat, seeded local entries survive Keycloak upgrades, and the seeded sleeping generation and destination survive extension upgrades even if the outbox is recreated.
+  T-426 and T-437 verify the corresponding application behavior.
+  Prerequisites: T-409.
+
+- [ ] **T-411 Define the version 4 wire contracts.**
+  Add the plan's pure Java records and headers in `switchyard-common`, separating epoch, generation, original group, obligation, attempt and queue identity (`R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`).
+  Update constructor callers and fixtures together; use the strict version 4 validator only in staged paths until T-432 makes the new fields mandatory in production.
+  Done when: `WireContractTest` and `ItemCipherTest` verify round trips, epoch and obligation binding, unchanged identity on rebatching, tampering rejection and no invented protection for administrative resync (`R-TST-33`).
+  Prerequisites: T-410.
+
+- [ ] **T-412 Store and claim scheduling groups.**
+  Implement atomic immutable obligations and one dispatch row per group, ordered owner relations, due scans, short non-waiting claims, version checks and durable reservations in a new implementation alongside `JpaOutbox` (`D-358`, `D-364`, `D-365`, `R-SPI-76`, `R-SPI-77`).
+  Repeat T-408's competing claims on the actual schema and inspect PostgreSQL insert and due-scan costs with both timestamp indexes before building on them.
+  Use a second transaction to simulate the callback update until T-422 supplies the endpoint.
+  Done when: `OutboxIT` proves concurrent nodes cannot claim the same work, a busy member prevents a partial claim without stalling unrelated keys, and a stale update cannot overwrite a committed callback.
+  Prerequisites: T-411.
+
+- [ ] **T-413 Settle divergent outcomes without losing group identity.**
+  Implement split membership, terminal dispositions, requeue and targeted removal through `OutboxResource` (`R-SPI-103`, `R-SPI-113`, `R-APL-33`, `R-TST-42`).
+  Done when: partial failure survives restart, requeue preserves original IDs, stale replies cannot retire new attempts, removal is not confirmation and settlement leaves no orphan rows.
+  Prerequisites: T-412.
+
+- [ ] **T-414 Persist capture and routing decisions at the SPI.**
+  Implement conditional generation writes and fresh reads in `SWITCHYARD_STATE`, startup loading, node reports, timeout and capability evidence and epoch guards (`R-CAP-1`, `R-CAP-5`, `R-CAP-27`, `R-CAP-30`, `R-CAP-31`).
+  Done when: the SPI rejects older or conflicting decisions, accepts identical retries, retains the sleeping destination and never manufactures missing clone evidence.
+  Prerequisites: T-413.
+
+- [ ] **T-415 Isolate clones and ended cycles.**
+  Scope reads and claims to the local active epoch; delete foreign copied entries before relay, and clean ended obligations, dispatch metadata, dead letters and receipts in bounded passes even while sleeping (`R-CAP-3`, `R-CAP-28`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`).
+  Done when: `CaptureIT` and `OutboxIT` prove no copied work is sent or acknowledged, originals remain intact, late commits are cleaned and a delayed sleep cannot erase newer state (`R-TST-30`, `R-TST-35`).
+  Prerequisites: T-414.
+
+## Phase C: protected replication components
+
+- [ ] **T-416 Capture obligations inside the proven writer.**
+  Connect `CaptureContext`, row listeners and provider wrappers to the enlisted writer from phase A, using identifiers for snapshots and sealed values for non-reconstructible items (`R-SPI-8`, `R-SPI-72`, `R-SPI-84`, `R-SPI-101`, `R-SPI-108`, `R-SPI-114`).
+  Done when: `WriterBoundaryIT` repeats the probes with real obligations; local write or sealing failure rolls back protected writes, nested events stay separate, inbound apply does not echo and no plaintext leaks through rows, clones or outputs (`R-TST-31`, `R-TST-44`).
+  Prerequisites: T-415.
+
+- [ ] **T-417 Apply a delivered batch with transactional receipts.**
+  Validate the whole request, local epoch and inherited marker before effects, fence sleep, and insert missing receipt keys in stable order in `ApplyResource` (`R-APL-1`, `R-APL-36`, `R-APL-38`).
+  Implement T-406's proven `SessionWriter` path, including synchronous persistence and post-commit cache invalidation wherever required.
+  Seed committed marker and premature-clone fixtures directly until T-428; repeat `WriterBoundaryIT` with real receipts.
+  Done when: concurrent retries on two nodes, a later failing item, stale or relabelled work, sleep racing apply and a new batch ID after restart prove atomicity and duplicate suppression without skipping a distinct change (`R-TST-33`, `R-TST-36`, `R-TST-40`).
+  Prerequisites: T-416.
+
+- [ ] **T-418 Dispatch committed work under the common guard.**
+  Implement guarded snapshot reads, terminal replay, dependency checks, attempt reservations, retry fences and due transitions for live proxy and relay sends (`R-SPI-10`, `R-SPI-12`, `R-SPI-30`, `R-SPI-76`, `R-SPI-77`, `R-SPI-89`, `R-SPI-90`, `R-SPI-102`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`).
+  Repeat T-408's crash and ordering races with actual reservations and a controlled receiver; stop if the selected mechanism fails.
+  Done when: fake clocks and crash barriers distinguish missing and failed outcomes, non-default grace, prior fences, ready-time exhaustion, cancellation before I/O and independent live and relay budgets (`A-100`, `R-TST-37`).
+  Prerequisites: T-417.
+
+- [ ] **T-419 Dispatch direct work in bounded parallelism.**
+  Coalesce notifications, retain periodic recovery and run independent groups in separate guarded worker transactions (`D-362`, `R-SPI-104`, `R-SPI-118`).
+  Done when: `OutboxRelayTest` and `DirectRouteIT` demonstrate a held peer cannot block the initiating request, first attempts do not wait for grace, saturation remains bounded, freed slots refill promptly and shutdown accounts for all workers (`R-TST-49`).
+  Prerequisites: T-418.
+
+- [ ] **T-420 Fence controller admission and purge.**
+  Check epoch, admission deadline and expected incarnation atomically before sequencing or mutating chains in `Ingestion` and `InMemoryEventStore` (`R-ING-6`, `R-ING-7`, `R-ING-8`, `R-ING-9`, `R-ING-10`, `R-DLV-29`, `R-PRX-37`).
+  Done when: rejected requests consume no sequence or queue changes, timely admission survives deadline expiry, restart replaces both IDs and only successful purge replaces its target ID (`R-TST-34`, `R-TST-35`, `R-TST-37`).
+  Prerequisites: T-419.
+
+- [ ] **T-421 Carry original identity through delivery.**
+  Preserve original source, group, item and attempt through queueing, spill read-back, suppression, echo and parked resync (`R-DLV-26`, `R-DLV-27`, `R-DLV-30`, `R-PRX-84`).
+  Done when: existing chains, holds and readiness still govern delivery, a parked key prevents whole-group confirmation, and failure of its separate resync identifies only affected members (`R-TST-32`, `R-TST-36`).
+  Prerequisites: T-420.
+
+- [ ] **T-422 Commit authenticated outcomes on any source node.**
+  Add the shared-secret outcome resource and exclude it from public proxy routing (`R-APL-37`, `R-SPI-113`).
+  Done when: `OutcomeResourceTest` and `OutboxIT` cover authentication, public refusal, failed commit, callback before `queued`, duplicate delivery to another node, requeue and stale attempts (`R-TST-34`, `R-TST-42`).
+  Prerequisites: T-421.
+
+- [ ] **T-423 Bound positive and negative callback delivery.**
+  Reserve per-direction capacity before effects, group waiting outcomes and retry callbacks with backoff, not reapplication (`D-361`, `R-DLV-5`, `R-DLV-16`, `R-DLV-25`, `R-DLV-28`, `R-DLV-31`, `R-DLV-32`).
+  Done when: lost replies and a saturated source pause only its direction, spill remains usable, reserved work completes and negative outcomes block switching until recorded (`R-TST-36`, `R-TST-42`).
+  Prerequisites: T-422.
+
+- [ ] **T-424 Distinguish failed spill writes from corruption.**
+  Roll back failed writes and notify the source to retry; latch unreadable spill faults until restart and distinguish recoverable from unknown work at shutdown (`R-PRX-79`, `R-PRX-80`, `R-DLV-9`, `R-STA-37`).
+  Done when: `SpillIT` and shutdown tests prove no automatic reset, no false idle or switch, no impact on the opposite queue and actionable diagnostics (`R-TST-47`).
+  Prerequisites: T-423.
+
+- [ ] **T-425 Recover stranded queue acceptances.**
+  Exchange queue knowledge through `NodeReports`, enforce expected IDs on all controller sends and implement replacement sweeps and idle retry (`R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-SPI-117`, `R-ING-11`).
+  Done when: stale reports, late acceptances, competing nodes and replacement between ordering and admission cannot reverse order or revive settled work; every busy state suppresses idle only in its direction (`R-TST-34`, `R-TST-48`).
+  Prerequisites: T-424.
+
+## Phase D: routing and integration
+
+- [ ] **T-426 Commit decisions before publication.**
+  Stage the freeze separately, persist proposals, commit at the destination, publish confirmed generations and copy best-effort (`D-360`, `R-CAP-7`, `R-CAP-8`, `R-CAP-25`, `R-PRX-157`, `R-PRX-161`).
+  Exercise the retained pre-upgrade controller file against the staged decision writer and prepare its upgrade instructions for T-432.
+  Done when: first installation and sleeping upgrade persist the correct initial route once, failed wake restores the freeze policy, uncertainty retains it and cancellation outranks an unreachable destination's attempt (`R-TST-39`, `R-TST-41`).
+  Prerequisites: T-425.
+
+- [ ] **T-427 Recover the authoritative route.**
+  Restore settled and proposed state, reconcile fresh reports and conditionally sleep obsolete peers (`A-98`, `R-CAP-32`, `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-158`, `R-PRX-160`).
+  Done when: `ControllerStateTest` covers every `R-TST-39` crash point, equal-generation conflicts, retired peers, uncertain cancellation, expired drains and established versus new proxies without guessing.
+  Prerequisites: T-426.
+
+- [ ] **T-428 Publish clone readiness only after durable confirmation.**
+  Implement the member, view and timeout barrier in `CaptureMonitor` and `NodeReports`, conditional marker persistence and peer eligibility on both routes (`R-CAP-18`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`).
+  Explain the default five-minute wait before cloning and continued request processing in the operator checklist, using the actual reported timeout for the countdown.
+  Advance a controlled clock to just before and exactly five minutes after the last required node first confirms recording, then repeat with different node overrides.
+  Done when: controlled time covers exact boundaries, mixed membership, late joins, stale evidence, repeated reports and failed persistence; early copies cannot qualify, but a fresh pre-service rebuild can (`R-TST-30`).
+  Prerequisites: T-427.
+
+- [ ] **T-429 Take fixed source cuts.**
+  Implement snapshot membership, scoped blocker queries, bounded paging, invalidation on removal and cleanup of abandoned cuts (`D-359`, `R-SPI-93`, `R-PRX-156`, `R-PRX-159`).
+  Time representative PostgreSQL cuts with no blocker and one late blocker before integration; stop for review if materialization alone exhausts the 10 s entry budget.
+  Done when: concurrent commits neither omit earlier obligations nor extend the cut, reads fail with `503`, a lost `queued` reply does not hide another blocker and stale statistics never authorize progress (`R-TST-38`, `R-TST-43`).
+  Prerequisites: T-428.
+
+- [ ] **T-430 Fence handover and switch entry.**
+  Close direct initiation including resync, settle or fence active workers and check both source cuts plus the fixed direct handover set within the single entry deadline (`R-CAP-11`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`).
+  Done when: `CutoverTest` covers late admissions, replacement, current evidence, continuous new writes, delayed positives, unresolved negatives, force restrictions and `409` with unchanged traffic on expiry (`R-TST-43`, `R-TST-49`).
+  Prerequisites: T-429.
+
+- [ ] **T-431 Protect drain and closing.**
+  Keep synchronous capture on both sides, cut the drained-from source after proxy and in-flight waits and revalidate before completion or direct handover (`R-PRX-44`, `R-PRX-45`, `R-PRX-155`, `R-PRX-159`).
+  Done when: `CutoverTest` covers cancellation, late commits, spill faults, lost queues, continuous destination traffic, delayed callbacks and readiness changes in both directions (`R-TST-46`).
+  Prerequisites: T-430.
+
+- [ ] **T-432 Activate the coordinated protocol across all modules.**
+  Wire the tested components into production factories and routes together, remove the temporary selector, old outbox selection and legacy schema emission, and update interoperating fixtures, startup, cloning and sandbox helpers.
+  Publish the sleeping upgrade and controller-file instructions and exercise the strict validator against missing fields through production endpoints.
+  Retire legacy failure replay and log-body paths as part of activation; never emit sensitive diagnostics while awaiting T-433.
+  Keep the default `RecoveryIT` scenario in `verify`: log in, interrupt dispatch, boot the clone, lose accepted work, recover, switch, refresh the same session and roll back (`R-TST-31`).
+  Done when: the packaged extension and controller run the scenario without test-only bypasses, all supported minors require the new contract and no legacy fallback remains.
+  Prerequisites: T-431.
+
+## Phase E: operator evidence and acceptance
+
+- [ ] **T-433 Replace failure replay bodies with actionable diagnostics.**
+  Provide targeted remedies and verify withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20` and `R-RSY-11` behavior while retaining administrative and parked resync (`R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-PRX-46`, `R-PRX-114`).
+  Done when: failed and forced delivery diagnostics identify the right source entries without payloads or replay bodies, including targeted removal after handover (`R-TST-42`, `R-TST-44`).
+  Prerequisites: T-432.
+
+- [ ] **T-434 Report recovery without recounting the outbox.**
+  Implement scoped oldest-age probes, committed and confirmed rates, sample quality and matching dashboard semantics (`R-STA-41`, `R-STA-43`, `R-STA-45`, `R-MET-28`, `R-MET-29`).
+  Done when: query evidence and controlled counters distinguish all trends, absent samples, node churn and stalled confirmation without counting copies, retries or cleanup (`R-TST-38`, `R-TST-45`).
+  Prerequisites: T-433.
+
+- [ ] **T-435 Show the next safe action before diagnostic detail.**
+  Use the shared recovery predicate in status JSON, overview and linked diagnostics (`R-STA-42`, `R-STA-44`, `R-STA-46`).
+  Done when: page tests cover clone progress, unknown membership, blocking and rollback advice, stale evidence, refresh links, restricted mode and no private identifiers in HTML; a request still checks fresh evidence (`R-TST-45`).
+  Prerequisites: T-434.
+
+- [ ] **T-436 Measure recovery cost and direct throughput.**
+  Run the plan's extended PostgreSQL fixtures with millions of rows, one versus 64 buckets, independent timestamp indexes and one, two and four worker slots (`D-358`, `D-359`, `D-362`, `D-363`, `D-364`).
+  Done when: record capture and catch-up costs, login latency, pool waits, WAL, bucket fairness, dead-letter prefixes, first and last recovery times, contention and fixed-cut budgets; report any need to revisit a decision.
+  Prerequisites: T-435.
+
+- [ ] **T-437 Exercise real recovery across supported upgrade paths.**
+  Complete the plan's end-to-end cases on both routes and in both directions, including 26.6 as source and target, missing epoch, offline standby, interrupted publication, receipt replay after later changes, corruption restart and repeated switches (`R-TST-30`, `R-TST-31`, `R-TST-32`, `R-TST-33`, `R-TST-35`, `R-TST-39`, `R-TST-40`, `R-TST-46`, `R-TST-47`).
+  Repeat T-410 with application-created state and obligations, and T-417 with a real clone marker, without the staged provider selector.
+  Done when: `dev/ci.sh upgrade-paths`, `./mvnw -B verify -Pextended` and the [pinned nightly checks](../../../docs/development/testing.md#the-keycloak-nightly) pass with recorded inputs and runtimes.
+  Prerequisites: T-436.
+
+- [ ] **T-438 Rehearse the operator procedures.**
+  Walk the checklist and incident runbook as a first-time administrator and on-call SRE (`R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68`).
+  Cover automatic recovery without unnecessary intervention, fresh clones, sleep, both directions, measured sizing, permissions, cleanup, unsupported restores, dead letters, spill repair and the distinct remedies for `L-32` and `L-50`.
+  Done when: `dev/ci.sh compose kubernetes lint docs` passes in dedicated example environments, and the sandbox demonstrates recording without a standby and rebuilding without bypasses.
+  Prerequisites: T-437.
+
+- [ ] **T-439 The maintainer accepts the feature.**
+  Present the working upgrade, recovery, rollback and sizing evidence to the maintainer.
+  Turn requested changes into tasks before this one.
+  Done when: the maintainer explicitly approves the feature.
+  Prerequisites: T-438.
+
+- [ ] **T-440 Fold the accepted feature into living capabilities.**
+  Fold all added, restated and withdrawn requirements, verification and single-requirement rationale into the linked capabilities, retaining cross-feature decisions in the log.
+  Narrow `L-4` and `L-31`, retire `L-47` and verify the revised remedies for `L-32` and `L-50`.
+  Review the feature's commits against [Keeping the documents current](../../../docs/development/keeping-docs-current.md), including README, PRFAQ, release notes, Keycloak follow-ups, personas, feedback, roadmap, slides, threat model and developer guide.
+  Done when: documentation checks, phase verification and `java .github/scripts/CheckIds.java` pass, every requirement resolves and the specification, plan and tasks are accepted and frozen.
+  Prerequisites: T-439 and all other tasks.

@@ -172,6 +172,46 @@ Switchyard switches all users at once, and leaves these directions for later:
 
 The [roadmap](../.spec/roadmap.md#not-scheduled) lists these with what they would cost.
 
+**What would change with the proposed recording cycle?**
+An operator would wake only the serving cluster, wait for the status page to say it is ready to clone, then start the standby on a fresh clone.
+Users could keep working during the wait.
+If Switchyard cannot see the full cluster membership, operators would need to check that every deployed node is reporting before cloning.
+If transactions can exceed the reported Keycloak timeout, operators would also need to check that earlier writes have finished.
+To rebuild the standby before it first serves traffic, take another fresh, consistent clone of the serving database.
+Switchyard would reject a clone from an earlier cycle but could miss an older snapshot from the same cycle that lacks changes already delivered.
+Operators could switch and roll back repeatedly, but after sleep a new cycle would require a fresh clone.
+
+**Would users have to wait for the standby?**
+With the direct route, outside a switch, Keycloak would record changes locally and respond without waiting for the other cluster.
+The standby would normally follow a little behind.
+Before sending users there, Switchyard would check that it had caught up.
+During the switch, requests could still wait briefly for delivery because the next request might reach the other cluster.
+
+**How would I know whether I can roll back?**
+After a switch to GREEN, the status page would say whether you could request rollback to BLUE, what was blocking it and whether BLUE was catching up.
+Switchyard would check again when you requested rollback.
+If the destination went down during a switch, you could still cancel the drain and return to the original cluster.
+
+**What if the controller restarts during the upgrade?**
+Both clusters would automatically retry outstanding changes, even if the controller lost its queue.
+You could watch progress in both directions on the status page.
+A lost confirmation would not cause the same change to take effect twice.
+If the controller also lost its state file while recording after cloning, it would need to hear from both clusters before it could confirm which cluster should serve traffic.
+It would stay unready rather than guess which cluster should serve traffic.
+Once Switchyard was asleep on GREEN, it could recover from GREEN alone, even after you retired BLUE.
+
+If the controller could not read a queue file, operators would inspect the logs, fix the cause and restart the controller.
+No new clone would be needed for that failure alone.
+If delivery failed permanently or retries ran out, operators would fix the cause and requeue the failed changes on the source.
+
+**What would this cost?**
+On every supported Keycloak version, recording would require extra database writes and storage on both clusters, including space for changes made while the standby is being built.
+If Keycloak could not record a change locally, it would roll back the change and the request would fail.
+An unreachable controller or peer alone would not prevent the change.
+With its default settings, Keycloak would create or update the extension's tables at startup.
+Put Switchyard to sleep before upgrading Switchyard itself to avoid losing outstanding changes.
+Removing the extension would leave its tables in place for manual cleanup.
+
 **When can I download a release?**
 Now: the [releases](https://github.com/ahus1/switchyard-for-keycloak/releases) hold each version's extension and proxy, with their checksums and SBOMs ([007 spec](../.spec/specs/007-release/spec.md)).
 The pre-release [`nightly`](https://github.com/ahus1/switchyard-for-keycloak/releases/tag/nightly) holds the same files built from the latest commit on `main` that passed CI, to check whether a bug is fixed, not for production.

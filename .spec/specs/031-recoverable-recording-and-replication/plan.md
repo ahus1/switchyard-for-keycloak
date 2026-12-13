@@ -1,0 +1,521 @@
+# 031 Recoverable recording and replication: technical plan
+
+Status: accepted.
+
+This plan implements the [accepted specification](spec.md) for Switchyard for Keycloak under the [constitution](../../constitution.md).
+The source database owns outstanding work, the destination database owns receipts and the single controller owns sequencing, not durability.
+The [decision log](../../decisions.md) records the approved decisions.
+
+## Spec changes
+
+The maintainer approved asynchronous delivery on the steady direct route (`CA-36`, `R-SPI-118`).
+Do not promise transactional protection on the strength of a successful login test.
+The transaction and timeout checks below are prerequisites for proceeding with the design, not exceptions to the specification.
+If they fail, return to specification review before building the dependent paths.
+
+## Versions and feasibility
+
+Keep Java 21, the existing Maven build and Quarkus line, and one shaded extension compiled against 26.6.4.
+Exercise 26.6.4, 26.7.5 and 26.8.3 and the [configured paths](../../../.github/supported-versions.json), including the same-minor upgrade.
+Use Keycloak's provided JPA, Hibernate and Liquibase, no new runtime or external service.
+The nightly remains a compatibility check, not a supported version.
+
+### Prove the commit boundary first
+
+`A-99` is open.
+The supported source JARs show why `CaptureContext`'s existing after-completion callback cannot be the durability boundary:
+
+- On 26.6.4 `DefaultInfinispanTransactionProviderFactory` enlists after completion.
+  `PersistentSessionsChangelogBasedTransaction` can also hand changes to `PersistentSessionsWorker`, which runs a batch or individual retries in new transactions.
+- On 26.7.5 and 26.8.3 the factory also has a prepare path.
+  `DefaultInfinispanTransactionProvider.prepareStep` can leave writes for `commitDatabaseUpdates` in another transaction when it cannot lock all rows.
+  On 26.8.3 even the default main-transaction setting depends on read-committed isolation.
+- `SessionRowListener` currently observes selected Hibernate updates and `CaptureContext` holds thread-local work until close.
+  Neither an originating thread's mirror flag nor a receipt in the outer transaction proves anything about another writer's commit.
+- On all three patches `EventBuilder.send` uses `KeycloakModelUtils.runJobInTransaction` with a separate session for immediate events.
+  Errors default to immediate storage, successes to inline storage, but `storeImmediately` can override either default.
+  The inner commit proves only what that transaction wrote, not that the enclosing request or a later session writer has committed.
+
+Use a test-only provider in `switchyard-e2e-providers` and two nodes sharing a database.
+Record transaction identity, thread, prepare, actual SQL flush, completion and externally visible rows without payloads.
+Force both the normal and deferred paths, including a lock miss, worker retry, row-only changes, create, refresh, logout and offline sessions.
+Inject failure before each commit and after the outer commit but before the deferred write.
+Observe from a separate connection after restart, not from the cache.
+Include mixed user/session batches, event storage, federated storage, revocations and immediate single-use operations.
+For `R-SPI-33` pause after the immediate refresh-token reuse error commits but before Keycloak detaches the client session.
+Run the relay on the other node while paused, then exercise outer rollback, successful detach and a deferred writer separately.
+Repeat with an explicitly immediate success event.
+Verify the independently stored event survives outer rollback, no premature snapshot or false logout is dispatched, and a committed model change survives loss of the request's close callback.
+
+For source row changes, test writing through Hibernate's event session on the writer's enlisted connection, not opening a new transaction or recursively flushing.
+Carry origin and suppression through the actual writer, proving no echo, loss or double capture when the event and row listeners both run.
+For target apply, test the existing `SessionWriter` against the same matrix.
+Where it defers persistence, evaluate using the synchronous session persister in the apply transaction with post-commit cache invalidation and verify visibility on both nodes.
+Do not substitute two successful commits for atomicity.
+If no supported hook can preserve the whole delivered batch, its receipts and cache semantics, or an irreversible provider effect survives a failed apply, stop and report the affected operations and versions.
+`R-SPI-44` covers source rollback handling only; it is not a target atomicity waiver.
+
+`A-102` is a separate gate.
+Trace the effective JTA timeout, overrides, delayed cancellation and writes queued before wake through the last possible database commit on each minor.
+Hold an uncaptured write across wake and delay worker execution beyond the reported bound.
+Check that a late write either cannot commit or commits with protection before relying on the timer.
+If the configured timeout is not a bound, do not certify readiness by adding an arbitrary margin.
+Bring the evidence back for a decision on an enforceable barrier or additional operating prerequisite.
+
+## Design
+
+### Durable records in `switchyard-spi`
+
+Register a `SwitchyardJpaEntityProviderFactory` and provider through `META-INF/services/org.keycloak.connections.jpa.entityprovider.JpaEntityProviderFactory`.
+Bundle a versioned changelog in the extension, with immutable changeset IDs and explicit indexes.
+Keycloak runs provider migrations at startup under `update`; use its normal `manual` and `validate` paths unchanged.
+Keep the first migration additive, including on an existing Keycloak database.
+Preserve the controller file through a sleeping upgrade; never infer a recording cycle from the old `SERVER_CONFIG` or migrate Keycloak's `OUTBOX_ENTRY`.
+For a future destructive changeset use a simple state precondition only where portable; never drop state.
+
+| Record | Contents and access |
+|---|---|
+| `SWITCHYARD_STATE` | Singleton committed generation, destination, capture mode, active source, epoch, clone marker, drain phase, direction and absolute deadline; compare and update under row lock. Retain across sleep and upgrades. |
+| `SWITCHYARD_OUTBOX` | One immutable row per obligation: UUID primary key also used by administration, local source, epoch, realm, original group UUID and position, bucket, kind, owner references, optional sealed wire item and authenticated header, creation time. |
+| `SWITCHYARD_DISPATCH` | One mutable row per scheduling group: group UUID primary key, original group UUID, source, epoch, bucket, state, attempt UUID, route, incarnation, retry fence, due time, failure start, reason code and version. |
+| `SWITCHYARD_RECEIPT` | Unique composite key of epoch, source, realm and obligation ID only. No payload, attempt, sequence or timestamps. |
+| Auxiliary relations | Owner dependencies for sessions, users and hashed single-use keys; exceptional split membership and terminal outcomes. Remove dependent metadata with the corresponding work. |
+
+Insert the obligations and their single dispatch row atomically with the captured change (`D-364`).
+Initially the scheduling group ID is the original group ID, so no separate membership writes are needed.
+Claim, reserve, retry and record acceptance once per scheduling group without rewriting its obligations.
+If a send combines groups, reserve all affected rows in stable ID order and retain their separate identities.
+
+Only when outcomes or administrative actions diverge, lock the original dispatch row and atomically record the partition by obligation ID there.
+Keep that row as the original group's coordinator, with no due time, and create child dispatch rows for independently scheduled subsets, including separately requeueable dead letters.
+Each child names the original group and its member IDs; reconstruct it from the original positions without copying payloads.
+Record resolved or explicitly abandoned members separately from pending ones.
+Preserve matching in-flight attempts for unaffected members and invalidate stale results for requeued or removed members.
+Callbacks resolve obligation IDs through the outbox primary key and the original coordinator, not an attempt index.
+Retire the group and its scheduling metadata atomically when settled; removal is not confirmation.
+Keep counts, switch cuts and receipts per obligation, not per scheduling row.
+
+Use opaque UUIDs for identities, never node-generated ordering numbers.
+Store enum names and UTC instants consistently across supported databases.
+Replace `JpaOutbox`'s dependency on Keycloak's outbox, `Outboxes` version selection and `NoOutbox` fallback.
+Keep `Outbox`, `OutboxEntries`, `OwnerKeys` and `OutboxResource` as the boundaries for claims, grouping and authenticated administration.
+Filter every lookup, claim, blocker and sample by source and current epoch before processing.
+At startup delete foreign copied entries including dead letters and their dependent metadata before enabling relay.
+Retain the cloned routing state and marker; do not act for the other source.
+Run bounded cleanup on sleep, startup and periodically even when asleep for positively ended cycles, including late commits and receipts.
+Do not infer termination from absence of a report.
+
+### Concurrency control
+
+Map the revision of `SWITCHYARD_DISPATCH`, `SWITCHYARD_STATE` and mutable owner tails to an unindexed `@Version long version` (`D-365`).
+Keep immutable obligations and insert-only receipts unversioned; the receipt key arbitrates duplicate inserts.
+The version detects stale database updates, not stale network messages: retain attempt UUIDs and routing generations independently.
+For bulk or native mutations that bypass Hibernate, explicitly check the expected version and advance it on update.
+On a conflict roll back and re-evaluate in a fresh transaction, never repeat an HTTP send just because recording its result conflicted.
+Keep pessimistic state transition locks and use owner-tail locks only where needed for append ordering.
+
+### Outbox and dispatch indexes
+
+Start with the common load: many nodes committing changes for unrelated users in one realm and recording cycle.
+Even without any shared user, increasing `created_at` and clustered `due_at` values can concentrate inserts on the same B-tree leaf pages.
+Source, epoch, realm and initial state provide little distribution in this workload.
+
+Use these six indexes across the three delivery tables, excluding owner and coordination relations (`D-363`, `D-364`):
+
+| Access | Index columns in order |
+|---|---|
+| Outbox primary key | `obligation_id` |
+| Original batch | `group_id, position` |
+| Oldest pending | `source, epoch, bucket, created_at, obligation_id` |
+| Dispatch primary key | `group_id` |
+| Due work | `source, epoch, bucket, due_at, group_id` |
+| Receipt primary key | `epoch, source, realm, obligation_id` |
+
+Derive one of 64 buckets from the random original group UUID on insertion, following Keycloak 26.8's session expiration indexes.
+Keep the whole group together across retries; neither bucket nor timestamp determines causal order.
+Rotate the dispatcher's starting bucket across scans and stagger it across nodes.
+Seek `due_at <= now` in `(due_at, group_id)` order with bounded pages, visiting every bucket even under sustained writes.
+For backlog age take the minimum of the first pending timestamp per bucket in one database query, not one network round trip per bucket.
+Check dispatch state and split membership before selecting each bucket's oldest pending obligation, skipping dead letters and resolved siblings.
+Do not add an unbucketed timestamp index for status or administration that recreates the same write hotspot.
+Retain the oldest-entry index unless measurements justify an alternative that preserves the metric.
+Leave database-specific tuning such as PostgreSQL `fillfactor` to measurements.
+
+### Capture, ordering and dispatch
+
+`CaptureSwitch` publishes an immutable local view after reading committed state at startup, notification and refresh.
+Bind each capture to its original epoch; never retag it on completion.
+In `CaptureContext` collect the existing per-realm, first-position targets, putting the user before dependent sessions.
+Scope collection and deduplication to the actual transaction, not the request thread or realm alone.
+An immediate event can identify a model change to watch, but only its own stored event belongs to the event-store transaction unless that transaction also writes the model.
+Do not make the enclosing request's model obligations eligible from the inner callback, even if a previous version of the row is already visible.
+In particular, `CaptureContext.reuseExceeded` and `closed` illustrate the timing issue; a thread-local hint cannot replace durable capture at the actual writer.
+In the writing transaction persist identifiers for snapshots and seal terminal or non-rereadable values through `ItemCipher` before inserting.
+Use prepare for ordinary writes and the proven writer hook for later flushes.
+For a deferred session change insert its obligation **only in the transaction that writes the session row**, not in the originating request's prepare step.
+The relay cannot see that obligation until the session change commits; an absent row before then is not evidence of logout.
+Bind related user work through the session's user dependency and preserve each actual transaction's group.
+Require the hook to cover inserts and removals, including bulk operations, as well as updates.
+If the hook cannot identify the originating epoch and distinguish mirror writes, stop at `A-99`; neither delayed dispatch nor a longer grace period fixes that gap.
+Propagate failures and set rollback-only even when an event listener caller catches the exception.
+Keep immediate surviving single-use writes separate on rollback; never send rolled-back user or session work.
+Keep `CaptureContext.of`'s session-provider-first ordering (`D-62`, `A-35`): call `session.sessions()` before enlisting Switchyard's `AfterCompletion`.
+On all three supported patches `DefaultKeycloakTransactionManager` appends callbacks and iterates in registration order.
+This lets the session provider finish before Switchyard reads snapshots on the synchronous path, without polling for a row or adding a delay.
+It cannot make a write from the second callback atomic with the first, or tell a competing relay that the writer has finished.
+On the proxy route pass only committed IDs to `Dispatcher`; losing this invocation leaves the same work for `OutboxRelay`.
+In the transaction probe pause the provider before its database commit, advance beyond dispatch grace and run a competing relay, then suppress Switchyard's callback after that commit.
+Require neither a premature snapshot nor a spurious logout, and recovery without the callback.
+
+On the steady direct route the callback only signals `OutboxRelay`, without queuing one task per request or running work on the caller.
+Schedule one wake-up about 250 ms after the first signal to an idle dispatcher; later signals never push it back.
+Keep the one-second periodic scan for missed signals and process loss.
+Persist first-attempt eligibility with the obligation: direct work is due at commit, not after the 5 s grace for missing initial outcomes.
+Keep one scheduled or running scan per node on the existing single-thread relay executor, but move direct delivery off that thread (`D-362`).
+Retain first-send versus retry attribution in direct counters.
+Measure commit-to-first-attempt separately from peer latency; the scheduling target is not an end-to-end bound.
+
+#### Parallel direct delivery
+
+The dispatcher reads bounded pages of candidate IDs and owner keys, then closes its read transaction.
+It submits independent groups to a bounded worker pool, initially testing four concurrent sends per source node.
+Reserve a slot and all the group's local owner keys before submission; skip busy groups and advance the scan cursor so a busy user cannot hide unrelated work.
+Do not preclaim a backlog or queue tasks behind busy workers: excess work stays in the database.
+Each worker opens its own Keycloak sessions and transactions for the common claim and guarded send below.
+Pass no session, model, lock or transaction between threads.
+Local key tracking avoids wasted work; database claims and predecessor checks remain authoritative across nodes, including when a claim adds dependencies.
+If the expanded group conflicts, defer it rather than waiting with a worker slot.
+Release keys and capacity on submission failure and in every completion path.
+Refill freed slots promptly without another 250 ms delay or waiting for the slowest send in a round.
+Back off when a scan finds only blocked work, and recheck pending signals before going idle.
+Keep route and outage accounting on the dispatcher; worker completions carry the attempt and route they observed.
+Handover and shutdown close admission to all workers and account for every active attempt, not just the scan.
+
+#### Common dispatch path
+
+Use a common claim operation for live proxy dispatch and relay:
+
+1. Find candidate groups by indexed due scans, not a table count.
+   Treat scan results as candidates only; neither the scan nor the claim locks immutable outbox rows.
+   Keep explicit predecessor links as the correctness baseline and evaluate a simpler path for reconstructible snapshots (`D-366`).
+   In the baseline append a link for every owner, including one with a model row, in the writer transaction.
+   Scope the tail by source, epoch, realm and owner; append once per distinct owner in canonical order after the business writes.
+   Use a conditional tail update against the observed predecessor, with a unique key for first insertion.
+   Keep this metadata separate from the guarded send: a sender never holds a tail lock over HTTP.
+   Keep resolved links until dependents can traverse past them; compact resolved prefixes without severing an older unresolved dependency.
+   Prove bounded contention and no lock inversion with deferred flushes, concurrent first insertions and multi-owner writes before adopting this scheme.
+   If a dialect requires waiting on a dispatch lock or ordinary contention causes request failures, reopen the design rather than add an unbounded wait or drop an obligation.
+   Never infer commit order from timestamps, UUID sort or a database sequence.
+2. Exclude the group's own entries and resolve dependencies for every touched owner including each session's user.
+   A predecessor still outstanding blocks the batch unless accepted into the very same current queue and the send goes through it.
+   A direct send never takes that shortcut.
+   Claim eligible predecessors together in dependency order where the existing relay combines work; keep distinct obligation IDs and original group associations.
+   A timed-out lock leaves work behind rather than sending unguarded.
+3. Durably reserve a fresh attempt UUID, expected queue identity and absolute retry fence **before** network I/O.
+   Take short `PESSIMISTIC_WRITE` locks on dispatch rows in stable ID order, skipping locked candidates (`FOR UPDATE SKIP LOCKED` on PostgreSQL).
+   If any required row is missing, busy or ineligible, release the whole claim without sending a subset.
+   Commit the reservation and release dispatch locks before opening the guarded send transaction.
+   Under `Guard` take existing user, federated and session locks in canonical order and recheck ownership, predecessor state, current route, epoch, deadline and committed reservation.
+   If the check fails before any I/O, cancel the reservation transactionally without imposing a new fence; preserve any prior fence.
+   If cancellation cannot be committed or sending is uncertain, retain the conservative deadline and show when retry becomes eligible.
+   Keep only the model guard locks through snapshot read and HTTP completion.
+   Do not reclaim a reservation before both the bounded send and retry fence expire, including after administrative requeue.
+   Bound the live lock and send independently at 300 ms each and relay at 5 s by default.
+4. Re-read snapshots with `SnapshotReader`, using existing deletion and logout rules for absent entities.
+   Reuse sealed terminal items only with their original authenticated fields.
+   Set the applicable deadline to send time plus `direct-apply-window`; reserve a conservative upper bound covering the remaining preparation budget plus window and skew before sending.
+   Narrow to the actual fence on outcome if known.
+   Never let a crash before the outcome commit shorten the fence.
+
+| Observation | Transition for the matching attempt only |
+|---|---|
+| No first outcome | Unattempted direct work is due immediately. Recover missing live proxy outcomes at original creation plus grace. Respect claims and fences on either route. |
+| Rejection, send failure, timeout or spill write failure | Mark failed immediately; retain failure while retrying. Use existing backoff and do not charge time with an unavailable destination. |
+| `queued` | Record accepting incarnation and attempt. Do not retire or repeatedly enqueue while waiting. |
+| Direct success, immediate `applied` or matching positive callback | Retire a fully resolved group transactionally; preserve later writes. |
+| Permanent rejection or exhausted ready-time budget | Dead-letter only affected entries. Requeue resets budget and invalidates old attempts, not identities. |
+
+`due_at` is the only mutable indexed scheduling field, not a substitute for validating state under lock.
+Set it to creation time for new direct work, creation plus grace for live proxy recovery, the safe recovery deadline for a reservation, and the next permitted retry time for a failure.
+Set it to `NULL` for queued, dead-lettered and non-sending coordinator rows.
+Restore eligibility on requeue or recovery without bypassing an existing fence.
+An expired reservation recovers after process loss; a new claim never resets creation time.
+Persist the failed bit independently of a claim.
+Use compare-and-set on attempt, revision and prior state for replies, callbacks, operator actions and retry.
+An early callback can match a reserved attempt; a late `queued` cannot undo its result.
+Serialize refreshed queue knowledge per node and discard superseded local polls.
+Treat a mismatch response as a hint to refresh, not authority to reuse the prepared send.
+For idle retry take a bounded page of eligible queued IDs and revisions **before** sending the report, then claim only unchanged matches on a fresh positive answer.
+Rotate the scan cursor fairly; do not rescan all queued entries per poll.
+On incarnation replacement immediately start a bounded keyset sweep by dispatch primary key, filtering by source, epoch, queued state and obsolete incarnation without a dedicated incarnation index.
+Continue page by page without waiting for another report, conditionally rescheduling only unchanged matches.
+Use the same scan order with an independent rotating cursor for idle reports.
+Repeat after restart and recheck late acceptances against current queue knowledge so a row behind the cursor cannot remain stranded.
+Ordering checks treat obsolete acceptance as unresolved even before the sweep reaches it.
+Neither event constitutes confirmation.
+
+### Wire and target apply
+
+In `switchyard-common` extend `SwitchyardBatch`, `SwitchyardItem`, `AssociatedData`, `WireHeaders`, `IngestResponse`, `CaptureRecord`, `CaptureReport`, `NodeReport`, `OutboxSummary` and `ResyncRequest`.
+Add pure Java records for routing decisions, node replies and grouped outcomes.
+Advance the incompatible batch schema from 3 to 4; require a coordinated Switchyard upgrade while sleeping.
+Carry `recordingEpoch` and protected item IDs in the existing authenticated data encoding, not the mutable batch ID or item position.
+Keep the original source identity for receipt lookup when forwarding or echoing items.
+Distinguish original group, dispatch attempt and per-item ID; carry correlation through `QueuedBatch`, `SpillPayload`, parked work and callbacks.
+Administrative resync does not invent protected obligations.
+Use `Switchyard-Accept-By` and `Switchyard-Queue-Id` on controller sends only; preserve `Switchyard-Apply-By` on apply.
+Validate all mandatory fields before mutating anything.
+
+In `ApplyResource` authenticate, check deadlines, validate the entire envelope and decrypt and validate every item, including duplicates.
+Require the local active epoch and persisted marker independently on both routes; a premature clone cannot accept direct traffic.
+Fence apply against sleep with a separate fixed set of epoch guard rows.
+Each apply locks one stripe chosen by group ID, then checks the active epoch and marker under that lock through commit.
+Wake and sleep lock all stripes in order before changing epochs; ordinary routing commits do not take those locks.
+This avoids serializing every apply on the state singleton where a shared JPA lock becomes exclusive.
+Measure contention and test sleep racing a blocked apply on each supported database dialect.
+In the existing isolated apply transaction set the mirror guard, acquire the existing model locks, look up receipts and insert missing keys in stable order before effects.
+Flush uniqueness conflicts before applying, abort and retry the whole transaction on a concurrent insert within the existing deadline; never continue a failed transaction.
+Skip receipted effects, run the remaining writers in wire order, and answer only after commit.
+No split success response, no cache-only proof of commit.
+
+### Controller admission, delivery and outcomes
+
+`Ingestion` and `InMemoryEventStore` share a per-target admission boundary with purge and shutdown.
+Under it check established recording epoch, expected incarnation and admission deadline immediately before sequencing and changing any chain.
+Return the current ID on an authenticated mismatch without allocating `seqId`.
+Generate two fresh IDs at startup and replace just the purged target's ID on successful purge.
+Keep `DeliveryWorker`, `Deliverer`, `RequestHold`, readiness, per-key chains and the 200 ms forwarding budget.
+Buffer within current bounds during preparation; deliver only with fresh matching clone evidence.
+`PeerProbe` requires the same evidence for direct delivery.
+
+Track original groups by attempt with unresolved item IDs, not a sequence watermark.
+Transfer responsibility atomically from queue to delivery to outcome tracking, including spill transitions.
+Suppression by logout resolves an item; `ParkedKeyResync` retains the original association until its separate delivery settles.
+For partial failures send a negative result with failed IDs and the disposition of resolved siblings.
+Keep unresolved siblings tracked; record resolved siblings durably as non-sendable until the source group settles.
+Do not treat partial success as a positive group confirmation.
+After requeue, combine the new outcome with those dispositions; never resend successful siblings merely because a parked delivery failed.
+Purge or expiry alone never means supersession.
+
+Reserve bounded per-direction outcome slots at delivery start, not once per admitted batch.
+Keep suppression dispositions in the spillable queued group until an outcome slot is available, including for a fully suppressed group with no HTTP delivery.
+Reserve separate bounded failure capacity before starting each asynchronous spill write; release on success or transfer to the negative callback on failure.
+When those slots are exhausted pause new spill writes, retaining accepted work within the existing queue bounds.
+Charge identifiers and in-flight reservations to the respective bounds; verify the queue can spill beyond callback capacity while the source is offline.
+Pause only affected delivery when full, leaving completion of already reserved work and callback retries runnable.
+Send already waiting outcomes in bounded groups per source, realm and epoch via a new controller client and shared-secret `POST /realms/{realm}/switchyard/outcomes` on the source SPI.
+Exclude it in `ExtensionPaths`.
+Retry transport failures with backoff, never reapply just to retry a callback.
+The source commits matching outcomes before answering and treats stale or duplicate notifications as no-ops.
+Release slots only after acknowledgement or explicit invalidation on replacement.
+Pending negative outcomes block switching; delayed positives alone do not.
+Sample `NodeReports` idle from a single consistent view of this accounting, including disk, retries, resync, faults and callbacks, for that direction only.
+
+On failed spill write roll back the write and queue indexes and notify retryable failure.
+On unreadable spill latch a target fault until controller restart, stop its delivery, suppress idle, block switches and retain diagnostics even across purge.
+Keep the other direction running.
+`ShutdownReport` separates source-protected work from unknown recovery.
+Remove resync bodies and the outbox flag in failure handling, not explicit administrative or parked resync.
+
+### Wake, clone and routing decisions
+
+Extend `ControllerState`, `FileStateStore`, `CaptureOperations`, `CaptureBarrier`, `DesiredStates` and the SPI capture resource.
+Serialize transitions in the single controller; never hold an event-loop lock over a remote call.
+Persist the complete proposal and generation in the state file before issuing an authenticated compare-and-commit at the destination.
+Allocate above all known committed and attempted generations.
+An identical retry succeeds, a lower generation or equal generation with different content cannot overwrite state.
+After commit, persist settled state, publish to proxies, then copy best-effort to the other recording cluster.
+Never install an epoch or marker on a standby through a copy.
+An uncertain commit blocks publication until a fresh destination read resolves it or an operator cancels to the return cluster at a higher generation.
+Fence delayed futures by operation identity.
+
+| Transition | Commit site and order |
+|---|---|
+| First publication without a generation | Commit restored route or, only on proven first use, configured initial destination there. Repeat unchanged publication without increment. |
+| Wake | Stage only the existing restrictive proxy freeze, wait for acknowledgements, then commit recording with a fresh UUID on the serving cluster. Restore the prior freeze policy on definite abort; retain the freeze through uncertainty until the committed decision is known. |
+| Drain entry, deadline change, closing and completion | Commit on the target with direction and absolute deadline before publishing the corresponding state. |
+| Cancel | Commit above even an uncertain generation on the return cluster. Do not wait for the unavailable target. |
+| Sleep | Commit on the serving cluster, clear marker and epoch, retain destination and generation, then propagate sleep guarded by the ended epoch and decision generation. |
+
+`CaptureMonitor` and `NodeReports` track first confirmation by member and epoch, fresh membership and effective finite transaction timeouts.
+Require every expected cache cluster, agreement within each view and every known member, plus the no-view fallback wherever applicable.
+Use the later of the no-view refresh deadline and the last required first confirmation plus the maximum reported bound.
+Joining nodes extend the wait; duplicates do not.
+Recompute on orderly departure, loss of freshness or view change; never age out a required member merely to finish.
+Rebuild transient timers conservatively after restart.
+Revalidate evidence before a conditional marker write on the original active source.
+Only advise cloning after commit; a standby reads the inherited marker and can never create it.
+Keep `C-14`'s installation and consistent-clone prerequisites; the marker strengthens them and does not establish snapshot freshness.
+
+On restart generate fresh queues independently of route recovery.
+With an intact settled file restore it; resolve any recorded proposal before changing routes.
+Without the file expose freeze only, retain configured proxies' last routes and keep new proxies unready.
+Read the two databases freshly, reject equal-generation conflicts and use the highest committed decision, not the configured colour or queue.
+Before marker creation a confirmed original wake with no prior possible clone can establish preparation; a missing peer alone cannot.
+After cloning require both reports except for a fresh committed sleeping destination naming itself.
+For a new installation read the configured original source directly, not an arbitrary reachable cluster.
+Under `A-98` and `C-14`, an intact original database with no generation or marker and no contrary evidence establishes first use: the first decision there precedes any supported clone.
+Never make this inference from an empty replacement database, a stale report or an absent original source.
+A pre-031 upgrade instead requires the retained controller file to identify the serving database.
+Treat continuity of the original source database as an operating prerequisite, not something a missing generation can prove.
+Document replacement or restoration of that database, including reuse of a retired cluster name with an empty database, as unsupported recovery.
+If contrary evidence makes first use uncertain, remain unready.
+Resume a committed drain at its original deadline or closing, never a merely proposed entry.
+Send conditional sleep to a returning obsolete peer only with positive evidence of cycle termination.
+
+### Fixed switch boundaries
+
+`Cutover`, `CutoverRun`, `CutoverCheck` and `CutoverCoordination` share one recovery predicate with status.
+Keep the existing single entry owner, direct-to-controller handover, freeze, preflight and fresh node checks.
+At entry start the existing queue snapshot and synchronous forwarding, then open one fixed source cut per database in parallel.
+Serialize direct send initiation with closing the node's direct dispatch gate, including direct resync.
+Recheck the route at send initiation, not just when scheduling; a delayed worker uses the proxy route after handover.
+Before reporting the proxy route, close that gate and finish or durably fence all started direct attempts.
+Account separately for direct work committed between the entry cut and route acknowledgement, including a missed wake-up: check the fixed set of direct-origin obligations at handover, not a moving backlog of later proxy writes.
+Use the same entry deadline and delivery checks for this set, without treating deadline expiry as proof of apply.
+Reopen direct dispatch only on the coordinated return to that route.
+At closing take only the drained-from cut after proxy acknowledgements and the bounded in-flight wait.
+
+Use a source-local relational snapshot of outstanding IDs, taken by one statement into a transient `SWITCHYARD_CUT` relation keyed by cut UUID and obligation ID.
+The statement's visibility point defines the local cut; do not page across different snapshots, compare clocks or use a maximum preallocated ID.
+Include work still within grace and already queued, not just currently failed work.
+On supported isolation levels verify statement consistency; require a transaction snapshot where a statement alone is insufficient.
+Keep only IDs, never hold the snapshot transaction open across HTTP waits.
+Join the fixed set against current obligations with an indexed first-blocker query.
+For uncertain replies page candidate IDs and attempt IDs in bounded keyset order, matching against the controller's admission records for the pinned incarnation.
+An exact match joins the corresponding delivery wait even when the source missed `queued`; continue past that match to find other blockers.
+Never excuse a different attempt, negative outcome or dead letter, and do not retire an entry from this check.
+Revalidate the cut before committing, including a lost reply followed by a second, genuinely unsent blocker.
+Explicit abandonment is not success; invalidate the cut on administrative removal.
+Expire abandoned cuts and remove completed cuts in bounded chunks.
+Measure the worst case and refuse within budget rather than weakening the check.
+
+Pin the two queue IDs and epoch for the check.
+Track destination queue work at entry and retain admission-to-completion associations during the cut so that late admission of a member joins the entry wait even if it raced snapshot creation.
+Recheck negative outcomes, replacement, readiness and source answers before committing the decision.
+Never hold up the cut for later unrelated writes, positive callbacks or an exact count.
+Invalidate on replacement and repeat against the new queue without restarting the entry clock.
+`force` can skip the existing target queue delivery waits, not either source cut, handover, stale evidence, spill refusal, unresolved negative outcomes or readiness.
+Log the precise pending identifiers for a forced switch and early route handover.
+
+One monotonic 10 s entry budget covers checks and waits.
+The default 5 s grace and 1 s relay tick leave at most roughly 4 s after a full tick for other work; a 5 s relay send, skew fence, contention or longer override can exceed it.
+Do not shorten a fence or promise success: return `409` on expiry, keep serving the original route and allow a later request.
+Closing instead keeps serving the destination while blocked, rechecks the fixed source backlog and destination queue before completion or direct handover, and remains cancellable.
+
+### Operator evidence
+
+Use indexed oldest-entry and existence probes in `JpaOutbox`, not a recount on report or status refresh.
+Use per-node monotonic committed and confirmed item counters advanced after transaction success only, sampled over a common interval by `NodeReports`.
+Sum deltas across an unchanged, fresh set of node instances for each source; a gap, restart, missing member, counter reset or epoch change yields unknown until a new complete interval.
+Do not count administrative removal, cleanup, retry or queue copies.
+Distinguish sampled totals and unknown from exact values and show no confirmations separately when work remains.
+`ControllerStatus` and the page advice use fresh recovery evidence, never a trend, as the readiness predicate.
+The request repeats the checks.
+
+Keep the existing restricted page and refresh-stable overview and diagnostics URLs.
+For a first upgrade show who serves, recording, both clusters, the next action and blockers, including member progress, remaining wait and no-view caveat when relevant.
+For the on-call SRE show the trend and distinguish delay, unknown outcome and known loss; link to rates, interval and delays in diagnostics.
+Keep technical IDs in authenticated JSON and diagnostic logs only, including `forcedCutover` and source entry IDs, never bodies or captured values.
+Align `SwitchyardMetrics`, `QueueMetrics`, `FailedBatch` and the example dashboard with these semantics.
+
+## Decisions
+
+- **D-357** Use the actual database writer as the atomicity boundary.
+  A request callback alone misses deferred writes; a second transaction cannot repair a crash between commits.
+  Revisit if Keycloak exposes a uniform transactional session hook or the feasibility checks fail.
+- **D-358** Persist attempt reservations before sending and correlate outcomes by immutable obligation and mutable attempt.
+  A lock alone disappears on crash and a sequence watermark can acknowledge unrelated out-of-order work.
+  Revisit if the extra commit cannot fit the dispatch budget.
+- **D-359** Use fixed source membership cuts rather than timestamps or an empty-outbox wait.
+  Clocks and allocation order do not establish commit visibility, and continuous writes can prevent emptiness.
+  Revisit if materializing IDs exceeds the entry budget at representative scale.
+- **D-360** Separate a restrictive freeze from publishing the committed capture decision.
+  Publishing recording early would violate destination durability; waiting to freeze until after wake would admit structural changes.
+  Revisit if the proxy protocol can atomically stage and activate a decision.
+- **D-361** Track original item dispositions through queue transformations and reserve bounded callback capacity before effects.
+  A single delivery flag loses parked work and an unbounded retry list moves the outage into controller heap.
+  Revisit if backpressure stalls independent directions or completion of already accepted work.
+- **D-362** Use one dispatcher per source node with bounded parallel direct sends for independent groups.
+  Serial delivery limits throughput to one batch per round trip; unbounded fan-out can exhaust Keycloak's database connections because each send holds a guarded transaction.
+  Compare one, two and four slots under sustained writes and a slow peer, measuring backlog growth, login latency, database pool waits and actual concurrent HTTP requests across nodes.
+  Revisit the proposed limit before acceptance if the peer or connection pools constrain throughput or foreground traffic suffers.
+- **D-363** Distribute both timestamp indexes across 64 stable buckets by original group.
+  A random ID after the timestamp breaks ties but does not distribute successive timestamps across the tree.
+  Revisit the bucket count against measured insert latency and scan cost, not worker count.
+- **D-364** Separate immutable obligations from batch scheduling, splitting only when members need different outcomes.
+  Per-item updates and secondary indexes on state or incarnation multiply writes on the common path.
+  Accept bounded recovery scans instead; revisit if queue replacement or idle detection cannot recover promptly at scale.
+- **D-365** Combine optimistic versions on mutable coordination rows with short non-waiting pessimistic dispatch claims and durable attempt reservations.
+  An optimistic check after delivery is too late to exclude another sender; a dispatch lock across HTTP unnecessarily blocks callbacks.
+  Revisit if a supported dialect cannot skip busy claims or a reservation cannot cover the full send and fence.
+- **D-366** Compare explicit owner chains with guarded re-reads for outstanding snapshot-only work.
+  Under the existing guard, test claiming all eligible snapshot obligations for the same owner and reading current state once without recording a tail update on each write.
+  Preserve every obligation's identity, original group and dependencies; do not fold away receipts or infer supersession merely because a snapshot is newer.
+  Keep explicit ordering for sealed changes and mixed dependencies until proven unnecessary.
+  Reject the shortcut if it can cross an uncertain attempt, deletion, logout or user-before-session dependency, or needs an unbounded claim.
+  Decide from crash and interleaving tests plus measured write savings, not attempt order alone.
+
+## Requirement → verification mapping
+
+Names below designate existing suites to extend or new focused suites.
+Run deterministic unit cases in the owning module with injected clocks and barriers, not elapsed sleeps.
+Use real Keycloak for transaction, migration and cross-process evidence.
+
+| Requirements | Verification |
+|---|---|
+| `R-SPI-10`, `R-SPI-30`, `R-SPI-89`, `R-SPI-118`, `R-TST-49` | `OutboxRelayTest`, `DirectRouteIT`, `CutoverTest`: controlled wake timing, lost notification and multi-worker handover. Hold one apply open, observe unrelated applies in parallel up to the limit, keep dependent work ordered across nodes and refill a freed slot before the first apply returns. Verify capacity recovery on failure and shutdown with all slots occupied. |
+| `R-CAP-1`, `R-CAP-3`, `R-CAP-5`, `R-CAP-7`, `R-CAP-8`, `R-CAP-18`, `R-CAP-25`, `R-CAP-26`, `R-CAP-27`, `R-CAP-29`, `R-CAP-31`, `R-TST-30` | `CaptureMonitorTest`, `NodeReportsTest`, `CaptureIT`: mixed views, joins, exact deadlines, marker persistence, early and rebuilt clones, repeated wake and switches. |
+| `R-CAP-28`, `R-CAP-32`, `R-SPI-85`, `R-SPI-87`, `R-SPI-105`, `R-SPI-116`, `R-PRX-37`, `R-TST-35` | `CaptureIT`, `OutboxIT`, `InMemoryEventStoreTest`: clone cleanup, late writes, offline sleep, delayed commands, scoped purge and refusal. |
+| `R-SPI-84`, `R-SPI-112`, `R-CAP-30`, `R-TST-41` | `SchemaIT`: default install, existing database, restart, sleeping extension upgrade, Keycloak upgrade, state survival, initial publication, manual and validation modes. |
+| `R-SPI-8`, `R-SPI-12`, `R-SPI-72`, `R-SPI-101`, `R-SPI-102`, `R-SPI-103`, `R-SPI-104`, `R-SPI-108`, `R-TST-31` | `CaptureContextTest`, `OutboxIT`, `RecoveryIT`: transaction probes, rollback, lost dispatch, controller loss, absent standby and both directions on each minor. |
+| `R-SPI-114`, `R-TST-44` | `ItemCipherTest`, `OutboxIT`: inspect rows and clone, fail sealing, check all failure outputs and receipts. |
+| `R-WIRE-1`, `R-WIRE-12`, `R-WIRE-16`, `R-WIRE-17`, `R-WIRE-18`, `R-ING-6`, `R-ING-7`, `R-APL-1`, `R-APL-36`, `R-TST-33` | `WireContractTest`, `IngestionTest`, `ApplyResourceTest`, `DirectRouteIT`: absent, altered, old and premature epochs on both routes, replay and echo. |
+| `R-APL-38`, `R-TST-40` | `RecoveryIT`: concurrent duplicate on two nodes, missing reply, later password or logout, new ID, restart and receipt cleanup. |
+| `R-SPI-76`, `R-SPI-77`, `R-DLV-26`, `R-DLV-27`, `R-PRX-155`, `R-TST-32` | `OutboxRelayTest`, `InMemoryEventStoreTest`, `DirectRouteIT`: conflicting claims, owner dependencies, terminal items, holds, saturation and continued synchronous dispatch. |
+| `R-SPI-106`, `R-SPI-107`, `R-SPI-115`, `R-ING-8`, `R-ING-10`, `R-DLV-29`, `R-APL-37`, `R-TST-34` | `DispatcherTest`, `IngestionTest`, `OutcomeResourceTest`, `RecoveryIT`: purge during dispatch, stale reports, callback races, authentication and public exclusion. |
+| `R-ING-11`, `R-SPI-117`, `R-TST-48` | `NodeReportsTest`, `OutboxRelayTest`: all busy states, idle per direction, two competing reporters and revision races. |
+| `R-SPI-90`, `R-SPI-109`, `R-SPI-110`, `R-SPI-111`, `R-CFG-17`, `R-ING-9`, `R-TST-37` | `DispatcherTest`, `OutboxRelayTest`, `IngestionTest`: exact grace, skew, crash fence, delayed admission versus delivery and overrides. |
+| `R-DLV-25`, `R-DLV-28`, `R-DLV-30`, `R-DLV-31`, `R-PRX-84`, `R-TST-36` | `DeliveryWorkerTest`, `OutcomeBufferTest`, `RecoveryIT`: whole-batch rollback, parked siblings, suppressed items, lost replies and independent backpressure. |
+| `R-DLV-5`, `R-DLV-16`, `R-DLV-32`, `R-SPI-113`, `R-PRX-79`, `R-PRX-46`, `R-PRX-114`, `R-LOG-9`, `R-LOG-13`, `R-LOG-14`, `R-RSY-9`, `R-STA-1`, `R-TST-42` | `DeliveryWorkerTest`, `OutboxIT`, `SpillIT`: negative callback ordering, dead letters, requeue, targeted removal and safe diagnostics. Check withdrawal of `R-SPI-25`, `R-SPI-31`, `R-DLV-20`, `R-RSY-11`. |
+| `R-PRX-80`, `R-DLV-9`, `R-STA-37`, `R-TST-47` | `SpillIT`, `ShutdownReportTest`: unreadable segment, isolated fault, operator remedy, restart and recovered work. |
+| `R-PRX-28`, `R-PRX-29`, `R-PRX-100`, `R-PRX-157`, `R-PRX-158`, `R-PRX-160`, `R-PRX-161`, `R-TST-39` | `ControllerStateTest`, `RecoveryIT`: crash at proposal, commit and publication, conflicts, lost file, cancellation, proxy continuity and retired peer. |
+| `R-CAP-11`, `R-SPI-93`, `R-PRX-111`, `R-PRX-112`, `R-PRX-113`, `R-PRX-153`, `R-PRX-154`, `R-PRX-156`, `R-DLV-12`, `R-TST-43` | `CutoverTest`, `RecoveryIT`: both routes, force, fixed cut, later admissions, read failure, stale evidence and one deadline. |
+| `R-PRX-44`, `R-PRX-45`, `R-PRX-159`, `R-TST-46` | `CutoverTest`, `RecoveryIT`: late source commit, restart, continued destination traffic and delayed positives. |
+| `R-STA-41`, `R-STA-42`, `R-STA-43`, `R-STA-44`, `R-STA-45`, `R-STA-46`, `R-MET-28`, `R-MET-29`, `R-TST-38`, `R-TST-45` | `ControllerStatusTest`, status HTML tests, `OutboxIT`: advice, refresh, disclosure, counter resets, missing samples, stale zero and query plans. |
+| `R-DOC-60`, `R-DOC-66`, `R-DOC-67`, `R-DOC-68` | `dev/ci.sh docs`, Compose and Kubernetes walkthroughs and manual first-upgrade and incident review against the personas. |
+
+Keep the default continuation scenario in `verify`: log in, interrupt dispatch, start the clone, lose the queue, recover, switch, refresh the same session and roll back.
+Use controlled restarts and test-provider latches, not production fault options.
+Run cross-minor coverage in `upgrade-paths`, multi-node races and large relational fixtures in extended verification, and the existing nightly compatibility checks.
+Run the [task list's extended gates](tasks.md#verification-gates) at T-405 through T-410, T-412, T-416 through T-419, T-429 and T-436 as applicable, then the complete extended suite at T-437.
+Measure query plans, write amplification, contention and time to first blocker with millions of rows, including no blockers and one late blocker.
+On PostgreSQL compare identical multi-node workloads with one and 64 buckets at fixed delivery concurrency.
+Separate capture-only growth with an absent standby from concurrent capture, retry and confirmation during catch-up.
+Compare foreground commit and login p99, throughput, WAL per change, buffer-content waits and pages read per due scan and age probe.
+Isolate each timestamp index in the comparison; a buffer-content wait alone does not identify an index.
+Verify equal timestamps, retry rescheduling, bounded scan fairness and oldest-entry age across buckets.
+In `OutboxIT` race two nodes for the same group, skip a locked group without partially reserving it and verify unrelated work proceeds.
+Hold the HTTP reply while another transaction records a callback, then verify the stale sender cannot overwrite that outcome or trigger a second send.
+Include buckets with a long prefix of dead letters and measure time to reschedule the first and last obsolete queue entries.
+In `OutboxIT` restart after a partial failure, requeue a subset, remove one member and race an old callback with the remaining delivery.
+Verify original IDs, no repeated effects, no premature confirmation and no orphaned scheduling rows after settlement, sleep or clone cleanup.
+Record full verify runtime against the [testing budget](../../../docs/development/testing.md#runtime-budget).
+
+## Documents to update
+
+Update the release notes with each visible change.
+Keep `docs/operations.md`, examples and sandbox steps to observed progress, safety prerequisites and operator decisions.
+Put exceptional remedies in the runbook, internals in `docs/architecture.md` and protocol fields in `docs/reference.md`.
+Review README, PRFAQ, feedback, dashboard, threat model, limitations, Keycloak follow-ups, code map and the linked capability files at acceptance.
+Cover retained identifiers, sealed values, copied databases, outcome authentication and replay boundaries.
+Record approved decisions in the decision log and fold single-requirement rationale at feature close.
+
+## Risks
+
+The main blockers are transactional scope and timeout evidence, not queue implementation.
+Prioritize timestamp index contention across unrelated writes; keep same-owner races as ordering and lock-safety checks.
+Also measure reservation latency, large cut storage, transaction isolation across databases, and callback saturation under prolonged outage.
+Compare ordering alternatives with two unsent changes, a crash between claims and a concurrent terminal change on another node.
+Recovery still assumes fenced replacements, surviving source storage and no restoration of old snapshots.
+Receipts prevent duplicate effects, not conflicting first deliveries (`L-32`, `L-37`, `L-50`).
