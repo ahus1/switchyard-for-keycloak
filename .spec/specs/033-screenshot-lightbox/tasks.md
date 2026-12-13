@@ -14,11 +14,16 @@ Stop and report if a verified fact contradicts the spec or plan.
 The spec, plan and task list are accepted.
 The maintainer clarified that the lightbox does not affect PDFs.
 During T-348 the maintainer chose no visible controls, stopping at the first and last image, and approved fixing the existing relative-base build.
-Next: T-348.
+T-348 is complete.
+The slide build, browser checks and both PDF modes passed using the installed dependencies, without repeating the CI wrappers' `npm ci`.
+The slide builds and exports took 61 seconds.
+All 136 PDF pages match the baseline apart from the existing version footer and the phase of the existing animated flow line.
+Markdown, links, IDs and the lint job passed.
+Next: T-349, maintainer acceptance.
 
 ## Implementation and acceptance
 
-- [ ] **T-348 Screenshots open and cycle in a lightbox.**
+- [x] **T-348 Screenshots open and cycle in a lightbox.**
   Before changing the theme, build and preserve the current PDF exports in a git-ignored working directory as the comparison baseline.
   Add the lightbox to `Screenshot.vue` and the theme styles, using the modal, slide-local enumeration, shortcut lock, focus and keyboard behavior of the plan.
   Fix relative-base builds using hash routing while preserving the website's absolute-base history routes.

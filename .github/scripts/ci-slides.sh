@@ -28,6 +28,13 @@ fi
 for deck in "${decks[@]}"; do
   echo "=== $deck"
   node deck.mjs build "$deck"
+  if [[ "$deck" == conference ]]; then
+    node tests/lightbox.mjs
+    node deck.mjs build "$deck" --base /slides/conference/ --out dist/conference-absolute
+    node tests/lightbox.mjs --absolute
+    node deck.mjs build "$deck" --base=/slides/conference/ --router-mode=hash --out=dist/conference-override
+    node tests/lightbox.mjs --override
+  fi
   node deck.mjs export "$deck"
   node deck.mjs export "$deck" --dark
 done

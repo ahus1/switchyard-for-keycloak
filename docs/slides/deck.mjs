@@ -61,9 +61,22 @@ if (!existsSync('node_modules')) {
   }
 }
 const pdf = `dist/switchyard-${deck.name}-${slug(deck.title)}${args.includes('--dark') ? '-dark' : ''}.pdf`;
+const option = (name) => {
+  const index = args.findLastIndex(arg => arg === name || arg.startsWith(`${name}=`));
+  return index < 0 ? undefined : args[index] === name ? args[index + 1] : args[index].slice(name.length + 1);
+};
+const base = option('--base') ?? './';
+const router = option('--router-mode') === undefined && !/^(?:\/|https?:\/\/)/i.test(base)
+  ? ['--router-mode', 'hash']
+  : [];
 const slidev = {
   present: [`${deck.name}.md`, ...args],
   export: ['export', `${deck.name}.md`, '--output', pdf, ...args],
-  build: ['build', `${deck.name}.md`, '--out', `dist/${deck.name}`, '--base', './', ...args],
+  build: [
+    'build', `${deck.name}.md`,
+    ...(option('--out') === undefined ? ['--out', `dist/${deck.name}`] : []),
+    ...(option('--base') === undefined ? ['--base', './'] : []),
+    ...router, ...args,
+  ],
 }[mode];
 process.exit(run('npx', ['slidev', ...slidev]));
