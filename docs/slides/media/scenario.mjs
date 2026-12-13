@@ -131,8 +131,8 @@ const context = await browser.newContext({
 const page = await context.newPage()
 
 // The video shows the account console in light mode only: each dark screenshot comes from a context of its own with the same cookies, that records nothing.
-async function shoot(target, name, ready, view) {
-  await target.screenshot({ path: join(out, 'demo', `${name}-light.png`) })
+async function shoot(target, name, ready, view, fullPage = false) {
+  await target.screenshot({ path: join(out, 'demo', `${name}-light.png`), fullPage })
   const dark = await browser.newContext({
     ...view, colorScheme: 'dark',
     storageState: await target.context().storageState()
@@ -141,7 +141,7 @@ async function shoot(target, name, ready, view) {
     const tab = await dark.newPage()
     await tab.goto(target.url())
     await ready(tab)
-    await tab.screenshot({ path: join(out, 'demo', `${name}-dark.png`) })
+    await tab.screenshot({ path: join(out, 'demo', `${name}-dark.png`), fullPage })
   } finally {
     await dark.close()
   }
@@ -174,7 +174,7 @@ async function status(name) {
     const tab = await plain.newPage()
     await tab.goto(env.MANAGEMENT_URL)
     await statusShown(tab)
-    await shoot(tab, name, statusShown, statusView)
+    await shoot(tab, name, statusShown, statusView, true)
   } finally {
     await plain.close()
   }
@@ -198,6 +198,7 @@ try {
   await sleep(phaseSeconds * 1000)
 
   step('rebuild-green')
+  await status('03-status-preparation')
   await sandbox('rebuild-green', 'GREEN is running.', 600)
   step('green-running')
   await status('04-status-green-running')
