@@ -568,6 +568,8 @@ The [operations guide](operations.md) explains the cases in more depth.
 
 | Message | Action |
 |---|---|
+| `The controller recorded the departure` | None; at `INFO`, the controller confirmed this proxy's graceful departure. |
+| `The controller did not confirm the departure …; verify this proxy is stopped, then report it as fenced if it remains active` | At `ERROR`, departure was not confirmed within the shutdown wait or failed; verify that this proxy cannot serve or resume serving, then report it as fenced if its membership remains active, see [A proxy that lost contact](operations.md#a-proxy-that-lost-contact). |
 | `Cluster … rejected batch … (seqId …): …; to resync, send …` | Fix the cause the reason names, and resync with the body the line names. |
 | `Gave up delivering batch … (seqId …) to cluster …: gave up after … of failing deliveries: …; to resync, send …` | The cluster stayed unreachable or failing for the maximum retry time; fix it. On Keycloak 26.7 and later, the proxy asks the source cluster to write the batch's users and sessions to its outbox, so resync only if it also logs that it gave up asking; on 26.6, resync with the body the line names. |
 | `Gave up asking cluster … for outbox entries after … with …: realm …; to resync, send …` | Fix the cause, and resync with the body the line names on the cluster the line names. |
