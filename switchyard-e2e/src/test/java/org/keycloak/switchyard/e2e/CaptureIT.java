@@ -159,7 +159,7 @@ class CaptureIT {
         awaitDelivered();
 
         String logs = environment.blueNode().logs();
-        assertTrue(logs.contains("Dispatch failed for batch"), "one WARN per failed dispatch");
+        assertTrue(logs.contains("Dispatch failed for batch"), "the failed dispatch diagnostic");
         String[] credential = passwordCredential(user).split("\\|", 2);
         for (String secret : List.of(secrets.switchyardSecret(), user.password(), credential[0], credential[1])) {
             assertFalse(logs.contains(secret), "a secret in the log of BLUE");

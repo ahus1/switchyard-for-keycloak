@@ -376,7 +376,7 @@ class FederatedUsersIT {
 
     /**
      * Step 11, R-APL-22, R-APL-23: a batch sealed with another key, or with an item whose clear fields do not match its body, is rejected with
-     * the batch's key ID and one WARN line, and none of its items is applied.
+     * the batch's key ID and one ERROR line, and none of its items is applied.
      */
     @Test
     void batchOfAnotherKeyOrWithAMovedItemAppliesNothing() {
@@ -396,8 +396,8 @@ class FederatedUsersIT {
         HttpResponse<String> response = apply(green, environment.secrets().switchyardSecret(), foreign);
         assertEquals(422, response.statusCode(), response.body());
         assertTrue(response.body().contains("keyId " + foreign.keyId()) && response.body().contains("\"item\":0"), response.body());
-        Await.until(SharedEnvironment.TIMEOUT, "the WARN line with the batch and its key ID", () -> green.logs().lines()
-                .anyMatch(l -> l.contains("WARN") && l.contains(foreign.batchId().toString()) && l.contains(foreign.keyId())));
+        Await.until(SharedEnvironment.TIMEOUT, "the ERROR line with the batch and its key ID", () -> green.logs().lines()
+                .anyMatch(l -> l.contains("ERROR") && l.contains(foreign.batchId().toString()) && l.contains(foreign.keyId())));
 
         SwitchyardBatch sealed = Sealing.batch(ClusterName.BLUE, "26.6.4", List.of(user.id()), List.of(), null, items, null, null);
         SwitchyardItem moved = sealed.items().get(1);

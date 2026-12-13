@@ -283,13 +283,13 @@ class ResyncIT {
         }
     }
 
-    // R-SPI-25: the WARN line of the failed dispatch names the request body
+    // R-SPI-25: the ERROR line of the failed dispatch names the request body
     private static String resyncBody(KeycloakNode node, String userId) {
         AtomicReference<String> body = new AtomicReference<>();
-        Await.until(TIMEOUT, "the WARN line of the failed dispatch for " + userId, () -> {
+        Await.until(TIMEOUT, "the ERROR line of the failed dispatch for " + userId, () -> {
             for (String line : node.logs().split("\\R")) {
                 Matcher matcher = RESYNC_BODY.matcher(line);
-                if (line.contains("USER_UPSERT " + userId) && matcher.find()) {
+                if (line.contains("ERROR") && line.contains("USER_UPSERT " + userId) && matcher.find()) {
                     body.set(matcher.group(1));
                     return true;
                 }
