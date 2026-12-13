@@ -94,6 +94,7 @@ Commands in the sandbox console:
 - `rebuild-green` builds `GREEN`'s image again from the extension JAR in `switchyard-spi/target/` when the JAR changed, clones the `BLUE` database and starts `GREEN` on the clone; `BLUE` and the proxy keep running.
   The first time, it starts `GREEN`; later, in mode `BLUE`, it replaces `GREEN` with a fresh clone.
 - `stop`, `exit` or `quit` stops the sandbox and removes its containers and network; Ctrl+C does the same.
+  Final teardown removes the disposable containers together, without waiting for graceful Keycloak shutdown; rebuilding `GREEN` still stops it gracefully.
 - `help`, Enter or an unknown command lists the commands.
 
 To try a change to the extension on `GREEN`, build the JAR in another terminal, then type `rebuild-green` in the sandbox console:

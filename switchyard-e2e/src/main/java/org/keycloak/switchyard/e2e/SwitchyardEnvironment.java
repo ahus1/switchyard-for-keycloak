@@ -1269,6 +1269,11 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             running = new ArrayList<>(containers);
             keycloak = new ArrayList<>(keycloakContainers);
         }
+        if (sandbox != null) {
+            closeSandboxContainers(running);
+            network.close();
+            return;
+        }
         for (int i = running.size() - 1; i >= 0; i--) {
             try {
                 GenericContainer<?> container = running.get(i);
@@ -1282,5 +1287,19 @@ public final class SwitchyardEnvironment implements AutoCloseable {
             }
         }
         network.close();
+    }
+
+    static void closeSandboxContainers(List<GenericContainer<?>> containers) {
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (var container : containers) {
+                executor.submit(() -> {
+                    try {
+                        container.stop();
+                    } catch (RuntimeException e) {
+                        LoggerFactory.getLogger(SwitchyardEnvironment.class).warn("Unable to stop sandbox container", e);
+                    }
+                });
+            }
+        }
     }
 }

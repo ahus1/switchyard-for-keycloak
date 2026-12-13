@@ -56,6 +56,10 @@ Out of scope:
 - **R-SBX-4** WHEN the developer requests it from the running sandbox, THE SYSTEM SHALL clone the `BLUE` database and start `GREEN` on the clone, so the buffered catch-up of the end-to-end scenario can be observed.
   The console's command for it is `rebuild-green` (`R-SBX-15`).
 - **R-SBX-6** WHEN the sandbox process stops, THE SYSTEM SHALL remove every container and network it started.
+  Final sandbox teardown SHALL remove its disposable containers concurrently without waiting for graceful Keycloak departure, and wait for those removals before removing its network.
+  A failed removal SHALL NOT prevent attempts to remove the other containers.
+  Stopping or rebuilding an individual cluster, and the end-to-end environment outside the sandbox, SHALL retain graceful Keycloak shutdown.
+  Why: the whole sandbox and its databases are being discarded, so graceful departures and sequential teardown add delay without preserving useful state.
 - **R-SBX-7** THE SYSTEM SHALL serve the sandbox's public URL at a configurable address, `http://localhost:8080` by default, which is also the `--hostname` of both clusters (`A-4`), so a browser on the developer's machine can use it.
 - **R-SBX-12** THE sandbox SHALL run the LDAP directory of the end-to-end tests, with the realm `switchyard-ldap` and its user federation without import, and one directory user whose generated password it writes to `dev/.generated/sandbox.env` (`C-15`).
   Why: a developer can try users without import only with an external federation; `sandbox.env` gains `LDAP_URL`, `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD`, `LDAP_USERNAME` and `LDAP_PASSWORD` (`D-121`).
@@ -259,6 +263,7 @@ The test environments and the sandbox wake Switchyard through the proxy right af
 | Requirements | Verified by |
 |---|---|
 | `R-SBX-1` … `R-SBX-7`, `R-SBX-9` | `SandboxIT` (start, the generated file, `dev/status.sh`, the issuer on the public URL, the admin console, no secret printed, stop, and the containers, the network and the file gone); `R-SBX-4` through `OperatingIT` (clone and late start) and the walkthrough |
+| `R-SBX-6` final teardown | `SandboxShutdownTest` (concurrent removal, waiting for completion and continuing after a failure), `SandboxIT` (containers and network removed) |
 | `R-SBX-8` | review of `docs/sandbox.md` |
 | `R-SBX-10` | `SandboxIT` (`dev/wake.sh` answers with the clusters' reports, `dev/purge.sh GREEN` empties `GREEN`'s queue, `dev/preflight.sh` answers with the checks) |
 | `R-SBX-11`, `R-SBX-12` | `SandboxIT` (the LDAP entries in `sandbox.env`, a login of the directory user on `BLUE`) |
