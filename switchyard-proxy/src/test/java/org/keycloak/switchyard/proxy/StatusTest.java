@@ -231,7 +231,7 @@ class StatusTest {
     }
 
     private String page() throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/?view=diagnostics")).build(), HttpResponse.BodyHandlers.ofString()).body();
     }
 
     private static String pageRow(String body, String cluster) {

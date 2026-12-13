@@ -87,7 +87,7 @@ class StatusWritesTest {
     }
 
     private String page() throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/")).build();
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/?view=diagnostics")).build();
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).body();
     }
 
@@ -159,6 +159,10 @@ class StatusWritesTest {
         assertEquals("UNAVAILABLE", proxy(two).get("counters").get("availability").asText());
         assertEquals(1, status().get("unknown").get("POST /admin/realms/{realm}/my-extension/…").asInt());
         assertTrue(page().contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td>"), "no report is shown as unavailable, not as zero");
+        var overview = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + controllerPort + "/")).build(), HttpResponse.BodyHandlers.ofString()).body();
+        assertTrue(overview.contains("Write counts: 1 proxies have not reported and 1 show the counts they last reported"), overview);
+        assertTrue(overview.contains("Historical observation: the proxies that reported counted 5 unknown writes"), overview);
+        assertFalse(overview.contains(one) || overview.contains(two) || overview.contains("<th>Held for BLUE</th>"), overview);
     }
 
     @Test

@@ -90,6 +90,7 @@ The proxy role serves no endpoint under `/q/switchyard/`: a request for one is p
 
 The controller role serves the endpoints below under `/q/switchyard/` on its regular port, `8080` by default, and routes no public traffic.
 Each of them needs the shared secret as a bearer token and answers `401` without it; the status page at `/` needs none unless `switchyard.status.require-secret` is `true`.
+The controller also serves the page's static images without credentials: `/switchyard-compact.svg` for the full page's header, `/switchyard.svg` for the existing logo, and `/favicon.svg` for the tab icon, each cached for a day.
 
 The management port, `9000` by default, serves the health endpoints and the metrics of either role, and nothing under `/q/switchyard/`; they need no secret.
 The proxy's management port also answers `GET /` with a fixed page that says it is a Switchyard proxy and needs no secret.
@@ -110,7 +111,7 @@ The controller's management port serves no such page; its status page is on its 
 | `POST /q/switchyard/queue/failed/clear` with `{"target":"BLUE"}` or `{"target":"GREEN"}` | Empties the cluster's list of failed batches and its count of omitted ones, after you resynced them; `failed` keeps its count. It works in every mode and for a ready cluster, and answers `0` when nothing is open. | `200` with `{"target":"GREEN","cleared":3}`, the number of failed batches that were open; `400` for a missing or unknown target. |
 | `POST /q/switchyard/rules/reload` | Reads the [rules file](#the-rules-file) again and uses it if it is valid; the counts of refused writes stay, and the logged lines of refused and unknown writes start again at once. | `200` with `sha256` and the lists `added`, `removed` and `changed` of rule names, empty for an unchanged file; `400` with the rule and the error when the file is invalid or unreadable, and the rules in use stay; `409` when the option is not set, see [Refusals](#refusals). |
 | `POST /q/switchyard/timeline/clear` | Starts a new [timeline](#the-status-json) whose first entry records the clearing and your address; nothing else clears it. During a drain, the new timeline also keeps the entry of the drain, so a forced drain stays forced and shown. | `200` with the new timeline; `503` when the controller cannot write its state file, and the timeline stays. |
-| `GET /` | The status page, for a browser; it shows the chosen route, for each cluster the route and peer reachability of its nodes, its outbox's pending entries, dead letters and oldest entry, and the observed direct send totals with what they may miss, always as states and counts without node names, peer URLs or entry details; it shows the numbers of refused and unknown writes, and no paths, realms or keys, and it needs no secret unless `switchyard.status.require-secret` is `true`, and then a request without it gets a page with only the name, the logo and that the proxy runs. | `200`. |
+| `GET /` | The read-only status page for a browser: an overview of desired routing, proxy acknowledgements, capture, the next migration step, blockers and cluster summaries. `?view=diagnostics` adds the full cluster URLs, queue and spill counters, routes, peer reachability, outboxes, observed direct-send totals, per-proxy refused and unknown writes and holds, preflight findings and commands. Both views keep the existing exposure limits: no node names, peer URLs, entry details, write paths, realms or keys. `refresh=off` pauses automatic refresh; view navigation and refresh links preserve both settings. It needs no secret unless `switchyard.status.require-secret` is `true`, and then a request without it gets only the name, the logo and that the proxy runs. | `200`. |
 | `GET /q/health/ready` | Readiness, for a load balancer or a Kubernetes probe; it needs no secret. A public proxy is ready after applying its first controller state and stays ready if it later loses contact; this does not say whether the clusters are ready. The controller is ready after reading its state, deciding its initial write freeze and serving its endpoints; without a state file, it waits until each cluster has answered or failed its first capture report. | `200` with `UP`; `503` with `DOWN` before the role is ready and while it stops. |
 | `GET /q/metrics` | The [metrics](#metrics) in the Prometheus text format, for Prometheus to scrape; it needs no secret. | `200`. |
 | `GET /q/health/live` and `GET /q/health/started` | Liveness and startup, for Kubernetes probes; they need no secret. | `200` with `UP`; `503` with `DOWN`. |
@@ -404,7 +405,8 @@ The status JSON lists these codes per cluster in `codes`, except `DRAINING`, `CL
 
 The [preflight check](operations.md#the-preflight-check) lists one entry per check; a check that finds nothing is one `OK` entry without a cluster, and a check that finds something is one entry per finding with the cluster, a `detail` that names what it found, and the next step.
 Only `VERSION_MISMATCH`, `CLOCK_DIFFERS` and `NODE_NOT_RECORDING` are `ERROR` and refuse a wake or a cutover; every other finding is `WARN` and blocks nothing, except `OUTBOX`, which only informs.
-The status page shows the code, the cluster and the next step, not the detail; for `WORKFLOW_ACROSS_SWITCH` it shows per cluster the number of workflows and of realms, and no names.
+The status page's overview summarizes the last preflight check with its original check time, not as a current observation.
+Its diagnostics view shows the code, the cluster and the next step, not the detail; for `WORKFLOW_ACROSS_SWITCH` it shows per cluster the number of workflows and of realms, and no names.
 
 | Code | Meaning | Level |
 |---|---|---|
@@ -433,7 +435,7 @@ The status page shows the code, the cluster and the next step, not the detail; f
 
 The status JSON lists these codes in `advice`, in the order of the steps, each with the `cluster` it concerns, the `command` to copy, the `blockedBy` entries, each a `code` (a [state code](#states) or a [refusal code](#refusals)) with the `cluster` it concerns and `notBefore`, a UTC time.
 A step with an empty `blockedBy` and no `notBefore` in the future can be done now.
-The status page shows the same steps in words; the commands use the variables `SWITCHYARD_SECRET` and `MANAGEMENT_URL` of the [operations guide](operations.md).
+The status page prioritizes the next step and blockers in its overview and keeps all steps and commands in diagnostics; the commands use the variables `SWITCHYARD_SECRET` and `MANAGEMENT_URL` of the [operations guide](operations.md).
 
 | Code | Meaning | Command |
 |---|---|---|

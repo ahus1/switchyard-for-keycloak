@@ -300,6 +300,9 @@ References to a replication route named `proxy` remain the name of that route, w
   IF the secret is missing or wrong, THEN THE controller SHALL respond `401` (`C-11`).
   It also shows the known proxies and their applied state as `R-STA-38` specifies.
 - **R-STA-2** (restated) WHEN the controller receives `GET /` on its regular HTTP port, THE controller SHALL respond with a minimal HTML page titled "Switchyard" that shows the desired mode, the desired capture state and, for each cluster, its URL, its readiness, its reported capture state, its number of pending batches, its nodes and its verdict, without the secret unless `R-STA-12` asks for it.
+  The approved status-page cleanup prioritizes an overview of desired routing, proxy acknowledgements, capture, the next step, blockers and cluster summaries, with the full tables, URLs, commands and historical preflight findings in a linked `/?view=diagnostics` view.
+  Both views preserve active problems, the existing verdict semantics and the exposure restrictions; URL-selected views and refresh controls retain the selected view and refresh setting without JavaScript or transient expand/collapse state.
+  The current presentation requirements are maintained in [State and status](../../capabilities/state-and-status.md#status-page).
 - **R-STA-18** (restated) THE controller's status JSON SHALL show each known proxy's last reported refused-write counts per code since that proxy last applied recording, with the time its counts began, and its unknown-write keys and counts since that proxy started.
   It SHALL identify each sample as current, stale or unavailable, and show when an available sample was received; a missing sample SHALL NOT be shown as zero.
   The status JSON SHALL use schema version `2` and remove the former aggregate `writes.refused` and `writes.since` fields rather than combine counts with different start times (user decision).

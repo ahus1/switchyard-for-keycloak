@@ -112,7 +112,7 @@ class ReplicationSectionTest {
         String html = ReplicationSection.html(CaptureRoute.PROXY, clusters, 0);
         assertTrue(html.contains("<td>BLUE</td><td>outbox relay</td><td>0</td><td>0</td><td>4</td><td>0</td><td></td>"), html);
         assertTrue(html.contains("<td>incomplete: a node stopped reporting, a node does not count direct attempts, the proxy no longer tracks new nodes</td>"), html);
-        assertTrue(html.contains("miss attempts before a node's first report and after its last one") && html.contains("start again at zero when the proxy restarts"), html);
+        assertTrue(html.contains("miss attempts before a node's first report and after its last one") && html.contains("start again at zero when the controller restarts"), html);
         assertTrue(html.contains("a timeout does not say whether the peer applied the batch"), html);
 
         clusters.put(ClusterName.BLUE, new ReplicationSection.Cluster(List.of(), List.of(), UNAVAILABLE, new NodeReports.DirectTotals(counts, List.of())));

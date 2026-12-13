@@ -6,10 +6,8 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -74,9 +72,7 @@ import org.keycloak.switchyard.proxy.routing.Routing;
 import org.keycloak.switchyard.proxy.state.CaptureBarrier;
 import org.keycloak.switchyard.proxy.state.CaptureChange;
 import org.keycloak.switchyard.proxy.state.ControllerProtocol;
-import org.keycloak.switchyard.proxy.state.ControllerState;
 import org.keycloak.switchyard.proxy.state.ControllerStatus;
-import org.keycloak.switchyard.proxy.state.ProxyCounters;
 import org.keycloak.switchyard.proxy.state.ProxyMembership;
 import org.keycloak.switchyard.proxy.state.StateStore;
 import org.keycloak.switchyard.proxy.state.Timeline;
@@ -94,10 +90,11 @@ public class ManagementRoutes {
     private static final int MAX_NAME_CHARS = 256;
     private static final long MAX_NODE_REPORT_BYTES = 64L * 1024;
     private static final String RECEIVE_STARTED = "switchyard.receiveStarted";
-    private static final String HOMEPAGE = "https://github.com/ahus1/switchyard-for-keycloak";
     private static final String LOGO_PATH = "/switchyard.svg";
+    private static final String COMPACT_LOGO_PATH = "/switchyard-compact.svg";
     private static final String FAVICON_PATH = "/favicon.svg";
     private static final Buffer LOGO = readImage("switchyard.svg");
+    private static final Buffer COMPACT_LOGO = readImage("switchyard-compact.svg");
     private static final Buffer FAVICON = readImage("switchyard-favicon.svg");
 
     @Inject
@@ -182,6 +179,7 @@ public class ManagementRoutes {
         router.get("/q/switchyard/status").handler(this::status);
         router.get("/").handler(this::statusPage);
         router.get(LOGO_PATH).handler(ctx -> image(ctx, LOGO));
+        router.get(COMPACT_LOGO_PATH).handler(ctx -> image(ctx, COMPACT_LOGO));
         router.get(FAVICON_PATH).handler(ctx -> image(ctx, FAVICON));
         router.post("/q/switchyard/cutover")
                 .handler(BodyHandler.create(false).setBodyLimit(MAX_PURGE_BODY_BYTES))
@@ -370,220 +368,36 @@ public class ManagementRoutes {
         return Advice.of(state, clusters, now, Advice.ControllerInput.of(controllerStatus.view()));
     }
 
-    /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): a fixed template, every value escaped, no version, error or control. */
+    /** The unauthenticated status page (R-STA-2, R-STA-3, D-84): one of two views that the query selects, a fixed template, every value escaped, no version, error or control. */
     private void statusPage(RoutingContext ctx) {
         if (config.status().requireSecret() && !auth.matches(ctx.request().getHeader(HttpHeaders.AUTHORIZATION))) {
             minimalPage(ctx);
             return;
         }
         var current = modes.current();
-        boolean refreshOff = "off".equals(ctx.request().getParam("refresh"));
-        var page = new StringBuilder("""
-                <!DOCTYPE html>
-                <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>Switchyard</title>
-                """);
-        if (!refreshOff) {
-            page.append("<meta http-equiv=\"refresh\" content=\"").append(current.mode().draining() ? 2 : 10).append("\">\n");
-        }
-        page.append("""
-                <style>:root{--bg:#fff;--fg:#1f2328;--link:#0969da;--pre:transparent;--ok:#1a7f37;--attention:#9a6700;--problem:#cf222e}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--link:#58a6ff;--pre:#161b22;--ok:#3fb950;--attention:#d29922;--problem:#ff7b72}}html{color-scheme:light dark;background:var(--bg)}body{background:var(--bg);color:var(--fg);font-family:sans-serif;margin:2em}a{color:var(--link)}pre{background:var(--pre);white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere}th,td{text-align:left;padding:.2em 1em .2em 0}.logo{float:right;margin:0 0 1em 2em}.OK{color:var(--ok)}.Attention{color:var(--attention)}.Problem{color:var(--problem)}</style></head>
-                <body>
-                """);
-        page.append("<a class=\"logo\" href=\"").append(HOMEPAGE).append("\"><img src=\"").append(LOGO_PATH)
-                .append("\" alt=\"Switchyard\" width=\"480\" height=\"158\"></a>\n<h1>Switchyard</h1>\n");
-        page.append("<p>Read at ").append(Instant.now().truncatedTo(ChronoUnit.SECONDS)).append(" - ")
-                .append(refreshOff ? "<a href=\"/\">Turn refresh on</a>" : "<a href=\"/?refresh=off\">Turn refresh off</a>")
-                .append("</p>\n");
-        page.append("<p>Mode: <strong>").append(escape(current.mode().name())).append("</strong></p>\n");
-        var cutover = cutoverRun.view(current, Instant.now());
-        if (cutover != null) {
-            page.append("<p>Switch from ").append(cutover.from()).append(" to ").append(cutover.to()).append(": ");
-            if (cutover.millisLeft() != null) {
-                page.append("draining, ").append(Math.max(0, cutover.millisLeft() / 1000)).append(" s left");
-            } else if ("CLOSING".equals(cutover.step())) {
-                page.append("closing, waiting for ").append(cutover.requestsInFlight()).append(" requests in flight to ").append(cutover.from())
-                        .append(" and ").append(cutover.pendingBatches()).append(" batches queued for ").append(cutover.to());
-            } else {
-                page.append("draining, no deadline");
-            }
-            page.append("</p>\n");
-        }
-        page.append("<p>Desired capture state: <strong>").append(escape(current.capture() == null ? "unknown" : current.capture().name()))
-                .append("</strong></p>\n");
-        var counted = controllerStatus.view();
-        var rows = new StringBuilder();
-        var counters = new StringBuilder();
-        var spillRows = new StringBuilder();
-        var spillNotes = new StringBuilder();
-        var replication = new EnumMap<ClusterName, ReplicationSection.Cluster>(ClusterName.class);
-        Verdict overall = new Verdict(Level.OK);
+        Instant now = Instant.now();
+        var clusters = new ArrayList<StatusPage.Cluster>();
+        var pending = new EnumMap<ClusterName, Long>(ClusterName.class);
+        Level overall = Level.OK;
         for (ClusterName cluster : ClusterName.values()) {
             ObservedCapture observed = captures.observed(cluster);
             String reported = observed.report() == null ? "unknown"
                     : observed.reachable() ? observed.report().record().state().name() : "unreachable";
             TargetStats stats = store.stats(cluster);
-            long pending = stats.pending();
+            pending.put(cluster, stats.pending());
             Verdict verdict = verdict(cluster);
-            replication.put(cluster, new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
-                    OutboxStatus.of(observed, versions.keycloak(cluster)), nodeReports.directTotals(cluster)));
-            counters.append("<tr><td>").append(escape(cluster.name()))
-                    .append("</td><td>").append(stats.delivered())
-                    .append("</td><td>").append(stats.inFlight())
-                    .append("</td><td>").append(stats.failed())
-                    .append("</td><td>").append(stats.rejected())
-                    .append("</td><td>").append(stats.droppedItems())
-                    .append("</td><td>").append(holdCell(ControllerStatus.holds(counted, cluster.name()), false))
-                    .append("</td><td>").append(holdCell(ControllerStatus.holds(counted, cluster.name()), true))
-                    .append("</td><td>").append(stats.oldestPendingAcceptedAt()
-                            .map(at -> Math.max(0, Duration.between(at, Instant.now()).toSeconds()) + " s").orElse("none"))
-                    .append("</td></tr>\n");
-            boolean resyncing = parkedKeyResync.running(cluster);
-            spillRows.append("<tr><td>").append(escape(cluster.name()))
-                    .append("</td><td>").append(stats.spilling() ? "yes" : "no")
-                    .append("</td><td>").append(stats.spilledBatches())
-                    .append("</td><td>").append(stats.spilledBytes())
-                    .append("</td><td>").append(stats.diskBytes())
-                    .append("</td><td>").append(stats.behindSpill() ? "yes" : "no")
-                    .append("</td><td>").append(stats.parkedKeys())
-                    .append("</td><td>").append(resyncing ? "yes" : "no")
-                    .append("</td><td>").append(stats.lostBatches())
-                    .append("</td></tr>\n");
-            if (stats.spillLost()) {
-                spillNotes.append("<p><strong class=\"Problem\">").append(escape(cluster.name())).append("</strong> lost its spilled batches: clone the database of the other cluster again, then purge its queue or put Switchyard to sleep.</p>\n");
+            if (verdict.level().compareTo(overall) > 0) {
+                overall = verdict.level();
             }
-            if (verdict.level().compareTo(overall.level()) > 0) {
-                overall = verdict;
-            }
-            rows.append("<tr><td>").append(escape(cluster.name()))
-                    .append("</td><td>").append(escape(config.clusters().of(cluster).url().toString()))
-                    .append("</td><td>").append(readiness.isReady(cluster) ? "yes" : "no")
-                    .append("</td><td>").append(escape(reported))
-                    .append("</td><td>").append(pending)
-                    .append("</td><td>").append(nodesCell(nodeReports.summary(cluster)))
-                    .append("</td><td>").append(verdict.html())
-                    .append("</td></tr>\n");
+            clusters.add(new StatusPage.Cluster(cluster, config.clusters().of(cluster).url().toString(), readiness.isReady(cluster), reported, stats, verdict,
+                    nodeReports.summary(cluster), parkedKeyResync.running(cluster),
+                    new ReplicationSection.Cluster(nodeReports.reports(cluster), nodeReports.summary(cluster),
+                            OutboxStatus.of(observed, versions.keycloak(cluster)), nodeReports.directTotals(cluster))));
         }
-        page.append("<p>Overall: ").append(new Verdict(overall.level()).html()).append("</p>\n");
-        Instant now = Instant.now();
-        page.append("<h2>Advice</h2>\n<ul>\n");
-        for (Advice.Step step : advice(current, now)) {
-            page.append("<li>").append(escape(Advice.sentence(step, cluster -> store.stats(cluster).pending(), now)));
-            if (step.command() != null) {
-                page.append("<pre>").append(escape(step.command())).append("</pre>");
-            }
-            page.append("</li>\n");
-        }
-        page.append("</ul>\n");
-        var controller = controllerStatus.view();
-        if (controller != null) {
-            page.append("<p>Known proxies: ").append(controller.proxies().stream().filter(p -> p.state() == ControllerState.MemberState.ACTIVE).count())
-                    .append(", ").append(controller.disconnected()).append(" without contact. Names and versions are in the authenticated status JSON.</p>\n");
-        }
-        preflightSection(page);
-        page.append("<table><tr><th>Cluster</th><th>URL</th><th>Ready</th><th>Capture state</th><th>Pending batches</th><th>Nodes</th><th>Verdict</th></tr>\n");
-        page.append(rows);
-        page.append("</table>\n");
-        page.append(ReplicationSection.html(current.route(), replication, System.currentTimeMillis()));
-        page.append("<table><tr><th>Cluster</th><th>Delivered</th><th>In flight</th><th>Failed</th><th>Rejected</th><th>Dropped items</th>"
-                + "<th>Held requests</th><th>Hold timeouts</th><th>Oldest pending batch, accepted</th></tr>\n");
-        page.append(counters);
-        page.append("</table>\n");
-        page.append("<table><tr><th>Cluster</th><th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"
-                + "<th>Resync of keys running</th><th>Lost batches</th></tr>\n");
-        page.append(spillRows);
-        page.append("</table>\n");
-        page.append(spillNotes);
-        page.append(writesNote(counted));
-        page.append("<p>Details are in the authenticated status JSON at <code>/q/switchyard/status</code>.</p>\n");
-        page.append("<p><a href=\"").append(HOMEPAGE).append("\">Switchyard on GitHub</a></p>\n</body></html>\n");
-        sendPage(ctx, page.toString());
-    }
-
-    private static String holdCell(ProxyCounters.Target holds, boolean timeouts) {
-        return holds == null ? "unavailable" : Long.toString(timeouts ? holds.holdTimeouts() : holds.held());
-    }
-
-    /**
-     * What each proxy last reported of its holds and writes, as numbers only: never a key, a path, a realm or the identity of a proxy, which are numbered in the order of the status JSON;
-     * a proxy without a report or without contact shows as such, so the totals are not read as complete and a missing report is not a zero (R-STA-19).
-     */
-    private static String writesNote(ControllerStatus.View view) {
-        var unknown = ControllerStatus.unknownWrites(view);
-        if (view == null || view.proxies().isEmpty()) {
-            return "<p>Writes to the admin API and the realm endpoints: no proxy has reported its counts yet.</p>\n";
-        }
-        var sampling = view.sampling();
-        var html = new StringBuilder("<p>Writes to the admin API and the realm endpoints, as each proxy last reported them, which can lag behind the proxy: ")
-                .append(sampling.current()).append(" proxies report currently, ").append(sampling.stale()).append(" have lost contact or left, ")
-                .append(sampling.unavailable()).append(" have not reported")
-                .append(unknown == null ? "" : "; " + unknown.values().stream().mapToLong(Long::longValue).sum() + " unknown writes in all")
-                .append(". The paths, the keys and the rules are in the status JSON.</p>\n");
-        html.append("<table><tr><th>Proxy</th><th>Counts</th><th>Age</th><th>Refused writes</th><th>Unknown writes</th>");
-        for (ClusterName cluster : ClusterName.values()) {
-            String name = escape(cluster.name());
-            html.append("<th>Held for ").append(name).append("</th><th>Hold timeouts for ").append(name).append("</th><th>Hold overflows for ").append(name).append("</th>");
-        }
-        html.append("</tr>\n");
-        int n = 0;
-        for (ControllerStatus.Proxy proxy : view.proxies()) {
-            var c = proxy.counters();
-            boolean available = c.availability() != ControllerStatus.Availability.UNAVAILABLE;
-            html.append("<tr><td>").append(++n).append("</td><td>").append(c.availability().name().toLowerCase(java.util.Locale.ROOT)).append("</td><td>")
-                    .append(available ? c.ageMillis() / 1000 + " s" : "none").append("</td><td>")
-                    .append(available ? Long.toString(c.refused().values().stream().mapToLong(Long::longValue).sum()) : "unavailable").append("</td><td>")
-                    .append(available ? Long.toString(c.unknown().values().stream().mapToLong(Long::longValue).sum()) : "unavailable").append("</td>");
-            for (ClusterName cluster : ClusterName.values()) {
-                var held = available ? c.targets().get(cluster.name()) : null;
-                html.append("<td>").append(held == null ? "unavailable" : Long.toString(held.held())).append("</td><td>")
-                        .append(held == null ? "unavailable" : Long.toString(held.holdTimeouts())).append("</td><td>")
-                        .append(held == null ? "unavailable" : Long.toString(held.holdOverflows())).append("</td>");
-            }
-            html.append("</tr>\n");
-        }
-        return html.append("</table>\n").toString();
-    }
-
-    /** The result of the last preflight check with its next steps, never a node, realm, workflow or version (R-STA-11, R-STA-13); the page runs no check. */
-    private void preflightSection(StringBuilder page) {
-        Preflight.Result result = preflight.last();
-        page.append("<h2>Preflight check</h2>\n");
-        if (result == null) {
-            page.append("<p>No preflight check ran since the proxy started. Run one:</p>\n<pre>").append(escape(Advice.PREFLIGHT_COMMAND)).append("</pre>\n");
-            return;
-        }
-        var items = new ArrayList<String>();
-        var workflows = new EnumMap<ClusterName, Set<String>>(ClusterName.class);
-        var workflowCounts = new EnumMap<ClusterName, Integer>(ClusterName.class);
-        var workflowChecks = new EnumMap<ClusterName, Preflight.Check>(ClusterName.class);
-        for (Preflight.Check check : result.checks()) {
-            if (check.status() == Preflight.Status.OK) {
-                continue;
-            }
-            if (check.code() == StatusCode.WORKFLOW_ACROSS_SWITCH && check.cluster() != null) {
-                workflows.computeIfAbsent(check.cluster(), c -> new HashSet<>()).add(String.valueOf(check.realm()));
-                workflowCounts.merge(check.cluster(), 1, Integer::sum);
-                workflowChecks.putIfAbsent(check.cluster(), check);
-                continue;
-            }
-            items.add("<li><strong class=\"" + (check.status() == Preflight.Status.ERROR ? "Problem" : "Attention") + "\">" + check.status()
-                    + "</strong> " + escape(check.code().name()) + (check.cluster() == null ? "" : " (" + escape(check.cluster().name()) + ")")
-                    + ": " + escape(check.next()) + "</li>\n");
-        }
-        workflowChecks.forEach((cluster, check) -> {
-            int count = workflowCounts.get(cluster);
-            int realms = workflows.get(cluster).size();
-            items.add("<li><strong class=\"Attention\">" + check.status() + "</strong> " + escape(check.code().name()) + " (" + escape(cluster.name()) + "): "
-                    + count + (count == 1 ? " workflow in " : " workflows in ") + realms + (realms == 1 ? " realm" : " realms") + "; " + escape(check.next())
-                    + ". The names are in the authenticated status JSON.</li>\n");
-        });
-        long problems = items.size();
-        page.append("<p>Last run at ").append(result.at().truncatedTo(ChronoUnit.SECONDS)).append(": ").append(problems == 0 ? "all checks passed" : problems + (problems == 1 ? " check needs" : " checks need") + " attention")
-                .append(".</p>\n");
-        if (problems > 0) {
-            page.append("<ul>\n");
-            items.forEach(page::append);
-            page.append("</ul>\n");
-        }
+        var model = new StatusPage.Model(current.mode(), current.capture(), current.route(), cutoverRun.view(current, now), controllerStatus.view(), overall,
+                clusters, advice(current, now), preflight.last(), now, pending);
+        var view = StatusPage.view(ctx.request().getParam("view"));
+        sendPage(ctx, StatusPage.html(view, "off".equals(ctx.request().getParam("refresh")), model));
     }
 
     /** What a request without the secret sees while the page requires it (R-STA-12): the name, the logo and that the proxy runs. */
@@ -610,23 +424,6 @@ public class ManagementRoutes {
                 .end(html);
     }
 
-    /** What the page says of the nodes of a cluster: counts only, never a node name (R-CAP-16). */
-    private static String nodesCell(List<CacheClusterSummary> summaries) {
-        if (summaries.isEmpty()) {
-            return "none reported";
-        }
-        var parts = new ArrayList<String>();
-        for (CacheClusterSummary s : summaries) {
-            String label = summaries.size() > 1 && s.name() != null ? escape(s.name()) + ": " : "";
-            if (!s.reporting()) {
-                parts.add(label + "not reporting");
-            } else {
-                parts.add(label + s.recording() + " of " + s.members() + " record" + (s.split() ? ", split" : ""));
-            }
-        }
-        return String.join("<br>", parts);
-    }
-
     enum Level { OK, Attention, Problem }
 
     /** The verdict of one cluster: the worst level, the code of each condition behind it, and the words of the first for the page. */
@@ -646,7 +443,7 @@ public class ManagementRoutes {
 
     /**
      * Whether a cluster is fine, in words that need no secret (R-STA-8): no cause, ID or count of anything but batches;
-     * the status JSON and the proxy's log name the details.
+     * the status JSON and the controller's log name the details.
      * The page and the status JSON share it (R-STA-15); the JSON names every condition by its code, the page the first in words.
      */
     private Verdict verdict(ClusterName cluster) {
@@ -672,7 +469,7 @@ public class ManagementRoutes {
                         : new Verdict(level, codes, reasons.get(0));
             }
             if (codes.isEmpty()) {
-                reasons.add("not ready; the status JSON and the proxy's log name the cause");
+                reasons.add("not ready; the status JSON and the controller's log name the cause");
             }
             codes.add(StatusCode.NOT_READY);
             outboxConditions(outbox, codes, reasons, Level.Problem);

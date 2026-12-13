@@ -251,8 +251,8 @@ public final class Advice {
             case WAKE -> "Wake Switchyard before an upgrade.";
             case PURGE_QUEUE -> cluster + " is not ready and " + batches + " queued for it: if it will not return, purge its queue.";
             case REMOVE_PROXY -> "Removing the proxy is safe once Keycloak's login timeout, 30 minutes by default, has passed since Switchyard went to sleep.";
-            case CLONE_DATABASE -> "Clone the database of " + cluster + " and start the other cluster on it, once "
-                    + (step.notBefore() == null ? "all its nodes record." : "one capture refresh interval has passed since the wake.");
+            case CLONE_DATABASE -> "Clone the database of " + cluster + " and start " + other(step.cluster()) + " on the clone, once "
+                    + (step.notBefore() == null ? "all nodes of " + cluster + " record." : "one capture refresh interval has passed since the wake.");
             case SWITCH -> step.blockedBy().isEmpty()
                     ? cluster + " is ready and " + batches + " pending: you can switch to " + cluster + "."
                     : "Switch to " + cluster + ".";

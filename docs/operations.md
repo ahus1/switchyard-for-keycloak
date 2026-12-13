@@ -482,13 +482,25 @@ Don't block these paths on the cluster's URL that the controller uses on the int
 ### The status page
 
 The controller's regular port serves a status page at `/` for a browser, which refreshes itself and follows the browser's light or dark mode.
-It shows the mode, the desired capture state and, for each cluster, whether it is ready, its capture state, its pending batches and a verdict:
+The overview puts the next migration step and its blockers beside the desired mode, capture state and the proxies' last acknowledgements and contact.
+The desired mode is the controller's instruction, not proof that every proxy has applied it or that public requests succeed.
+A compact comparison shows each cluster's readiness, capture state, pending batches, recording nodes, outbox summary and migration verdict:
 `OK`, `Attention` for pending batches or a capture state that differs from the desired one, or `Problem` for a cluster that is not ready while it is needed, for batches it could not apply, or for an extension from another Switchyard release than the proxy.
-A second table counts, for each cluster, the batches delivered, in flight, failed and rejected, the items dropped because a logout supersedes them, the requests held and the holds that timed out, and shows how long ago the proxy accepted the oldest pending batch.
+The migration verdict is not an end-to-end availability check: a standby that has not started can prevent a switch while the selected cluster remains available.
+Current cluster problems, lost spill data and proxy coordination warnings remain visible in the overview.
+
+Choose **Diagnostics**, at `/?view=diagnostics`, for the cluster URLs, replication routes and peers, outboxes, direct-send attempts, queue storage and full counters.
+Its delivery table counts, for each cluster, pending, delivered, in-flight, failed and rejected batches and the items dropped because a logout supersedes them, and shows how long ago the controller accepted the oldest pending batch.
+The following table shows requests held and holds that timed out for each cluster.
+Cumulative counters are historical observations, separate from unresolved failures.
 The holds are the sum of the proxies' last reports, and show `unavailable` while no proxy has reported.
 A table of the proxies, numbered without their names, shows for each its counts' availability and age, its refused and unknown writes in total, and its held requests, hold timeouts and hold overflows for each cluster; it shows no key, path or realm, which only the status JSON has.
-An advice section lists the next steps for the current state, what blocks each and the command to copy; the status JSON lists the same steps in `advice`.
-The page names no causes, IDs, realms or versions; the [status JSON](#cutover) and the proxy's log do.
+Diagnostics also lists all the advice, its blockers and the commands to copy; the status JSON lists the same steps in `advice`.
+The last preflight summary shows when the check ran, separately from the page's read time, and diagnostics keeps its individual findings and next steps.
+Reading either view never runs a preflight check or changes the migration.
+Both views name no causes, IDs, realms or versions; the [status JSON](#cutover) and the controller's log do.
+The selected view survives automatic refresh, and changing views preserves whether refresh is off.
+Use **Turn refresh off** to read or copy a command without a reload; there are no expand/collapse sections that close on the next refresh.
 
 By default the page needs no credentials, and it shows the clusters' internal URLs and that an upgrade is underway, so whoever reaches the controller's port can read it; keep the port on the internal network, see [the status page without credentials](threat-model.md#tm-17-the-status-page-and-the-metrics-without-credentials) in the threat model.
 Set `switchyard.status.require-secret` to `true` to show the page in full only to a request with the shared secret as a bearer token; any other request sees only the name Switchyard, the logo and that the proxy runs.

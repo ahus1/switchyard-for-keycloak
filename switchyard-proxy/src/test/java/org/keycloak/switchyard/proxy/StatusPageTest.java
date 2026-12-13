@@ -108,8 +108,27 @@ class StatusPageTest {
         assertTrue(body.contains("<meta name=\"color-scheme\" content=\"light dark\">") && body.contains("@media (prefers-color-scheme:dark)"), body);
         assertTrue(body.contains("<strong>BLUE</strong>"));
         assertTrue(body.contains("Desired capture state"));
-        assertTrue(body.contains("http://localhost:18082"));
-        assertTrue(body.contains("<th>Ready</th>") && body.contains("<th>Capture state</th>") && body.contains("<th>Pending batches</th>"));
+        assertFalse(body.contains("http://localhost:18082") || body.contains("<pre>") || body.contains("<th>Delivered</th>"), "the overview keeps the URLs, commands and counters to the diagnostics");
+        assertTrue(body.contains("<th>Ready</th>") && body.contains("<th>Capture state</th>") && body.contains("<th>Pending batches</th>") && body.contains("<th>Outbox</th>"));
+        assertTrue(body.contains("Next step") && body.contains("Problems and attention") && body.contains("<h3>Migration status</h3>"), body);
+        String diagnostics = get("/?view=diagnostics").body();
+        assertTrue(diagnostics.contains("http://localhost:18082") && diagnostics.contains("<pre>curl") && diagnostics.contains("<th>Delivered</th>"), diagnostics);
+    }
+
+    @Test
+    void theViewIsSelectedByTheServerAndKeptByTheLinksAndRefresh() throws Exception {
+        String overview = get("/").body();
+        assertTrue(overview.contains("<a href=\"/\" aria-current=\"page\">Overview</a><a href=\"/?view=diagnostics\">Diagnostics</a>"), overview);
+        assertTrue(overview.contains("http-equiv=\"refresh\""));
+        String diagnostics = get("/?view=diagnostics").body();
+        assertTrue(diagnostics.contains("<a href=\"/?view=diagnostics\" aria-current=\"page\">Diagnostics</a>") && diagnostics.contains("<a href=\"/?view=diagnostics&amp;refresh=off\">"), diagnostics);
+        assertTrue(diagnostics.contains("http-equiv=\"refresh\""), "the refresh reloads the same address, so the view stays");
+        String paused = get("/?view=diagnostics&refresh=off").body();
+        assertFalse(paused.contains("http-equiv"));
+        assertTrue(paused.contains("<a href=\"/?refresh=off\">Overview</a>") && paused.contains("<a href=\"/?view=diagnostics\">Turn refresh on</a>"), paused);
+        String invalid = get("/?view=%3Cscript%3Ex&refresh=off").body();
+        assertTrue(invalid.contains("aria-current=\"page\">Overview</a>") && !invalid.contains("<h2>Controller and proxies</h2>"), invalid);
+        assertFalse(invalid.contains("<script") || invalid.contains("script%3E") || invalid.contains("&lt;script"), invalid);
     }
 
     private void nodeReport(String node) {
@@ -145,7 +164,9 @@ class StatusPageTest {
                 new Preflight.Check(StatusCode.WORKFLOW_ACROSS_SWITCH, Preflight.Status.WARN, ClusterName.GREEN,
                         "realm secret-realm-a, workflow secret-wf-4: a step runs after 30d", next, "secret-realm-a"))));
         try {
-            String page = get("/").body();
+            String overview = get("/").body();
+            assertTrue(overview.contains("2 checks need attention") && !overview.contains("WORKFLOW_ACROSS_SWITCH"), overview);
+            String page = get("/?view=diagnostics").body();
             assertTrue(page.contains("WORKFLOW_ACROSS_SWITCH (BLUE): 3 workflows in 2 realms;"), page);
             assertTrue(page.contains("WORKFLOW_ACROSS_SWITCH (GREEN): 1 workflow in 1 realm;"), page);
             assertTrue(page.contains("2 checks need attention"), page);
@@ -166,7 +187,7 @@ class StatusPageTest {
         store.store(InMemoryEventStoreTest.itemBatch(ClusterName.GREEN, InMemoryEventStoreTest.upsert("page-parked-u")), 1,
                 new SwitchyardEventStore.Limits(1_000_000, 1_000_000, false, true), false);
         try {
-            String page = get("/").body();
+            String page = get("/?view=diagnostics").body();
             assertTrue(page.contains("<th>Spills</th><th>Spilled batches</th><th>Spilled bytes</th><th>Bytes on disk</th><th>Behind its spill</th><th>Parked keys</th>"), page);
             assertTrue(row(page, "<th>Spills</th>", "GREEN").matches("<tr><td>GREEN</td><td>yes</td><td>1</td><td>100</td><td>\\d+</td><td>yes</td><td>1</td><td>no</td><td>0</td>"), row(page, "<th>Spills</th>", "GREEN"));
             assertEquals("<tr><td>BLUE</td><td>no</td><td>0</td><td>0</td><td>0</td><td>no</td><td>0</td><td>no</td><td>0</td>", row(page, "<th>Spills</th>", "BLUE"));
@@ -174,12 +195,14 @@ class StatusPageTest {
         } finally {
             store.purge(ClusterName.GREEN);
         }
-        assertTrue(row(get("/").body(), "<th>Spills</th>", "GREEN").startsWith("<tr><td>GREEN</td><td>no</td><td>0</td>"));
+        assertTrue(row(get("/?view=diagnostics").body(), "<th>Spills</th>", "GREEN").startsWith("<tr><td>GREEN</td><td>no</td><td>0</td>"));
     }
 
     @Test
     void pageShowsTheAdviceWithTheCommand() throws Exception {
-        String body = get("/").body();
+        String overview = get("/").body();
+        assertTrue(overview.contains("Wake Switchyard before an upgrade.") && !overview.contains("curl"), overview);
+        String body = get("/?view=diagnostics").body();
         assertTrue(body.contains("<h2>Advice</h2>"), body);
         assertTrue(body.contains("Wake Switchyard before an upgrade."), body);
         assertTrue(body.contains("<pre>curl -sS --fail-with-body -X POST -H &quot;Authorization: Bearer $SWITCHYARD_SECRET&quot;"), body);
@@ -206,30 +229,40 @@ class StatusPageTest {
 
     @Test
     void valuesAreEscaped() throws Exception {
-        String body = get("/").body();
+        String body = get("/?view=diagnostics").body();
         assertTrue(body.contains("http://localhost:18081/?a=1&amp;b=&#39;x&#39;"));
         assertFalse(body.contains("a=1&b="));
     }
 
     @Test
     void headersForbidScriptsAndFraming() throws Exception {
-        var headers = get("/").headers();
-        assertEquals("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-                headers.firstValue("Content-Security-Policy").orElseThrow());
-        assertEquals("nosniff", headers.firstValue("X-Content-Type-Options").orElseThrow());
-        assertEquals("no-store", headers.firstValue("Cache-Control").orElseThrow());
+        for (String path : new String[] {"/", "/?view=diagnostics", "/?view=other"}) {
+            var headers = get(path).headers();
+            assertEquals("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                    headers.firstValue("Content-Security-Policy").orElseThrow());
+            assertEquals("nosniff", headers.firstValue("X-Content-Type-Options").orElseThrow());
+            assertEquals("no-store", headers.firstValue("Cache-Control").orElseThrow());
+        }
     }
 
     @Test
     void pageShowsTheCachedLogoAndLinksToTheProject() throws Exception {
         String body = get("/").body();
-        assertTrue(body.contains("<a class=\"logo\" href=\"https://github.com/ahus1/switchyard-for-keycloak\"><img src=\"/switchyard.svg\""), body);
+        assertTrue(body.contains("<a class=\"logo\" href=\"https://github.com/ahus1/switchyard-for-keycloak\"><img src=\"/switchyard-compact.svg\" alt=\"Switchyard for Keycloak\" width=\"240\" height=\"67\">"), body);
         assertTrue(body.contains(">Switchyard on GitHub</a>"), body);
         var logo = get("/switchyard.svg");
         assertEquals(200, logo.statusCode());
         assertEquals("image/svg+xml", logo.headers().firstValue("Content-Type").orElseThrow());
         assertEquals("public, max-age=86400, immutable", logo.headers().firstValue("Cache-Control").orElseThrow());
         assertTrue(logo.body().contains("<svg"));
+
+        var compact = get("/switchyard-compact.svg");
+        assertEquals(200, compact.statusCode());
+        assertEquals("image/svg+xml", compact.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("public, max-age=86400, immutable", compact.headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals(java.nio.file.Files.readString(java.nio.file.Path.of("..", "docs", "logo", "switchyard-compact.svg")), compact.body());
+        assertFalse(compact.body().equals(logo.body()), "the compact logo has its own path, so a cached legacy logo is not reused");
+        assertTrue(get("/?view=diagnostics").body().contains("<img src=\"/switchyard-compact.svg\" alt=\"Switchyard for Keycloak\" width=\"240\" height=\"67\">"));
     }
 
     @Test
@@ -247,9 +280,9 @@ class StatusPageTest {
         assertTrue(modes.compareAndSet(modes.current().mode(), Mode.BLUE, "test"));
         String body = get("/").body();
         assertTrue(body.contains("<th>Verdict</th>"), body);
-        assertTrue(body.contains("<td><strong class=\"Problem\">Problem</strong>: not ready; the status JSON and the proxy&#39;s log name the cause</td>"),
+        assertTrue(body.contains("<td><strong class=\"Problem\">Problem</strong>: not ready; the status JSON and the controller&#39;s log name the cause</td>"),
                 "BLUE serves and does not answer: " + body);
-        assertTrue(body.contains("<p>Overall: <strong class=\"Problem\">Problem</strong></p>"), body);
+        assertTrue(body.contains("<h3>Migration status</h3><p><strong class=\"Problem\">Problem</strong></p>"), body);
     }
 
     private void greenNode(String node, CaptureRoute route, boolean configured, Boolean reachable, DirectSendCounts direct) {
@@ -269,14 +302,14 @@ class StatusPageTest {
                 List.of(new DirectSendCounts.Count(ack, DirectSendCounts.Outcome.ACKNOWLEDGED, 7))));
         greenNode("secret-green-b", CaptureRoute.PROXY, false, null, null);
         for (String authorization : new String[] {null, SECRET}) {
-            String body = get("/", authorization).body();
+            String body = get("/?view=diagnostics", authorization).body();
             assertTrue(body.contains("Chosen route: <strong>proxy</strong>"), body);
             String route = row(body, "<th>Route of its nodes</th>", "GREEN");
             assertTrue(route.contains("<td>mixed: 1 direct, 1 proxy</td><td>mixed: 1 yes, 1 not configured</td>"), route);
             assertTrue(route.contains("<td>unavailable</td><td>unavailable</td><td>unavailable</td>"), "GREEN has not reported counts: " + route);
             assertTrue(row(body, "<th>Origin</th>", "GREEN").startsWith("<tr><td>GREEN</td><td>live</td><td>5</td><td>0</td><td>0</td><td>0</td><td>incomplete: a node does not count direct attempts</td>"),
                     row(body, "<th>Origin</th>", "GREEN"));
-            assertTrue(body.contains("start again at zero when the proxy restarts"), body);
+            assertTrue(body.contains("start again at zero when the controller restarts"), body);
             for (String forbidden : new String[] {"secret-green", incarnation.toString(), "26.6.4"}) {
                 assertFalse(body.contains(forbidden), forbidden);
             }
@@ -311,9 +344,11 @@ class StatusPageTest {
 
     @Test
     void pageHasNoVersionErrorOrControls() throws Exception {
-        String body = get("/").body().toLowerCase(Locale.ROOT).replace(" names and versions are in the authenticated status json.", "");
-        for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "version", "error"}) {
-            assertFalse(body.contains(forbidden), forbidden);
+        for (String path : new String[] {"/", "/?view=diagnostics"}) {
+            String body = get(path).body().toLowerCase(Locale.ROOT).replace(" names and versions are in the authenticated status json.", "");
+            for (String forbidden : new String[] {"<script", "<form", "<button", "<input", "<details", "version", "error"}) {
+                assertFalse(body.contains(forbidden), path + " " + forbidden);
+            }
         }
     }
 
@@ -330,15 +365,16 @@ class StatusPageTest {
         assertTrue(store.claim(ClusterName.GREEN, retried).isPresent());
         store.release(retried, Duration.ofHours(1), "retry-reason-x");
         try {
-            String body = get("/").body();
+            String body = get("/?view=diagnostics").body();
             String counters = "<th>Delivered</th>";
             assertTrue(body.contains(counters), body);
-            for (String header : new String[] {"In flight", "Failed", "Rejected", "Dropped items", "Held requests", "Hold timeouts",
+            for (String header : new String[] {"Pending batches", "In flight", "Failed", "Rejected", "Dropped items", "Held requests", "Hold timeouts",
                     "Oldest pending batch, accepted"}) {
                 assertTrue(body.contains("<th>" + header + "</th>"), header);
             }
-            assertTrue(row(body, counters, "GREEN").matches("(?s)<tr><td>GREEN</td><td>\\d+</td><td>0</td><td>1</td><td>0</td><td>0</td><td>(?:0|unavailable)</td><td>(?:0|unavailable)</td><td>\\d+ s</td>"),
+            assertTrue(row(body, counters, "GREEN").matches("(?s)<tr><td>GREEN</td><td>\\d+</td><td>\\d+</td><td>0</td><td>1</td><td>0</td><td>0</td><td>\\d+ s</td>"),
                     row(body, counters, "GREEN"));
+            assertTrue(row(body, "<th>Held requests</th>", "GREEN").matches("(?s)<tr><td>GREEN</td><td>(?:0|unavailable)</td><td>(?:0|unavailable)</td>"));
             assertTrue(row(body, counters, "BLUE").endsWith("<td>none</td>"), row(body, counters, "BLUE"));
             assertTrue(body.contains("<code>/q/switchyard/status</code>"), body);
             for (String forbidden : new String[] {"secret-realm", "secret-user", "secret-session", "boom-reason", "retry-reason", "26.6.4",
@@ -353,8 +389,9 @@ class StatusPageTest {
     @Test
     void pageShowsInFullWithOrWithoutTheSecretWhileTheOptionIsOff() throws Exception {
         for (String authorization : new String[] {null, "Bearer wrong", SECRET}) {
-            String body = get("/", authorization).body();
+            String body = get("/?view=diagnostics", authorization).body();
             assertTrue(body.contains("<th>Pending batches</th>") && body.contains("<th>Delivered</th>"), body);
+            assertTrue(get("/", authorization).body().contains("<th>Pending batches</th>"));
         }
     }
 

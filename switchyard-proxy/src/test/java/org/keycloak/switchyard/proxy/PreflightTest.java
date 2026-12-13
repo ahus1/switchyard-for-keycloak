@@ -809,7 +809,7 @@ class PreflightTest {
         assertEquals(result.get("at").asText(), status.get("preflight").get("at").asText());
         assertEquals(result.get("checks").size(), status.get("preflight").get("checks").size());
 
-        String page = get("/", null).body();
+        String page = get("/?view=diagnostics", null).body();
         assertTrue(page.contains("Preflight check") && page.contains("VERSION_MISMATCH") && page.contains("run the Switchyard release of the proxy"), page);
         assertFalse(page.contains("0.9.0") || page.contains("disable-inactive") || page.contains("people"), "the page shows no version, realm or workflow");
         assertEquals(result.get("at").asText(), mapper.readTree(get("/q/switchyard/status", "Bearer test-secret-at-least-32-bytes-long").body()).get("preflight").get("at").asText(),

@@ -289,7 +289,7 @@ class AdviceTest {
         var partial = step(advice(state, withNodes(healthy(), nodes(true, 1, List.of("n2"), false)), green), StatusCode.CLONE_DATABASE);
         assertNull(partial.notBefore());
         assertEquals(List.of(new Blocker(StatusCode.NODE_NOT_RECORDING, ClusterName.BLUE)), partial.blockedBy());
-        assertEquals("Clone the database of BLUE and start the other cluster on it, once all its nodes record. Not yet: not all nodes of BLUE record.",
+        assertEquals("Clone the database of BLUE and start GREEN on the clone, once all nodes of BLUE record. Not yet: not all nodes of BLUE record.",
                 Advice.sentence(partial, c -> 0, NOW));
 
         var all = step(advice(state, withNodes(healthy(), nodes(true, 2, List.of(), false)), green), StatusCode.CLONE_DATABASE);
@@ -302,6 +302,12 @@ class AdviceTest {
         var noViews = step(advice(state, withNodes(healthy(), nodes(false, 1, List.of(), false)), green), StatusCode.CLONE_DATABASE);
         assertEquals(NOW.minusSeconds(10).plusMillis(REFRESH), noViews.notBefore());
         assertTrue(Advice.sentence(noViews, c -> 0, NOW).contains("once one capture refresh interval has passed since the wake."));
+    }
+
+    @Test
+    void cloningGreenNamesBlueAsTheClusterToStartAndGreenAsTheRecordingSource() {
+        var clone = step(advice(state(Mode.GREEN, CaptureState.RECORDING, null), cluster(false, null, 0, 0, 0), healthy()), StatusCode.CLONE_DATABASE);
+        assertEquals("Clone the database of GREEN and start BLUE on the clone, once all nodes of GREEN record.", Advice.sentence(clone, c -> 0, NOW));
     }
 
     @Test
