@@ -342,7 +342,8 @@ final class StatusPage {
         return switch (outbox.state()) {
             case UNSUPPORTED -> "not supported";
             case UNAVAILABLE -> "unavailable";
-            case REPORTED -> cells.get(0) + " pending, " + cells.get(1) + " dead letters, oldest " + cells.get(2);
+            case REPORTED -> cells.get(0) + " pending, " + cells.get(1) + " dead letters"
+                    + (outbox.counts().isEmpty() ? "" : ", oldest " + cells.get(2));
             case STALE -> outbox.counts().isEmpty() ? "unavailable"
                     : "unavailable, last reported " + outbox.counts().pending() + " pending, " + outbox.counts().deadLetters() + " dead letters";
         };
