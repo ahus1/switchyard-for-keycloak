@@ -526,6 +526,7 @@ Only SCIM's group membership needs the body: the proxy reads up to 1 MiB of a `P
 
 Without a state file, the controller does not know yet whether a cluster records, so it tells proxies to freeze as if Switchyard recorded until each cluster has answered or failed its first capture report, about one readiness interval, and then follows the capture state it adopted. <!-- R-PRX-100, D-270 -->
 It waits for the first report and not for the adoption, which never ends before `GREEN` exists.
+The controller's state readiness includes this initial freeze decision; a public proxy needs only its first applied controller configuration, not a separate freeze-readiness check.
 
 A refusal answers from the interceptor without contacting a cluster, and keeps the connection open, so the admin console keeps its connection. <!-- D-204 -->
 Its body holds a message and a reference: the first bytes of an HMAC of the rule's name or the unknown key, under a key the proxy draws at each start, so the log names the rule for the reference while the caller learns nothing about it. <!-- D-205 -->

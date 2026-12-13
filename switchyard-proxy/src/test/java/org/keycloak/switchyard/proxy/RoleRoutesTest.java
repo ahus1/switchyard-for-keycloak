@@ -157,6 +157,8 @@ class RoleRoutesTest {
 
         var ready = get(managementPort, "/q/health/ready");
         assertTrue(ready.body().contains("controller routes serving"), ready.body());
+        assertTrue(ready.body().contains("controller state ready"), ready.body());
+        assertFalse(ready.body().contains("write freeze decided"), ready.body());
         assertFalse(ready.body().contains("public routes serving"), ready.body());
         assertFalse(ready.body().contains("controller configuration applied"), ready.body());
     }

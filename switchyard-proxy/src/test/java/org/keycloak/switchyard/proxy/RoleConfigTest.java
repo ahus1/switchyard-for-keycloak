@@ -150,6 +150,8 @@ class RoleConfigTest {
         assertTrue(ready.body().contains("public routes serving"), ready.body());
         assertFalse(ready.body().contains("controller routes serving"), ready.body());
         assertFalse(ready.body().contains("state read"), ready.body());
+        assertFalse(ready.body().contains("controller state ready"), ready.body());
+        assertFalse(ready.body().contains("write freeze decided"), ready.body());
 
         String metrics = get(managementPort, "/q/metrics").body();
         assertTrue(metrics.contains("switchyard_proxy_applied_mode"), metrics);
