@@ -447,25 +447,25 @@ section: Demo
 
 <div class="sy-shot-pair">
 
-<Screenshot src="screenshots/status-preparation.webp" alt="The status page's preflight check while GREEN catches up: one warning, GREEN not ready, with its next step; BLUE OK, GREEN with 1930 pending batches" />
+<Screenshot src="screenshots/status-preparation.webp" alt="Before GREEN starts: BLUE ready, GREEN not ready with five pending batches, and one preflight check needing attention" />
 
 <Screenshot src="screenshots/status-preflight-passed.webp" alt="The preflight check before the switch: all checks passed; BLUE and GREEN both ready, recording on every node, with no pending batches" />
 
 </div>
 <div class="sy-note">
 
-The proxy checks both clusters before every switch.
+The controller checks both clusters before every switch.
 
-While GREEN catches up, the check says what is missing and what to do; once it passes, the switch can go.
+The page shows what is missing; when GREEN becomes ready, preflight runs again automatically.
 
 </div>
 </div>
 
 <!--
 Only if the live demo failed; skip it otherwise.
-The preflight check on the status page while GREEN catches up, from the slides-media run, step 04-status-green-running: GREEN was not ready at its last run, and 1930 batches still wait for it.
-Each finding names its next step; here: wait until GREEN answers, then run the check again.
-Below, the run the proxy made when the switch was requested, step 06-status-green: all checks passed.
+The preparation screenshot is from the shortened slides-media run, step 03-status-preparation: GREEN has not started, and five batches wait for it.
+The overview shows the readiness and preflight summary; diagnostics has the individual findings and next steps.
+Below, step 04-status-green-running: both clusters are ready and recording, the queue is empty, and the automatic preflight check has passed.
 It reads what both clusters and their databases report, and lists what could surprise you during the upgrade.
 It refuses a wake or a switch for a node on another Switchyard release or a confirmed clock difference, and a switch for a node that does not record.
 On the direct route it also checks the nodes' clocks against each other and needs their apply windows; every other finding is a warning that blocks nothing.
@@ -508,7 +508,7 @@ section: Demo
 
 <div class="sy-shot-note">
 
-<Screenshot src="screenshots/status-green.webp" alt="The proxy's status page: mode GREEN, overall OK, and the advice that BLUE is ready with no pending batches, so the switch back is possible" />
+<Screenshot src="screenshots/status-green.webp" alt="The controller's overview: desired mode GREEN, migration status OK, and the advice that BLUE is ready with no pending batches, so the switch back is possible" />
 
 <div class="sy-note">
 
@@ -521,8 +521,8 @@ The advice names the next step: BLUE is ready, so the way back is one call.
 
 <!--
 Only if the live demo failed; skip it otherwise.
-The proxy's status page after the switch, from the slides-media run, step 06-status-green.
-The advice names the next step with its command; the switch back to BLUE needs no new clone, since GREEN's changes reached BLUE all along.
+The controller's status page after the switch, from the shortened slides-media run, step 06-status-green.
+The overview names the next step and diagnostics has its command; the switch back to BLUE needs no new clone, since GREEN's changes reached BLUE all along.
 -->
 
 ---
