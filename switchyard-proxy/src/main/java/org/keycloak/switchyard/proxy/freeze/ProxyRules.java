@@ -104,7 +104,8 @@ public class ProxyRules {
                     throw new IllegalArgumentException("the rules do not match their hash " + hash);
                 }
             } catch (RuntimeException e) {
-                LOG.warnf("The proxy keeps its installed rules, as version %d of the desired state has invalid rules: %s", version, e.getMessage());
+                LOG.errorf("The proxy keeps its installed rules, as version %d of the desired state has invalid rules (%s); correct the rules file of the controller and reload it",
+                        version, e.getClass().getSimpleName());
                 return Outcome.REJECTED;
             }
         }

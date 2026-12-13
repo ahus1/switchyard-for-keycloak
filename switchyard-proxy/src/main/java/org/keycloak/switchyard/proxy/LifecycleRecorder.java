@@ -44,7 +44,7 @@ public class LifecycleRecorder {
         try {
             states.recordStop(cutoverRun.counters());
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Cannot record the stop of the proxy: %s", e.getMessage());
+            LOG.errorf("Cannot record the stop of the controller in the state file: %s; the next start cannot tell a graceful stop from a crash, so restore the writable state volume", e.getMessage());
         }
     }
 }

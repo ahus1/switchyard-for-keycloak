@@ -61,6 +61,16 @@ public class RateLimitedLog {
         return true;
     }
 
+    /** As {@link #warnCounted}, at ERROR, for a failure that needs an administrator. */
+    public boolean errorCounted(String key, LongFunction<String> message) {
+        long count = take(key);
+        if (count == 0) {
+            return false;
+        }
+        log.error(message.apply(count));
+        return true;
+    }
+
     /** As {@link #warnCounted}, at INFO. */
     public boolean infoCounted(String key, LongFunction<String> message) {
         long count = take(key);

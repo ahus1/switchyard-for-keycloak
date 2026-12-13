@@ -43,7 +43,7 @@ public final class SwitchyardUserProviderFactory implements UserProviderFactory<
         if (!checked) {
             checked = true;
             for (String method : UserProviderProxy.WRITES.unlisted(delegate.getClass())) {
-                LOG.warnf("The user provider method %s is in none of Switchyard's lists, so Switchyard does not capture its writes", method);
+                LOG.errorf("The user provider method %s is in none of Switchyard's lists, so Switchyard does not capture its writes; check the supported Keycloak versions and report it", method);
             }
         }
     }

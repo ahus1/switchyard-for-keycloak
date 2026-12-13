@@ -462,7 +462,8 @@ public final class OutboxRelay implements AutoCloseable {
         for (OutboxEntry entry : entries) {
             String why = reason.apply(entry);
             dispatcher.outbox().deadLetter(session, List.of(entry.id()), why);
-            LOG.warnf("The outbox entry %s of %s in realm %s is a dead letter: %s", entry.type(), entry.ownerKey(), entry.realmId(), why);
+            LOG.errorf("The outbox entry %s of %s in realm %s is a dead letter: %s; fix the cause, then requeue or remove the entry",
+                    entry.type(), entry.ownerKey(), entry.realmId(), why);
         }
     }
 

@@ -214,7 +214,7 @@ public class ParkedKeyResync {
                 counts.get(Outcome.RETRIED).incrementAndGet();
                 Duration backoff = backoff(head.attempts);
                 if (head.counted >= config.delivery().maxRetryTime().toNanos()) {
-                    LOG.warnf("Gave up asking cluster %s for outbox entries after %s with %s: realm %s; to resync, send %s", cluster,
+                    LOG.errorf("Gave up asking cluster %s for outbox entries after %s with %s: realm %s; to resync, send %s", cluster,
                             config.delivery().maxRetryTime(), answer.error, LogValues.quote(head.realm, 64), outboxBody(head));
                     counts.get(Outcome.FAILED).incrementAndGet();
                     outbox.poll();
@@ -360,7 +360,7 @@ public class ParkedKeyResync {
                     }
                 }
                 if (counted >= config.delivery().maxRetryTime().toNanos()) {
-                    LOG.warnf("Gave up resyncing parked keys of cluster %s after %s with %s: realm %s; to resync, send %s", cluster,
+                    LOG.errorf("Gave up resyncing parked keys of cluster %s after %s with %s: realm %s; to resync, send %s", cluster,
                             config.delivery().maxRetryTime(), answer.error, LogValues.quote(request.realm, 64), request.body);
                     complete(request, Outcome.FAILED);
                     return;

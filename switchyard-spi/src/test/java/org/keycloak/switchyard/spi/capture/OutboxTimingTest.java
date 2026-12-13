@@ -10,10 +10,16 @@ import static org.keycloak.switchyard.spi.capture.OutboxRelayTest.sessionOf;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
+import org.jboss.logmanager.formatters.PatternFormatter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.keycloak.switchyard.common.OutboxEntryView;
 import org.keycloak.switchyard.spi.outbox.OutboxEntry;
 
@@ -21,20 +27,39 @@ import org.keycloak.switchyard.spi.outbox.OutboxEntry;
  * The relay's backoff, the time after which an entry is a dead letter, which restarts while the proxy does not answer, and a {@code 422}
  * that dead-letters at once (R-SPI-80 … R-SPI-83, D-303).
  */
+@Isolated("Captures the process-wide OutboxRelay logger")
 class OutboxTimingTest {
 
     private static final Duration MAX_RETRY = Duration.ofHours(1);
 
     private OutboxRelayFixture fixture;
+    private final List<String> lines = new CopyOnWriteArrayList<>();
+    private final Logger logger = Logger.getLogger(OutboxRelay.class.getName());
+    private final Handler handler = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            lines.add(new PatternFormatter("%p %s").format(record));
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
 
     @BeforeEach
     void start() throws IOException {
+        logger.addHandler(handler);
         fixture = new OutboxRelayFixture(Duration.ofMillis(400), MAX_RETRY);
     }
 
     @AfterEach
     void stop() {
         fixture.close();
+        logger.removeHandler(handler);
     }
 
     // R-SPI-80
@@ -59,6 +84,8 @@ class OutboxTimingTest {
         assertEquals(OutboxEntryView.Status.DEAD_LETTER, entry.status());
         assertTrue(entry.lastError().contains("422"), entry.lastError());
         assertNull(entry.nextAttemptAt());
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("ERROR The outbox entry ") && line.contains("session-1")
+                && line.contains("422") && line.contains("fix the cause, then requeue or remove the entry")), lines.toString());
     }
 
     // R-SPI-81, R-SPI-83: past the time while the proxy answers, a dead letter that holds back no later entry of the entity
@@ -68,12 +95,15 @@ class OutboxTimingTest {
         fixture.status.set(503);
         fixture.relay.round();
         assertEquals(OutboxEntryView.Status.PENDING, only().status());
+        assertFalse(lines.stream().anyMatch(line -> line.startsWith("ERROR ")), lines.toString());
 
         fixture.clock.addAndGet(MAX_RETRY.toMillis());
         fixture.relay.round();
 
         assertEquals(OutboxEntryView.Status.DEAD_LETTER, only().status());
         assertTrue(only().lastError().startsWith("kept failing for PT1H: the proxy responded 503"), only().lastError());
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("ERROR The outbox entry ") && line.contains("kept failing for PT1H")
+                && line.contains("requeue or remove")), lines.toString());
 
         fixture.status.set(202);
         fixture.write(sessionOf("session-1", "user-1"));

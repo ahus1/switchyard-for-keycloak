@@ -874,4 +874,40 @@ class PreflightTest {
         assertEquals(1_001, ControllerStatus.unknownWrites(view).size());
         assertEquals(2L, ControllerStatus.unknownWrites(view).get("POST /k0"));
     }
+
+    // R-LOG-10
+    @Test
+    void theSummaryLogsAtErrorForErrorsAtWarnForWarningsOnlyAndAtInfoForACleanRun() {
+        var levels = new ArrayList<Integer>();
+        var logger = java.util.logging.Logger.getLogger(Preflight.class.getName());
+        var handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                levels.add(record.getLevel().intValue());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            for (var status : List.of(Preflight.Status.OK, Preflight.Status.WARN, Preflight.Status.ERROR)) {
+                var checks = new ArrayList<Preflight.Check>();
+                checks.add(new Preflight.Check(StatusCode.CLUSTER_NOT_READY, Preflight.Status.OK, null, null, null));
+                if (status == Preflight.Status.ERROR) {
+                    checks.add(new Preflight.Check(StatusCode.CLUSTER_NOT_READY, Preflight.Status.WARN, null, "w", "n"));
+                }
+                checks.add(new Preflight.Check(StatusCode.CLUSTER_NOT_READY, status, null, "d", "n"));
+                Preflight.logSummary(new Preflight.Result(Instant.EPOCH, checks));
+            }
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(List.of(java.util.logging.Level.INFO.intValue(), java.util.logging.Level.WARNING.intValue(), java.util.logging.Level.SEVERE.intValue()), levels);
+    }
 }

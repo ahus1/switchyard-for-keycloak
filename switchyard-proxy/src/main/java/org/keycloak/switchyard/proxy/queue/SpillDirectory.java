@@ -144,7 +144,7 @@ public class SpillDirectory {
         for (Path file : leftovers) {
             Files.delete(file);
         }
-        LOG.warnf("Deleted %d spill files of a previous run from %s, with %d parked keys among them; the changes they stood for are lost, "
+        LOG.errorf("Deleted %d spill files of a previous run from %s, with %d parked keys among them; the changes they stood for are lost, "
                 + "so run a resync of the affected users and sessions, or clone that cluster again", leftovers.size(), directory, keys);
     }
 

@@ -34,7 +34,7 @@ final class SwitchyardRevokedTokenProvider implements RevokedTokenProvider {
             try {
                 CaptureContext.revokedToken(session, dispatcher, id, lifespanSeconds);
             } catch (RuntimeException e) {
-                LOG.warn("Could not record a revoked token", e);
+                LOG.error("Could not record a revoked token; fix the cause and resync the affected revocation", e);
             }
         }
         return stored;

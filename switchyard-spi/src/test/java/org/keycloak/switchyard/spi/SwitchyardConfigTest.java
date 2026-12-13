@@ -88,6 +88,15 @@ class SwitchyardConfigTest {
         assertTrue(lines.stream().noneMatch(line -> line.contains("uses http")), lines.toString());
     }
 
+    @Test
+    void missingRequiredOptionsLogAnErrorNamingTheRepair() {
+        var missing = options();
+        missing.remove("secret");
+        assertTrue(SwitchyardConfig.read(missing::get).isEmpty());
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("ERROR Switchyard is not configured")
+                && line.contains("Missing options: --spi-events-listener--switchyard--secret")), lines.toString());
+    }
+
     /** R-CFG-3: the extension appends the paths of its endpoints to the base URL, which has no path of its own. */
     @Test
     void controllerUrlIsTheBaseOfTheEndpoints() {

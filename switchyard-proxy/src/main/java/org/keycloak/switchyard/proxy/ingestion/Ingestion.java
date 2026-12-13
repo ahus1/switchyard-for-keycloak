@@ -183,7 +183,7 @@ public class Ingestion {
             }
             // toward a cluster that is not ready, a direct send fails as well, so it cannot overtake the batch
             if (beforeAnswer && readiness.isReady(target)) {
-                cutover.warnAnsweredQueued(seqId, target, batch.items());
+                cutover.warnAnsweredQueued(seqId, target, batch.items(), batch.batchId(), traced);
             }
             tracing.endIngest(traced, "queued");
             return Future.succeededFuture(new IngestResponse(seqId, DeliveryOutcome.QUEUED));
@@ -192,7 +192,7 @@ public class Ingestion {
         long timer = vertx.setTimer(Math.max(1, config.forwardTimeout().toMillis()),
                 id -> {
                     if (promise.tryComplete(new IngestResponse(seqId, DeliveryOutcome.QUEUED))) {
-                        cutover.warnAnsweredQueued(seqId, target, batch.items());
+                        cutover.warnAnsweredQueued(seqId, target, batch.items(), batch.batchId(), traced);
                         tracing.endIngest(traced, "queued");
                     }
                 });

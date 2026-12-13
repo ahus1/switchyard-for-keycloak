@@ -32,7 +32,7 @@ public class ShutdownReport {
     }
 
     public void onShutdown() {
-        discardLines().forEach(LOG::warn);
+        discardLines().forEach(LOG::error);
         recordingLine().ifPresent(LOG::warn);
     }
 

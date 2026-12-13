@@ -754,7 +754,7 @@ public class ManagementRoutes {
                 return;
             }
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Cutover by %s refused: %s -> %s: %s; the previous mode stays", caller, current, next, e.getMessage());
+            LOG.errorf("Cutover by %s refused: %s -> %s: %s; the previous mode stays; restore the writable state volume", caller, current, next, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
@@ -881,7 +881,7 @@ public class ManagementRoutes {
         try {
             modes.recordRefusal(next, caller, pending);
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("The timeline cannot record the refusal of the cutover by %s: %s", caller, e.getMessage());
+            LOG.errorf("The timeline cannot record the refusal of the cutover by %s: %s; restore the writable state volume", caller, e.getMessage());
         }
         refusal.conflict(code, reason, nextStep);
     }
@@ -958,7 +958,7 @@ public class ManagementRoutes {
                 result = membership.fence(instance, incarnation, counter, caller, confirmed);
             }
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Fence of proxy %s by %s cannot be persisted: %s; the member stays active", proxy, caller, e.getMessage());
+            LOG.errorf("Fence of proxy %s by %s cannot be persisted: %s; the member stays active; restore the writable state volume", proxy, caller, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
@@ -998,7 +998,7 @@ public class ManagementRoutes {
         try {
             outcome = captureOperations.change(next, caller);
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Capture change by %s refused: %s -> %s: %s; the previous state stays", caller, previous, next, e.getMessage());
+            LOG.errorf("Capture change by %s refused: %s -> %s: %s; the previous state stays; restore the writable state volume", caller, previous, next, e.getMessage());
             refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             return;
         }
@@ -1098,7 +1098,7 @@ public class ManagementRoutes {
             try {
                 modes.setRoute(next);
             } catch (StateStore.StateWriteException e) {
-                LOG.warnf("Route change by %s refused: %s -> %s: %s; the previous route stays", caller, previous, next, e.getMessage());
+                LOG.errorf("Route change by %s refused: %s -> %s: %s; the previous route stays; restore the writable state volume", caller, previous, next, e.getMessage());
                 refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
                 return;
             }
@@ -1204,7 +1204,7 @@ public class ManagementRoutes {
         try {
             modes.setRoute(previous);
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Route change by %s: %s -> DIRECT cannot write the route %s back: %s", caller, previous, previous, e.getMessage());
+            LOG.errorf("Route change by %s: %s -> DIRECT cannot write the route %s back: %s; restore the writable state volume", caller, previous, previous, e.getMessage());
             if (!gone) {
                 refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
             }
@@ -1230,7 +1230,7 @@ public class ManagementRoutes {
             try {
                 modes.clearTimeline(caller);
             } catch (StateStore.StateWriteException e) {
-                LOG.warnf("Timeline clearing by %s refused: %s; the timeline stays", caller, e.getMessage());
+                LOG.errorf("Timeline clearing by %s refused: %s; the timeline stays; restore the writable state volume", caller, e.getMessage());
                 refuse(ctx, 503, StatusCode.STATE_FILE_NOT_WRITABLE, e.getMessage(), "make the state directory writable and request again");
                 return;
             }
@@ -1265,7 +1265,7 @@ public class ManagementRoutes {
                 modes.recordRules(reload.sha256(), caller);
             }
         } catch (StateStore.StateWriteException e) {
-            LOG.warnf("Cannot record the rules file %s in the timeline: %s", reload.file(), e.getMessage());
+            LOG.errorf("Cannot record the rules file %s in the timeline: %s; restore the writable state volume", reload.file(), e.getMessage());
         }
         LOG.infof("Rules file %s reloaded by %s, SHA-256 %s: added %s, removed %s, changed %s", reload.file(), caller, reload.sha256(),
                 quoted(reload.added()), quoted(reload.removed()), quoted(reload.changed()));

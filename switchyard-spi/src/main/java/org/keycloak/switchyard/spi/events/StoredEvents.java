@@ -27,7 +27,7 @@ final class StoredEvents {
         try {
             CaptureContext.eventStored(session, dispatcher, event);
         } catch (RuntimeException e) {
-            LOG.warnf(e, "Could not capture the stored event %s", event.getId());
+            LOG.errorf(e, "Could not capture the stored event %s; fix the cause and resync the affected event", event.getId());
         }
     }
 
@@ -35,7 +35,7 @@ final class StoredEvents {
         try {
             CaptureContext.adminEventStored(session, dispatcher, event, includeRepresentation);
         } catch (RuntimeException e) {
-            LOG.warnf(e, "Could not capture the stored admin event %s", event.getId());
+            LOG.errorf(e, "Could not capture the stored admin event %s; fix the cause and resync the affected event", event.getId());
         }
     }
 }

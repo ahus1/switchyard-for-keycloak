@@ -89,7 +89,7 @@ public final class FederatedStorageProxy implements InvocationHandler {
         try {
             return issuedCredentialId instanceof String id ? issuedCredentialOwner.apply(id) : null;
         } catch (RuntimeException e) {
-            LOG.warn("Could not look up the user of an issued verifiable credential", e);
+            LOG.error("Could not look up the user of an issued verifiable credential; fix the cause and resync the affected user", e);
             return null;
         }
     }
@@ -102,7 +102,7 @@ public final class FederatedStorageProxy implements InvocationHandler {
                 written.user(args.length > 0 && args[0] instanceof RealmModel realm ? realm : null, userId, write.delete());
             }
         } catch (RuntimeException e) {
-            LOG.warn("Could not record a write to federated storage", e);
+            LOG.error("Could not record a write to federated storage; fix the cause and resync the affected user", e);
         }
     }
 }

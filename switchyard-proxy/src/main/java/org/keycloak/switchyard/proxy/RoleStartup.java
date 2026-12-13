@@ -15,6 +15,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.switchyard.proxy.common.SwitchyardConfig;
 import org.keycloak.switchyard.proxy.freeze.OperatorRules;
@@ -53,6 +54,9 @@ class RoleStartup {
 
     @Inject
     SwitchyardConfig config;
+
+    @ConfigProperty(name = "quarkus.application.version")
+    String version;
 
     @Inject
     MeterRegistry registry;
@@ -131,16 +135,21 @@ class RoleStartup {
     void onStop(@Observes @Priority(2000) ShutdownEvent event) {
         switch (config.role()) {
             case CONTROLLER -> {
+                LOG.infof("Shutting down the controller role, version %s", version);
                 create(automaticPreflight).close();
                 create(lifecycle).onStop();
                 create(shutdownReport).onShutdown();
             }
-            case PROXY -> depart();
+            case PROXY -> {
+                LOG.infof("Shutting down the proxy role, instance %s, version %s; waiting up to %d seconds for the controller to record the departure",
+                        instanceId(config), version, DEPARTURE_WAIT_SECONDS);
+                depart();
+            }
         }
     }
 
     private void startController() {
-        LOG.info("Starting in the controller role");
+        LOG.infof("Starting in the controller role, version %s", version);
         create(spill);
         create(state).current();
         create(rulesFile);
@@ -165,7 +174,7 @@ class RoleStartup {
     private void startProxy() {
         controllerUrl(config);
         instanceId(config);
-        LOG.infof("Starting in the proxy role against the controller at %s", controllerUrl(config));
+        LOG.infof("Starting in the proxy role, instance %s, version %s, against the controller at %s", instanceId(config), version, controllerUrl(config));
         create(gate).validate();
         create(hold).remote(create(holdCaller));
         create(routingMetrics);

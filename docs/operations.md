@@ -361,14 +361,14 @@ bin/kc.sh start --optimized \
 - Pass the shared secret, the encryption key and the database password as environment variables, not as options, which process listings show.
 
 The reference lists [all options of the extension](reference.md#options-of-the-extension) with their defaults; as environment variables, they are `KC_SPI_EVENTS_LISTENER__SWITCHYARD__CLUSTER` and so on.
-Without the cluster, the URL or the secret, the extension logs one `WARN` at startup, captures nothing and rejects every apply request.
+Without the cluster, the URL or the secret, the extension logs one `ERROR` at startup, captures nothing and rejects every apply request.
 Without a valid encryption key, it logs one `ERROR` that names the option, and does the same.
 
 The event listener `switchyard` is global: it captures the changes of every realm, including `master`, as soon as the extension is configured, so you don't enable it per realm.
 Don't add it to a realm's event listeners; Keycloak rejects a realm's events configuration that names a global listener.
 
 The extension also wraps five Keycloak providers to see every change to users, single-use records and revoked tokens, also those without events, and the events that Keycloak stores.
-Don't select a provider for these with an option such as `--spi-user--provider`; Keycloak then bypasses the wrapper, and the extension warns at startup, see [Custom extensions](#custom-extensions).
+Don't select a provider for these with an option such as `--spi-user--provider`; Keycloak then bypasses the wrapper, and the extension logs an `ERROR` at startup, see [Custom extensions](#custom-extensions).
 
 Restart the nodes one at a time, as for any rolling update; Keycloak loads providers only at startup.
 The nodes sleep, as on every new installation.
@@ -404,7 +404,7 @@ If the clusters have different keys, every batch fails on the other cluster.
 The controller counts them as failed in the status and logs `Cluster … rejected batch …` with the reason and the body to resync them, and the other cluster logs:
 
 ```text
-WARN  [org.keycloak.switchyard.spi.apply.ApplyResource] (executor-thread-1) Rejected batch 6f1c… from BLUE for realm switchyard with keyId 999b9b677e9863fd at item 0: the batch is encrypted with key 999b9b677e9863fd, not with key 2a41c0e8d7b35f60
+ERROR [org.keycloak.switchyard.spi.apply.ApplyResource] (executor-thread-1) Rejected batch 6f1c… from BLUE for realm switchyard with keyId 999b9b677e9863fd at item 0: the batch is encrypted with key 999b9b677e9863fd, not with key 2a41c0e8d7b35f60; correct the configuration and resync the affected entities
 ```
 
 Give both clusters the same key, restart the nodes with the wrong one, and resync the users and sessions of the failed batches, as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
@@ -552,7 +552,7 @@ The file holds a format version, the mode, the capture state, known proxy member
 The directory holds only this file and its temporary file, so mount it from a persistent volume, writable by the controller's user only.
 This version reads earlier state files and writes the new format, which earlier Switchyard versions cannot read.
 
-- The controller writes the file before it acts on a cutover or a capture change; if it cannot, it logs a `WARN`, keeps its state, and answers the request with `503` and the cause, see [A full state volume](#a-full-state-volume).
+- The controller writes the file before it acts on a cutover or a capture change; if it cannot, it logs an `ERROR`, keeps its state, and answers the request with `503` and the cause, see [A full state volume](#a-full-state-volume).
 - At startup, the controller creates the directory if needed, and refuses to start with an `ERROR` if it cannot write there, or if the file cannot be read or has an unknown format version.
 - Without a file, as on the first start, the controller starts in `switchyard.initial-mode`, and takes the capture state from what the clusters report: `RECORDING` if any cluster records.
 - The Quarkus `dev` and `test` profiles keep the state only in memory, unless `switchyard.state.enabled` is set to `true`.
@@ -662,7 +662,7 @@ Before you choose the direct route:
 - Keep the nodes' clocks in sync: a node gives each direct batch a deadline, the time of the send plus `direct-apply-window`, `5s` by default, after which the other cluster does not apply it.
   On the direct route, the [preflight check](#the-preflight-check) refuses a wake and a cutover when the clocks of two live nodes differ by more than half the smallest `direct-apply-window`.
 - On Keycloak 26.6, which has no outbox table, a direct send that fails is only logged with the users and sessions to resync, where the proxy route's queue would have kept the batch until the other cluster could take it. <!-- L-47 -->
-  Keep the proxy route while a cluster runs 26.6, or, after the other cluster was down, resync the users in the `WARN` lines as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
+  Keep the proxy route while a cluster runs 26.6, or, after the other cluster was down, resync the users in the `ERROR` lines as [Failed dispatches and resync](#failed-dispatches-and-resync) describes.
 
 When the other cluster goes down on the direct route, the nodes' sends to it fail, and on Keycloak 26.7 and later each change waits in the outbox until the other cluster is ready again; the status shows the outbox's pending entries growing, and the route stays `direct`.
 
@@ -735,10 +735,10 @@ A closed or fenced proxy does not warn.
 ### Find unknown writes while Switchyard sleeps
 
 The built-in rules know Keycloak's own endpoints, not those of your extensions, such as a realm resource provider or an admin realm resource provider.
-While Switchyard sleeps, the proxy forwards an unknown write, counts it under its key, its method and path up to the provider's segment, and warns when the cluster did not answer `404` or `405`:
+While Switchyard sleeps, the proxy forwards an unknown write, counts it under its key, its method and path up to the provider's segment, and logs at `ERROR` when the cluster did not answer `404` or `405`, because you need to add a rule before waking Switchyard:
 
 ```text
-WARN  [org.keycloak.switchyard.proxy.freeze.WriteGate] (vert.x-eventloop-thread-1) Forwarded an unknown write "POST /admin/realms/{realm}/my-extension/…" while Switchyard sleeps: 12 since the last line, caller={"azp":"my-app","sid":"…","verified":false}; add a rule for it to the rules file before waking Switchyard
+ERROR [org.keycloak.switchyard.proxy.freeze.WriteGate] (vert.x-eventloop-thread-1) Forwarded an unknown write "POST /admin/realms/{realm}/my-extension/…" while Switchyard sleeps: 12 since the last line, caller={"azp":"my-app","sid":"…","verified":false}; add a rule for it to the rules file before waking Switchyard
 ```
 
 So keep the proxy in the traffic path asleep for a while before an upgrade, long enough for your applications' usual writes, and before you wake Switchyard:
@@ -747,7 +747,7 @@ So keep the proxy in the traffic path asleep for a while before an upgrade, long
 2. Decide for each endpoint whether its writes change only users and sessions, which Switchyard replicates, or data that only the cluster that receives the write keeps.
 3. Add an open rule for the first and a frozen rule for the second to the rules file, and reload it.
 
-While Switchyard records, an unknown write is refused with `409` and logged at `WARN` as `Refused an unknown write "…"`, counted under the code `UNKNOWN_WRITE`.
+While Switchyard records, an unknown write is refused with `409` and logged at `INFO` as `Refused an unknown write "…"`, counted under the code `UNKNOWN_WRITE`.
 
 ### The rules file
 
@@ -926,12 +926,12 @@ Resyncing it by hand doesn't help, as the cluster's other data is stale and a re
 
 The status shows the parked keys and whether their resync runs in `targets.<cluster>.spill`.
 The controller refuses to start a switch with `409 BACKLOG_SPILLED` until no cluster has batches in its spill, parked keys or a resync of them running; `"force": true` does not skip this check.
-If the resync gives up, the controller logs a `WARN` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
+If the resync gives up, the controller logs an `ERROR` line with the realm and the resync request to send, see [Failed dispatches and resync](#failed-dispatches-and-resync).
 
 In a planned upgrade, nothing writes to the unserved cluster, so none of this happens.
 Before you clone the database, pause Keycloak's workflows on the cluster you build, and keep clients and scripts from calling it directly until the cutover.
 A workflow that deletes users it finds inactive, run on a cluster that is hours behind, deletes users who logged in meanwhile on the serving cluster too, and a deleted user cannot be restored.
-To find the cause of such writes, read `switchyard_behind_spill_items_total` by item type and action, and the alerts `SwitchyardItemsBehindSpill` and `SwitchyardUserDeleteBehindSpill`; the controller logs a `WARN` line with the realm and the user for each deleted user it forwards.
+To find the cause of such writes, read `switchyard_behind_spill_items_total` by item type and action, and the alerts `SwitchyardItemsBehindSpill` and `SwitchyardUserDeleteBehindSpill`; the controller logs an `ERROR` line with the realm and the user for each deleted user it forwards.
 
 ### Force a cutover
 
@@ -947,7 +947,7 @@ It still refuses a cluster that is not ready or does not record, and the closing
 The drain lasts the request's drain time, and the controller keeps delivering the queue in the background.
 A forced request for the same mode during a drain or the closing step makes that switch forced; a later request without `force` makes it wait again.
 
-The controller logs a `WARN` with the pending batches and a resync body for their users and sessions, keeps the body in `forcedCutover` of the [status](reference.md#the-status-json), and records the pending count in the timeline.
+The controller logs an `ERROR` with the pending batches and a resync body for their users and sessions, keeps the body in `forcedCutover` of the [status](reference.md#the-status-json), and records the pending count in the timeline.
 The status page shows none of it.
 Once the queue is empty, check the users and sessions of the body on the new cluster: a batch that failed, or one that overwrote a newer change, leaves them wrong there or on the other cluster.
 Sending the body to the new cluster as [Failed dispatches and resync](#failed-dispatches-and-resync) describes makes the other cluster hold the new cluster's current state of them.
@@ -1343,10 +1343,10 @@ With the [direct route](#the-route-of-replication) in mode `BLUE` or `GREEN`, th
 The timeline records whether the last stop was graceful; after a crash it cannot tell which batches were lost.
 Established proxies keep serving their last applied state while the controller is unavailable; a new proxy waits until it receives its first state.
 During a drain, and on the proxy route, the rest of this section applies.
-On a graceful stop, the controller logs one `WARN` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
+On a graceful stop, the controller logs one `ERROR` line for each cluster whose queue holds batches or parked keys, with the number of batches in memory, how many of them were being delivered, the number and bytes of the spilled batches, their `seqId` range, the time the oldest was queued and the number of parked keys:
 
 ```text
-WARN  [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
+ERROR [org.keycloak.switchyard.proxy.queue.ShutdownReport] (main) Shutdown discards the queue of GREEN: 120 batches in memory, 3 of them in delivery, and 40 spilled batches, of 52428800 bytes, seqId 4711 to 4870, the oldest queued at 2026-11-28T12:01:07Z, and 2 parked keys; they are lost, so clone the database of BLUE again or resync the users who changed since then
 ```
 
 The line names no batch, user or resync body, as a queue can hold more batches than a log can carry, and the controller does not read the spill files.
@@ -1406,7 +1406,10 @@ Raise the log level of Switchyard's categories when something goes wrong; the ex
 - The controller or a public proxy: `QUARKUS_LOG_CATEGORY__ORG_KEYCLOAK_SWITCHYARD__LEVEL=DEBUG`.
 
 At `DEBUG`, the controller logs each failed delivery with its retry and each failed read of a capture report with its cause, such as a failed TLS handshake, and the extension logs the provider each wrapper delegates to and the batches without a stored row to lock.
-The `WARN` and `ERROR` lines already name what needs an action.
+`INFO` records lifecycle transitions, successful operator actions and important diagnostic context.
+`WARN` records a handled problem or advisory risk, such as a failed delivery that will retry or an expected compatibility omission.
+`ERROR` records a failure that requires administrator attention, such as manual resync, dead-letter cleanup, unusable storage or an unconfirmed proxy departure, and names the action.
+Preflight findings and alert severities are separate from log levels and retain their existing meanings.
 
 ## The outbox
 
@@ -1440,7 +1443,7 @@ It never leaves a session open that should be closed.
 ### Dead letters
 
 An entry becomes a dead letter when the destination refuses it as not applicable, with `422`, or when it keeps failing for `outbox-max-retry-time`, `1h` by default, counting only the time while its destination is ready.
-The node logs it at `WARN` with the entry's type, its user or session and the realm's ID, for example `The outbox entry snapshot of user:1b2c… in realm 5d3a… is a dead letter: <reason>`.
+The node logs it at `ERROR` with the entry's type, its user or session and the realm's ID, for example `The outbox entry snapshot of user:1b2c… in realm 5d3a… is a dead letter: <reason>; fix the cause, then requeue or remove the entry`.
 A dead letter stays until you requeue or remove it, and it does not hold back later changes of its user or session, which may repair it.
 A destination that becomes ready and not ready again, without end, restarts the retry time each time, so its entries never become dead letters; they stay pending, and the status, the metrics and the cutover's refusal show them. <!-- L-49 -->
 
@@ -1471,13 +1474,13 @@ In normal operation the status can therefore show a few pending batches for a mo
 <!-- R-DLV-8 -->
 If that fails, the user's request still succeeds.
 On Keycloak 26.7 and later, the node keeps the change in its cluster's [outbox](#the-outbox) and sends it later, and logs the failure only at `DEBUG`; you resync only the changes that the outbox could not keep.
-On Keycloak 26.6, which has no outbox, the extension logs a `WARN` line with the request body of a resync that covers every user and session of the change:
+On Keycloak 26.6, which has no outbox, the extension logs an `ERROR` line with the request body of a resync that covers every user and session of the change:
 
 ```text
-WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Dispatch failed for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…]: HttpTimeoutException: request timed out; to resync, send {"users":["1b2c…"],"sessions":[]}
+ERROR [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Dispatch failed for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…]: HttpTimeoutException: request timed out; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
-On Keycloak 26.7 and later, a node that can write the change neither to the other cluster nor to the outbox, for example because the database refused the entry, logs the same body at `WARN` with `Could not write batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…] to the outbox: …; to resync, send {…}`.
+On Keycloak 26.7 and later, a node that can write the change neither to the other cluster nor to the outbox, for example because the database refused the entry, logs the same body at `ERROR` with `Could not write batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…] to the outbox: …; to resync, send {…}`.
 
 On Keycloak 26.6, the extension logs the `Dispatch failed` line also when the controller rejects the batch because the queue for the other cluster is full (`switchyard.queue.max-size`), with the reason `the proxy responded 503`.
 The controller then logs only when the queue becomes full and when it accepts batches again, and counts the rejected batches as `rejected` in the status; the Keycloak log is the one place to find them.
@@ -1487,7 +1490,7 @@ The controller retries a batch whose delivery fails with an error or a status ot
 When the batch has failed for longer than `switchyard.delivery.max-retry-time`, counting only the time while the other cluster is ready, it drops the batch, counts it as `failed`, lists it in `failedBatches` among the latest 100, and logs the body to resync:
 
 ```text
-WARN  [org.keycloak.switchyard.proxy.queue.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
+ERROR [org.keycloak.switchyard.proxy.queue.Deliverer] (vert.x-eventloop-thread-1) Gave up delivering batch 6f1c… (seqId 42) to cluster GREEN: gave up after PT5M of failing deliveries: HTTP 500; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
 On Keycloak 26.7 and later, the controller also asks the cluster that sent the batch to write outbox entries for its users and sessions, whose nodes then send their current state, so the batch heals without you once that outbox is empty; the controller logs `Gave up asking cluster BLUE for outbox entries after PT5M with …: realm …; to resync, send {…}` when that request keeps failing.
@@ -1544,10 +1547,10 @@ This heals a lost sign-out and a lost consent revocation as well.
 That is why the controller accepts it only in a steady mode and only from the active cluster, where the other cluster cannot have a newer change.
 After a switch, the resync from the log of the previous cluster no longer applies: check those users on the now active cluster, correct them there if needed, and the correction replicates as usual.
 
-A `WARN` line that starts with `Capture failed in realm` means the extension could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
+An `ERROR` line that starts with `Capture failed in realm` means the extension could not read the changes at all; it names the realm and the users or sessions, and has no resync body.
 Resync those users and sessions with a body you write yourself, for example `{"users":["<user ID>"],"sessions":[{"id":"<session ID>","userId":"<user ID>"}]}`.
 
-Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the controller logs a `WARN` line `Cluster … rejected batch …` with the reason and the body to resync them, which the status JSON lists as `resync` too.
+Batches that the other cluster rejected as not applicable, for example because a role that the change names doesn't exist there, count as failed in the status, and the controller logs an `ERROR` line `Cluster … rejected batch …` with the reason and the body to resync them, which the status JSON lists as `resync` too.
 Fix the cause, usually a structural change that broke the freeze or a different [encryption key](#the-encryption-key), and resync with that body.
 
 The status keeps the latest 100 failed batches of each cluster in `failedBatches`, in the order they failed, and counts the earlier ones in `failedBatchesOmitted`; the controller's log has the line and the body of every failure.
@@ -1577,7 +1580,7 @@ If the lock stays taken for the whole dispatch timeout, for example during a lon
 On Keycloak 26.6, it reads and sends the batch without the lock, marks it unguarded, and logs:
 
 ```text
-WARN  [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Guard timed out for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…], sending it unguarded; to resync, send {"users":["1b2c…"],"sessions":[]}
+ERROR [org.keycloak.switchyard.spi.capture.Dispatcher] (executor-thread-1) Guard timed out for batch 6f1c… of realm switchyard with [USER_UPSERT 1b2c…], sending it unguarded; to resync, send {"users":["1b2c…"],"sessions":[]}
 ```
 
 Such a batch can overtake an older one and deliver the older state last.
@@ -1713,7 +1716,7 @@ A provider of your own of these types needs an order below `100` and higher than
 Don't select your provider with an option such as `--spi-user--provider`, `--spi-user-federated-storage--provider`, `--spi-events-store--provider`, `--spi-single-use-object--provider` or `--spi-revoked-token--provider`: Keycloak then bypasses the wrapper, Switchyard does not see its writes, and the extension logs at startup:
 
 ```text
-WARN  [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so Switchyard does not see its writes; do not select a provider for this SPI
+ERROR [org.keycloak.switchyard.spi.Wrapping] (main) Keycloak uses the SingleUseObjectProvider provider '…' instead of 'switchyard', so Switchyard does not see its writes; do not select a provider for this SPI
 ```
 
 With a bypassed single-use store or revoked token store, the records it keeps, such as pushed authorization requests and revoked tokens, are not replicated.
@@ -1955,7 +1958,7 @@ Delivery and switching:
   The status shows the cluster's pending entries; an entry that arises during the drain does not delay the switch, and a later switch is refused until the entry is sent or removed.
   A send to the controller can fail during a drain if it is overloaded or unreachable, even while public proxies keep serving.
 - On Keycloak 26.6, which has no outbox table, a change that a node fails to send directly to the other cluster is only logged with the users and sessions to resync, where the proxy route's queue would have kept it until the other cluster could take it. <!-- L-47 -->
-  Keep the proxy route while a cluster runs 26.6, or resync the users in the `WARN` lines after the other cluster was down, see [The route of replication](#the-route-of-replication).
+  Keep the proxy route while a cluster runs 26.6, or resync the users in the `ERROR` lines after the other cluster was down, see [The route of replication](#the-route-of-replication).
 - A change that waits in the outbox becomes a dead letter only after it failed for `outbox-max-retry-time` while its destination was ready, and that time starts again whenever a node finds the destination not ready. <!-- L-49 -->
   So a destination that becomes ready and not ready again without end never turns its entries into dead letters: they stay pending, the status and the metrics show their number and age, and a switch is refused while they exist.
   Fix the destination, or requeue or remove the entries, see [Dead letters](#dead-letters).

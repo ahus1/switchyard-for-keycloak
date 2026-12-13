@@ -533,13 +533,20 @@ The proxy also serves the JVM and system metrics of Quarkus, such as `process_up
 
 ## Log messages
 
-These messages ask for an action.
+`INFO` records lifecycle transitions and important context.
+`WARN` records a handled problem or advisory risk; `ERROR` means an administrator must investigate or act, and its line names the recovery action.
+Routine requests, polls and successful per-batch sends stay at `DEBUG`.
+Preflight finding statuses are separate from these log levels and retain the meanings in [Preflight checks](#preflight-checks).
+The tables include both action messages and confirmation messages.
 The [operations guide](operations.md) explains the cases in more depth.
 
 ### The extension
 
 | Message | Action |
 |---|---|
+| `Starting Switchyard extension … on …`, `Stopping Switchyard extension … on …` or `Sent the node report …` with `departing=true` | None; at `INFO`, the extension's lifecycle or its confirmed node departure. |
+| `The controller does not answer the extension on …; …` or `Cluster … does not answer the extension on …; …` | At `WARN`, connectivity checks or node reports will retry; check the destination if the outage persists, and follow any `ERROR` lines for changes that need resync without a durable outbox. |
+| `The controller answers the extension on … again` or `Cluster … answers the extension on …` | None; at `INFO`, the destination is reachable. |
 | `Switchyard is not configured, so it captures nothing and rejects every apply request. …` | Set the option that the message names, see [Options of the extension](#options-of-the-extension), and restart the node. |
 | `Keycloak uses the … provider '…' instead of 'switchyard', so Switchyard does not see its writes; …` | Remove the `--spi-…--provider` option that selects another provider for this SPI. |
 | `No … provider to wrap` | Keycloak has no provider for this SPI to wrap; check that the node starts with a supported Keycloak version. |
@@ -568,6 +575,14 @@ The [operations guide](operations.md) explains the cases in more depth.
 
 | Message | Action |
 |---|---|
+| `Starting in the … role …` or `Shutting down the … role …` | None; at `INFO`, the role's version and identity, with the departure wait budget when a public proxy shuts down. |
+| `Registered proxy … with the controller as registration counter …`, `Opened polling session …` or `Applied the first configuration of the controller …` | None; at `INFO`, the proxy's registration and initial configuration. |
+| `Proxy … registered: incarnation …, registration counter …` or `Proxy … departed: incarnation …, registration counter … closed with counter …` | None; at `INFO`, the controller recorded a membership transition. |
+| `The proxy cannot complete its call to the controller: …` | At `WARN`, the call will retry; an established proxy keeps its applied configuration, while a new proxy remains unready until it applies one. Check the controller and network if the outage persists. |
+| `Regained contact with the controller for proxy …` | None; at `INFO`, the proxy reconnected and applied the controller's current state. |
+| `The controller permanently refused proxy …` | At `ERROR`, the incarnation stops polling; an established proxy keeps serving its last applied configuration, while a proxy without configuration stays unready. Restart with a new incarnation to restore updates or let it join; if it should stay gone, verify that the instance cannot serve before reporting it as fenced. |
+| `The proxy refuses version … of the desired state and keeps its installed rules, as the rules it received are invalid …` | At `ERROR`, correct and reload the controller's rules file; its log contains the validation error. |
+| `Preflight check: … errors, … warnings …` | At `ERROR`, resolve the blocking findings before waking or switching; at `WARN`, review the advisory findings; at `INFO`, the check found neither. |
 | `The controller recorded the departure` | None; at `INFO`, the controller confirmed this proxy's graceful departure. |
 | `The controller did not confirm the departure …; verify this proxy is stopped, then report it as fenced if it remains active` | At `ERROR`, departure was not confirmed within the shutdown wait or failed; verify that this proxy cannot serve or resume serving, then report it as fenced if its membership remains active, see [A proxy that lost contact](operations.md#a-proxy-that-lost-contact). |
 | `Cluster … rejected batch … (seqId …): …; to resync, send …` | Fix the cause the reason names, and resync with the body the line names. |

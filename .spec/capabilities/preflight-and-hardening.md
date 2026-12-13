@@ -114,7 +114,7 @@ Out of scope:
   Rejected: choosing severity from the HTTP status or exception type alone, logging every retry at `ERROR`, or leaving manual resync at `WARN`.
 - **R-LOG-11** WHEN a proxy, controller or extension starts or begins its graceful shutdown, a proxy registers or confirms departure, or a component recovers its connection, THE component SHALL log the transition at `INFO`, with its role and available instance, incarnation and version identifiers.
   WHEN a component loses contact and retries while retaining safe state, THE component SHALL log the transition at `WARN`, and SHALL NOT repeat it for each poll.
-  WHEN a proxy's departure is not confirmed within its shutdown wait, or its registration is permanently rejected and it cannot serve, THE proxy SHALL log at `ERROR` with the action to restore service or verify fencing and clean up its membership.
+  WHEN a proxy's departure is not confirmed within its shutdown wait, or its registration is permanently rejected and it stops polling, THE proxy SHALL log at `ERROR` with the action to restore registration or verify fencing and clean up its membership, distinguishing a proxy without configuration from one that keeps serving its last applied configuration.
   Lifecycle and failure lines SHALL include the relevant mode, capture state, target, state version, operation or batch identifier and configured wait budget where available and needed to diagnose the event, and SHALL preserve the existing restrictions on secrets, user data, escaping and rate limiting.
   A normal state-file write or poll SHALL NOT produce an `INFO` line per operation.
 - **R-LOG-1** WHEN a cutover, sleep, wake, capture change, purge, clearing of the timeline or clearing of the failed batches succeeds or is refused, THE proxy SHALL log the caller's address with the old and the new state.
@@ -173,11 +173,12 @@ Those that do are under their requirement.
 
 ## Verification
 
-The severity alignment in `R-LOG-10` and the lifecycle coverage in `R-LOG-11` are not yet implemented and verified across components.
-`RoleStartupTest` covers confirmed, unconfirmed, failed and timed-out proxy departure; the other existing tests below do not yet verify the amended levels, including terminal recovery failures in the capture, queue, apply and state capabilities.
+The logging alignment has focused coverage for severity, diagnostic context and bounded lifecycle transitions.
+There is no end-to-end assertion of every startup or shutdown line, and the existing state-write refusal tests do not assert every promoted log level.
 
 | Requirements | Verified by |
 |---|---|
+| `R-LOG-10`, `R-LOG-11` | `RoleStartupTest` (confirmed, unconfirmed, failed and timed-out departure), `ControllerClientTest` (registration, first configuration, failure and recovery, rejection and no poll spam), `ProxyMembershipTest` (arrival and departure), `PreflightTest` (summary levels), `DispatcherTest` (manual resync and connectivity transitions), `SwitchyardConfigTest` (missing configuration), `OutboxTimingTest` (dead letters and recoverable retries), `WriteGateTest`, `RateLimitedLogTest`, `CutoverRunTest` and the queue logging tests below; the startup and shutdown-start lines and each state-write failure's level have no dedicated assertion |
 | `R-PRE-1` … `R-PRE-4`, `R-PRE-6`, `R-PRE-7`, `R-PRE-9` | `PreflightTest` (each check from reports and facts, statuses, codes, the tested minor releases), `PreflightIT` step 3 |
 | `R-PRE-1` readiness trigger | `AutomaticPreflightTest` (transitions, coalescing, failures and shutdown), `AutomaticPreflightRunTest` (first readiness, stable polls and recovery), `RoleConfigTest` (no controller probes in the public proxy role), `PreflightTest` (last-result publication order) |
 | `R-PRE-5`, `R-PRE-8`, `A-64` | `PreflightIT` (a workflow with a delayed step, one with `schedule.after`, one that passes; `401` without the secret), on each supported version in the upgrade-path matrix |

@@ -355,7 +355,11 @@ public final class NodeReporter implements AutoCloseable {
             failing = false;
             LOG.infof("The node report of %s reaches the proxy again", report.nodeName());
         }
-        LOG.debugf("Sent the node report %s", report);
+        if (Boolean.TRUE.equals(report.departing())) {
+            LOG.infof("Sent the node report %s", report);
+        } else {
+            LOG.debugf("Sent the node report %s", report);
+        }
     }
 
     private void failed(String reason) {

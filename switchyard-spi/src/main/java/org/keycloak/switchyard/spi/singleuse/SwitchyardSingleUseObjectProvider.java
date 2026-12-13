@@ -74,7 +74,7 @@ final class SwitchyardSingleUseObjectProvider implements SingleUseObjectProvider
         try {
             capture.run();
         } catch (RuntimeException e) {
-            LOG.warn("Could not record a single-use record", e);
+            LOG.error("Could not record a single-use record; fix the cause and reconcile the affected short-lived record", e);
         }
     }
 

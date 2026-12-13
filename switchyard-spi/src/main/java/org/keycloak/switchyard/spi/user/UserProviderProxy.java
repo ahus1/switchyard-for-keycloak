@@ -89,7 +89,7 @@ final class UserProviderProxy implements InvocationHandler {
         try {
             return issuedCredentialId instanceof String id ? issuedCredentialOwner.apply(id) : null;
         } catch (RuntimeException e) {
-            LOG.warn("Could not look up the user of an issued verifiable credential", e);
+            LOG.error("Could not look up the user of an issued verifiable credential; fix the cause and resync the affected user", e);
             return null;
         }
     }
@@ -102,7 +102,7 @@ final class UserProviderProxy implements InvocationHandler {
                 written.user(realm, userId, write.delete());
             }
         } catch (RuntimeException e) {
-            LOG.warn("Could not record a user write", e);
+            LOG.error("Could not record a user write; fix the cause and resync the affected user", e);
         }
     }
 }

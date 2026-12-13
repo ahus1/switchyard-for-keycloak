@@ -17,6 +17,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jboss.logging.Logger;
 import org.keycloak.switchyard.common.CaptureState;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.state.ProxyMembership.Outcome;
@@ -91,6 +92,7 @@ public final class ControllerClient {
         STOPPED
     }
 
+    private static final Logger LOG = Logger.getLogger(ControllerClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_DEPART_ATTEMPTS = 3;
     private static final int IMMEDIATE_RESETS = 2;
@@ -144,6 +146,11 @@ public final class ControllerClient {
     private int resets;
     private int departAttempts;
     private boolean reportNothingApplied;
+    // what the log already told, so that a repeated registration, session or failure adds no line
+    private boolean lossLogged;
+    private long loggedRegistration;
+    private long loggedSession;
+    private long invalidRulesVersion = -1;
     // the hash of the rules whose text the controller has from this session, and the one the poll in flight carries; the text is sent only while the controller lacks it
     private String rulesAcknowledged;
     private String rulesSent;
@@ -393,7 +400,7 @@ public final class ControllerClient {
             }
             body = node.toString();
         } catch (RuntimeException e) {
-            failed(phase).run();
+            failed(phase, "cannot build the request: " + e.getClass().getSimpleName()).run();
             return;
         }
         Active a = new Active(phase);
@@ -425,7 +432,7 @@ public final class ControllerClient {
             return;
         }
         abandonActive();
-        failed(a.phase).run();
+        failed(a.phase, "no reply within " + (a.phase == Phase.POLL ? timing.pollTimeout() : timing.callTimeout()).toMillis() + " ms").run();
     }
 
     private void settled(Active a, Reply reply, Throwable error) {
@@ -445,9 +452,9 @@ public final class ControllerClient {
         a.abandoned = true;
         Runnable after;
         try {
-            after = error != null || reply == null ? failed(a.phase) : answered(a.phase, reply);
+            after = error != null ? failed(a.phase, error.toString()) : reply == null ? failed(a.phase, "no reply") : answered(a.phase, reply);
         } catch (RuntimeException e) {
-            after = failed(a.phase);
+            after = failed(a.phase, "unexpected " + e.getClass().getSimpleName());
         }
         after.run();
         if (deferred && active == null) {
@@ -460,7 +467,7 @@ public final class ControllerClient {
         if (reply.status() == 200) {
             JsonNode body = parse(reply.body());
             if (body == null) {
-                return failed(sent);
+                return failed(sent, "unreadable reply");
             }
             return switch (sent) {
                 case POLL -> applied(body);
@@ -469,13 +476,13 @@ public final class ControllerClient {
             };
         }
         if (reply.status() != 409) {
-            return failed(sent);
+            return failed(sent, "HTTP status " + reply.status());
         }
         JsonNode body = parse(reply.body());
         Outcome outcome = body == null ? null : outcome(body.path("outcome").asText());
         JsonNode value = body == null ? null : body.path("value");
         if (outcome == null || !value.isIntegralNumber() || !value.canConvertToLong() || value.asLong() < 0) {
-            return failed(sent);
+            return failed(sent, "unreadable refusal");
         }
         return refused(sent, outcome, value.asLong());
     }
@@ -483,7 +490,7 @@ public final class ControllerClient {
     private Runnable advanced(Phase sent, JsonNode body) {
         JsonNode value = body.path("value");
         if (!value.isIntegralNumber() || !value.canConvertToLong() || value.asLong() < 1 || (sent == Phase.REGISTER && value.asLong() != counter)) {
-            return failed(sent);
+            return failed(sent, "unexpected reply value");
         }
         failures = 0;
         switch (sent) {
@@ -494,11 +501,19 @@ public final class ControllerClient {
             case REGISTER -> {
                 registration = counter;
                 phase = Phase.SESSION;
+                if (registration != loggedRegistration) {
+                    loggedRegistration = registration;
+                    LOG.infof("Registered %s with the controller as registration counter %d", identity(), registration);
+                }
             }
             default -> {
                 session = value.asLong();
                 rulesAcknowledged = null;
                 phase = Phase.POLL;
+                if (session != loggedSession) {
+                    loggedSession = session;
+                    LOG.infof("Opened polling session %d of %s with the controller", session, identity());
+                }
             }
         }
         return this::begin;
@@ -513,6 +528,12 @@ public final class ControllerClient {
                 cancelTimers();
                 phase = Phase.REJECTED;
                 connected = false;
+                ProxySnapshot serving = admission.snapshot();
+                LOG.errorf("The controller permanently refused %s while %s: this incarnation is %s, so it stops polling and %s; "
+                        + "restart the proxy to register a new incarnation and %s, and verify the instance is stopped and report it as fenced to clean up its membership "
+                        + "if it should stay gone", identity(), sent, refusal(outcome),
+                        serving == null ? "has no applied configuration, so it stays not ready" : "keeps serving its last applied configuration",
+                        serving == null ? "let it join and become ready" : "restore its updates");
                 return () -> {
                 };
             }
@@ -544,15 +565,27 @@ public final class ControllerClient {
                 // the controller's version is below what this proxy applied, as after it lost its state: report that nothing is applied (a null version, which acknowledges nothing),
                 // keep serving the snapshot, and apply the controller's current state from the answer (R-PRX-123); the controller then waits for this proxy
                 if (sent != Phase.POLL) {
-                    return failed(sent);
+                    return failed(sent, "refused as " + outcome);
                 }
                 reportNothingApplied = true;
                 return reset(Phase.POLL);
             }
             default -> {
-                return failed(sent);
+                return failed(sent, "refused as " + outcome);
             }
         }
+    }
+
+    private static String refusal(Outcome outcome) {
+        return switch (outcome) {
+            case PRIOR_INCARNATION -> "a prior incarnation, as a newer one of the instance registered";
+            case CLOSED -> "closed, as it departed";
+            default -> "fenced";
+        };
+    }
+
+    private String identity() {
+        return "proxy " + instanceId + " (incarnation " + incarnationId + ", version " + ownVersion + ")";
     }
 
     /** Moves back to an earlier step for a controller that forgot the proxy or its session, at once the first times and with a delay if it repeats. */
@@ -564,7 +597,14 @@ public final class ControllerClient {
         return delayed(retryDelay());
     }
 
-    private Runnable failed(Phase sent) {
+    private Runnable failed(Phase sent, String reason) {
+        if (sent != Phase.LEAVING && !lossLogged) {
+            lossLogged = true;
+            ProxySnapshot serving = admission.snapshot();
+            LOG.warnf("The proxy cannot complete its call to the controller: %s, phase %s, %s; the call is retried until the controller answers, and a proxy with an applied configuration keeps serving it. %s",
+                    identity(), sent, reason, serving == null ? "No configuration is applied yet"
+                            : "Serving mode " + serving.mode() + ", desired state version " + serving.version() + " of controller version " + serving.controllerVersion());
+        }
         if (sent == Phase.LEAVING) {
             if (++departAttempts >= MAX_DEPART_ATTEMPTS) {
                 return finished(false);
@@ -629,13 +669,23 @@ public final class ControllerClient {
     private Runnable applied(JsonNode body) {
         ProxySnapshot next = snapshotOf(body, admission.nanoTime());
         if (next == null) {
-            return failed(Phase.POLL);
+            return failed(Phase.POLL, "invalid desired state");
         }
-        next = Objects.requireNonNull(prepareSnapshot.apply(next));
+        try {
+            next = Objects.requireNonNull(prepareSnapshot.apply(next));
+        } catch (RuntimeException e) {
+            if (invalidRulesVersion != next.version()) {
+                invalidRulesVersion = next.version();
+                LOG.errorf("The proxy refuses version %d of the desired state and keeps its installed rules, as the rules it received are invalid (%s); "
+                        + "correct the rules file of the controller, whose log names the error, and reload it", next.version(), e.getClass().getSimpleName());
+            }
+            return failed(Phase.POLL, "invalid rules in desired state version " + next.version());
+        }
         if ((next.rules() == null) != (next.rulesHash() == null)
                 || (next.rules() != null && next.installedRules() == null)) {
-            return failed(Phase.POLL);
+            return failed(Phase.POLL, "invalid rules in desired state version " + next.version());
         }
+        ProxySnapshot previous = admission.snapshot();
         rulesAcknowledged = rulesSent;
         admission.publish(next, afterPublish);
         synchronized (this) {
@@ -645,6 +695,14 @@ public final class ControllerClient {
         connected = true;
         failures = 0;
         resets = 0;
+        if (previous == null) {
+            LOG.infof("Applied the first configuration of the controller for %s: desired state version %d, controller version %s, mode %s, capture state %s",
+                    identity(), next.version(), next.controllerVersion(), next.mode(), next.captureState());
+        } else if (lossLogged) {
+            LOG.infof("Regained contact with the controller for %s: desired state version %d, controller version %s, mode %s, capture state %s",
+                    identity(), next.version(), next.controllerVersion(), next.mode(), next.captureState());
+        }
+        lossLogged = false;
         return this::begin;
     }
 

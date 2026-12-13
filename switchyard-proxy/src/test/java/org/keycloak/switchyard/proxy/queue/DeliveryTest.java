@@ -151,12 +151,16 @@ class DeliveryTest {
     }
 
     private static final List<String> LOG_LINES = new CopyOnWriteArrayList<>();
+    private static final List<String> ERROR_LINES = new CopyOnWriteArrayList<>();
     private static final java.util.logging.Logger DELIVERER_LOGGER = java.util.logging.Logger.getLogger(Deliverer.class.getName());
     private static final java.util.logging.Handler LOG_HANDLER = new java.util.logging.Handler() {
         @Override
         public void publish(java.util.logging.LogRecord record) {
             if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
                 LOG_LINES.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+                if (record.getLevel().intValue() >= java.util.logging.Level.SEVERE.intValue()) {
+                    ERROR_LINES.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+                }
             }
         }
 
@@ -202,6 +206,7 @@ class DeliveryTest {
         blueStub = new Stub();
         greenStub = new Stub();
         LOG_LINES.clear();
+        ERROR_LINES.clear();
         releaseBackoffs.clear();
         DELIVERER_LOGGER.addHandler(LOG_HANDLER);
         start(Map.of());
@@ -615,6 +620,7 @@ class DeliveryTest {
         String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"the-session\",\"userId\":\"the-user\"}]}"));
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ") && l.contains(": item 1: nope; to resync, send ")
                 && l.endsWith(expected)), LOG_LINES.toString());
+        assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Cluster GREEN rejected batch ")), "a rejected batch needs a manual resync: " + ERROR_LINES);
         FailedBatch failed = store.failed(ClusterName.GREEN).get(0);
         assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(failed.resync()));
     }
@@ -825,6 +831,7 @@ class DeliveryTest {
         String expected = MAPPER.writeValueAsString(MAPPER.readTree("{\"users\":[],\"sessions\":[{\"id\":\"a1\",\"userId\":\"a\"}]}"));
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ") && l.contains("to cluster GREEN: gave up after")
                 && l.contains("HTTP 500") && l.endsWith(expected)), LOG_LINES.toString());
+        assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up delivering batch ")), ERROR_LINES.toString());
         assertEquals(MAPPER.readTree(expected), MAPPER.valueToTree(store.failed(ClusterName.GREEN).get(0).resync()));
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"), "a batch given up counts as failed");
         // R-DLV-20: the source's extension is asked to write outbox entries
@@ -908,6 +915,7 @@ class DeliveryTest {
         await("the failed write", () -> store.stats(ClusterName.GREEN).failed() == 1);
         await("the line", () -> LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")
                 && l.contains("for cluster GREEN: the write to the spill failed: ") && l.contains("; to resync, send ") && l.contains("b1")));
+        assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up spilling batch ")), ERROR_LINES.toString());
         assertEquals(1, count("switchyard.delivery.attempts", "GREEN", "failed"));
         assertEquals(100, store.stats(ClusterName.GREEN).openBytes());
         // R-DLV-20
