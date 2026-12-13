@@ -58,7 +58,7 @@ class GuardIT {
     }
 
     @Test
-    void lockHeldPastTheTimeoutSendsTheBatchUnguardedWithAWarning() {
+    void lockHeldPastTheTimeoutLogsTheRequiredRecovery() {
         KeycloakNode blue = environment.blueNode();
         TestUser user = createUser(blue);
         awaitDelivered();
@@ -80,10 +80,10 @@ class GuardIT {
             assertNotNull(session(environment.greenNode(), user.id(), sid), "the relayed batch reaches GREEN");
             return;
         }
-        List<String> warnings = guardLines(blue, user).stream().filter(line -> line.contains("Guard timed out")).toList();
-        assertFalse(warnings.isEmpty(), "the WARN line of the unguarded send");
-        assertTrue(warnings.stream().allMatch(line -> line.contains("WARN") && line.contains("to resync, send {\"users\":[],\"sessions\":[{\"id\":\"" + sid + "\",\"userId\":\"" + user.id() + "\"}]}")),
-                "the WARN line names the resync request: " + warnings);
+        List<String> errors = guardLines(blue, user).stream().filter(line -> line.contains("Guard timed out")).toList();
+        assertFalse(errors.isEmpty(), "the ERROR line of the unguarded send");
+        assertTrue(errors.stream().allMatch(line -> line.contains("ERROR") && line.contains("to resync, send {\"users\":[],\"sessions\":[{\"id\":\"" + sid + "\",\"userId\":\"" + user.id() + "\"}]}")),
+                "the ERROR line names the resync request: " + errors);
         assertNotNull(session(environment.greenNode(), user.id(), sid), "the unguarded batch reaches GREEN");
     }
 

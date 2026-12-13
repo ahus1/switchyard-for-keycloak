@@ -278,7 +278,8 @@ class DrainingIT {
             JsonNode dropped = green.get("failedBatches").get(green.get("failedBatches").size() - 1);
             assertTrue(dropped.get("reason").asText().startsWith("gave up after"), dropped.toString());
             assertTrue(dropped.get("resync").toString().contains(user.id()), dropped.toString());
-            assertTrue(proxy.logs().contains("Gave up delivering batch " + dropped.get("batchId").asText()), "the WARN line");
+            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Gave up delivering batch " + dropped.get("batchId").asText())),
+                    "the ERROR line");
             if (hasOutbox) {
                 // R-DLV-20, R-PRX-112: the source keeps the dropped change in its outbox; the closing step did not wait for it, but a new cutover does.
                 String outbox = SharedEnvironment.REALM_PATH + "/switchyard/outbox";
@@ -332,7 +333,8 @@ class DrainingIT {
             JsonNode status = proxy.status();
             assertTrue(status.get("forcedCutover").get("pendingBatches").asLong() >= 1, status.get("forcedCutover").toString());
             assertTrue(status.get("forcedCutover").get("resync").get("users").toString().contains(user.id()), status.get("forcedCutover").toString());
-            assertTrue(proxy.logs().contains("Forced cutover by") && proxy.logs().contains(user.id()), "the WARN line with the resync body");
+            assertTrue(proxy.logs().lines().anyMatch(line -> line.contains("ERROR") && line.contains("Forced cutover by") && line.contains(user.id())),
+                    "the ERROR line with the resync body");
             JsonNode entry = null;
             for (JsonNode e : status.get("timeline").get("entries")) {
                 if (e.has("forcedPending")) {
