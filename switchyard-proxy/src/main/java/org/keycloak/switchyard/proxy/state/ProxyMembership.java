@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 
+import org.jboss.logging.Logger;
 import org.keycloak.switchyard.proxy.state.ControllerState.Member;
 import org.keycloak.switchyard.proxy.state.ControllerState.MemberState;
 
@@ -24,6 +25,8 @@ import org.keycloak.switchyard.proxy.state.ControllerState.MemberState;
  * Callers authenticate the proxy or operator; this class only orders what they send.
  */
 public final class ProxyMembership {
+
+    private static final Logger LOG = Logger.getLogger(ProxyMembership.class);
 
     public enum Outcome {
         OK,
@@ -201,6 +204,8 @@ public final class ProxyMembership {
         return new Plan(new Result(Outcome.OK, counter), with(before, before.counterHighWater(), before.sessionHighWater(), members), () -> {
             issued.remove(key(instanceId, incarnationId));
             live.remove(instanceId);
+            LOG.infof("Proxy %s registered: incarnation %s, registration counter %d%s", instanceId, incarnationId, counter,
+                    replaced == null ? "" : ", replacing incarnation " + replaced.incarnationId() + " of registration counter " + replaced.registrationCounter());
         });
     }
 
@@ -278,6 +283,10 @@ public final class ProxyMembership {
         return new Plan(new Result(Outcome.OK, counter), with(before, counter, before.sessionHighWater(), members), () -> {
             live.remove(member.instanceId());
             issued.remove(key(member.instanceId(), member.incarnationId()));
+            if (state == MemberState.CLOSED) {
+                LOG.infof("Proxy %s departed: incarnation %s, registration counter %d closed with counter %d", member.instanceId(), member.incarnationId(),
+                        member.registrationCounter(), counter);
+            }
         });
     }
 

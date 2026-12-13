@@ -115,7 +115,7 @@ final class UserModelProxy implements InvocationHandler {
                 written.user(realm, userId, false);
             }
         } catch (RuntimeException e) {
-            LOG.warn("Could not record a user write", e);
+            LOG.error("Could not record a user write; fix the cause and resync the affected user", e);
         }
     }
 }

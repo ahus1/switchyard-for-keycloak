@@ -177,7 +177,7 @@ public class Deliverer {
                 spanOutcome = "applied";
             } else if (response != null && response.statusCode() == 422) {
                 String reason = rejectionReason(response);
-                LOG.warnf("Cluster %s rejected batch %s (seqId %d): %s; to resync, send %s", target, queued.batch().batchId(), seqId, reason,
+                LOG.errorf("Cluster %s rejected batch %s (seqId %d): %s; to resync, send %s", target, queued.batch().batchId(), seqId, reason,
                         resyncBody(queued));
                 store.complete(seqId, DeliveryOutcome.FAILED, reason);
                 outcome = DeliveryOutcome.FAILED;
@@ -210,7 +210,7 @@ public class Deliverer {
     void expire(ClusterName target, boolean ready) {
         for (FailedBatch batch : store.expire(target, ready, config.delivery().maxRetryTime())) {
             metrics.attempt(target, DeliveryOutcome.FAILED);
-            LOG.warnf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; to resync, send %s",
+            LOG.errorf("Gave up delivering batch %s (seqId %d) to cluster %s: %s; to resync, send %s",
                     batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
             toOutbox(batch);
         }
@@ -219,7 +219,7 @@ public class Deliverer {
     /** R-PRX-79: a batch whose write to the target's spill failed is counted as failed, as a batch given up is, and logged with its resync body and sent to the outbox. */
     private void writeFailed(ClusterName target, FailedBatch batch) {
         metrics.attempt(target, DeliveryOutcome.FAILED);
-        LOG.warnf("Gave up spilling batch %s (seqId %d) for cluster %s: %s; to resync, send %s",
+        LOG.errorf("Gave up spilling batch %s (seqId %d) for cluster %s: %s; to resync, send %s",
                 batch.batchId(), batch.seqId(), target, batch.reason(), resyncJson(batch));
         toOutbox(batch);
     }

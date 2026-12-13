@@ -10,6 +10,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,9 @@ import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.context.Context;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -187,7 +191,11 @@ public class CutoverRun {
         ResyncRequest resync = BatchSummary.of(null, null, items).resync();
         forcedCutover = new ForcedCutover(clock.instant(), by, target, pending.size(), resync);
         String body = resyncBody(resync);
-        LOG.warnf("Forced cutover by %s to %s with %d pending batches; their changes can overwrite later ones of the same users, so to resync, send %s",
+        if (pending.isEmpty()) {
+            LOG.infof("Forced cutover by %s to %s with no pending batches", by, target);
+            return;
+        }
+        LOG.errorf("Forced cutover by %s to %s with %d pending batches; their changes can overwrite later ones of the same users, so to resync, send %s",
                 by, target, pending.size(), body);
     }
 
@@ -323,11 +331,18 @@ public class CutoverRun {
      * can arrive before it (R-PRX-114, L-50).
      */
     public void warnAnsweredQueued(long seqId, ClusterName target, List<SwitchyardItem> items) {
+        warnAnsweredQueued(seqId, target, items, null, null);
+    }
+
+    /** As above, naming the batch and the trace of its ingest when they are known; the line is an {@code ERROR}, as the resync is the operator's to run. */
+    public void warnAnsweredQueued(long seqId, ClusterName target, List<SwitchyardItem> items, UUID batchId, Context traced) {
         if (routeSwitch != RouteSwitch.CONFIRMING && routeSwitch != RouteSwitch.LEAVING) {
             return;
         }
-        LOG.warnf("Batch %d for %s was answered before it was applied while the nodes switch between the routes, so a newer direct send can arrive before it; "
-                + "resync its users and sessions with this body: %s", seqId, target, resyncBody(BatchSummary.of(null, null, items).resync()));
+        SpanContext span = traced == null ? SpanContext.getInvalid() : Span.fromContext(traced).getSpanContext();
+        LOG.errorf("Batch %d%s for %s was answered before it was applied while the nodes switch between the routes, so a newer direct send can arrive before it%s; "
+                + "resync its users and sessions with this body: %s", seqId, batchId == null ? "" : " (batch " + batchId + ")", target,
+                span.isValid() ? ", trace " + span.getTraceId() : "", resyncBody(BatchSummary.of(null, null, items).resync()));
     }
 
     private static String resyncBody(ResyncRequest resync) {

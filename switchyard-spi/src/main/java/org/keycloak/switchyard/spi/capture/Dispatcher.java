@@ -296,7 +296,14 @@ public final class Dispatcher {
         return outages.get();
     }
 
-    void reached(boolean reachable) {
+    synchronized void reached(boolean reachable) {
+        if (reachable != proxyReachable) {
+            if (reachable) {
+                LOG.infof("The controller answers the extension on %s again", config.cluster());
+            } else {
+                LOG.warnf("The controller does not answer the extension on %s; node reports will retry, and changes use the outbox when available", config.cluster());
+            }
+        }
         if (!reachable) {
             outages.incrementAndGet();
         }
@@ -313,7 +320,14 @@ public final class Dispatcher {
         return peerOutages.get();
     }
 
-    void peerReached(boolean reachable) {
+    synchronized void peerReached(boolean reachable) {
+        if (reachable != peerReachable) {
+            if (reachable) {
+                LOG.infof("Cluster %s answers the extension on %s", config.cluster().peer(), config.cluster());
+            } else {
+                LOG.warnf("Cluster %s does not answer the extension on %s; readiness checks will retry, and changes use the outbox when available", config.cluster().peer(), config.cluster());
+            }
+        }
         if (!reachable) {
             peerOutages.incrementAndGet();
         }
@@ -404,7 +418,7 @@ public final class Dispatcher {
         if (outboxed) {
             LOG.debugf("Dispatch failed for %s: %s; writing it to the outbox", summary, reason);
         } else {
-            LOG.warnf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, json(summary.resync()));
+            LOG.errorf("Dispatch failed for %s: %s; to resync, send %s", summary, reason, json(summary.resync()));
         }
         LOG.debugf("Dispatch failures: %d", failures);
     }
@@ -423,7 +437,7 @@ public final class Dispatcher {
         if (outboxed) {
             LOG.debugf("Guard timed out for %s, writing it to the outbox", summary);
         } else {
-            LOG.warnf("Guard timed out for %s, sending it unguarded; to resync, send %s", summary, json(summary.resync()));
+            LOG.errorf("Guard timed out for %s, sending it unguarded; to resync, send %s", summary, json(summary.resync()));
         }
         LOG.debugf("Guard timeouts: %d", timeouts);
     }
@@ -436,7 +450,7 @@ public final class Dispatcher {
     // R-SPI-84: an entry that cannot be written or committed leaves the log line of R-SPI-12
     void outboxFailed(BatchSummary summary, RuntimeException e) {
         outboxFailures.incrementAndGet();
-        LOG.warnf("Could not write %s to the outbox: %s; to resync, send %s", summary, e.toString(), json(summary.resync()));
+        LOG.errorf("Could not write %s to the outbox: %s; to resync, send %s", summary, e.toString(), json(summary.resync()));
     }
 
     // R-SPI-29
@@ -447,7 +461,7 @@ public final class Dispatcher {
 
     void captureFailed(String realm, String targets, RuntimeException e) {
         long failures = captureFailures.incrementAndGet();
-        LOG.warnf("Capture failed in realm %s for %s: %s", realm, targets, e.toString());
+        LOG.errorf("Capture failed in realm %s for %s: %s; fix the cause and resync the affected users and sessions", realm, targets, e.toString());
         LOG.debugf("Capture failures: %d", failures);
     }
 

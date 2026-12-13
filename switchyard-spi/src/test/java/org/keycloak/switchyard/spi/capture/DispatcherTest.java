@@ -67,7 +67,7 @@ import org.keycloak.switchyard.spi.SwitchyardMetrics;
 @Isolated("Captures the process-wide Dispatcher logger")
 class DispatcherTest {
 
-    private static final PatternFormatter MESSAGE = new PatternFormatter("%s");
+    private static final PatternFormatter MESSAGE = new PatternFormatter("%p %s");
 
     private static final String SECRET = "the-switchyard-secret";
     private static final String BODY = "{\"secretData\":\"the-password-hash\"}";
@@ -187,11 +187,55 @@ class DispatcherTest {
         synchronized (messages) {
             logged = List.copyOf(messages);
         }
-        assertTrue(logged.stream().anyMatch(m -> m.contains("Dispatch failed for " + summary) && m.contains("503")), logged.toString());
+        assertTrue(logged.stream().anyMatch(m -> m.startsWith("ERROR Dispatch failed for " + summary) && m.contains("503")), logged.toString());
         // R-SPI-25
         assertTrue(logged.stream().anyMatch(m -> m.endsWith("to resync, send {\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u1\"},{\"id\":\"s2\"}],\"revokedTokens\":[{\"id\":\"t1\",\"expiresAt\":7}]}")),
                 logged.toString());
         assertFalse(logged.stream().anyMatch(m -> m.contains(SECRET) || m.contains("the-password-hash")), logged.toString());
+    }
+
+    @Test
+    void unguardedAndUnstoredChangesLogErrorsWithTheirRecoveryAction() {
+        Dispatcher dispatcher = dispatcher();
+        BatchSummary summary = BatchSummary.of(UUID.randomUUID(), "realm", ITEMS);
+        dispatcher.guardTimedOut(summary, false);
+        dispatcher.outboxFailed(summary, new IllegalStateException("storage unavailable"));
+        dispatcher.captureFailed("realm", "user-1", new IllegalStateException("snapshot unavailable"));
+
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("ERROR Guard timed out for " + summary) && m.contains("to resync, send")));
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("ERROR Could not write " + summary) && m.contains("storage unavailable")
+                && m.contains("to resync, send")));
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("ERROR Capture failed in realm realm for user-1")
+                && m.contains("snapshot unavailable") && m.contains("resync the affected users and sessions")));
+    }
+
+    @Test
+    void aGuardTimeoutHandledByTheOutboxDoesNotLogAnError() {
+        Dispatcher dispatcher = dispatcher();
+        dispatcher.guardTimedOut(BatchSummary.of(UUID.randomUUID(), "realm", ITEMS), true);
+        assertFalse(messages.stream().anyMatch(m -> m.startsWith("ERROR ")), messages.toString());
+    }
+
+    @Test
+    void contactLossAndRecoveryLogOncePerTransition() {
+        Dispatcher dispatcher = dispatcher();
+        dispatcher.peerReached(true);
+        messages.clear();
+        dispatcher.reached(false);
+        dispatcher.reached(false);
+        dispatcher.reached(true);
+        dispatcher.reached(true);
+        dispatcher.peerReached(false);
+        dispatcher.peerReached(false);
+        dispatcher.peerReached(true);
+        dispatcher.peerReached(true);
+
+        assertEquals(1, messages.stream().filter(m -> m.startsWith("WARN The controller does not answer")).count());
+        assertEquals(1, messages.stream().filter(m -> m.startsWith("INFO The controller answers")).count());
+        assertEquals(1, messages.stream().filter(m -> m.startsWith("WARN Cluster GREEN does not answer")).count());
+        assertEquals(1, messages.stream().filter(m -> m.startsWith("INFO Cluster GREEN answers")).count());
+        assertEquals(2, dispatcher.outages());
+        assertEquals(2, dispatcher.peerOutages());
     }
 
     @Test

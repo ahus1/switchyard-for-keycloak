@@ -573,7 +573,7 @@ class BehindSpillTest {
     }
 
     @Test
-    void everyForwardedUserDeleteLogsAWarnWithItsBatchAndTheTrace() {
+    void everyForwardedUserDeleteLogsAnErrorWithItsBatchAndTheTrace() {
         spillGreen();
         Context traced = Span.wrap(SpanContext.create("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7", TraceFlags.getSampled(), TraceState.getDefault()))
                 .storeInContext(Context.root());
@@ -587,7 +587,7 @@ class BehindSpillTest {
 
         assertEquals(3, lines.size(), lines.toString());
         String line = lines.getFirst();
-        assertTrue(line.startsWith("WARN USER_DELETE forwarded from cluster GREEN"), line);
+        assertTrue(line.startsWith("ERROR USER_DELETE forwarded from cluster GREEN"), line);
         assertTrue(line.contains(first.batchId().toString()) && line.contains("realm \"realm\"") && line.contains("\"victim1\"")
                 && line.contains("trace 4bf92f3577b34da6a3ce929d0e0e4736"), line);
         assertFalse(lines.get(1).contains("trace"), lines.get(1));
@@ -611,7 +611,7 @@ class BehindSpillTest {
         });
 
         assertEquals(1, lines.size(), lines.toString());
-        assertTrue(lines.getFirst().startsWith("WARN SINGLE_USE_PUT dropped from cluster GREEN"), lines.getFirst());
+        assertTrue(lines.getFirst().startsWith("ERROR SINGLE_USE_PUT dropped from cluster GREEN"), lines.getFirst());
         assertFalse(lines.getFirst().contains("not logged"));
         assertEquals(List.of(), logOf(() -> fromBehind(green(new SingleUsePut("k", 10L, null)))), "within the interval");
 

@@ -68,7 +68,7 @@ public final class SessionRowListener implements PostUpdateEventListener {
                 }
             }
         } catch (RuntimeException e) {
-            LOG.warnf("Cannot capture the change of a user session row: %s", e.toString());
+            LOG.errorf("Cannot capture the change of a user session row: %s; fix the cause and resync the affected session", e.toString());
         }
     }
 

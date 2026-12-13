@@ -69,7 +69,7 @@ public final class VerifiableCredentials {
         try {
             return new Api(loader);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            LOG.warnf("Switchyard cannot reach the verifiable credentials of this Keycloak version, so it neither sends nor applies them: %s", e);
+            LOG.errorf("Switchyard cannot reach the verifiable credentials of this Keycloak version, so it neither sends nor applies them: %s; check that the Keycloak version is supported and report it", e);
             return null;
         }
     }

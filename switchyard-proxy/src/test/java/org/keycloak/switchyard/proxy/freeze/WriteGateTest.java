@@ -548,9 +548,10 @@ class WriteGateTest {
         assertTrue(debug.get(0).contains("POST") && debug.get(0).contains("\"/admin/realms/r/groups/g0\"") && debug.get(0).contains(reference)
                 && debug.get(0).contains("caller={\"azp\":\"console\""), debug.get(0));
         assertTrue(debug.get(1).contains("g1") && debug.get(1).contains(reference), debug.get(1));
-        assertEquals(1, lines(Level.INFO).size());
+        assertEquals(2, lines(Level.INFO).size());
         assertTrue(lines(Level.INFO).get(0).contains(", reference " + reference + ", caller="), lines(Level.INFO).get(0));
-        assertTrue(lines(Level.WARNING).get(0).matches(".*, reference [0-9a-f]{8}"), lines(Level.WARNING).get(0));
+        assertTrue(lines(Level.INFO).get(1).matches(".*, reference [0-9a-f]{8}"), lines(Level.INFO).get(1));
+        assertEquals(List.of(), lines(Level.WARNING), "an expected refusal of the freeze is no warning");
     }
 
     private double metric(String name, String tag, java.util.function.Predicate<String> value) {
@@ -631,17 +632,18 @@ class WriteGateTest {
     }
 
     @Test
-    void unknownWriteWhileAsleepWarnsOnceAfterAStatusOtherThan404And405() throws Exception {
+    void unknownWriteWhileAsleepLogsAnErrorOnceAfterAStatusOtherThan404And405() throws Exception {
         modes.setCapture(CaptureState.SLEEPING, "test");
         String bearer = "Bearer " + jwt("{\"azp\":\"app\"}");
         send("POST", "/admin/realms/r/missing-ext/a?status=404", "{}");
         send("POST", "/admin/realms/r/missing-ext/b?status=405", "{}");
-        assertEquals(List.of(), lines(Level.WARNING));
+        assertEquals(List.of(), lines(Level.SEVERE));
         assertNull(stats.unknown().get("POST /admin/realms/{realm}/missing-ext/…"));
         send("POST", "/admin/realms/r/found-ext/a?status=204", "{}", "Authorization", bearer);
         send("POST", "/admin/realms/r/found-ext/b", "{}");
-        List<String> warnings = lines(Level.WARNING);
+        List<String> warnings = lines(Level.SEVERE);
         assertEquals(1, warnings.size(), warnings.toString());
+        assertEquals(List.of(), lines(Level.WARNING));
         assertEquals("Forwarded an unknown write \"POST /admin/realms/{realm}/found-ext/\\u2026\" while Switchyard sleeps: 1 since the last line, "
                 + "caller={\"azp\":\"app\",\"sid\":null,\"verified\":false}; add a rule for it to the rules file before waking Switchyard", warnings.get(0));
         assertEquals(2L, stats.unknown().get("POST /admin/realms/{realm}/found-ext/…"));

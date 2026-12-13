@@ -150,7 +150,7 @@ public record SwitchyardConfig(ClusterName cluster, URI controllerUrl, String se
         }
         SecretKey encryptionKey = encryptionKey(options.apply(OPT_ENCRYPTION_KEY));
         if (!missing.isEmpty()) {
-            LOG.warnf("Switchyard is not configured, so it captures nothing and rejects every apply request. Missing options: %s",
+            LOG.errorf("Switchyard is not configured, so it captures nothing and rejects every apply request. Missing options: %s",
                     String.join(", ", missing));
             return Optional.empty();
         }

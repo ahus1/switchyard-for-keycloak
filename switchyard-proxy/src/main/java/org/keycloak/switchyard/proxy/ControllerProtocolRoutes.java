@@ -108,7 +108,8 @@ public class ControllerProtocolRoutes {
             } catch (IOException | IllegalArgumentException e) {
                 ctx.response().setStatusCode(400).end();
             } catch (StateStore.StateWriteException e) {
-                LOG.warnf("A proxy call on %s cannot be persisted: %s", path, e.getMessage());
+                LOG.errorf("A proxy call on %s cannot be persisted: %s; the controller refuses the proxy's registration changes until the state directory is writable again, so restore the writable state volume",
+                        path, e.getMessage());
                 ctx.response().setStatusCode(503).end();
             }
         }, false);
@@ -291,7 +292,11 @@ public class ControllerProtocolRoutes {
     }
 
     private void fail(RoutingContext ctx, Throwable e) {
-        LOG.warnf("A proxy's poll cannot be answered: %s", e.toString());
+        if (e instanceof StateStore.StateWriteException) {
+            LOG.errorf("A proxy's poll cannot be answered, as its state cannot be persisted: %s; restore the writable state volume of the controller", e.getMessage());
+        } else {
+            LOG.warnf("A proxy's poll cannot be answered: %s", e.toString());
+        }
         if (!ctx.response().ended() && !ctx.response().closed()) {
             ctx.response().setStatusCode(503).end();
         }

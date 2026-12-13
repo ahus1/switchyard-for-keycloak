@@ -19,10 +19,16 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeoutException;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.SimpleFormatter;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.switchyard.proxy.common.Mode;
 import org.keycloak.switchyard.proxy.freeze.ProxyRules;
@@ -78,6 +84,38 @@ class ControllerClientTest {
                 throw new IllegalStateException(e);
             }
         }
+    }
+
+    private final List<LogRecord> records = new ArrayList<>();
+    private final Handler handler = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            records.add(record);
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    @BeforeEach
+    void captureLogs() {
+        java.util.logging.Logger.getLogger(ControllerClient.class.getName()).addHandler(handler);
+        java.util.logging.Logger.getLogger(ProxyMembership.class.getName()).addHandler(handler);
+    }
+
+    @AfterEach
+    void stopCapturingLogs() {
+        java.util.logging.Logger.getLogger(ControllerClient.class.getName()).removeHandler(handler);
+        java.util.logging.Logger.getLogger(ProxyMembership.class.getName()).removeHandler(handler);
+    }
+
+    private List<String> logged(Level level) {
+        return records.stream().filter(r -> r.getLevel().equals(level)).map(r -> new SimpleFormatter().formatMessage(r)).toList();
     }
 
     private final List<Pending> calls = new ArrayList<>();
@@ -1266,5 +1304,147 @@ class ControllerClientTest {
         serve(last());
         assertEquals(1, warningResets);
         assertEquals(3L, last().body.path("appliedVersion").asLong());
+    }
+
+    @Test
+    void registrationSessionAndFirstConfigurationLogAtInfoOnceAndPollsLogNothing() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        for (int i = 0; i < 5; i++) {
+            serve(last());
+        }
+
+        List<String> info = logged(Level.INFO);
+        assertEquals(4, info.size(), info.toString());
+        assertTrue(info.get(0).startsWith("Proxy pod-1 registered: incarnation inc-1, registration counter 1"), info.get(0));
+        assertTrue(info.get(1).contains("Registered proxy pod-1 (incarnation inc-1, version 1.2.3)") && info.get(1).contains("registration counter 1"), info.get(1));
+        assertTrue(info.get(2).contains("Opened polling session 1 of proxy pod-1 (incarnation inc-1, version 1.2.3)"), info.get(2));
+        assertTrue(info.get(3).contains("first configuration") && info.get(3).contains("desired state version 1") && info.get(3).contains("controller version 1.2.3")
+                && info.get(3).contains("mode BLUE") && info.get(3).contains("capture state SLEEPING"), info.get(3));
+        assertEquals(List.of(), logged(Level.WARNING));
+    }
+
+    @Test
+    void lostContactWarnsOnceWithItsContextAndRecoveryLogsAtInfoOnce() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        int infoBefore = logged(Level.INFO).size();
+
+        reply(last(), 503, "secret-body");
+        for (int i = 0; i < 3; i++) {
+            untilCallOpen();
+            reply(last(), 503, "secret-body");
+        }
+
+        List<String> warnings = logged(Level.WARNING);
+        assertEquals(1, warnings.size(), warnings.toString());
+        String line = warnings.get(0);
+        assertTrue(line.contains("proxy pod-1 (incarnation inc-1, version 1.2.3)") && line.contains("phase POLL") && line.contains("HTTP status 503")
+                && line.contains("Serving mode BLUE") && line.contains("desired state version 1") && line.contains("controller version 1.2.3"), line);
+        assertFalse(line.contains("secret-body"), line);
+        assertEquals(List.of(), logged(Level.SEVERE));
+
+        untilCallOpen();
+        serve(last());
+        List<String> info = logged(Level.INFO);
+        assertEquals(infoBefore + 1, info.size(), info.toString());
+        assertTrue(info.get(infoBefore).startsWith("Regained contact with the controller for proxy pod-1"), info.get(infoBefore));
+        serve(last());
+        assertEquals(infoBefore + 1, logged(Level.INFO).size());
+
+        reply(last(), 500, "");
+        assertEquals(2, logged(Level.WARNING).size());
+    }
+
+    @Test
+    void aControllerThatIsDownAtStartWarnsOnceBeforeTheFirstConfiguration() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        reply(last(), 503, "");
+        untilCallOpen();
+        reply(last(), 503, "");
+
+        List<String> warnings = logged(Level.WARNING);
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0).contains("phase COUNTER") && warnings.get(0).contains("No configuration is applied yet"), warnings.get(0));
+    }
+
+    @Test
+    void aPermanentRefusalLogsAnErrorWithTheReasonAndTheAction() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        var m = store.current().controller().members().get("pod-1");
+        membership.fence("pod-1", "inc-1", m.registrationCounter(), "ops", true);
+        serve(last());
+
+        List<String> errors = logged(Level.SEVERE);
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.get(0).contains("proxy pod-1 (incarnation inc-1, version 1.2.3)") && errors.get(0).contains("while POLL") && errors.get(0).contains("fenced")
+                && errors.get(0).contains("keeps serving its last applied configuration") && errors.get(0).contains("restart the proxy") && errors.get(0).contains("report it as fenced"), errors.get(0));
+        advance(Duration.ofMinutes(5));
+        assertEquals(1, logged(Level.SEVERE).size());
+    }
+
+    @Test
+    void aPermanentRefusalBeforeTheFirstConfigurationSaysTheProxyStaysNotReady() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        client.start();
+        for (String path : List.of(ControllerProtocol.COUNTER_PATH, ControllerProtocol.REGISTER_PATH, ControllerProtocol.SESSION_PATH)) {
+            assertEquals(path, last().path);
+            serve(last());
+        }
+        assertEquals(ControllerProtocol.POLL_PATH, last().path);
+        var m = store.current().controller().members().get("pod-1");
+        membership.fence("pod-1", "inc-1", m.registrationCounter(), "ops", true);
+        serve(last());
+
+        List<String> errors = logged(Level.SEVERE);
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.get(0).contains("has no applied configuration, so it stays not ready") && errors.get(0).contains("let it join and become ready")
+                && errors.get(0).contains("restart the proxy"), errors.get(0));
+        assertFalse(errors.get(0).contains("keeps serving"), errors.get(0));
+    }
+
+    @Test
+    void invalidReceivedRulesLogAnErrorOncePerVersionWithoutTheirText() {
+        publish(1);
+        desired.rules = RULES_ONE;
+        desired.hash = hash(RULES_ONE);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+
+        publish(2);
+        desired.rules = RULES_FOUR;
+        desired.hash = hash(RULES_ONE);
+        serve(last());
+        untilCallOpen();
+        serve(last());
+
+        List<String> errors = logged(Level.SEVERE);
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.get(0).contains("version 2") && errors.get(0).contains("keeps its installed rules") && errors.get(0).contains("correct the rules file of the controller"),
+                errors.get(0));
+        assertFalse(errors.get(0).contains("four"), errors.get(0));
+        assertEquals(1, logged(Level.WARNING).size());
+    }
+
+    @Test
+    void aRepeatedDepartureOfAClosedProxyLogsItsDepartureOnce() {
+        publish(1);
+        client = newClient("pod-1", "inc-1", Map.of());
+        joinAndFirstPoll();
+        long counter = store.current().controller().members().get("pod-1").registrationCounter();
+
+        assertEquals(Outcome.OK, membership.depart("pod-1", "inc-1", counter).outcome());
+        assertEquals(Outcome.OK, membership.depart("pod-1", "inc-1", counter).outcome());
+
+        List<String> departures = logged(Level.INFO).stream().filter(l -> l.contains("departed")).toList();
+        assertEquals(1, departures.size(), departures.toString());
+        assertTrue(departures.get(0).contains("Proxy pod-1 departed: incarnation inc-1, registration counter " + counter), departures.get(0));
     }
 }

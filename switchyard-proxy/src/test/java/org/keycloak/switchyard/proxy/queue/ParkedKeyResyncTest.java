@@ -58,12 +58,16 @@ class ParkedKeyResyncTest {
     private static final Limits FROM_BEHIND = new Limits(1_000_000, 1_000_000, false, true);
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
     private static final List<String> LOG_LINES = new CopyOnWriteArrayList<>();
+    private static final List<String> ERROR_LINES = new CopyOnWriteArrayList<>();
     private static final java.util.logging.Logger LOGGER = java.util.logging.Logger.getLogger(ParkedKeyResync.class.getName());
     private static final Handler LOG_HANDLER = new Handler() {
         @Override
         public void publish(LogRecord record) {
             if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
                 LOG_LINES.add(new SimpleFormatter().formatMessage(record));
+                if (record.getLevel().intValue() >= java.util.logging.Level.SEVERE.intValue()) {
+                    ERROR_LINES.add(new SimpleFormatter().formatMessage(record));
+                }
             }
         }
 
@@ -99,6 +103,7 @@ class ParkedKeyResyncTest {
     @BeforeEach
     void setUp() throws Exception {
         LOG_LINES.clear();
+        ERROR_LINES.clear();
         LOGGER.addHandler(LOG_HANDLER);
         green = new FakeCluster(vertx, GREEN, 0, CaptureState.SLEEPING, true);
         green.start();
@@ -321,6 +326,7 @@ class ParkedKeyResyncTest {
         String line = LOG_LINES.stream().filter(l -> l.startsWith("Gave up resyncing")).findFirst().orElseThrow();
         assertTrue(line.contains(green.resyncs.getFirst().body()), line);
         assertTrue(line.contains("r1"), line);
+        assertTrue(ERROR_LINES.contains(line), "an exhausted resync is an error: " + ERROR_LINES);
         int requests = green.resyncs.size();
         Thread.sleep(50);
         assertEquals(requests, green.resyncs.size(), "the dropped keys are not sent again");
@@ -340,6 +346,7 @@ class ParkedKeyResyncTest {
         JsonNode body = json(green.resyncs.getFirst());
         assertEquals(MAPPER.readTree("{\"users\":[\"u1\"],\"sessions\":[{\"id\":\"s1\",\"userId\":\"u1\"}],\"outbox\":true}"), body);
         assertTrue(LOG_LINES.stream().anyMatch(l -> l.startsWith("Gave up asking cluster GREEN for outbox entries") && l.contains("\"outbox\":true")), LOG_LINES.toString());
+        assertTrue(ERROR_LINES.stream().anyMatch(l -> l.startsWith("Gave up asking cluster GREEN for outbox entries")), ERROR_LINES.toString());
     }
 
     @Test

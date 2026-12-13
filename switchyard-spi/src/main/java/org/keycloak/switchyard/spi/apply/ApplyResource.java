@@ -235,7 +235,7 @@ final class ApplyResource implements RealmResourceProvider {
             } catch (ItemCipher.UnknownTypeException e) {
                 return notApplicable(i, e.getMessage());
             } catch (ItemCipher.AuthenticationException e) {
-                LOG.warnf("Rejected batch %s from %s for realm %s with keyId %s at item %d: %s", batch.batchId(), batch.sourceCluster(),
+                LOG.errorf("Rejected batch %s from %s for realm %s with keyId %s at item %d: %s; correct the configuration and resync the affected entities", batch.batchId(), batch.sourceCluster(),
                         realm.getName(), batch.keyId(), i, e.getMessage());
                 return notApplicable(i, "keyId " + batch.keyId() + ": " + e.getMessage());
             }
@@ -271,8 +271,13 @@ final class ApplyResource implements RealmResourceProvider {
             return tooLate(batch, realm, applyBy);
         } catch (Rejected e) {
             Refusal refusal = Refusal.of(e.cause);
-            LOG.warnf("%s batch %s from %s for realm %s at item %d: %s", refusal.status() == 409 ? "Refused, for a retry," : "Rejected",
-                    batch.batchId(), batch.sourceCluster(), realm.getName(), e.item, e.cause.getMessage());
+            if (refusal.status() == 409) {
+                LOG.warnf("Refused, for a retry, batch %s from %s for realm %s at item %d: %s",
+                        batch.batchId(), batch.sourceCluster(), realm.getName(), e.item, e.cause.getMessage());
+            } else {
+                LOG.errorf("Rejected batch %s from %s for realm %s at item %d: %s; fix the cause and resync the affected entities",
+                        batch.batchId(), batch.sourceCluster(), realm.getName(), e.item, e.cause.getMessage());
+            }
             return error(refusal.status(), refusal.error(), e.item, e.cause.getMessage());
         }
         if (!ran[0]) {

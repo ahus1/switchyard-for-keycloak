@@ -33,7 +33,7 @@ public final class Wrapping {
     }
 
     /**
-     * Chooses the delegate in {@code postInit}, logs the choice, and logs a {@code WARN} line if Keycloak's default
+     * Chooses the delegate in {@code postInit}, logs the choice, and logs an {@code ERROR} line if Keycloak's default
      * provider for the SPI is not the wrapper, for example because the operator selected another provider by option.
      */
     public static Optional<ProviderFactory<?>> init(KeycloakSessionFactory factory, Class<? extends Provider> spi, ProviderFactory<?> wrapper) {
@@ -41,11 +41,11 @@ public final class Wrapping {
         if (delegate.isPresent()) {
             LOG.debugf("Wrapping the %s provider '%s'", spi.getSimpleName(), delegate.get().getId());
         } else {
-            LOG.warnf("No %s provider to wrap", spi.getSimpleName());
+            LOG.errorf("No %s provider to wrap; check that this Keycloak version is supported", spi.getSimpleName());
         }
         ProviderFactory<?> selected = factory.getProviderFactory(spi);
         if (selected != wrapper) {
-            LOG.warnf("Keycloak uses the %s provider '%s' instead of '%s', so Switchyard does not see its writes; do not select a provider for this SPI",
+            LOG.errorf("Keycloak uses the %s provider '%s' instead of '%s', so Switchyard does not see its writes; do not select a provider for this SPI",
                     spi.getSimpleName(), selected == null ? null : selected.getId(), Switchyard.PROVIDER_ID);
         }
         return delegate;

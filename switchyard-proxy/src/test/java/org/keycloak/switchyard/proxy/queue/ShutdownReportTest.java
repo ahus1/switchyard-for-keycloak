@@ -47,6 +47,42 @@ class ShutdownReportTest {
                 report.recordingLine().orElseThrow());
     }
 
+    // R-LOG-10: a discarded queue is lost work for the operator; the recording-only notice needs none
+    @Test
+    void theDiscardedQueueLogsAtErrorAndTheRecordingNoticeAtWarn(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        var levels = new java.util.ArrayList<java.util.logging.Level>();
+        var logger = java.util.logging.Logger.getLogger(ShutdownReport.class.getName());
+        var handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                levels.add(record.getLevel());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        var store = new InMemoryEventStore(new InMemorySequencer(), Clock.systemUTC(), dir, new ObjectMapper().findAndRegisterModules());
+        try {
+            var limits = new SwitchyardEventStore.Limits(300, 16L * 1024 * 1024 + 100_000, true);
+            for (int i = 0; i < 5; i++) {
+                store.store(InMemoryEventStoreTest.batch(ClusterName.BLUE, "u" + i), 100, limits, false);
+            }
+            StateStore states = states();
+            states.setCapture(CaptureState.RECORDING, "test");
+            new ShutdownReport(store, states).onShutdown();
+            assertEquals(List.of(java.util.logging.Level.SEVERE, java.util.logging.Level.WARNING), levels);
+        } finally {
+            logger.removeHandler(handler);
+            store.close();
+        }
+    }
+
     // R-DLV-9, R-DLV-10
     @Test
     void reportsOneLinePerTargetWithItsBatchesInMemoryInDeliveryAndSpilledAndItsParkedKeys(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {

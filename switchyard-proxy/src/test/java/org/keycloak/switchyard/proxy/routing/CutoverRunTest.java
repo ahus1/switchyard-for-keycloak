@@ -838,6 +838,40 @@ class CutoverRunTest {
     }
 
     @Test
+    void aForcedCutoverLogsAnErrorWithTheResyncBodyOnlyWhenBatchesWerePending() {
+        var levels = new java.util.ArrayList<String>();
+        var logger = java.util.logging.Logger.getLogger(CutoverRun.class.getName());
+        var handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                levels.add(record.getLevel().intValue() + " " + new java.util.logging.SimpleFormatter().formatMessage(record));
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        var run = new CutoverRun();
+        run.clock = CLOCK;
+        var batch = org.keycloak.switchyard.proxy.queue.InMemoryEventStoreTest.batch(ClusterName.BLUE);
+        logger.addHandler(handler);
+        try {
+            run.recordForced("ops", ClusterName.GREEN, List.of());
+            run.recordForced("ops", ClusterName.GREEN,
+                    List.of(new org.keycloak.switchyard.proxy.common.QueuedBatch(1, batch, io.opentelemetry.context.Context.root(), CLOCK.instant(), true, false, 0)));
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(2, levels.size(), levels.toString());
+        assertTrue(levels.get(0).startsWith(java.util.logging.Level.INFO.intValue() + " ") && levels.get(0).contains("no pending batches"), levels.get(0));
+        assertTrue(levels.get(1).startsWith(java.util.logging.Level.SEVERE.intValue() + " ") && levels.get(1).contains("with 1 pending batches") && levels.get(1).contains("to resync, send {"), levels.get(1));
+    }
+
+    @Test
     void theMembershipIsOneSharedReferenceAcrossRegistrationSamplesTheBarrierAndTheClosingAndReturn() {
         Rig r = draining();
         var run = new CutoverRun();

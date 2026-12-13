@@ -232,8 +232,21 @@ public class Preflight {
         checks.addAll(proxyCounts(controllerStatus.view()));
         var result = new Result(now, checks);
         publish(result);
-        LOG.infof("Preflight check: %d errors, %d warnings", count(result, Status.ERROR), count(result, Status.WARN));
+        logSummary(result);
         return result;
+    }
+
+    /** An error finding needs an administrator, so it logs at {@code ERROR}; warnings alone are advisory; a clean run is lifecycle context. */
+    static void logSummary(Result result) {
+        long errors = count(result, Status.ERROR);
+        long warnings = count(result, Status.WARN);
+        if (errors > 0) {
+            LOG.errorf("Preflight check: %d errors, %d warnings; resolve the errors before waking Switchyard or switching over", errors, warnings);
+        } else if (warnings > 0) {
+            LOG.warnf("Preflight check: %d errors, %d warnings", errors, warnings);
+        } else {
+            LOG.infof("Preflight check: %d errors, %d warnings", errors, warnings);
+        }
     }
 
     /** The version mismatches and the clock differences of both clusters from what the proxy already knows, without reading the preflight endpoints. */

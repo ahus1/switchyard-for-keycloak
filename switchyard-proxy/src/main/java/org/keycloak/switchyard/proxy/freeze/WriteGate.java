@@ -202,7 +202,7 @@ public class WriteGate {
             return;
         }
         metrics.writeUnknown(stats.unknown(pending.key()));
-        sleepingWrites.warnCounted(pending.key(), count -> "Forwarded an unknown write " + LogValues.quote(pending.key(), LOGGED_KEY_CHARS)
+        sleepingWrites.errorCounted(pending.key(), count -> "Forwarded an unknown write " + LogValues.quote(pending.key(), LOGGED_KEY_CHARS)
                 + " while Switchyard sleeps: " + count + " since the last line" + pending.caller()
                 + "; add a rule for it to the rules file before waking Switchyard");
     }
@@ -225,7 +225,7 @@ public class WriteGate {
             String reference = reference("unknown:" + classification.key());
             metrics.writeRefused(stats.unknown(classification.key()));
             stats.refused(StatusCode.UNKNOWN_WRITE);
-            refusals.warnCounted("unknown:" + classification.key(), count -> "Refused an unknown write " + LogValues.quote(classification.key(), LOGGED_KEY_CHARS)
+            refusals.infoCounted("unknown:" + classification.key(), count -> "Refused an unknown write " + LogValues.quote(classification.key(), LOGGED_KEY_CHARS)
                     + ": " + count + " refused since the last line, reference " + reference + caller);
             debug(reference, method, path, caller);
             return new Refusal(DEFAULT_STATUS, StatusCode.UNKNOWN_WRITE, withReference(config.freeze().message(), reference), null, null, null);

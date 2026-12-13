@@ -86,6 +86,7 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     @Override
     public void postInit(KeycloakSessionFactory factory) {
         if (dispatcher != null) {
+            LOG.infof("Starting Switchyard extension %s on %s", Switchyard.VERSION, config.orElseThrow().cluster());
             dispatcher.metrics(SwitchyardMetrics.of(Metrics.globalRegistry));
             purgeOtherClusters(factory, dispatcher);
             reporter = new NodeReporter(factory, dispatcher);
@@ -151,6 +152,9 @@ public final class SwitchyardEventListenerProviderFactory implements EventListen
     @Override
     public void close() {
         closing.set(true);
+        if (dispatcher != null) {
+            LOG.infof("Stopping Switchyard extension %s on %s", Switchyard.VERSION, config.orElseThrow().cluster());
+        }
         if (timer != null) {
             try {
                 timer.cancelTask(CaptureSwitch.TASK_KEY);
