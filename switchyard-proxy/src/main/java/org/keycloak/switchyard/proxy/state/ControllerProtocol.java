@@ -26,6 +26,9 @@ public final class ControllerProtocol {
     /** The longest the controller holds a poll without a new version (R-PRX-117). */
     public static final Duration LONG_POLL = Duration.ofSeconds(10);
 
+    /** During draining and closing, refresh the proxy's counts more frequently. */
+    public static final Duration DRAIN_LONG_POLL = Duration.ofSeconds(1);
+
     /** The longest rules document the controller distributes, in UTF-8 bytes (the limit of the rules file). */
     public static final int MAX_RULES_BYTES = 1024 * 1024;
 
