@@ -55,6 +55,14 @@ When you hit a new one, add it here in the same change.
 - **Resolution:** wait for the next second before the refresh that replaces a token the test later expects to be refused, as `FlowsIT.rotatedRefreshTokensSurviveASwitchAndARollback` does.
   A refused reuse also detaches the client's session, so a test that checks a refusal and then refreshes the same session needs a second sign-in.
 
+## An import's report disappears before its departure
+
+- **Symptom:** `NodeDepartureIT` sees the import process report and exit successfully, but the controller has no `departed` log line for it.
+- **Cause:** an import without a cache cluster can become silent while it runs; another live node's report then removes it under the silent-node fallback, before its orderly departure arrives.
+  The one-second capture interval in tests makes this race easier to reach.
+- **Resolution:** assert that the import logged a successfully sent node report with its own name and `departing=true`, and that its report is absent from status afterward, rather than requiring the departure itself to remove the report.
+  Keep the assertions that the serving node remains and the direct route can be selected.
+
 ## Docker Hub limits pulls
 
 - **Symptom:** a test, the dev environment or CI fails to pull an image with a rate-limit error, only sometimes.

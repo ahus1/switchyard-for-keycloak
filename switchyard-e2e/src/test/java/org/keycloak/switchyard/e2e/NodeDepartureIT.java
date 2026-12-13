@@ -158,7 +158,10 @@ class NodeDepartureIT {
                 assertEquals(1, imports.size(), "the separate import reports once: " + logs);
                 assertTrue(result.getStdout().contains("nodeName=" + imports.getFirst() + ",")
                         && result.getStdout().contains("cacheCluster=null"), "the import reports independently of the serving cluster");
-                assertTrue(logs.contains("Node " + imports.getFirst() + " of " + cluster + " departed"), logs);
+                // The silent-node fallback can remove the report before the import finishes and sends its departure.
+                assertTrue(result.getStdout().lines().anyMatch(line -> line.contains("Sent the node report ")
+                        && line.contains("nodeName=" + imports.getFirst() + ",") && line.contains("departing=true")),
+                        "the import successfully sends its departure: " + result.getStdout() + result.getStderr());
                 assertFalse(nodes(cluster).contains(imports.getFirst()));
                 assertTrue(nodes(cluster).contains(servingName), "the serving process remains");
             } finally {
