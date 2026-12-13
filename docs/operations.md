@@ -497,7 +497,8 @@ A browser cannot send the header by itself, so use it with a tool that adds the 
 ### Health and shutdown
 
 The management port serves `/q/health/ready`, `/q/health/live` and `/q/health/started` without the shared secret, for a load balancer's health check or Kubernetes' probes.
-The readiness of the controller says whether it has read its state file and serves its endpoints; the readiness of the proxy says whether it applied the controller's first state and serves public traffic, so a new proxy that cannot reach the controller stays not ready.
+The readiness of the controller says whether it has read its state, decided its initial write freeze and serves its endpoints; the readiness of the proxy says whether it applied the controller's first state and serves public traffic, so a new proxy that cannot reach the controller stays not ready.
+Without a state file, the controller decides its initial freeze after each cluster has answered or failed its first capture report; an unavailable cluster does not keep it unready.
 An established proxy keeps serving its last applied state when contact is lost.
 Readiness does not say whether the clusters are ready, so a cluster that is down does not take the proxy out of the load balancer.
 

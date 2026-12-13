@@ -8,7 +8,9 @@ The 015 spec keeps requirements of other capabilities and stays as it is.
 A change to these requirements edits this file; a requirement that no longer holds stays here with a note, such as "(withdrawn)" or "(replaced by `R-PRX-n`)", and none of these means it is live.
 A **Why** under a requirement holds the decision that shaped it, with its ID, so the ID in the code still resolves.
 
-The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.freeze`: `WriteGate` classifies and refuses in the interceptor of the public listener, `WriteRules` parses and matches the rules, `ScimMembersPatch` decides the SCIM exception, `KeycloakPath` in `….proxy.common` yields the forms of a path, shared with the block of the extension's paths, `WriteStats` counts, and `FreezeReadiness`, named "write freeze decided", is ready once the capture state is known, from the state file or from the first round of capture reports, which `WriteGate` reads from the state store in one snapshot; the built-in rules are the resource `builtin-rules.yaml`, and `OperatorRules` holds the operator's rules, shared with the configuration ([code map](../../docs/development/code-map.md)).
+The code lives in `switchyard-proxy`, in the package `org.keycloak.switchyard.proxy.freeze`: `WriteGate` classifies and refuses in the interceptor of the public listener, `WriteRules` parses and matches the rules, `ScimMembersPatch` decides the SCIM exception, `KeycloakPath` in `….proxy.common` yields the forms of a path, shared with the block of the extension's paths, and `WriteStats` counts; the built-in rules are the resource `builtin-rules.yaml`, and `OperatorRules` holds the operator's rules, shared with the configuration ([code map](../../docs/development/code-map.md)).
+The controller decides the freeze and includes it in the state applied by every public proxy; `WriteGate` enforces that applied snapshot.
+The controller's `StateReadiness`, named "controller state ready", includes its initial freeze decision, while a public proxy needs no separate freeze-readiness check once it has applied its first configuration ([State and status](state-and-status.md), `R-PRX-49`, `R-PRX-100`).
 
 ## Goal
 
@@ -26,7 +28,7 @@ Out of scope:
 
 - The rules file's format, its validation, its reload and the option of the refusal's message ([Configuration](configuration.md), `R-CFG-12` … `R-CFG-14`).
 - The log lines of refused and unknown writes, the reference and the caller's claims ([Preflight and hardening](preflight-and-hardening.md), `R-LOG-4` … `R-LOG-8`), and the preflight warnings about unknown writes and custom endpoints (`R-PRE-12`, `R-PRE-13`).
-- The counts of refused and unknown writes in the status JSON and on the status page (`R-STA-18`, `R-STA-19`), the timeline's entries for the rules file (`R-STA-21`), and the freeze while the proxy starts without a state file (`R-PRX-100`, from [023](../specs/023-review-findings/spec.md), which the proxy's state and status hold).
+- The counts of refused and unknown writes in the status JSON and on the status page (`R-STA-18`, `R-STA-19`), the timeline's entries for the rules file (`R-STA-21`), and the controller's initial freeze decision (`R-PRX-100`, from [023](../specs/023-review-findings/spec.md) and restated for the controller split of 027, which [State and status](state-and-status.md) holds).
 - The metrics of the freeze ([Observability](observability.md), `R-MET-15`, `R-MET-16`).
 - The tests that classify each version's write endpoints and the end-to-end test of the freeze ([Sandbox and tests](sandbox-and-tests.md), `R-TST-2`, `R-TST-3`).
 - The block of the extension's paths on the public listener (`R-PRX-39`, `R-PRX-40`), whose forms of a path the freeze reuses.
