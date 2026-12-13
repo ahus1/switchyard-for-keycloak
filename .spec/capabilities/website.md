@@ -46,8 +46,10 @@ Out of scope:
   The build clones the repository from `SWITCHYARD_REPO` at `SWITCHYARD_REF`, by default the GitHub repository at `main`, and a release tag pins the site to a release.
   The build fetches only that commit and only `docs/logo` and `docs/slides` (a shallow, sparse checkout); each deck's footer then shows the date and commit of that commit, which is enough for the website (user input) and differs from `R-SLD-16`, where it is the slides' last change.
   Why: the logos and the decks change in this repository, and a copy in the website's repository goes stale unnoticed.
-- **R-WEB-8** THE build SHALL build each deck with an absolute base path of its own URL, `/slides/<deck>/`, because Slidev's router shows a not-found page under a subpath with the relative base that the decks' own build uses.
-  Why: found by building the decks with the relative base under `/slides/pitch/`, which rendered Slidev's 404 page.
+- **R-WEB-8** THE site's build SHALL build each deck with the absolute base path of its own URL, `/slides/<deck>/`, and history routing, so the website keeps the slide addresses of `R-WEB-14`.
+  The decks' default relative-base build uses hash routing instead, so it also works under a subdirectory.
+  Why (`D-323`): the website needs its existing path-style slide addresses, while a relative base cannot supply Vue Router's history base under an unknown hosting prefix.
+  This replaces the original absolute-base workaround for the relative build's client-side not-found page.
 - **R-WEB-9** THE site SHALL ship the licence texts of the fonts it serves (the SIL Open Font License 1.1 for Barlow, Barlow Condensed and JetBrains Mono) with them, and SHALL state Keycloak's trademark and that the logo is not a Keycloak logo, as the README does.
 - **R-WEB-10** THE website's repository SHALL let a contributor preview the site with `npm install`, `npm run build` and `npm start`, and its README SHALL explain these and the two variables of `R-WEB-7`.
 - **R-WEB-11** THE landing page and the page that lists the decks SHALL link an imprint in their footer, for now the maintainer's, [www.ahus1.de/impressum](https://www.ahus1.de/impressum) (user input).
@@ -75,14 +77,16 @@ Out of scope:
 
 ## Verification
 
-The site has no automated test, as the docs have none (`C-15`); a review looks at the rendered page.
+The site's content is reviewed on the rendered page (`C-15`).
+The slides job in this repository checks deck routing and lightbox interactions in an absolute-base build.
 
 | Requirement | Verified by |
 |---|---|
 | `R-WEB-1`, `R-WEB-2` | Review, Facts perspective, against the pitch deck |
 | `R-WEB-3` | Review of the page's network requests: none to another host |
 | `R-WEB-4`, `R-WEB-5` | Screenshots in both modes and at 400 px and 1400 px; with reduced motion on |
-| `R-WEB-6`, `R-WEB-8` | `npm run build`, then opening `/slides/` and each deck in the preview |
+| `R-WEB-6` | `npm run build`, then opening `/slides/` and each deck in the preview |
+| `R-WEB-8` | The slides job builds with `/slides/conference/` and Playwright opens and reloads a path-style slide address and uses the lightbox; `npm run build` in the website repository and review check the published decks |
 | `R-WEB-7` | `npm run build`; the deck footers show the fetched commit's date and commit |
 | `R-WEB-9` | Review: `public/fonts/` after a build |
 | `R-WEB-10` | Following the website's README on a clean checkout |
@@ -98,3 +102,4 @@ The site has no automated test, as the docs have none (`C-15`); a review looks a
 - The landing page replaced a redirect to the repository, in the website's first commits of 2026-12-04.
 - The licence check of the decks' bundles, before the site goes live, became the third-party notices (`R-WEB-12`).
 - The slides' [capability](slides.md) holds the decks the site publishes.
+- [033](../specs/033-screenshot-lightbox/spec.md) restated `R-WEB-8` to preserve the website's history routes while fixing the default relative build with hash routing (`D-323`, `R-SLD-24`).

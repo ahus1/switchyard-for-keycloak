@@ -1,6 +1,9 @@
 # 033 Screenshot lightbox
 
-Status: accepted.
+Status: accepted; frozen.
+
+The current requirements live in [Slides](../../capabilities/slides.md) and [Website](../../capabilities/website.md).
+This feature is frozen history.
 
 ## Goal
 

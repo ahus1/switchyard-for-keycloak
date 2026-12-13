@@ -75,7 +75,7 @@ Writes posts, gives talks with a live demo and answers "how do I upgrade Keycloa
 
 - Needs: a stated owner and status, a comparison with the alternatives, a roadmap, a short list of limitations, diagrams for slides, and a demo that works on a stage.
 - Reads: `README.md`, `docs/prfaq.md`, `docs/sandbox.md`.
-- Specified in: [007](specs/007-release/spec.md) (ownership, feedback channel, changelog), [008](specs/008-adoption/spec.md) (short list of limitations, sandbox passwords and version, logo note), [010](specs/010-public/spec.md) (a draft: demo kit, comparison, roadmap), [020](specs/020-slides/spec.md) (the three decks and the live demo).
+- Specified in: [007](specs/007-release/spec.md) (ownership, feedback channel, changelog), [008](specs/008-adoption/spec.md) (short list of limitations, sandbox passwords and version, logo note), [010](specs/010-public/spec.md) (a draft: demo kit, comparison, roadmap), [020](specs/020-slides/spec.md) (the three decks and the live demo), [033](specs/033-screenshot-lightbox/spec.md) (enlarging screenshots without leaving the deck).
 
 ## Decision maker
 
@@ -91,7 +91,7 @@ Keycloak users and developers at a meetup or a conference, a mixed technical aud
 
 - Needs: the idea in a few minutes, a live demo that shows a user staying logged in across the switch and the rollback, and where to start.
 - Reads: the slides; afterwards maybe `README.md` and `docs/sandbox.md`, but a talk cannot assume they read anything before.
-- Specified in: [020](specs/020-slides/spec.md) (the elevator pitch, the conference talk).
+- Specified in: [020](specs/020-slides/spec.md) (the elevator pitch, the conference talk), [033](specs/033-screenshot-lightbox/spec.md) (reading enlarged screenshots).
 
 ## Migration consultant
 

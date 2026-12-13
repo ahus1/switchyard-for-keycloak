@@ -1,6 +1,6 @@
 # 033 Screenshot lightbox: tasks
 
-Status: in progress.
+Status: accepted; all tasks done; frozen.
 
 Tasks implement [plan.md](plan.md) for [spec.md](spec.md), one at a time, in this order.
 A task is done when its stated checks pass, including `dev/ci.sh lint docs`.
@@ -20,7 +20,11 @@ The slide builds and exports took 61 seconds.
 All 136 PDF pages match the baseline apart from the existing version footer and the phase of the existing animated flow line.
 Markdown, links, IDs and the lint job passed.
 The maintainer accepted T-349.
-Next: T-350, capability consolidation.
+T-350 consolidates the requirements and verification into [Slides](../../capabilities/slides.md) and [Website](../../capabilities/website.md).
+`D-322` is folded into `R-SLD-22`; `D-321` and `D-323` remain in the log because they span requirements.
+The living documents are reviewed: the release notes, slide instructions, testing guide, personas and roadmap reflect the feature.
+The README, PRFAQ, architecture, operations, reference, threat model, limitations, feedback and agent instructions need no change for this presentation-only feature.
+All tasks are complete; the feature is frozen.
 
 ## Implementation and acceptance
 
@@ -37,7 +41,7 @@ Next: T-350, capability consolidation.
   Done when: the maintainer has approved the feature.
   Prerequisites: T-348.
 
-- [ ] **T-350 The capabilities hold the delivered requirements.**
+- [x] **T-350 The capabilities hold the delivered requirements.**
   Fold the new and restated requirements, verification and any single-requirement decisions into the living slides and website capabilities, retaining cross-requirement decisions in the log.
   Review the living documents as [Keeping the documents current](../../../docs/development/keeping-docs-current.md) requires.
   Done when: `java .github/scripts/CheckIds.java` and `dev/ci.sh lint docs` pass, every requirement and verification mapping resolves, and the spec, plan and tasks are frozen.

@@ -23,6 +23,7 @@ In scope:
 
 - Three decks: the elevator pitch, the decision makers' deck and the conference talk (user input).
 - Their theme, their speaker notes and their build into a PDF and a web page.
+- A screenshot lightbox in the web decks, with keyboard navigation within the current slide and unchanged PDF exports.
 - A check in CI that the decks build.
 
 Out of scope:
@@ -68,6 +69,24 @@ The decision makers' deck is finished first; the conference talk follows.
 - **R-SLD-14** THE theme SHALL offer the slide types of the Style section as layouts or `sy-` classes, and EACH deck SHALL use emojis only as its audience allows: none for decision makers, and elsewhere as pictograms next to the word they illustrate, never in place of it (user input).
 - **R-SLD-15** THE screenshots of the demo's steps and of the Grafana dashboard, and a recording of the demo, SHALL come from a scripted scenario in the sandbox, which a CI job runs on demand and whose output it keeps as artifacts, so they can be made again when the product, the dashboard or the story changes (user input).
 - **R-SLD-16** THE export SHALL name each PDF `switchyard-<deck>-<title>.pdf`, with the deck's title in lowercase and dashed, and `-dark` before `.pdf` in the dark mode, and the footer of each slide SHALL show the date and commit of the slides' last change, so a PDF shared with others tells what it is and which version (user input).
+- **R-SLD-17** WHEN a presenter or reader activates a screenshot in a web deck, THE deck SHALL open that screenshot in a lightbox above the current slide without advancing the deck.
+  THE lightbox SHALL enlarge the screenshot to fit the available viewport while preserving its aspect ratio.
+- **R-SLD-18** WHILE a lightbox is open, THE deck SHALL show the screenshot for the deck's current light or dark mode and SHALL keep the screenshot's alternative text available to assistive technology.
+- **R-SLD-19** WHEN a lightbox is open, THE presenter or reader SHALL be able to close it using the Escape key, a click on the image or a click outside it, without advancing the deck.
+  Closing SHALL return keyboard focus to the screenshot's activation control.
+- **R-SLD-20** THE screenshot activation control SHALL be keyboard operable and have an accessible name, and THE lightbox SHALL be operable with the keyboard alone.
+  WHILE the lightbox is open, THE deck SHALL NOT navigate slides in response to interactions with the lightbox.
+- **R-SLD-21** THE lightbox SHALL work offline with the deck's existing local images.
+  WHEN a deck is exported to PDF, THE export SHALL retain the existing slide content and layout, including the original screenshots, without an open lightbox or added interactive controls.
+  The existing slide-version footer continues to update as `R-SLD-16` requires.
+- **R-SLD-22** WHILE a lightbox is open on a slide with multiple screenshots, THE presenter or reader SHALL be able to show the previous or next screenshot on that slide using the left and right arrow keys.
+  Moving past either end SHALL keep the first or last screenshot, without wrapping and without changing slides.
+  Why slide-local enumeration (`D-322`): collecting screenshot controls from the activating slide's rendered wrapper preserves their order and excludes screenshots rendered for other slides or views, without extra deck markup.
+  Rejected: a document-wide image query, which can include preloaded slides; a manually maintained list on each slide, which can drift from the displayed screenshots.
+  Revisit if Slidev offers a stable public API for enumerating components on a slide.
+- **R-SLD-23** THE lightbox SHALL show only the screenshot, without visible close or navigation controls, so that it does not distract from a presentation.
+- **R-SLD-24** WHEN a deck built with the default relative base is served from a root or subdirectory, THE deck SHALL open, navigate and reopen a shared slide address without a client-side not-found page.
+  The default relative build uses hash routing; an explicit absolute base keeps history routing unless the caller selects another router mode (`D-323`, `R-WEB-8`).
 
 ## Style
 
@@ -114,6 +133,7 @@ The questions live in the [slides' README](../../docs/slides/README.md#review-a-
 ## Verification
 
 The decks have no automated test of their content, as the docs have none (`C-15`); the Review section is their test.
+The lightbox and deck routing are interactive behavior, checked by `docs/slides/tests/lightbox.mjs` in the slides job.
 
 | Requirement | Verified by |
 |---|---|
@@ -131,9 +151,19 @@ The decks have no automated test of their content, as the docs have none (`C-15`
 | `R-SLD-14` | The check for emojis in the decision makers' deck; review, Design perspective, on the slide types rendered in both modes |
 | `R-SLD-15` | The `slides-media` workflow, run on demand: its artifacts hold each demo step and each chosen panel in both modes, and the video |
 | `R-SLD-16` | The `slides` job's artifact: the PDFs' names and footers |
+| `R-SLD-17` | Playwright opens framed and bare screenshots, checks that the slide does not advance and that the image fits the viewport without distortion |
+| `R-SLD-18` | Playwright checks the selected image URL and alt text in both modes, including a mode change while open |
+| `R-SLD-19` | Playwright closes by Escape, image and backdrop, verifies the slide stays put and focus returns to the activating control |
+| `R-SLD-20` | Playwright checks the activation control's accessible name, keyboard activation, focus containment, slide navigation suppression while open and normal navigation after close |
+| `R-SLD-21` | Playwright opens local images with external requests blocked and checks print mode; the slides job exports every deck in both modes, and review compares PDF content and layout after a theme change |
+| `R-SLD-22` | Playwright uses the arrow keys on a paired slide, checks that the first and last screenshot stop the cycling and verifies that no screenshot from another slide is included |
+| `R-SLD-23` | Playwright checks that the open lightbox contains no buttons |
+| `R-SLD-24` | Playwright serves the default relative build under a non-root path, navigates to a slide and reloads its hash address; the slides job also checks an explicit router-mode override |
 
 ## History
 
 - The [020 spec](../specs/020-slides/spec.md) holds the exploration of Slidev and Marp and its findings, the [plan](../specs/020-slides/plan.md) how the decks, the theme and the CI jobs were built, and the [tasks](../specs/020-slides/tasks.md) the order of the work.
 - The decisions are `D-239` to `D-251` in the [decision log](../decisions.md).
+- [033](../specs/033-screenshot-lightbox/spec.md) added the screenshot lightbox (`R-SLD-17` to `R-SLD-23`) and fixed relative-base web routing (`R-SLD-24`).
+  Its slide-local enumeration decision (`D-322`) is folded into `R-SLD-22`; its modal and shortcut-lock decision (`D-321`) and routing decision (`D-323`) remain in the log because they span requirements.
 - A change to the slides adds its requirements to its own spec as a delta against this file, and the feature's last task folds it in here.
